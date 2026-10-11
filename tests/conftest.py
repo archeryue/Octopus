@@ -179,28 +179,30 @@ def _hermetic_tests_start_no_cli(request, monkeypatch):
     """A test without the `real` marker starts no model CLI. One did — a
     hermetic application test that let its build turn run spawned a real
     `claude`, which cost a model call on every run and outlived the test into
-    the next one. Every CLI starts through `server.harness.spawn.spawn_cli`;
-    here that refuses, and the test fails even if the code under test
+    the next one. Every process on this box starts through
+    `LocalRuntime.exec` (runtime-providers.md §2) — a turn, a one-shot, a bg
+    task, an Application script alike — so that is the one seam held: here it
+    refuses a model CLI, and the test fails even if the code under test
     swallowed the refusal.
     """
     if request.node.get_closest_marker("real") is not None:
         yield
         return
-    from server.harness import spawn
+    from server.runtime.local import LocalRuntime
 
     attempts: list[tuple[str, ...]] = []
-    real_spawn = spawn.spawn_cli
+    real_exec = LocalRuntime.exec
 
-    async def guarded(*argv, **kwargs):
+    async def guarded(self, spec):
         # A model CLI by its executable's name. The engine's own tests start
         # a stand-in (tests/_fixtures/fake_cli.py) through the same seam, and
         # that is exactly what they are for.
-        if Path(argv[0]).name in _MODEL_CLIS:
-            attempts.append(tuple(argv[:2]))
+        if spec.argv and Path(spec.argv[0]).name in _MODEL_CLIS:
+            attempts.append(tuple(spec.argv[:2]))
             raise RuntimeError("a hermetic test tried to start a model CLI")
-        return await real_spawn(*argv, **kwargs)
+        return await real_exec(self, spec)
 
-    monkeypatch.setattr(spawn, "spawn_cli", guarded)
+    monkeypatch.setattr(LocalRuntime, "exec", guarded)
     yield
     assert attempts == [], (
         f"a hermetic test started a model CLI {attempts} — stub the turn "
