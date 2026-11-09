@@ -388,23 +388,34 @@ class SessionsMixin(DatabaseBase):
             "fork_metadata",
             "fork_revert_record",
             "fork_status",
+            # `/model`'s per-session override (composer-and-time.md); NULL is
+            # "back to the agent's model".
+            "model",
         }
         # Columns that must be writable to NULL. `fork_metadata` clears after
         # the fork's first result; `claude_session_id` must be clearable so a
         # HISTORY_REPLAY fork (Codex) can overwrite the pre-minted resume_id
         # hint with NULL post-prepare_fork — otherwise a restart before the
         # first turn reloads the bogus hint and spawns `codex resume <bogus>`
-        # (Vera review BLOCKING #1). Other columns omitted by the caller are
-        # left untouched.
-        nullable = {"fork_metadata", "claude_session_id"}
+        # (Vera review BLOCKING #1). `model` and `credential_id` clear to
+        # "the agent's" — the PATCH route offers both. Other columns omitted by
+        # the caller are left untouched.
+        #
+        # A field this cannot write is an error, not a no-op. It used to skip
+        # them, which is how `/model` was never saved: the route set the field,
+        # this dropped it without a word, and the override held only until the
+        # next restart.
+        nullable = {"fork_metadata", "claude_session_id", "model", "credential_id"}
         bool_fields = {"archived", "fork_needs_replay"}
-        updates: dict[str, Any] = {}
-        for k, v in fields.items():
-            if k not in allowed:
-                continue
-            if v is None and k not in nullable:
-                continue
-            updates[k] = int(bool(v)) if k in bool_fields else v
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"update_session_field cannot write {sorted(unknown)}")
+        not_null = sorted(k for k, v in fields.items() if v is None and k not in nullable)
+        if not_null:
+            raise ValueError(f"update_session_field cannot set {not_null} to NULL")
+        updates: dict[str, Any] = {
+            k: int(bool(v)) if k in bool_fields else v for k, v in fields.items()
+        }
         if not updates:
             return
         set_clause = ", ".join(f"{k} = ?" for k in updates)

@@ -130,15 +130,6 @@ async def test_load_sessions_on_restart(db):
 
 
 @pytest.mark.asyncio
-async def test_update_ignores_unknown_fields(db):
-    await db.save_session("s1", "Session 1", "/tmp", "2025-01-01T00:00:00+00:00")
-    # Should not raise even with unknown fields
-    await db.update_session_field("s1", status="running", claude_session_id="abc")
-    sessions = await db.load_sessions()
-    assert sessions[0]["claude_session_id"] == "abc"
-
-
-@pytest.mark.asyncio
 async def test_message_with_cost_and_session_id(db):
     await db.save_session("s1", "Session 1", "/tmp", "2025-01-01T00:00:00+00:00")
     await db.append_message(
@@ -153,3 +144,19 @@ async def test_message_with_cost_and_session_id(db):
     assert len(messages) == 1
     assert messages[0]["session_id"] == "claude_xyz"
     assert messages[0]["cost"] == pytest.approx(0.05)
+
+
+@pytest.mark.asyncio
+async def test_update_session_field_refuses_what_it_cannot_write(db):
+    """It used to skip an unknown field, or a NULL for a column that cannot be
+    cleared, without a word — which is how `/model` went unsaved."""
+    await db.save_session(session_id="s1", name="n", working_dir="/w", created_at="t")
+    with pytest.raises(ValueError, match="cannot write"):
+        await db.update_session_field("s1", not_a_column="x")
+    with pytest.raises(ValueError, match="to NULL"):
+        await db.update_session_field("s1", name=None)
+
+    await db.update_session_field("s1", model="opus")
+    assert (await db.load_sessions())[0]["model"] == "opus"
+    await db.update_session_field("s1", model=None)
+    assert (await db.load_sessions())[0]["model"] is None

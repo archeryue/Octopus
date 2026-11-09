@@ -28,6 +28,13 @@ async def client():
     creds_router.set_db(None)
 
 
+async def _stored(db, session_id: str) -> dict:
+    """The session's row as the next boot will read it — the in-memory object
+    agreeing is not the same as the change having been saved."""
+    rows = await db.load_sessions(include_archived=True)
+    return next(r for r in rows if r["id"] == session_id)
+
+
 @pytest.mark.asyncio
 async def test_create_returns_metadata_not_secret(client):
     c, db = client
@@ -664,13 +671,16 @@ async def test_a_session_can_be_repointed_at_another_credential(client):
     assert res.status_code == 200, res.text
     assert res.json()["credential_id"] == new_id
     assert session_manager.get_session(session.id).credential_id == new_id
+    assert (await _stored(db, session.id))["credential_id"] == new_id
 
-    # Explicit null clears it again (back to the agent's credential).
+    # Explicit null clears it again (back to the agent's credential) — in the
+    # row too, which used to keep the old id and bring it back on restart.
     res = await c.patch(
         f"/api/sessions/{session.id}", json={"credential_id": None}, headers=AUTH
     )
     assert res.status_code == 200
     assert res.json()["credential_id"] is None
+    assert (await _stored(db, session.id))["credential_id"] is None
 
     # A credential that doesn't exist is refused — a dangling id is exactly
     # what this route exists to get out of.
@@ -748,6 +758,9 @@ async def test_patch_sets_a_per_session_model_and_clears_it(client):
     assert res.status_code == 200
     assert res.json()["model"] == "opus"
     assert session_manager.get_session(session.id).model == "opus"
+    # Saved, not just held: the row is what a restart reads, and the write used
+    # to be dropped on the floor, so the override lasted until the next boot.
+    assert (await _stored(db, session.id))["model"] == "opus"
 
     # A name nothing knows about is still accepted — that is the point.
     res = await c.patch(
@@ -761,6 +774,7 @@ async def test_patch_sets_a_per_session_model_and_clears_it(client):
         )
         assert res.status_code == 200
         assert res.json()["model"] is None, blank
+        assert (await _stored(db, session.id))["model"] is None, blank
     session_manager.sessions.clear()
 
 
