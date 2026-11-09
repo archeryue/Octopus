@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -640,6 +641,24 @@ def _find_rollout(sessions_dir: Path, resume_id: str) -> Path | None:
     return None
 
 
+def _canonical_rollout_path(sessions_dir: Path, thread_id: str) -> Path:
+    """Where codex itself would put a rollout started now:
+    ``sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl``, local time.
+
+    Codex resolves `exec resume <id>` by listing that store, and from 0.164 it
+    refuses a file whose name is not in exactly this form ("does not have a
+    canonical rollout filename") — so a copy named anything else is a fork that
+    cannot take its first turn."""
+    now = datetime.now()
+    return (
+        sessions_dir
+        / now.strftime("%Y")
+        / now.strftime("%m")
+        / now.strftime("%d")
+        / f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{thread_id}.jsonl"
+    )
+
+
 async def _fork_copy(
     *,
     parent_working_dir: str,
@@ -663,7 +682,8 @@ async def _fork_copy(
     if src is None:
         return ForkArtifact(resume_id=None, needs_replay=True)
 
-    dest = src.parent / f"rollout-fork-{new_resume_id}.jsonl"
+    dest = _canonical_rollout_path(sessions, new_resume_id)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     # Temp + atomic rename so a crash mid-copy can't leave a half-written
     # rollout that later looks resumable (Vera review).
     tmp = dest.with_suffix(".jsonl.tmp")
@@ -704,13 +724,14 @@ async def _fork_cleanup(
         return
     sessions = _codex_sessions_dir(credential)
     # Target the COPY's deterministic name (`_fork_copy` wrote
-    # rollout-fork-<id>.jsonl) directly — NOT the read-based `_find_rollout`,
+    # rollout-<ts>-<id>.jsonl; builds before codex 0.164 wrote
+    # rollout-fork-<id>.jsonl, which the same pattern matches) directly — NOT the read-based `_find_rollout`,
     # whose session_meta read could fail and make a present-but-unreadable
     # rollout look absent, so cleanup "succeeds" and the row is deleted, leaking
     # it (Vera review). A name match needs no read.
     if not sessions.is_dir():
         return
-    for copied in sessions.rglob(f"rollout-fork-{resume_id_hint}.jsonl"):
+    for copied in sessions.rglob(f"rollout-*-{resume_id_hint}.jsonl"):
         try:
             copied.unlink()
         except FileNotFoundError:

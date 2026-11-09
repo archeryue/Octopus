@@ -7,6 +7,7 @@ rewrite + fallback + cleanup — for both backends. Real CLI copy->resume->recal
 lives in test_fork_native_copy_real.py (gated)."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -150,6 +151,44 @@ async def test_codex_fork_copy_rewrites_session_meta(tmp_path):
     assert copied is not None
     meta = json.loads(copied.read_text().splitlines()[0])
     assert meta["payload"]["id"] == "rid-2"
+
+
+@pytest.mark.asyncio
+async def test_codex_fork_copy_has_a_canonical_rollout_name(tmp_path):
+    """codex >= 0.164 refuses to resume a rollout whose name is not
+    `rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl` under `sessions/YYYY/MM/DD/`; the
+    copy used to be `rollout-fork-<id>.jsonl`, a fork that could not run."""
+    home = tmp_path / "codexhome"
+    home.mkdir()
+    _write_codex_rollout(home, "rid-1")
+    cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
+
+    await cx._fork_copy(
+        parent_working_dir="/x", parent_resume_id="rid-1",
+        parent_credential=cred, dest_working_dir="/y", new_resume_id="rid-2",
+    )
+
+    copied = cx._find_rollout(home / "sessions", "rid-2")
+    assert copied is not None
+    m = re.fullmatch(
+        r"rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-rid-2\.jsonl", copied.name
+    )
+    assert m, copied.name
+    assert copied.parent.relative_to(home / "sessions").parts == m.groups()
+
+
+@pytest.mark.asyncio
+async def test_codex_fork_cleanup_removes_a_copy_named_by_an_older_build(tmp_path):
+    """A saga left incomplete by a build that still wrote `rollout-fork-<id>`
+    is swept all the same."""
+    home = tmp_path / "codexhome"
+    legacy = home / "sessions" / "2026" / "06" / "15" / "rollout-fork-rid-2.jsonl"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"type": "session_meta", "payload": {"id": "rid-2"}}) + "\n")
+    cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
+
+    await cx._fork_cleanup("/y", "rid-2", "fork1", credential=cred)
+    assert not legacy.exists()
 
 
 @pytest.mark.asyncio
