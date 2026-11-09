@@ -13,6 +13,13 @@ dependencies = [
     "httpx>=0.27",
     "apscheduler>=3.10",
     "mcp>=1.0",
+    # Imported directly, so declared directly — not left to arrive through
+    # another package's dependencies (tests/test_declared_dependencies.py).
+    # cryptography encrypts every stored secret (server/crypto.py); it used to
+    # come only through mcp -> pyjwt[crypto].
+    "cryptography>=44",
+    "starlette>=0.40",
+    "anyio>=4.5",
 ]
 
 [project.optional-dependencies]

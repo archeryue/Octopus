@@ -76,9 +76,10 @@ rule, on write *and* on use", §7.1):
     transitively, through `mcp` → `pyjwt[crypto]`.
   - If `mcp` ever drops that dependency, a fresh install has no encryption
     library and the server cannot read or write any secret.
-  - Fix: declare `cryptography` as a direct dependency, with a version range,
-    and add a test that fails if `server/crypto.py` imports anything not
-    declared in `pyproject.toml`.
+  - **Fixed** (`multi-tenancy-fixes`): `cryptography` is declared directly,
+    with `starlette` and `anyio`, the two other packages the server imported
+    without declaring. `tests/test_declared_dependencies.py` fails on any
+    undeclared third-party import anywhere under `server/`.
 
 ## 2. The Runtime architecture
 
