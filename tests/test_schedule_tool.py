@@ -367,7 +367,7 @@ async def test_every_mutation_broadcasts(client, monkeypatch):
     reload — the browser only refetches when it is told the list moved."""
     seen: list[dict] = []
 
-    async def capture(payload):
+    async def capture(payload, **kwargs):
         seen.append(payload)
 
     monkeypatch.setattr(session_manager, "_broadcast", capture)

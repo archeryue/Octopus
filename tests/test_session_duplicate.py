@@ -182,7 +182,9 @@ async def test_duplicate_broadcasts_session_forked(manager, tmp_path, monkeypatc
     parent = await _seed_parent(manager, repo)
 
     events = []
-    monkeypatch.setattr(manager, "_broadcast", lambda e: events.append(e) or _noop())
+    monkeypatch.setattr(
+        manager, "_broadcast", lambda e, **kw: events.append(e) or _noop()
+    )
 
     fork = await manager.duplicate_session(parent.id)
     evt = next(e for e in events if e.get("type") == "session_forked")

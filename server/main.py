@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import deps
+from . import deps, log_redaction
 from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
 from .app_agent import app_agent_manager
@@ -64,6 +64,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Before uvicorn logs its first request. uvicorn's own logging setup replaces
+# the access logger's handlers but keeps its filters.
+log_redaction.install()
 logger = logging.getLogger(__name__)
 
 

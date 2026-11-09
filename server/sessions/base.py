@@ -99,6 +99,33 @@ def _session_fork_kwargs(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def session_from_row(row: dict[str, Any]) -> Session:
+    """The live `Session` for a `load_sessions` row.
+
+    One function for every place a session comes back from the database — the
+    boot load and `/unarchive` — because two hand-written copies drift: the
+    unarchive copy had lost `user_id`, `model` and `app_id`, so a restored
+    conversation belonged to nobody and vanished from its own account
+    (multi-tenancy.md §5)."""
+    return Session(
+        id=row["id"],
+        name=row["name"],
+        working_dir=row["working_dir"],
+        created_at=row["created_at"],
+        claude_session_id=row["claude_session_id"],
+        credential_id=row.get("credential_id"),
+        agent_id=row.get("agent_id"),
+        origin=row.get("origin") or "user",
+        backend=row.get("backend") or "claude-code",
+        model=row.get("model") or None,
+        user_id=row.get("user_id") or None,
+        parent_session_id=row.get("parent_session_id"),
+        delegation_request=row.get("delegation_request"),
+        app_id=row.get("app_id"),
+        **_session_fork_kwargs(row),
+    )
+
+
 def fork_info_fields(
     *,
     backend: str,
@@ -492,23 +519,7 @@ class SessionManagerBase:
         db.add_close_hook(self.drain_turns)
         rows = await db.load_sessions()
         for row in rows:
-            session = Session(
-                id=row["id"],
-                name=row["name"],
-                working_dir=row["working_dir"],
-                created_at=row["created_at"],
-                claude_session_id=row["claude_session_id"],
-                credential_id=row.get("credential_id"),
-                agent_id=row.get("agent_id"),
-                origin=row.get("origin") or "user",
-                backend=row.get("backend") or "claude-code",
-                model=row.get("model") or None,
-                user_id=row.get("user_id") or None,
-                parent_session_id=row.get("parent_session_id"),
-                delegation_request=row.get("delegation_request"),
-                app_id=row.get("app_id"),
-                **_session_fork_kwargs(row),
-            )
+            session = session_from_row(row)
             session._message_count = await db.count_messages(session.id)
             self.sessions[session.id] = session
         logger.info("Loaded %d sessions from database", len(rows))
@@ -534,12 +545,12 @@ class SessionManagerBase:
         self._broadcast_callbacks.pop(key, None)
 
     def _audience(self, message: dict, user_id: str | None) -> str | None:
-        """Whose frame this is, or None for one that belongs to the install.
+        """Whose frame this is, or None when no owner can be named.
 
         Told explicitly when the caller knows (an agent row carries its owner),
         otherwise derived from the session the frame is about. A frame with
-        neither is a system event — `schedules_changed` has no session and no
-        owner — and goes to everyone.
+        neither has no owner, and `_broadcast` treats that as "nobody's", not
+        "everybody's".
         """
         if user_id is not None:
             return user_id
@@ -557,10 +568,26 @@ class SessionManagerBase:
         accounts would stream one person's assistant text into another
         person's browser — the quietest possible way to get multi-tenancy
         wrong, since nothing errors and both tabs look plausible.
+
+        It fails closed (multi-tenancy-gaps.md §7.5). An account's browser gets
+        a frame only when the frame's owner *is* that account; a frame whose
+        owner cannot be named reaches the subscribers with no account — the
+        internal ones, and before accounts every browser, which subscribes as
+        None. That used to be the other way round, so every sender that forgot
+        an owner (S2, S8) and every session that lost one leaked to everyone.
         """
         audience = self._audience(message, user_id)
-        for cb, subscriber in list(self._broadcast_callbacks.values()):
-            if subscriber is not None and audience is not None and subscriber != audience:
+        subscribers = list(self._broadcast_callbacks.values())
+        if audience is None and any(sub is not None for _, sub in subscribers):
+            # Accounts are signed in and this frame reaches none of them. Right
+            # for an install frame; for anything else a sender forgot its
+            # owner, and the feature it drives has quietly stopped working.
+            logger.warning(
+                "Broadcast %r names no owner; no account's browser receives it",
+                message.get("type"),
+            )
+        for cb, subscriber in subscribers:
+            if subscriber is not None and subscriber != audience:
                 continue
             try:
                 await cb(message)

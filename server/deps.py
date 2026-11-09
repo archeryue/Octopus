@@ -178,7 +178,14 @@ async def scope_user_id(
     # bearer is the MCP scope the CLI was given; `auth._allowed` has already
     # accepted it, and this is the same claim read for the same request.
     scope = verify_mcp_scope(presented)
-    return scope.user_id if scope else None
+    owner = scope.user_id if scope else None
+    if owner is None and await accounts_exist():
+        # Once accounts exist every row has an owner, and None means "filter by
+        # nobody" — every account's rows. A bearer that names no owner (a scope
+        # minted for an unowned session) must not become that skeleton key
+        # (multi-tenancy-gaps.md §7.1).
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
+    return owner
 
 
 ScopeUser = Annotated[str | None, Depends(scope_user_id)]
@@ -203,7 +210,35 @@ async def scope_user_id_for(token: str) -> tuple[bool, str | None]:
     if user is not None:
         return True, user["id"]
     scope = verify_mcp_scope(token)
-    return True, (scope.user_id if scope else None)
+    owner = scope.user_id if scope else None
+    if owner is None and await accounts_exist():
+        # The same rule as `scope_user_id`: once accounts exist, an admitted
+        # bearer that names no owner would read as "everyone's".
+        return False, None
+    return True, owner
+
+
+async def browser_user_for(token: str) -> tuple[bool, str | None]:
+    """`(allowed, user_id)` for the browser's live stream (`/ws`).
+
+    Narrower than `scope_user_id_for`: only a person's own bearer opens the
+    socket — or, before accounts exist, the install token. An MCP scope bearer
+    does not. It is what an agent's tool calls carry inside a turn, and on the
+    socket it would let that agent watch its owner's whole account live and
+    type into, interrupt or approve tools in the owner's other sessions — far
+    more than any tool call needs (multi-tenancy-gaps.md X1).
+    """
+    if not token:
+        return False, None
+    if _user_manager is not None:
+        user = await _user_manager.resolve_token(token)
+        if user is not None:
+            return True, user["id"]
+    if await accounts_exist():
+        return False, None
+    from .config import settings
+
+    return token == settings.auth_token, None
 
 
 async def data_key_for(user_id: str | None) -> str:

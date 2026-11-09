@@ -69,13 +69,17 @@ def to_schedule_info(row: dict) -> ScheduleInfo:
     )
 
 
-async def _broadcast_change() -> None:
-    """Tell every open client the schedule list moved.
+async def _broadcast_change(agent_id: str) -> None:
+    """Tell the agent owner's open clients the schedule list moved.
 
     A browser refetches after its own edit, so this exists for the changes it
     didn't make: another tab, and — the reason it was added — an agent setting
     a schedule for itself mid-conversation. The payload is deliberately empty;
     one code path reloads the list however it changed.
+
+    Addressed to the agent's owner (multi-tenancy-gaps.md S8): the bus fails
+    closed, so a frame with no owner would reach no account's browser at all,
+    and before it did it reached every account's.
     """
     # The singleton rather than a request's: this also runs under
     # `create_schedule_for_agent`, which non-request callers use — the same rule
@@ -83,7 +87,11 @@ async def _broadcast_change() -> None:
     from ..session_manager import session_manager
 
     try:
-        await session_manager._broadcast({"type": "schedules_changed"})
+        agent = await _get_db().get_agent(agent_id)
+        await session_manager._broadcast(
+            {"type": "schedules_changed"},
+            user_id=(agent or {}).get("user_id"),
+        )
     except Exception:  # pragma: no cover - a dead socket must not fail a write
         logger.debug("schedules_changed broadcast failed", exc_info=True)
 
@@ -93,6 +101,7 @@ async def create_schedule_for_agent(
     name: str,
     prompt: str,
     *,
+    session_manager: SessionManager,
     interval_seconds: int | None = None,
     cron: str | None = None,
     tz: str | None = None,
@@ -106,7 +115,18 @@ async def create_schedule_for_agent(
     `/api/schedules` route, the agent-scoped `/api/agents/{id}/schedules`
     route, and the natural-language `from_text` route. `origin_session_id` (the
     session the command was issued from) makes each fire append into that
-    conversation instead of a throwaway session."""
+    conversation instead of a throwaway session.
+
+    `origin_session_id` comes from the caller, so it is checked here, once, for
+    every route: it must be a live session of this same agent — and so of its
+    owner. Otherwise each fire would run this schedule's prompt in another
+    account's session, with that account's agent, credential and workspace
+    (multi-tenancy-gaps.md S1). Refused as "not found", like any other
+    account's row."""
+    if origin_session_id is not None:
+        origin = session_manager.get_session(origin_session_id)
+        if origin is None or origin.agent_id != agent_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     schedule_id = uuid.uuid4().hex[:12]
     now = datetime.now(UTC).isoformat()
     label = recurrence_label or recurrence_label_for(
@@ -141,7 +161,7 @@ async def create_schedule_for_agent(
         run_at=run_at,
     )
     await _get_runner().add(row)
-    await _broadcast_change()
+    await _broadcast_change(agent_id)
     return row
 
 
@@ -233,6 +253,7 @@ async def create_schedule(
         agent_id,
         req.name,
         req.prompt,
+        session_manager=session_manager,
         interval_seconds=req.interval_seconds,
         origin_session_id=req.session_id,
     )
@@ -262,7 +283,7 @@ async def update_schedule(
     await db.update_schedule(schedule_id, **updates)
     existing.update(updates)
     await _get_runner().reschedule(existing)
-    await _broadcast_change()
+    await _broadcast_change(existing["agent_id"])
     return to_schedule_info(existing)
 
 
@@ -273,11 +294,12 @@ async def delete_schedule(
     # Resolved within this account's schedules first: a DELETE that went
     # straight to the id would delete anybody's, and answer 204 either way.
     rows = await _get_db().load_schedules(user_id)
-    if not any(r["id"] == schedule_id for r in rows):
+    row = next((r for r in rows if r["id"] == schedule_id), None)
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
     await _get_runner().remove(schedule_id)
     await _get_db().delete_schedule(schedule_id)
-    await _broadcast_change()
+    await _broadcast_change(row["agent_id"])
 
 
 # --------------------------------------------------------------------------- #
@@ -368,6 +390,7 @@ async def create_session_schedule(
         agent_id,
         parsed.name,
         parsed.prompt,
+        session_manager=session_manager,
         interval_seconds=parsed.interval_seconds,
         cron=parsed.cron,
         tz=parsed.timezone,
@@ -401,7 +424,7 @@ async def update_session_schedule(
     await _get_db().update_schedule(schedule_id, **updates)
     existing.update(updates)
     await _get_runner().reschedule(existing)
-    await _broadcast_change()
+    await _broadcast_change(agent_id)
     return to_schedule_info(existing)
 
 
@@ -420,4 +443,4 @@ async def delete_session_schedule(
     await _owned_row(schedule_id, agent_id)
     await _get_runner().remove(schedule_id)
     await _get_db().delete_schedule(schedule_id)
-    await _broadcast_change()
+    await _broadcast_change(agent_id)

@@ -21,6 +21,7 @@ from ..aio import stopped_within
 from ..attachments import get_path as get_attachment_path
 from ..harness import BackendForkNotSupported, get_harness
 from ..models import MessageContent
+from ..workspace import paths_for
 from .base import (
     ForkError,
     Session,
@@ -94,11 +95,11 @@ class ForkingMixin(SessionManagerBase):
                     continue
                 await self.db.delete_session(fork_id)
                 self.sessions.pop(fork_id, None)
-                # A /fork duplicate owns a private working-dir copy under
-                # ~/.octopus/fork/ — remove it too so an abandoned saga doesn't
+                # A /fork duplicate owns a private working-dir copy under its
+                # owner's forks dir — remove it too so an abandoned saga doesn't
                 # leak the copied tree (session-fork.md). A /rewind fork
                 # shares the parent's dir, which `_is_fork_copy_dir` excludes.
-                if self._is_fork_copy_dir(row["working_dir"]):
+                if self._is_fork_copy_dir(row["working_dir"], row["user_id"]):
                     shutil.rmtree(row["working_dir"], ignore_errors=True)
                 logger.info("fork %s: purged incomplete (initializing) saga", fork_id)
             elif status == "reverting":
@@ -279,6 +280,11 @@ class ForkingMixin(SessionManagerBase):
                 credential_id=parent.credential_id,
                 resume_id=resume_id_hint,
                 fork_after_seq=fork_after_seq,
+                # A fork is its parent's owner's, like every session is its
+                # agent's owner's (multi-tenancy.md §5). Without it the fork
+                # that takes the parent's place belongs to nobody, and the
+                # conversation vanishes from its own account.
+                user_id=parent.user_id,
             )
             fork = Session(
                 id=fork_id,
@@ -294,6 +300,7 @@ class ForkingMixin(SessionManagerBase):
                 forked_from_session_id=parent_id,
                 fork_after_seq=fork_after_seq,
                 fork_status="initializing",
+                user_id=parent.user_id,
             )
             # Copied M messages (seq 0..M-1); next assigned seq is M.
             fork._message_count = M
@@ -409,7 +416,8 @@ class ForkingMixin(SessionManagerBase):
                         "old_session_id": parent_id,
                         "new_session_id": fork.id,
                         "name": fork.name,
-                    }
+                    },
+                    user_id=parent.user_id,
                 )
             return fork
         finally:
@@ -417,28 +425,35 @@ class ForkingMixin(SessionManagerBase):
             parent._forking = False
 
     @staticmethod
-    def _fork_copy_base() -> str:
-        """Base dir holding every /fork working-dir copy (session-fork.md):
-        `settings.fork_dir`, `~/.octopus/fork` unless configured."""
-        from ..config import settings
-
-        return os.path.expanduser(settings.fork_dir)
+    def _fork_copy_base(user_id: str | None = None) -> str:
+        """Base dir holding an account's /fork working-dir copies
+        (session-fork.md): `paths_for(owner).forks` — `settings.fork_dir`
+        before accounts, `<users_root>/<id>/forks` after. The copy is the
+        owner's files, so it lives in the owner's corner of the disk
+        (multi-tenancy.md §6), not in one directory every account shares."""
+        return str(paths_for(user_id).forks)
 
     @staticmethod
-    def _fork_copy_dest(src_working_dir: str, fork_id: str) -> str:
-        """Destination for a /fork working-dir copy: <fork_dir>/<name>-<id>
+    def _fork_copy_dest(
+        src_working_dir: str, fork_id: str, user_id: str | None = None
+    ) -> str:
+        """Destination for a /fork working-dir copy: <forks>/<name>-<id>
         (session-fork.md). Keeps the project basename for readability +
         the fork id for uniqueness. Creates the base dir."""
-        base = ForkingMixin._fork_copy_base()
+        base = ForkingMixin._fork_copy_base(user_id)
         os.makedirs(base, exist_ok=True)
         name = os.path.basename(os.path.normpath(src_working_dir)) or "session"
         return os.path.join(base, f"{name}-{fork_id}")
 
     @staticmethod
-    def _is_fork_copy_dir(working_dir: str | None) -> bool:
-        """True iff `working_dir` is a private /fork copy (under the fork base)
-        and so safe to delete on cleanup — a /rewind fork instead SHARES the
-        parent's dir, which must never be removed."""
+    def _is_fork_copy_dir(working_dir: str | None, user_id: str | None = None) -> bool:
+        """True iff `working_dir` is a private /fork copy (under the owner's
+        fork base) and so safe to delete on cleanup — a /rewind fork instead
+        SHARES the parent's dir, which must never be removed.
+
+        The install's own base counts too, for every owner: copies made before
+        the first account live there and were adopted with their rows, and
+        nothing is written there once accounts exist."""
         if not working_dir:
             return False
         # Normalize both sides (expanduser + abspath) so a `~/.octopus/fork/...`
@@ -447,9 +462,14 @@ class ForkingMixin(SessionManagerBase):
         def norm(p: str) -> str:
             return os.path.normpath(os.path.abspath(os.path.expanduser(p)))
 
-        base = norm(ForkingMixin._fork_copy_base())
         wd = norm(working_dir)
-        return wd != base and (wd + os.sep).startswith(base + os.sep)
+        bases = {
+            norm(ForkingMixin._fork_copy_base(user_id)),
+            norm(ForkingMixin._fork_copy_base(None)),
+        }
+        return any(
+            wd != base and (wd + os.sep).startswith(base + os.sep) for base in bases
+        )
 
     @staticmethod
     def _copy_tree(src: str, dest: str) -> None:
@@ -504,7 +524,7 @@ class ForkingMixin(SessionManagerBase):
 
         fork_id = uuid.uuid4().hex[:12]
         resume_id_hint = str(uuid.uuid4())
-        dest = self._fork_copy_dest(parent.working_dir, fork_id)
+        dest = self._fork_copy_dest(parent.working_dir, fork_id, parent.user_id)
         try:
             # Snapshot the transcript AFTER claiming `_forking` (Vera review):
             # loading it earlier risks a fast turn slipping in between the read
@@ -567,7 +587,7 @@ class ForkingMixin(SessionManagerBase):
                     model=parent.model,
                     agent_id=parent.agent_id, credential_id=parent.credential_id,
                     resume_id=resume_id_hint, fork_after_seq=last_seq,
-                    fork_metadata=fork_meta,
+                    fork_metadata=fork_meta, user_id=parent.user_id,
                 )
             except Exception:
                 shutil.rmtree(dest, ignore_errors=True)
@@ -579,6 +599,7 @@ class ForkingMixin(SessionManagerBase):
                 model=parent.model,
                 forked_from_session_id=parent_id, fork_after_seq=last_seq,
                 fork_metadata=fork_meta, fork_status="initializing",
+                user_id=parent.user_id,
             )
             fork._message_count = last_seq + 1
             self.sessions[fork_id] = fork
@@ -638,12 +659,15 @@ class ForkingMixin(SessionManagerBase):
 
             # 5. Parent is left untouched (NOT archived). Announce the new fork
             #    so other tabs add it.
-            await self._broadcast({
-                "type": "session_forked",
-                "parent_session_id": parent_id,
-                "fork_session_id": fork.id,
-                "name": fork.name,
-            })
+            await self._broadcast(
+                {
+                    "type": "session_forked",
+                    "parent_session_id": parent_id,
+                    "fork_session_id": fork.id,
+                    "name": fork.name,
+                },
+                user_id=parent.user_id,
+            )
             return fork
         finally:
             parent._forking = False

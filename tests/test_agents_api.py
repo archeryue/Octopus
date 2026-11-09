@@ -327,12 +327,19 @@ async def test_schedule_from_text_ai_cron(client, monkeypatch):
     monkeypatch.setattr(get_harness("claude-code"), "run_oneshot", fake_oneshot)
 
     agent = await _create_agent(client, name="NL Sched")
+    # A real conversation of this agent's: the origin is checked now, and an
+    # id that names no such session is refused (multi-tenancy-gaps.md S1).
+    chat = await client.post(
+        f"/api/agents/{agent['id']}/sessions", json={"name": "chat"}, headers=HEADERS
+    )
+    assert chat.status_code == 201, chat.text
+    chat_id = chat.json()["id"]
     resp = await client.post(
         f"/api/agents/{agent['id']}/schedules/from_text",
         json={
             "text": "summarize my unread email every morning at 9am",
             "timezone": "America/Los_Angeles",
-            "session_id": "chat-session-1",
+            "session_id": chat_id,
         },
         headers=HEADERS,
     )
@@ -345,7 +352,7 @@ async def test_schedule_from_text_ai_cron(client, monkeypatch):
     assert data["prompt"] == "summarize my unread email"
     # The session the command was issued from is remembered so each fire
     # appends the summary into that same conversation.
-    assert data["origin_session_id"] == "chat-session-1"
+    assert data["origin_session_id"] == chat_id
 
 
 @pytest.mark.asyncio

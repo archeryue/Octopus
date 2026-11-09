@@ -34,13 +34,17 @@ class.
 rule, on write *and* on use", §7.1):
 
 - **X1** 🔴 — the WebSocket acts on any session id it is given.
+  **Fixed** (`multi-tenancy-fixes`, step 1).
 - **S1** 🔴 — a schedule can fire into another account's session.
+  **Fixed** (step 1): checked when created and again when it fires.
 - **H2 / H3** — another account's credential can be attached, used, or
   overwritten on re-auth.
 - **S5** — an agent's credential is never checked for ownership.
 - **X2** — archiving or deleting an agent acts before checking ownership.
 - Broadcasts to every account: **S2** `session_archived`, **S8**
-  `schedules_changed`.
+  `schedules_changed`. **Fixed** (step 1), by class: every frame names its
+  owner, the bus fails closed (a frame with no owner reaches no account's
+  browser), and a structural test lists every sender.
 - Audit the remaining internal helpers still called without a `user_id` (the
   legacy single-user signatures), so scoping is never optional by default.
 
@@ -61,11 +65,27 @@ rule, on write *and* on use", §7.1):
   "Octo" can be unpinned or lost, and a session created without an agent has
   nowhere to go.
 - The WebSocket bearer is logged in plain text (`/ws?token=…` in the access log).
+  **Fixed** (step 1): the access log redacts `token`, `access_token` and
+  `code` on every path, attachments and `/apps` included.
 - Harness errors: classify a turn by its final failure event, not a keyword
   scan of all output (a 400 `model_not_found` was retried as "transient"). Show
   the provider's raw error. Clear `needs_reconnect` when a re-login succeeds.
   Add a version / health check for the harness CLIs, so a stale CLI is caught
   before users hit it.
+
+**Found while fixing step 1** (2026-11-08), all **fixed** on `multi-tenancy-fixes`:
+
+- Once accounts exist, an MCP scope bearer naming no owner was read as
+  "every account's"; the WebSocket also accepted scope bearers.
+- `/rewind`, `/fork` and `/unarchive` rebuilt the session without its owner, so
+  with accounts the conversation vanished from its own account. `/fork` also
+  copied the working directory into one directory every account shared; it now
+  goes under the owner's.
+- `/model` was never saved: `update_session_field` silently skipped fields it
+  did not know, so the override lasted until the next restart. It now refuses
+  them.
+- Codex `/fork` stopped working with codex-cli 0.164, which only resumes
+  rollouts with a canonical file name.
 
 **Found in review** (2026-11-06):
 

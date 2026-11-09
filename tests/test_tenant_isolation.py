@@ -275,10 +275,18 @@ async def test_one_accounts_frames_never_reach_anothers_socket(two_accounts):
         assert vera_seen == [], "another account's assistant text reached this socket"
         assert len(internal_seen) == 1, "an internal subscriber stopped seeing frames"
 
-        # A frame that belongs to the install rather than to a person — no
-        # session, no owner — still reaches everyone.
+        # A frame that names no owner reaches no account's socket — the bus
+        # fails closed (multi-tenancy-gaps.md §7.5) — but the internal
+        # subscribers still see it.
         await session_manager._broadcast({"type": "schedules_changed"})
-        assert len(archer_seen) == 2 and len(vera_seen) == 1
+        assert len(archer_seen) == 1 and len(vera_seen) == 0
+        assert len(internal_seen) == 2
+
+        # Named for an account, it reaches that account alone.
+        await session_manager._broadcast(
+            {"type": "schedules_changed"}, user_id=ctx["vera"]["user"]["id"]
+        )
+        assert len(archer_seen) == 1 and len(vera_seen) == 1
     finally:
         for key in ("archer-tab", "vera-tab", "internal"):
             session_manager.remove_broadcast(key)

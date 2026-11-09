@@ -136,7 +136,7 @@ class ScheduleRunner:
         body = self._compose_prompt(row, prompt)
 
         try:
-            if origin_session_id and self._session_mgr.get_session(origin_session_id):
+            if self._origin_session(schedule_id, agent_id, origin_session_id) is not None:
                 if self._backlogged(origin_session_id):
                     logger.info(
                         "Schedule %s skipped: its session already has a fire "
@@ -203,6 +203,31 @@ class ScheduleRunner:
         finally:
             if run_at is not None:
                 await self._db.delete_schedule(schedule_id)
+
+    def _origin_session(
+        self, schedule_id: str, agent_id: str, origin_session_id: str | None
+    ):
+        """The live session this fire appends into, or None for a fresh one.
+
+        It must still exist *and* belong to the schedule's own agent. Creation
+        checks the same thing, but a row is read back here and acted on, so
+        the invariant is enforced at use as well (multi-tenancy-gaps.md §7.1):
+        a fire never runs one account's prompt in another account's session.
+        """
+        if not origin_session_id:
+            return None
+        session = self._session_mgr.get_session(origin_session_id)
+        if session is None:
+            return None
+        if session.agent_id != agent_id:
+            logger.warning(
+                "Schedule %s: origin session %s belongs to another agent; "
+                "running this fire in a fresh session instead",
+                schedule_id,
+                origin_session_id,
+            )
+            return None
+        return session
 
     async def _prune_metrics(self) -> None:
         """Drop metrics past the retention window. Best-effort: a pruning

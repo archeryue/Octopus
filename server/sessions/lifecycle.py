@@ -21,9 +21,9 @@ from ..workspace import confine
 from .base import (
     Session,
     SessionManagerBase,
-    _session_fork_kwargs,
     fork_info_fields,
     resolve_working_dir,
+    session_from_row,
 )
 
 # The window an archived open returns, matching the live one in
@@ -238,7 +238,8 @@ class LifecycleMixin(SessionManagerBase):
                     "old_session_id": old.id,
                     "new_session_id": None,
                     "name": old.name,
-                }
+                },
+                user_id=old.user_id,
             )
             return None
 
@@ -246,7 +247,9 @@ class LifecycleMixin(SessionManagerBase):
         # origin but starts with no claude_session_id (fresh conversation).
         agent_id = old.agent_id
         if agent_id is None and self.db:
-            sys_agent = await self.db.get_system_agent()
+            # The *owner's* Default Agent: unscoped, this is the first account's,
+            # and the successor would be created in somebody else's account.
+            sys_agent = await self.db.get_system_agent(old.user_id)
             agent_id = sys_agent["id"] if sys_agent else None
         new = await self.create_session(
             agent_id=agent_id,
@@ -275,7 +278,8 @@ class LifecycleMixin(SessionManagerBase):
                 "old_session_id": old.id,
                 "new_session_id": new.id,
                 "name": new.name,
-            }
+            },
+            user_id=old.user_id,
         )
         return new
 
@@ -311,7 +315,8 @@ class LifecycleMixin(SessionManagerBase):
                 "old_session_id": session_id,
                 "new_session_id": None,
                 "name": session.name,
-            }
+            },
+            user_id=session.user_id,
         )
         return True
 
@@ -346,7 +351,8 @@ class LifecycleMixin(SessionManagerBase):
                     "old_session_id": sid,
                     "new_session_id": None,
                     "name": session.name,
-                }
+                },
+                user_id=session.user_id,
             )
         return evicted
 
@@ -469,24 +475,7 @@ class LifecycleMixin(SessionManagerBase):
         await self.db.update_session_field(session_id, archived=False)
         # Reload into the in-memory map so writes (sendMessage etc.)
         # immediately route to this session.
-        session = Session(
-            id=match["id"],
-            name=match["name"],
-            working_dir=match["working_dir"],
-            created_at=match["created_at"],
-            claude_session_id=match["claude_session_id"],
-            credential_id=match.get("credential_id"),
-            agent_id=match.get("agent_id"),
-            origin=match.get("origin") or "user",
-            backend=match.get("backend") or "claude-code",
-            # Preserve the delegation chain fields when unarchiving —
-            # without these, an unarchived delegation child would lose
-            # its parent_session_id pointer and the "Delegated from"
-            # banner / cycle walk would break.
-            parent_session_id=match.get("parent_session_id"),
-            delegation_request=match.get("delegation_request"),
-            **_session_fork_kwargs(match),
-        )
+        session = session_from_row(match)
         session._message_count = await self.db.count_messages(session.id)
         self.sessions[session.id] = session
         await self._broadcast(

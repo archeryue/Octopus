@@ -1,14 +1,26 @@
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
-from ..deps import SessionMgr, scope_user_id_for
+from ..deps import SessionMgr, browser_user_for
+from ..sessions import SessionManager
 from ..sessions.turns import QuotaExceeded
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+Send = Callable[[dict[str, Any]], Awaitable[None]]
+
+# Every message the browser sends that acts on a session. Each one names its
+# session, and each is resolved through the caller's account before anything
+# happens (multi-tenancy-gaps.md X1).
+_SESSION_ACTIONS = frozenset(
+    {"send_message", "interrupt", "approve_tool", "deny_tool", "answer_question"}
+)
 
 
 @router.websocket("/ws")
@@ -20,6 +32,9 @@ async def websocket_endpoint(session_manager: SessionMgr, ws: WebSocket, token: 
     global token and rejecting the session bearers everything else had moved to.
     A WebSocket cannot send an Authorization header, which is why the ticket is
     a query parameter, and why this path has to be kept in step by hand.
+
+    Only a person's own bearer opens it (`browser_user_for`), never an agent's
+    MCP scope bearer.
     """
     # Accept first, THEN close on a bad token. Closing *before* accept makes
     # the browser see a failed handshake (onclose code 1006), not the 4001 the
@@ -27,7 +42,7 @@ async def websocket_endpoint(session_manager: SessionMgr, ws: WebSocket, token: 
     # sat on an empty main view with no way to reach sign-in. Accepting first
     # lets a real 4001 close frame through, which the client turns into the
     # sign-in screen.
-    allowed, user_id = await scope_user_id_for(token)
+    allowed, user_id = await browser_user_for(token)
     await ws.accept()
     if not allowed:
         await ws.close(code=4001, reason="Unauthorized")
@@ -59,104 +74,10 @@ async def websocket_endpoint(session_manager: SessionMgr, ws: WebSocket, token: 
             except json.JSONDecodeError:
                 await ws.send_json({"type": "error", "message": "Invalid JSON"})
                 continue
-
-            msg_type = data.get("type")
-
-            if msg_type == "send_message":
-                session_id = data.get("session_id")
-                content = data.get("content", "")
-                raw_aids = data.get("attachment_ids") or []
-                attachment_ids = (
-                    [a for a in raw_aids if isinstance(a, str)]
-                    if isinstance(raw_aids, list)
-                    else []
-                )
-                # Allow attachment-only turns (no text), but require *some*
-                # signal so we don't kick a backend turn off an empty payload.
-                if not session_id or (not content and not attachment_ids):
-                    await ws.send_json(
-                        {"type": "error", "message": "session_id and content required"}
-                    )
-                    continue
-
-                try:
-                    # The only steerable caller: this is a person typing.
-                    # Everything else that injects a turn (bg results,
-                    # delegation replies, schedules, research) needs its own
-                    # turn, not to land inside an unrelated one.
-                    await session_manager.start_message(
-                        session_id,
-                        content,
-                        attachment_ids=attachment_ids,
-                        steerable=True,
-                    )
-                except QuotaExceeded as e:
-                    # Its own branch: this is "you, shortly" rather than
-                    # "that request was wrong", and the difference is what the
-                    # person needs to read (multi-tenancy.md §8).
-                    await ws.send_json(
-                        {"type": "error", "session_id": session_id, "message": str(e)}
-                    )
-                except ValueError as e:
-                    await ws.send_json(
-                        {"type": "error", "session_id": session_id, "message": str(e)}
-                    )
-
-            elif msg_type == "interrupt":
-                session_id = data.get("session_id")
-                if session_id:
-                    await session_manager.interrupt(session_id)
-
-            elif msg_type == "approve_tool":
-                session_id = data.get("session_id")
-                tool_use_id = data.get("tool_use_id")
-                if session_id and tool_use_id:
-                    ok = await session_manager.approve_tool(session_id, tool_use_id)
-                    if not ok:
-                        await ws.send_json(
-                            {
-                                "type": "error",
-                                "session_id": session_id,
-                                "message": "No pending approval found",
-                            }
-                        )
-
-            elif msg_type == "deny_tool":
-                session_id = data.get("session_id")
-                tool_use_id = data.get("tool_use_id")
-                reason = data.get("reason", "")
-                if session_id and tool_use_id:
-                    ok = await session_manager.deny_tool(
-                        session_id, tool_use_id, reason
-                    )
-                    if not ok:
-                        await ws.send_json(
-                            {
-                                "type": "error",
-                                "session_id": session_id,
-                                "message": "No pending approval found",
-                            }
-                        )
-
-            elif msg_type == "answer_question":
-                session_id = data.get("session_id")
-                question_id = data.get("question_id")
-                answers = data.get("answers")
-                if session_id and question_id and isinstance(answers, list):
-                    ok = await session_manager.answer_question(
-                        session_id, question_id, answers
-                    )
-                    if not ok:
-                        await ws.send_json(
-                            {
-                                "type": "error",
-                                "session_id": session_id,
-                                "message": "No pending question found",
-                            }
-                        )
-
-            else:
-                logger.debug("Ignoring unknown client message type: %s", msg_type)
+            if not isinstance(data, dict):
+                await ws.send_json({"type": "error", "message": "Invalid message"})
+                continue
+            await handle_client_message(session_manager, user_id, data, ws.send_json)
 
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
@@ -164,3 +85,101 @@ async def websocket_endpoint(session_manager: SessionMgr, ws: WebSocket, token: 
         logger.exception("WebSocket error")
     finally:
         session_manager.remove_broadcast(conn_id)
+
+
+async def handle_client_message(
+    session_manager: SessionManager,
+    user_id: str | None,
+    data: dict[str, Any],
+    send: Send,
+) -> None:
+    """Act on one message from the browser, as `user_id`.
+
+    The session a message names is resolved through the caller's account
+    first, and a session that is not theirs is answered exactly like one that
+    does not exist — the same "Session not found" a REST route gives, so the
+    socket cannot be used to probe for other accounts' ids either. Before
+    accounts exist `user_id` is None and every session is the operator's.
+    """
+    msg_type = data.get("type")
+    if msg_type not in _SESSION_ACTIONS:
+        logger.debug("Ignoring unknown client message type: %s", msg_type)
+        return
+
+    session_id = data.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        await send({"type": "error", "message": "session_id required"})
+        return
+    if session_manager.get_session(session_id, user_id) is None:
+        await send({"type": "error", "session_id": session_id, "message": "Session not found"})
+        return
+
+    if msg_type == "send_message":
+        content = data.get("content", "")
+        raw_aids = data.get("attachment_ids") or []
+        attachment_ids = (
+            [a for a in raw_aids if isinstance(a, str)]
+            if isinstance(raw_aids, list)
+            else []
+        )
+        # Allow attachment-only turns (no text), but require *some*
+        # signal so we don't kick a backend turn off an empty payload.
+        if not content and not attachment_ids:
+            await send({"type": "error", "message": "session_id and content required"})
+            return
+        try:
+            # The only steerable caller: this is a person typing.
+            # Everything else that injects a turn (bg results,
+            # delegation replies, schedules, research) needs its own
+            # turn, not to land inside an unrelated one.
+            await session_manager.start_message(
+                session_id,
+                content,
+                attachment_ids=attachment_ids,
+                steerable=True,
+            )
+        except QuotaExceeded as e:
+            # Its own branch: this is "you, shortly" rather than
+            # "that request was wrong", and the difference is what the
+            # person needs to read (multi-tenancy.md §8).
+            await send({"type": "error", "session_id": session_id, "message": str(e)})
+        except ValueError as e:
+            await send({"type": "error", "session_id": session_id, "message": str(e)})
+
+    elif msg_type == "interrupt":
+        await session_manager.interrupt(session_id)
+
+    elif msg_type == "approve_tool":
+        tool_use_id = data.get("tool_use_id")
+        if tool_use_id:
+            ok = await session_manager.approve_tool(session_id, tool_use_id)
+            if not ok:
+                await send({
+                    "type": "error",
+                    "session_id": session_id,
+                    "message": "No pending approval found",
+                })
+
+    elif msg_type == "deny_tool":
+        tool_use_id = data.get("tool_use_id")
+        reason = data.get("reason", "")
+        if tool_use_id:
+            ok = await session_manager.deny_tool(session_id, tool_use_id, reason)
+            if not ok:
+                await send({
+                    "type": "error",
+                    "session_id": session_id,
+                    "message": "No pending approval found",
+                })
+
+    elif msg_type == "answer_question":
+        question_id = data.get("question_id")
+        answers = data.get("answers")
+        if question_id and isinstance(answers, list):
+            ok = await session_manager.answer_question(session_id, question_id, answers)
+            if not ok:
+                await send({
+                    "type": "error",
+                    "session_id": session_id,
+                    "message": "No pending question found",
+                })

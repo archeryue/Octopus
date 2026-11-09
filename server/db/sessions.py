@@ -347,7 +347,7 @@ class SessionsMixin(DatabaseBase):
         cursor = await self.conn.execute(
             "SELECT id, forked_from_session_id, working_dir, backend, "
             "claude_session_id, fork_status, fork_revert_record, credential_id, "
-            "agent_id, fork_metadata "
+            "agent_id, fork_metadata, user_id "
             "FROM sessions WHERE origin = 'fork' AND fork_status IN "
             "('initializing', 'reverting')"
         )
@@ -364,6 +364,7 @@ class SessionsMixin(DatabaseBase):
                 "credential_id": r[7],
                 "agent_id": r[8],
                 "fork_metadata": r[9],
+                "user_id": r[10],
             }
             for r in rows
         ]

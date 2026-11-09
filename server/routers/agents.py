@@ -269,6 +269,7 @@ async def list_agent_schedules(agent_id: str, user_id: ScopeUser = None, _: str 
     status_code=status.HTTP_201_CREATED,
 )
 async def create_agent_schedule(
+    session_manager: SessionMgr,
     agent_id: str, req: CreateScheduleRequest, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
     if await _get_manager().get_agent(agent_id, user_id) is None:
@@ -279,6 +280,7 @@ async def create_agent_schedule(
         agent_id,
         req.name,
         req.prompt,
+        session_manager=session_manager,
         interval_seconds=req.interval_seconds,
         origin_session_id=req.session_id,
     )
@@ -330,6 +332,7 @@ async def create_agent_schedule_from_text(
         agent_id,
         parsed.name,
         parsed.prompt,
+        session_manager=session_manager,
         interval_seconds=parsed.interval_seconds,
         cron=parsed.cron,
         tz=parsed.timezone,
