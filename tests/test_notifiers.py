@@ -36,9 +36,9 @@ async def test_save_and_load_notifier(db):
         type="webhook",
         label="My hook",
         config={"url": "https://example.com/hook"},
-        created_at=_now(),
+        created_at=_now(), user_id=None,
     )
-    rows = await db.load_notifiers()
+    rows = await db.load_notifiers(user_id=None)
     assert len(rows) == 1
     assert rows[0]["id"] == "n-1"
     assert rows[0]["type"] == "webhook"
@@ -49,11 +49,11 @@ async def test_save_and_load_notifier(db):
 
 @pytest.mark.asyncio
 async def test_update_notifier(db):
-    await db.save_notifier("n-2", "webhook", "Old", {"url": "x"}, _now())
+    await db.save_notifier("n-2", "webhook", "Old", {"url": "x"}, _now(), user_id=None)
     await db.update_notifier(
         "n-2", label="New", config={"url": "y"}, enabled=False
     )
-    rows = await db.load_notifiers()
+    rows = await db.load_notifiers(user_id=None)
     assert rows[0]["label"] == "New"
     assert rows[0]["config"] == {"url": "y"}
     assert rows[0]["enabled"] is False
@@ -61,10 +61,10 @@ async def test_update_notifier(db):
 
 @pytest.mark.asyncio
 async def test_delete_notifier(db):
-    await db.save_notifier("n-3", "webhook", "L", {"url": "x"}, _now())
+    await db.save_notifier("n-3", "webhook", "L", {"url": "x"}, _now(), user_id=None)
     assert await db.delete_notifier("n-3") is True
     assert await db.delete_notifier("n-3") is False
-    rows = await db.load_notifiers()
+    rows = await db.load_notifiers(user_id=None)
     assert rows == []
 
 
@@ -75,19 +75,19 @@ async def test_delete_notifier(db):
 
 @pytest.mark.asyncio
 async def test_manager_loads_only_enabled(db):
-    await db.save_notifier("on", "webhook", "On", {"url": "a"}, _now())
-    await db.save_notifier("off", "webhook", "Off", {"url": "b"}, _now(), enabled=False)
+    await db.save_notifier("on", "webhook", "On", {"url": "a"}, _now(), user_id=None)
+    await db.save_notifier("off", "webhook", "Off", {"url": "b"}, _now(), enabled=False, user_id=None)
     mgr = NotifierManager()
     mgr.set_db(db)
     await mgr.load()
-    ids = [n.id for n in mgr.list()]
+    ids = [n.id for n in mgr.list(user_id=None)]
     assert ids == ["on"]
 
 
 @pytest.mark.asyncio
 async def test_manager_fires_to_all_registered(db, monkeypatch):
-    await db.save_notifier("a", "webhook", "A", {"url": "https://a"}, _now())
-    await db.save_notifier("b", "webhook", "B", {"url": "https://b"}, _now())
+    await db.save_notifier("a", "webhook", "A", {"url": "https://a"}, _now(), user_id=None)
+    await db.save_notifier("b", "webhook", "B", {"url": "https://b"}, _now(), user_id=None)
     mgr = NotifierManager()
     mgr.set_db(db)
     await mgr.load()
@@ -102,7 +102,7 @@ async def test_manager_fires_to_all_registered(db, monkeypatch):
     event = NotifierEvent(
         type="session_idle", title="t", message="m", session_id="s1"
     )
-    await mgr.fire(event)
+    await mgr.fire(event, None)
 
     sent_ids = sorted(s[0] for s in sent)
     assert sent_ids == ["a", "b"]
@@ -112,8 +112,8 @@ async def test_manager_fires_to_all_registered(db, monkeypatch):
 @pytest.mark.asyncio
 async def test_manager_swallows_per_notifier_exceptions(db, monkeypatch):
     """One bad target must not poison the rest."""
-    await db.save_notifier("good", "webhook", "G", {"url": "https://g"}, _now())
-    await db.save_notifier("bad", "webhook", "B", {"url": "https://b"}, _now())
+    await db.save_notifier("good", "webhook", "G", {"url": "https://g"}, _now(), user_id=None)
+    await db.save_notifier("bad", "webhook", "B", {"url": "https://b"}, _now(), user_id=None)
     mgr = NotifierManager()
     mgr.set_db(db)
     await mgr.load()
@@ -126,7 +126,7 @@ async def test_manager_swallows_per_notifier_exceptions(db, monkeypatch):
         sent.append(self.id)
 
     monkeypatch.setattr(WebhookNotifier, "send", maybe_raise)
-    await mgr.fire(NotifierEvent(type="x", title="t", message="m"))
+    await mgr.fire(NotifierEvent(type="x", title="t", message="m"), None)
     assert sent == ["good"]
 
 
@@ -242,5 +242,5 @@ async def test_an_event_reaches_only_its_own_accounts_targets():
 
     # Pre-accounts: no owner anywhere, and the one operator gets everything.
     sent.clear()
-    await mgr.fire(NotifierEvent(type="session_idle", title="t", message="m"))
+    await mgr.fire(NotifierEvent(type="session_idle", title="t", message="m"), None)
     assert sorted(sent) == ["a", "b", "old"]

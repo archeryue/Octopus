@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -16,6 +17,9 @@ from ..models import (
     UpdateNotifierRequest,
 )
 from ..notifiers import notifier_manager
+
+if TYPE_CHECKING:  # annotations only
+    from ..database import Database
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +33,7 @@ def set_db(db) -> None:
     _db = db
 
 
-def _require_db():
+def _require_db() -> Database:
     if _db is None:
         raise HTTPException(
             status_code=503, detail="notifier database not yet initialized"

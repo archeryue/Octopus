@@ -86,7 +86,9 @@ class ResearchManager:
 
     # ----------------------------------------------------------------- start
 
-    async def start(self, session_id: str, question: str) -> dict[str, Any]:
+    async def start(
+        self, session_id: str, question: str, user_id: str | None
+    ) -> dict[str, Any]:
         """Create + launch a research job for `session_id`. Returns the row."""
         if self.session_mgr is None or self.db is None:
             raise ResearchError("ResearchManager not bound", status_code=500)
@@ -94,7 +96,7 @@ class ResearchManager:
         if not question:
             raise ResearchError("question must be a non-empty string", status_code=400)
 
-        session = self.session_mgr.get_session(session_id)
+        session = self.session_mgr.get_session(session_id, user_id=user_id)
         if session is None:
             raise ResearchError(f"session {session_id} not found", status_code=404)
         if not has_backend(session.backend):
@@ -115,7 +117,9 @@ class ResearchManager:
             "research_id": job_id,
             "question": question,
         })
-        task = asyncio.create_task(self._run_job(job_id, session_id, question))
+        task = asyncio.create_task(
+            self._run_job(job_id, session_id, question, session.user_id)
+        )
         self._tasks[job_id] = task
         task.add_done_callback(lambda _t, jid=job_id: self._tasks.pop(jid, None))
         row = await self.db.get_research_job(job_id)
@@ -124,16 +128,18 @@ class ResearchManager:
 
     # ------------------------------------------------------------------- run
 
-    async def _run_job(self, job_id: str, session_id: str, question: str) -> None:
+    async def _run_job(
+        self, job_id: str, session_id: str, question: str, owner: str | None
+    ) -> None:
         assert self.session_mgr is not None and self.db is not None
         assert self._job_sem is not None
         try:
             async with self._job_sem:  # bound concurrent jobs
-                session = self.session_mgr.get_session(session_id)
+                session = self.session_mgr.get_session(session_id, user_id=owner)
                 if session is None:
                     raise ResearchError("session disappeared", status_code=404)
                 harness = get_harness(session.backend)
-                agent = await self.db.get_agent(session.agent_id) if session.agent_id else None
+                agent = await self.db.get_agent(session.agent_id, user_id=session.user_id) if session.agent_id else None
                 model = (agent or {}).get("model")
                 credential = await self.session_mgr.resolve_session_credential(
                     session, agent, harness, context=f"research {job_id}",

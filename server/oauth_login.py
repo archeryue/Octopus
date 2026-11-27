@@ -83,7 +83,7 @@ class OAuthLoginManager:
         self,
         provider_name: str = DEFAULT_PROVIDER,
         *,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> LoginSession:
         """Begin an OAuth login for the named provider.
 

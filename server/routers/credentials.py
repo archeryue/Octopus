@@ -21,6 +21,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -41,6 +42,9 @@ from ..models import (
 from ..oauth_login import LoginState
 from ..oauth_providers import OAuthTokenSet
 
+if TYPE_CHECKING:  # annotations only
+    from ..database import Database
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/credentials", tags=["credentials"])
@@ -54,7 +58,7 @@ def set_db(db) -> None:
     _db = db
 
 
-def _require_db():
+def _require_db() -> Database:
     if _db is None:
         raise HTTPException(
             status_code=503, detail="credential database not yet initialized"
@@ -142,7 +146,7 @@ async def update_credential(
     if update_kwargs:
         await db.update_credential(credential_id, **update_kwargs)
 
-    updated = await db.get_credential(credential_id)
+    updated = await db.get_credential(credential_id, user_id)
     assert updated is not None
     return _row_to_info(updated)
 
@@ -163,7 +167,7 @@ async def delete_credential(
     # back to the agent's credential / the CLI's own login.
     unbound = await db.clear_credential_from_sessions(credential_id)
     for sid in unbound:
-        live = session_manager.get_session(sid)
+        live = session_manager.get_session(sid, user_id=user_id)
         if live is not None:
             live.credential_id = None
     deleted = await db.delete_credential(credential_id)
@@ -365,7 +369,7 @@ async def oauth_complete(
             needs_reconnect=False,
             last_refresh_error_code=None,
         )
-        updated = await db.get_credential(req.credential_id)
+        updated = await db.get_credential(req.credential_id, user_id)
         assert updated is not None
         return _row_to_info(updated)
 
@@ -510,7 +514,7 @@ async def codex_login_status(
             )
             session.persisted = True
             credential = _row_to_info(
-                await db.get_credential(session.credential_id)
+                await db.get_credential(session.credential_id, user_id)
             )
         else:
             created_at = datetime.now(UTC).isoformat()

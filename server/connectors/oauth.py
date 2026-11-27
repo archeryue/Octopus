@@ -144,7 +144,7 @@ class ConnectorLoginManager:
         client_id: str,
         redirect_uri: str,
         requested_label: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> PendingLogin:
         self._gc()
         login_id = _b64url(secrets.token_bytes(9))  # 12 url-safe chars

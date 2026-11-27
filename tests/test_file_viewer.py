@@ -199,7 +199,7 @@ async def session_with_files(client, tmp_path):
     (sub / "note.txt").write_text("nested")
     (root.parent / "outside.md").write_text("escape me")
 
-    agent = await session_manager.db.get_system_agent()
+    agent = await session_manager.db.get_system_agent(user_id=None)
     sess = await session_manager.create_session(
         agent["id"], name="viewer-test", working_dir=str(root)
     )
@@ -403,11 +403,11 @@ async def test_showme_resolve_attached_credential_is_normalized(
         label="test key",
         auth_type="api_key",
         secret_encrypted=secret,
-        created_at=now,
+        created_at=now, user_id=None,
     )
     # Attach the credential at the agent level — matches the production path
     # the bug was filed against.
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     await db.update_agent(agent["id"], credential_id="cred-1")
 
     captured = await _patch_showme(monkeypatch)

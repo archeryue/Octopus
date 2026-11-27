@@ -22,6 +22,7 @@ from ..models import (
     SessionStatus,
 )
 from ..oauth_errors import RefreshErrorCode
+from ..scoping import UNSCOPED
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +338,9 @@ class SessionManagerBase:
     # checker can verify the calls, which is the check that caught the database
     # split dropping its class constants.
 
-    async def _blit_attachments_to_descendant_forks(self, session_id: str) -> None:
+    async def _blit_attachments_to_descendant_forks(
+        self, session_id: str, user_id: str | None
+    ) -> None:
         raise NotImplementedError  # provided by a mixin
 
     async def drain_turns(self, timeout: float = 5.0) -> int:
@@ -530,7 +533,7 @@ class SessionManagerBase:
         # that builds its own manager gets it too — which is where the hang it
         # prevents actually showed up.
         db.add_close_hook(self.drain_turns)
-        rows = await db.load_sessions()
+        rows = await db.load_sessions(user_id=UNSCOPED)  # unscoped: boot: every account's live sessions into memory
         for row in rows:
             session = session_from_row(row)
             session._message_count = await db.count_messages(session.id)
@@ -607,7 +610,7 @@ class SessionManagerBase:
             except Exception:
                 logger.exception("Broadcast callback error")
 
-    def list_sessions(self, user_id: str | None = None) -> list[Session]:
+    def list_sessions(self, user_id: str | None) -> list[Session]:
         """Every live session, or only one account's (multi-tenancy.md §5).
 
         `user_id=None` means "no scoping asked for", which is what the
@@ -660,7 +663,7 @@ class SessionManagerBase:
         return adopted
 
     def get_session(
-        self, session_id: str, user_id: str | None = None
+        self, session_id: str, user_id: str | None
     ) -> Session | None:
         """One session, or None — including when it exists but belongs to
         someone else, which a caller must not be able to tell apart from

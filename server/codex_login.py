@@ -111,7 +111,7 @@ class CodexLoginManager:
         label: str,
         *,
         reauth_credential_id: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> CodexLoginSession:
         argv = build_codex_login_argv()
         if argv is None:

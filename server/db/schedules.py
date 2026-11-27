@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..scoping import UNSCOPED
 from .base import DatabaseBase
 
 
@@ -57,7 +58,7 @@ class SchedulesMixin(DatabaseBase):
         await self.conn.commit()
 
     async def load_schedules(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Every schedule, or only the ones an account owns.
 
@@ -128,7 +129,7 @@ class SchedulesMixin(DatabaseBase):
             (new_session_id, old_session_id),
         )
         await self.conn.commit()
-        return [r for r in await self.load_schedules() if r["id"] in affected]
+        return [r for r in await self.load_schedules(user_id=UNSCOPED) if r["id"] in affected]  # unscoped: the rows this method just repointed, selected by id above
 
     async def update_schedule(self, schedule_id: str, **fields: Any) -> None:
         await self._ensure_connected()

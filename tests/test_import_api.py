@@ -61,7 +61,7 @@ async def test_import_sets_claude_session_id(client):
 
     # Verify via GET that the session has the claude_session_id
     # (it's stored on the Session object; we can check the manager directly)
-    session = session_manager.get_session(sid)
+    session = session_manager.get_session(sid, user_id=None)
     assert session is not None
     assert session.claude_session_id == "abc-123-def"
 

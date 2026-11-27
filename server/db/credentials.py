@@ -39,7 +39,7 @@ class CredentialsMixin(DatabaseBase):
         auth_type: str,
         secret_encrypted: str,
         created_at: str,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
@@ -65,7 +65,7 @@ class CredentialsMixin(DatabaseBase):
         await self.conn.commit()
 
     async def load_credentials(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Every sign-in, or only one account's (multi-tenancy.md §5).
 
@@ -87,7 +87,7 @@ class CredentialsMixin(DatabaseBase):
         return [self._row_to_credential(row) for row in rows]
 
     async def get_credential(
-        self, credential_id: str, user_id: str | None = None
+        self, credential_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """One sign-in — `None` for "belongs to someone else" as much as for
         "does not exist", which a caller must not be able to tell apart."""

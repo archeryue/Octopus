@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
 from .monitor import Event as _MonEvent
 from .monitor import record as _mon_record
+from .scoping import UNSCOPED
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,7 @@ class DelegationManager:
         agent_name: str,
         request: str,
         files: list[str] | None = None,
+        user_id: str | None,
     ) -> DelegationRunState:
         """Create a child session under the named target agent and kick
         off its first turn. Returns immediately with the record — the
@@ -186,7 +188,7 @@ class DelegationManager:
                 "request must be a non-empty string", status_code=400
             )
 
-        parent = self.session_mgr.get_session(parent_session_id)
+        parent = self.session_mgr.get_session(parent_session_id, user_id=user_id)
         if parent is None:
             raise DelegationError(
                 f"Parent session {parent_session_id!r} not found",
@@ -333,6 +335,7 @@ class DelegationManager:
         parent_session_id: str,
         delegation_id: str,
         request: str,
+        user_id: str | None,
     ) -> DelegationRunState:
         """Continue a prior delegation with a new request in the SAME
         child session — so the target agent keeps her in-session
@@ -387,14 +390,14 @@ class DelegationManager:
                 status_code=409,
             )
 
-        child = self.session_mgr.get_session(rec.delegation_id)
+        child = self.session_mgr.get_session(rec.delegation_id, user_id=user_id)
         if child is None:
             # Try unarchive — the round-2 auto-archive policy means
             # any terminal delegation child sits in the archived
             # state by the time we get here.
             try:
                 child = await self.session_mgr.unarchive_session(
-                    rec.delegation_id
+                    rec.delegation_id, user_id=user_id
                 )
             except ValueError as exc:
                 raise DelegationError(
@@ -417,9 +420,9 @@ class DelegationManager:
         # Compose a thin reopen-the-conversation prompt. We don't
         # repeat the original briefing — the child already has it in
         # her transcript. We just frame the new turn as a follow-up.
-        parent = self.session_mgr.get_session(parent_session_id)
+        parent = self.session_mgr.get_session(parent_session_id, user_id=user_id)
         parent_agent = (
-            await self.db.get_agent(parent.agent_id)
+            await self.db.get_agent(parent.agent_id, user_id=user_id)
             if parent and parent.agent_id
             else None
         )
@@ -523,7 +526,7 @@ class DelegationManager:
     # ----------------------------------------------------------- internals
 
     async def _resolve_target_agent(
-        self, name: str, user_id: str | None = None
+        self, name: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """Case-insensitive name lookup over this account's non-archived agents.
 
@@ -593,7 +596,7 @@ class DelegationManager:
 
         async def _load_archived_index() -> dict[str, dict[str, Any]]:
             assert self.db is not None
-            rows = await self.db.load_sessions(include_archived=True)
+            rows = await self.db.load_sessions(include_archived=True, user_id=UNSCOPED)  # unscoped: cycle/depth guard over parent pointers; reads ids and agent ids, never content
             return {r["id"]: r for r in rows}
 
         _SAFETY_CAP = 64  # see for/else clause below
@@ -611,7 +614,7 @@ class DelegationManager:
                     status_code=409,
                 )
             visited_session_ids.add(sid)
-            session = self.session_mgr.get_session(sid)
+            session = self.session_mgr.get_session(sid, user_id=UNSCOPED)  # unscoped: same guard: follows a parent pointer already on a chain
             if session is not None:
                 agent_id = session.agent_id
                 origin = session.origin
@@ -890,7 +893,7 @@ class DelegationManager:
         return "\n".join(lines)
 
     async def answer_pending_question(
-        self, delegation_id: str, choice: str
+        self, delegation_id: str, choice: str, user_id: str | None
     ) -> dict[str, Any]:
         """Drain the oldest pending question on the delegation's child
         session by feeding it the parent's chosen label.
@@ -915,7 +918,7 @@ class DelegationManager:
                 f"pending question to answer",
                 status_code=409,
             )
-        child = self.session_mgr.get_session(rec.delegation_id)
+        child = self.session_mgr.get_session(rec.delegation_id, user_id=user_id)
         if child is None:
             raise DelegationError(
                 "Child session no longer alive", status_code=404

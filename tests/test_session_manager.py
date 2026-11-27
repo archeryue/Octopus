@@ -34,7 +34,7 @@ async def manager():
 
 async def _new(manager, name="S", working_dir=None, credential_id=None, origin="user"):
     """Create a session under the Default Agent (created by migration)."""
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     _create = manager.create_session
     return await _create(
         agent["id"], name, working_dir, credential_id=credential_id, origin=origin
@@ -85,10 +85,10 @@ async def test_resolve_working_dir_is_absolute_and_cwd_independent(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_sessions(manager):
-    assert manager.list_sessions() == []
+    assert manager.list_sessions(user_id=None) == []
     await _new(manager,"A")
     await _new(manager,"B")
-    sessions = manager.list_sessions()
+    sessions = manager.list_sessions(user_id=None)
     assert len(sessions) == 2
     names = {s.name for s in sessions}
     assert names == {"A", "B"}
@@ -97,9 +97,9 @@ async def test_list_sessions(manager):
 @pytest.mark.asyncio
 async def test_get_session(manager):
     session = await _new(manager,"Find Me")
-    found = manager.get_session(session.id)
+    found = manager.get_session(session.id, user_id=None)
     assert found is session
-    assert manager.get_session("nonexistent") is None
+    assert manager.get_session("nonexistent", user_id=None) is None
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_delete_session(manager):
     session = await _new(manager,"Delete Me")
     sid = session.id
     assert await manager.delete_session(sid) is True
-    assert manager.get_session(sid) is None
+    assert manager.get_session(sid, user_id=None) is None
     assert await manager.delete_session(sid) is False
 
 
@@ -135,7 +135,7 @@ async def test_broadcast_registration(manager):
 @pytest.mark.asyncio
 async def test_create_session_persists_to_db(manager):
     session = await _new(manager,"Persisted", "/home")
-    rows = await manager.db.load_sessions()
+    rows = await manager.db.load_sessions(user_id=None)
     assert any(r["id"] == session.id for r in rows)
 
 
@@ -144,7 +144,7 @@ async def test_delete_session_removes_from_db(manager):
     session = await _new(manager,"To Delete", "/tmp")
     sid = session.id
     await manager.delete_session(sid)
-    rows = await manager.db.load_sessions()
+    rows = await manager.db.load_sessions(user_id=None)
     assert not any(r["id"] == sid for r in rows)
 
 
@@ -162,7 +162,7 @@ async def test_initialize_restores_sessions():
         # Create a fresh manager, initialize with the same DB
         mgr2 = SessionManager()
         await mgr2.initialize(db)
-        restored = mgr2.get_session(sid)
+        restored = mgr2.get_session(sid, user_id=None)
         assert restored is not None
         assert restored.name == "Restored"
         assert restored.working_dir == "/tmp"
@@ -598,7 +598,7 @@ async def test_resolve_credential_returns_decrypted_secret(manager):
         label="L",
         auth_type="api_key",
         secret_encrypted=enc,
-        created_at=now,
+        created_at=now, user_id=None,
     )
     session = await _new(manager,"S", credential_id="c-1")
     from server.harness import get_harness
@@ -647,7 +647,7 @@ async def test_resolve_credential_oauth_bundle_returns_oauth_credential(manager)
         label="Pro/Max",
         auth_type="oauth",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     session = await _new(manager,"S-oauth", credential_id="c-oauth")
     from server.harness import get_harness
@@ -689,7 +689,7 @@ async def test_resolve_credential_refreshes_expired_oauth_token(manager, monkeyp
         label="Stale",
         auth_type="oauth",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
 
     captured_refresh: list[str] = []
@@ -725,7 +725,7 @@ async def test_resolve_credential_refreshes_expired_oauth_token(manager, monkeyp
     assert captured_refresh == []  # no second refresh
 
     # And the stored bundle decrypts to the new access_token.
-    row = await manager.db.get_credential("c-stale")
+    row = await manager.db.get_credential("c-stale", user_id=None)
     new_bundle = json.loads(decrypt(row["secret_encrypted"], settings.auth_token))
     assert new_bundle["access_token"] == "oat-brand-new"
     assert row.get("needs_reconnect") is False
@@ -762,7 +762,7 @@ async def test_resolve_credential_marks_needs_reconnect_on_refresh_failure(
         label="Dead",
         auth_type="oauth",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
 
     async def fake_refresh(refresh_token):
@@ -780,7 +780,7 @@ async def test_resolve_credential_marks_needs_reconnect_on_refresh_failure(
     cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is None
 
-    row = await manager.db.get_credential("c-dead")
+    row = await manager.db.get_credential("c-dead", user_id=None)
     assert row.get("needs_reconnect") is True
     assert row.get("last_refresh_error_code") == "refresh_token_expired"
 
@@ -818,7 +818,7 @@ async def test_oauth_credential_env_var_reaches_subprocess(manager, monkeypatch)
         label="EnvOAuth",
         auth_type="oauth",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     session = await _new(manager,
         "EnvSessionOAuth", credential_id="c-env-oauth"
@@ -862,7 +862,7 @@ async def test_credential_env_var_reaches_spawned_subprocess(manager):
         label="EnvTest",
         auth_type="api_key",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     session = await _new(manager,"EnvSession", credential_id="c-env")
 
@@ -925,10 +925,10 @@ async def test_make_run_applies_agent_config(manager):
         model="claude-opus-4-7",
         mcp_servers=["ask"],
         tool_allow="Read\nGrep",
-        tool_deny="Bash",
+        tool_deny="Bash", user_id=None,
     )
     session = await manager.create_session(aid, name="S")
-    agent = await manager.db.get_agent(aid)
+    agent = await manager.db.get_agent(aid, user_id=None)
     backend = manager._make_run(session, agent)
     argv, _ = backend.build_argv("hi", session.working_dir, None)
 
@@ -955,7 +955,7 @@ async def test_make_run_dispatches_on_backend(manager):
     recovery (a Claude-CLI bug workaround)."""
     from server.harness import HarnessRun, get_harness
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     claude_s = await manager.create_session(agent["id"], name="C", backend="claude-code")
     codex_s = await manager.create_session(agent["id"], name="X", backend="codex")
 
@@ -1311,12 +1311,12 @@ async def test_archive_hides_old_session_from_list_but_keeps_db_row(manager):
     old = await _new(manager,name="Hide Me", working_dir="/tmp")
     new = await manager.archive_session(old.id)
 
-    listed = [s.id for s in manager.list_sessions()]
+    listed = [s.id for s in manager.list_sessions(user_id=None)]
     assert old.id not in listed
     assert new.id in listed
 
     # DB row still present (archived=1), available via include_archived.
-    all_rows = await manager.db.load_sessions(include_archived=True)
+    all_rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     archived_ids = [r["id"] for r in all_rows if r["archived"]]
     assert old.id in archived_ids
 
@@ -1340,7 +1340,7 @@ async def test_archive_leaves_agent_schedules_alone(manager):
     new = await manager.archive_session(old.id)
 
     # Schedule still owned by the same agent, untouched.
-    schedules = await manager.db.load_schedules()
+    schedules = await manager.db.load_schedules(user_id=None)
     assert schedules[0]["agent_id"] == agent_id
 
     # The replacement thread is under the same agent.
@@ -1384,7 +1384,7 @@ async def test_archive_repoints_origin_session_schedules(manager):
 
     new = await manager.archive_session(old.id)
 
-    rows = {r["id"]: r for r in await manager.db.load_schedules()}
+    rows = {r["id"]: r for r in await manager.db.load_schedules(user_id=None)}
     # The origin-anchored schedule now points at the successor session.
     assert rows["s-origin"]["origin_session_id"] == new.id
     # The unrelated schedule is untouched.
@@ -1411,7 +1411,7 @@ async def test_archive_repoints_origin_schedules_without_runner(manager):
 
     new = await manager.archive_session(old.id)
 
-    rows = await manager.db.load_schedules()
+    rows = await manager.db.load_schedules(user_id=None)
     assert rows[0]["origin_session_id"] == new.id
 
 
@@ -1479,7 +1479,7 @@ async def _bind_credential(manager, backend, secret="sk-ant-x"):
         label="Bound",
         auth_type="api_key" if backend == "claude-code" else "oauth",
         secret_encrypted=encrypt(secret, settings.auth_token),
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     return cid
 
@@ -1490,7 +1490,7 @@ async def test_auth_error_in_stderr_flags_credential_and_emits(manager, monkeypa
     blob matches the claude harness patterns, so the bound credential is
     flagged and an `auth_expired` event is emitted."""
     cid = await _bind_credential(manager, "claude-code")
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "Auth", None, credential_id=cid, backend="claude-code"
     )
@@ -1506,7 +1506,7 @@ async def test_auth_error_in_stderr_flags_credential_and_emits(manager, monkeypa
     assert len(auth) == 1
     assert auth[0]["credential_id"] == cid
     assert auth[0]["backend"] == "claude-code"
-    row = await manager.db.get_credential(cid)
+    row = await manager.db.get_credential(cid, user_id=None)
     assert row["needs_reconnect"] is True
     assert row["status"] == "needs_reconnect"
     assert row["last_refresh_error_code"] == "invalid_credentials"
@@ -1519,7 +1519,7 @@ async def test_auth_error_codex_result_content_flags_credential(manager, monkeyp
     from server.harness import HarnessEvent
 
     cid = await _bind_credential(manager, "codex", secret="/tmp/home")
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "AuthCodex", None, credential_id=cid, backend="codex"
     )
@@ -1535,7 +1535,7 @@ async def test_auth_error_codex_result_content_flags_credential(manager, monkeyp
     events = [e async for e in manager._run_backend(session, "hi")]
 
     assert any(e.get("code") == "auth_expired" for e in events)
-    row = await manager.db.get_credential(cid)
+    row = await manager.db.get_credential(cid, user_id=None)
     assert row["needs_reconnect"] is True
 
 
@@ -1546,7 +1546,7 @@ async def test_clean_turn_does_not_flag_credential(manager, monkeypatch):
     from server.harness import HarnessEvent
 
     cid = await _bind_credential(manager, "claude-code")
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "Clean", None, credential_id=cid, backend="claude-code"
     )
@@ -1559,7 +1559,7 @@ async def test_clean_turn_does_not_flag_credential(manager, monkeypatch):
     events = [e async for e in manager._run_backend(session, "hi")]
 
     assert not any(e.get("code") == "auth_expired" for e in events)
-    row = await manager.db.get_credential(cid)
+    row = await manager.db.get_credential(cid, user_id=None)
     assert row["needs_reconnect"] is False
 
 
@@ -1571,7 +1571,7 @@ async def test_failed_codex_turn_with_tool_unauthorized_does_not_flag(manager, m
     from server.harness import HarnessEvent
 
     cid = await _bind_credential(manager, "codex", secret="/tmp/home")
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "ToolFail", None, credential_id=cid, backend="codex"
     )
@@ -1589,7 +1589,7 @@ async def test_failed_codex_turn_with_tool_unauthorized_does_not_flag(manager, m
     events = [e async for e in manager._run_backend(session, "hi")]
 
     assert not any(e.get("code") == "auth_expired" for e in events)
-    row = await manager.db.get_credential(cid)
+    row = await manager.db.get_credential(cid, user_id=None)
     assert row["needs_reconnect"] is False
 
 
@@ -1636,7 +1636,7 @@ async def test_transient_error_retries_same_prompt_then_succeeds(manager, monkey
     from server.harness import HarnessEvent
 
     monkeypatch.setattr(type(manager), "_TRANSIENT_RETRY_BASE_DELAY", 0.0)
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "Transient", None, backend="claude-code"
     )
@@ -1675,7 +1675,7 @@ async def test_dangling_resume_id_is_dropped_and_the_turn_starts_fresh(
     """
     from server.harness import HarnessEvent
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "Stale", None, backend="claude-code"
     )
@@ -1718,7 +1718,7 @@ async def test_dangling_resume_id_is_dropped_and_the_turn_starts_fresh(
     # ...and the dead id is gone from memory and the DB, so the next turn
     # doesn't repeat the failure. The fresh conversation's id took its place.
     assert session.claude_session_id == "new-sid"
-    rows = {r["id"]: r for r in await manager.db.load_sessions()}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(user_id=None)}
     assert rows[session.id]["claude_session_id"] == "new-sid"
 
 
@@ -1728,7 +1728,7 @@ async def test_stale_resume_recovery_only_fires_once_per_turn(manager, monkeypat
     don't spin."""
     from server.harness import HarnessEvent
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "Stale twice", None, backend="claude-code"
     )
@@ -1753,7 +1753,7 @@ async def test_stale_pattern_does_not_fire_without_a_resume_id(manager, monkeypa
     on a stray mention of the phrase."""
     from server.harness import HarnessEvent
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "No resume", None, backend="claude-code"
     )
@@ -1779,7 +1779,7 @@ async def test_transient_retry_ignores_failed_attempts_resume_id(manager, monkey
     from server.harness import HarnessEvent
 
     monkeypatch.setattr(type(manager), "_TRANSIENT_RETRY_BASE_DELAY", 0.0)
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     # Fresh session: no resume id at turn start.
     session = await manager.create_session(
         agent["id"], "TransientResume", None, backend="claude-code"
@@ -1810,7 +1810,7 @@ async def test_transient_error_bounded_then_surfaces(manager, monkeypatch):
     from server.harness import HarnessEvent
 
     monkeypatch.setattr(type(manager), "_TRANSIENT_RETRY_BASE_DELAY", 0.0)
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "TransientBounded", None, backend="claude-code"
     )
@@ -1837,7 +1837,7 @@ async def test_transient_error_after_output_resumes_with_continue(manager, monke
     from server.harness import HarnessEvent
 
     monkeypatch.setattr(type(manager), "_TRANSIENT_RETRY_BASE_DELAY", 0.0)
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     session = await manager.create_session(
         agent["id"], "TransientAfterOutput", None, backend="claude-code"
     )
@@ -2551,9 +2551,9 @@ async def test_a_session_model_overrides_the_agents(manager):
         name="Tiered",
         created_at=now,
         updated_at=now,
-        model="sonnet",
+        model="sonnet", user_id=None,
     )
-    agent = await manager.db.get_agent(aid)
+    agent = await manager.db.get_agent(aid, user_id=None)
     session = await manager.create_session(aid, "S")
 
     argv, _ = manager._make_run(session, agent).build_argv("hi", session.working_dir, None)
@@ -2565,7 +2565,7 @@ async def test_a_session_model_overrides_the_agents(manager):
 
     # Neither set: no --model at all, so the CLI uses its own default.
     session.model = None
-    bare = await manager.db.get_agent(aid)
+    bare = await manager.db.get_agent(aid, user_id=None)
     bare["model"] = None
     argv, _ = manager._make_run(session, bare).build_argv("hi", session.working_dir, None)
     assert "--model" not in argv

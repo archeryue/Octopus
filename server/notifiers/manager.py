@@ -14,6 +14,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from ..scoping import UNSCOPED
 from .base import NotifierBase, NotifierEvent
 from .webhook import WebhookNotifier
 
@@ -40,7 +41,7 @@ class NotifierManager:
         """Re-read all notifiers from DB. Call after CRUD changes."""
         if self._db is None:
             return
-        rows = await self._db.load_notifiers()
+        rows = await self._db.load_notifiers(user_id=UNSCOPED)  # unscoped: loads every account's notifiers at startup
         self._notifiers = {}
         self._owner = {}
         for row in rows:
@@ -51,7 +52,7 @@ class NotifierManager:
                 self._notifiers[notifier.id] = notifier
                 self._owner[notifier.id] = row.get("user_id")
 
-    def list(self, user_id: str | None = None) -> list[NotifierBase]:
+    def list(self, user_id: str | None) -> list[NotifierBase]:
         return [
             n
             for n in self._notifiers.values()
@@ -68,7 +69,7 @@ class NotifierManager:
         logger.warning("Unknown notifier type %s (id=%s); skipping", t, row["id"])
         return None
 
-    async def fire(self, event: NotifierEvent, user_id: str | None = None) -> None:
+    async def fire(self, event: NotifierEvent, user_id: str | None) -> None:
         """Dispatch `event` to the account's registered notifiers, in parallel.
 
         `user_id=None` is the pre-accounts install, where every target is the

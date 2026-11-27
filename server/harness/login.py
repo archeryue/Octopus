@@ -49,7 +49,7 @@ class LoginDriver(Protocol):
         label: str | None = None,
         *,
         reauth_credential_id: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> Any: ...
     async def submit_code(self, login_id: str, code: str) -> Any: ...
     def get(self, login_id: str) -> Any: ...  # the record, or None

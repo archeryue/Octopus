@@ -58,9 +58,9 @@ async def test_save_and_load_credential(db):
         label="Personal",
         auth_type="api_key",
         secret_encrypted=encrypt("sk-secret", "auth"),
-        created_at=now,
+        created_at=now, user_id=None,
     )
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert len(rows) == 1
     assert rows[0]["id"] == "c-1"
     assert rows[0]["backend"] == "claude-code"
@@ -71,19 +71,19 @@ async def test_save_and_load_credential(db):
 
 @pytest.mark.asyncio
 async def test_get_credential_returns_none_for_unknown(db):
-    assert await db.get_credential("nope") is None
+    assert await db.get_credential("nope", user_id=None) is None
 
 
 @pytest.mark.asyncio
 async def test_update_credential_label_and_secret(db):
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-2", "claude-code", "Old", "api_key", encrypt("old", "k"), now
+        "c-2", "claude-code", "Old", "api_key", encrypt("old", "k"), now, user_id=None
     )
     await db.update_credential(
         "c-2", label="New", secret_encrypted=encrypt("new", "k")
     )
-    row = await db.get_credential("c-2")
+    row = await db.get_credential("c-2", user_id=None)
     assert row is not None
     assert row["label"] == "New"
     assert decrypt(row["secret_encrypted"], "k") == "new"
@@ -94,10 +94,10 @@ async def test_update_credential_partial_keeps_other_fields(db):
     """Only `label` changes — secret should stay the same."""
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-3", "claude-code", "L", "api_key", encrypt("kept", "k"), now
+        "c-3", "claude-code", "L", "api_key", encrypt("kept", "k"), now, user_id=None
     )
     await db.update_credential("c-3", label="Renamed")
-    row = await db.get_credential("c-3")
+    row = await db.get_credential("c-3", user_id=None)
     assert row["label"] == "Renamed"
     assert decrypt(row["secret_encrypted"], "k") == "kept"
 
@@ -106,11 +106,11 @@ async def test_update_credential_partial_keeps_other_fields(db):
 async def test_delete_credential(db):
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-4", "codex", "L", "api_key", encrypt("x", "k"), now
+        "c-4", "codex", "L", "api_key", encrypt("x", "k"), now, user_id=None
     )
     assert await db.delete_credential("c-4") is True
     assert await db.delete_credential("c-4") is False
-    assert await db.get_credential("c-4") is None
+    assert await db.get_credential("c-4", user_id=None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +122,7 @@ async def test_delete_credential(db):
 async def test_save_writes_to_credential_secrets_table(db):
     now = datetime.now(UTC).isoformat()
     enc = encrypt("split-secret", "k")
-    await db.save_credential("c-split", "claude-code", "L", "api_key", enc, now)
+    await db.save_credential("c-split", "claude-code", "L", "api_key", enc, now, user_id=None)
 
     cursor = await db.conn.execute(
         "SELECT secret_encrypted FROM credential_secrets WHERE credential_id = ?",
@@ -140,7 +140,7 @@ async def test_load_prefers_split_secret_over_legacy_column(db):
     the fresh value."""
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-rot", "claude-code", "L", "api_key", encrypt("first", "k"), now
+        "c-rot", "claude-code", "L", "api_key", encrypt("first", "k"), now, user_id=None
     )
     # Simulate a split-only rotation (the legacy column stays "first").
     fresh = encrypt("second", "k")
@@ -149,7 +149,7 @@ async def test_load_prefers_split_secret_over_legacy_column(db):
         (fresh, "c-rot"),
     )
     await db.conn.commit()
-    row = await db.get_credential("c-rot")
+    row = await db.get_credential("c-rot", user_id=None)
     assert decrypt(row["secret_encrypted"], "k") == "second"
 
 
@@ -157,9 +157,9 @@ async def test_load_prefers_split_secret_over_legacy_column(db):
 async def test_default_metadata_fields(db):
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-meta", "claude-code", "L", "api_key", encrypt("s", "k"), now
+        "c-meta", "claude-code", "L", "api_key", encrypt("s", "k"), now, user_id=None
     )
-    row = await db.get_credential("c-meta")
+    row = await db.get_credential("c-meta", user_id=None)
     assert row["status"] == "active"
     assert row["needs_reconnect"] is False
     assert row["token_expires_at"] is None
@@ -170,7 +170,7 @@ async def test_default_metadata_fields(db):
 async def test_update_refresh_state(db):
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-fail", "claude-code", "L", "oauth", encrypt("s", "k"), now
+        "c-fail", "claude-code", "L", "oauth", encrypt("s", "k"), now, user_id=None
     )
     await db.update_credential(
         "c-fail",
@@ -178,7 +178,7 @@ async def test_update_refresh_state(db):
         needs_reconnect=True,
         last_refresh_error_code="refresh_token_expired",
     )
-    row = await db.get_credential("c-fail")
+    row = await db.get_credential("c-fail", user_id=None)
     assert row["status"] == "needs_reconnect"
     assert row["needs_reconnect"] is True
     assert row["last_refresh_error_code"] == "refresh_token_expired"
@@ -188,7 +188,7 @@ async def test_update_refresh_state(db):
 async def test_delete_cascades_to_credential_secrets(db):
     now = datetime.now(UTC).isoformat()
     await db.save_credential(
-        "c-del", "claude-code", "L", "api_key", encrypt("s", "k"), now
+        "c-del", "claude-code", "L", "api_key", encrypt("s", "k"), now, user_id=None
     )
     await db.delete_credential("c-del")
     cursor = await db.conn.execute(

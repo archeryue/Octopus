@@ -92,7 +92,7 @@ async def test_the_session_manager_drains_its_turns_when_the_db_closes():
     mgr.sessions.clear()
     await mgr.initialize(db)
 
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     session = await mgr.create_session(agent["id"], "work", "/tmp")
 
     started = asyncio.Event()

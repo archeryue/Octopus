@@ -43,12 +43,12 @@ _db: Database | None = None
 _runner: ScheduleRunner | None = None
 
 
-def _get_db():
+def _get_db() -> Database:
     assert _db is not None
     return _db
 
 
-def _get_runner():
+def _get_runner() -> ScheduleRunner:
     assert _runner is not None
     return _runner
 
@@ -69,17 +69,18 @@ def to_schedule_info(row: dict) -> ScheduleInfo:
     )
 
 
-async def _broadcast_change(agent_id: str) -> None:
-    """Tell the agent owner's open clients the schedule list moved.
+async def _broadcast_change(owner: str | None) -> None:
+    """Tell the owner's open clients their schedule list moved.
 
     A browser refetches after its own edit, so this exists for the changes it
     didn't make: another tab, and — the reason it was added — an agent setting
     a schedule for itself mid-conversation. The payload is deliberately empty;
     one code path reloads the list however it changed.
 
-    Addressed to the agent's owner (multi-tenancy-gaps.md S8): the bus fails
-    closed, so a frame with no owner would reach no account's browser at all,
-    and before it did it reached every account's.
+    Addressed to `owner` (multi-tenancy-gaps.md S8): every caller has already
+    resolved the agent through this account, so the account is the agent's
+    owner. The bus fails closed, so a frame with no owner would reach no
+    account's browser — and before it did, it reached every account's.
     """
     # The singleton rather than a request's: this also runs under
     # `create_schedule_for_agent`, which non-request callers use — the same rule
@@ -87,11 +88,7 @@ async def _broadcast_change(agent_id: str) -> None:
     from ..session_manager import session_manager
 
     try:
-        agent = await _get_db().get_agent(agent_id)
-        await session_manager._broadcast(
-            {"type": "schedules_changed"},
-            user_id=(agent or {}).get("user_id"),
-        )
+        await session_manager._broadcast({"type": "schedules_changed"}, user_id=owner)
     except Exception:  # pragma: no cover - a dead socket must not fail a write
         logger.debug("schedules_changed broadcast failed", exc_info=True)
 
@@ -102,6 +99,7 @@ async def create_schedule_for_agent(
     prompt: str,
     *,
     session_manager: SessionManager,
+    user_id: str | None,
     interval_seconds: int | None = None,
     cron: str | None = None,
     tz: str | None = None,
@@ -124,7 +122,7 @@ async def create_schedule_for_agent(
     (multi-tenancy-gaps.md S1). Refused as "not found", like any other
     account's row."""
     if origin_session_id is not None:
-        origin = session_manager.get_session(origin_session_id)
+        origin = session_manager.get_session(origin_session_id, user_id=user_id)
         if origin is None or origin.agent_id != agent_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     schedule_id = uuid.uuid4().hex[:12]
@@ -161,7 +159,7 @@ async def create_schedule_for_agent(
         run_at=run_at,
     )
     await _get_runner().add(row)
-    await _broadcast_change(agent_id)
+    await _broadcast_change(user_id)
     return row
 
 
@@ -255,7 +253,7 @@ async def create_schedule(
         req.prompt,
         session_manager=session_manager,
         interval_seconds=req.interval_seconds,
-        origin_session_id=req.session_id,
+        origin_session_id=req.session_id, user_id=user_id,
     )
     return to_schedule_info(row)
 
@@ -283,7 +281,7 @@ async def update_schedule(
     await db.update_schedule(schedule_id, **updates)
     existing.update(updates)
     await _get_runner().reschedule(existing)
-    await _broadcast_change(existing["agent_id"])
+    await _broadcast_change(user_id)
     return to_schedule_info(existing)
 
 
@@ -299,7 +297,7 @@ async def delete_schedule(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
     await _get_runner().remove(schedule_id)
     await _get_db().delete_schedule(schedule_id)
-    await _broadcast_change(row["agent_id"])
+    await _broadcast_change(user_id)
 
 
 # --------------------------------------------------------------------------- #
@@ -308,7 +306,7 @@ async def delete_schedule(
 
 
 def _session_agent_id(
-    session_manager: SessionManager, session_id: str, user_id: str | None = None
+    session_manager: SessionManager, session_id: str, user_id: str | None
 ) -> str:
     """The agent that owns this session — the only agent these routes act for.
 
@@ -331,10 +329,10 @@ def _session_agent_id(
     return session.agent_id
 
 
-async def _owned_row(schedule_id: str, agent_id: str) -> dict:
-    # The agent id already came from a session this account owns, so the agent
-    # filter is the tighter of the two checks and the only one needed here.
-    rows = await _get_db().load_schedules()
+async def _owned_row(schedule_id: str, agent_id: str, user_id: str | None) -> dict:
+    # The agent id already came from a session this account owns; the agent
+    # filter is the tighter check, and the account scopes the read itself.
+    rows = await _get_db().load_schedules(user_id)
     row = next(
         (r for r in rows if r["id"] == schedule_id and r["agent_id"] == agent_id),
         None,
@@ -354,7 +352,7 @@ async def list_session_schedules(
     _: str = Depends(verify_token),
 ):
     agent_id = _session_agent_id(session_manager, session_id, user_id)
-    rows = await _get_db().load_schedules()
+    rows = await _get_db().load_schedules(user_id)
     return [to_schedule_info(r) for r in rows if r["agent_id"] == agent_id]
 
 
@@ -396,7 +394,7 @@ async def create_session_schedule(
         tz=parsed.timezone,
         recurrence_label=parsed.recurrence_label,
         run_at=parsed.run_at,
-        origin_session_id=session_id if req.in_session else None,
+        origin_session_id=session_id if req.in_session else None, user_id=user_id,
     )
     return to_schedule_info(row)
 
@@ -413,7 +411,7 @@ async def update_session_schedule(
     _: str = Depends(verify_token),
 ):
     agent_id = _session_agent_id(session_manager, session_id, user_id)
-    existing = await _owned_row(schedule_id, agent_id)
+    existing = await _owned_row(schedule_id, agent_id, user_id)
     try:
         updates = schedule_updates(existing, req)
     except ScheduleParseError as e:
@@ -424,7 +422,7 @@ async def update_session_schedule(
     await _get_db().update_schedule(schedule_id, **updates)
     existing.update(updates)
     await _get_runner().reschedule(existing)
-    await _broadcast_change(agent_id)
+    await _broadcast_change(user_id)
     return to_schedule_info(existing)
 
 
@@ -440,7 +438,7 @@ async def delete_session_schedule(
     _: str = Depends(verify_token),
 ):
     agent_id = _session_agent_id(session_manager, session_id, user_id)
-    await _owned_row(schedule_id, agent_id)
+    await _owned_row(schedule_id, agent_id, user_id)
     await _get_runner().remove(schedule_id)
     await _get_db().delete_schedule(schedule_id)
-    await _broadcast_change(agent_id)
+    await _broadcast_change(user_id)

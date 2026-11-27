@@ -163,9 +163,9 @@ async def test_real_two_hop_claude_to_claude(tmp_path, monkeypatch):
         # The system Default Agent is "Octo" — created by the
         # migration. Reuse it as the parent rather than colliding on
         # the unique name index.
-        octo = await db.get_system_agent()
+        octo = await db.get_system_agent(user_id=None)
         assert octo is not None
-        await am.create_agent(name="Vera", model="haiku", backend="claude-code")
+        await am.create_agent(name="Vera", model="haiku", backend="claude-code", user_id=None)
         octo_sess = await mgr.create_session(
             agent_id=octo["id"], name="octo", working_dir=wd
         )
@@ -178,7 +178,7 @@ async def test_real_two_hop_claude_to_claude(tmp_path, monkeypatch):
             request=(
                 "Reply with exactly the four characters: PONG. "
                 "Do not call any tools. Do not say anything else."
-            ),
+            ), user_id=None,
         )
 
         await _wait_for(lambda: bool(captured), timeout=180.0)
@@ -209,7 +209,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
     that's the answer-path the production code takes."""
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
-        octo = await db.get_system_agent()
+        octo = await db.get_system_agent(user_id=None)
         assert octo is not None
         # Sonnet, not haiku: the assertion here is about Octopus's routing
         # (child question → parent injection), and haiku paraphrases the
@@ -217,7 +217,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
         # test used to skip itself on those runs. The model is a fixture
         # detail, so pick one that follows the STRICT INSTRUCTION reliably
         # and let a genuine routing regression fail loudly.
-        await am.create_agent(name="Vera", model="sonnet", backend="claude-code")
+        await am.create_agent(name="Vera", model="sonnet", backend="claude-code", user_id=None)
         octo_sess = await mgr.create_session(
             agent_id=octo["id"], name="octo", working_dir=wd
         )
@@ -249,7 +249,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
                 "Do not paraphrase the question in prose before calling the "
                 "tool, and do not pick for me — the answer decides what I "
                 "write next."
-            ),
+            ), user_id=None,
         )
 
         # Wait either for a question injection or a terminal injection;
@@ -264,7 +264,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
             assert "question_id=" in first_prompt
             # Drain the pending question (mirrors the route).
             child_sid = rec.delegation_id
-            child = mgr.get_session(child_sid)
+            child = mgr.get_session(child_sid, user_id=None)
             assert child is not None
             assert child._pending_questions, "no pending question in queue"
             qid, _ = next(iter(child._pending_questions.items()))
@@ -296,10 +296,10 @@ async def test_real_two_hop_claude_to_codex(tmp_path, monkeypatch):
     harness-agnostic at the chain level."""
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
-        octo = await db.get_system_agent()
+        octo = await db.get_system_agent(user_id=None)
         assert octo is not None
         # Vera runs codex; we leave model None so codex's default applies.
-        await am.create_agent(name="Vera", backend="codex")
+        await am.create_agent(name="Vera", backend="codex", user_id=None)
         octo_sess = await mgr.create_session(
             agent_id=octo["id"], name="octo", working_dir=wd
         )
@@ -312,7 +312,7 @@ async def test_real_two_hop_claude_to_codex(tmp_path, monkeypatch):
             request=(
                 "Reply with exactly the four characters: PONG. "
                 "Do not call any tools. Do not say anything else."
-            ),
+            ), user_id=None,
         )
 
         await _wait_for(lambda: bool(captured), timeout=240.0)
@@ -342,10 +342,10 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
     """
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
-        octo = await db.get_system_agent()
+        octo = await db.get_system_agent(user_id=None)
         assert octo is not None
-        await am.create_agent(name="Vera", model="haiku", backend="claude-code")
-        await am.create_agent(name="Pete", model="haiku", backend="claude-code")
+        await am.create_agent(name="Vera", model="haiku", backend="claude-code", user_id=None)
+        await am.create_agent(name="Pete", model="haiku", backend="claude-code", user_id=None)
         octo_sess = await mgr.create_session(
             agent_id=octo["id"], name="octo", working_dir=wd
         )
@@ -369,7 +369,7 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
                 "turn arrives carrying Pete's text, reply with the "
                 "exact 5-character token HOP-7 — nothing else. Do "
                 "not paraphrase. Do not use any other tools."
-            ),
+            ), user_id=None,
         )
 
         # Multi-turn under Vera. Two real LLM calls + one for Pete.

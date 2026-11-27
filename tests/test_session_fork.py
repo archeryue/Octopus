@@ -37,7 +37,7 @@ async def _seed_parent(mgr, *, backend="claude-code", working_dir="/repo",
                        n_user=3, git=(None, None)):
     """Parent with n_user user/assistant turn pairs; user rows carry the git
     anchor tuple so revert preflight has data."""
-    agent = await mgr.db.get_system_agent()
+    agent = await mgr.db.get_system_agent(user_id=None)
     parent = await mgr.create_session(
         agent["id"], "Parent", working_dir, backend=backend
     )
@@ -67,7 +67,7 @@ async def test_fork_claude_history_replay(manager):
     # claude_code.py / Phase-5 finding), same contract as Codex.
     parent = await _seed_parent(manager, backend="claude-code")
     # Rewind to user message at seq=2 (the 2nd user turn). Copies seq < 2.
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
 
     assert fork.origin == "fork"
     assert fork.forked_from_session_id == parent.id
@@ -86,7 +86,7 @@ async def test_fork_claude_history_replay(manager):
     # is archived so the fork takes its place in the active list.
     assert fork.name == parent.name == "Parent"
     assert parent.id not in manager.sessions
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     assert rows[parent.id]["archived"] == 1
     assert rows[fork.id]["archived"] == 0
 
@@ -94,7 +94,7 @@ async def test_fork_claude_history_replay(manager):
 @pytest.mark.asyncio
 async def test_fork_codex_history_replay(manager):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     assert fork.fork_needs_replay is True
     assert fork.claude_session_id is None  # resume id arrives on thread.started
     assert fork.fork_status == "ready"
@@ -106,22 +106,22 @@ async def test_codex_fork_resume_id_null_survives_restart(manager):
     # pre-minted resume-id hint in the DB, else a restart before the first
     # turn reloads the bogus id and spawns `codex resume <bogus>`.
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     assert fork.claude_session_id is None
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     assert rows[fork.id]["claude_session_id"] is None
     # Restart: reload over the same DB — still None.
     mgr2 = SessionManager()
     await mgr2.initialize(manager.db)
-    assert mgr2.get_session(fork.id).claude_session_id is None
-    assert mgr2.get_session(fork.id).fork_needs_replay is True
+    assert mgr2.get_session(fork.id, user_id=None).claude_session_id is None
+    assert mgr2.get_session(fork.id, user_id=None).fork_needs_replay is True
 
 
 @pytest.mark.asyncio
 async def test_fork_m0_empty(manager, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     parent = await _seed_parent(manager, backend="claude-code")
-    fork = await manager.fork_session(parent.id, 0)
+    fork = await manager.fork_session(parent.id, 0, user_id=None)
     assert fork.fork_after_seq == -1
     assert fork._message_count == 0
     assert await manager.db.load_messages(fork.id) == []
@@ -132,7 +132,7 @@ async def test_fork_m0_empty(manager, tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_fork_m0_codex_still_wraps_replay(manager):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 0)
+    fork = await manager.fork_session(parent.id, 0, user_id=None)
     # Even with an empty history, Codex forks need replay so the first-turn
     # shape stays uniform.
     assert fork.fork_needs_replay is True
@@ -141,13 +141,13 @@ async def test_fork_m0_codex_still_wraps_replay(manager):
 @pytest.mark.asyncio
 async def test_fork_of_fork(manager):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     # Give the fork some messages so it can be re-forked.
     await manager.db.append_message(session_id=fork.id, seq=2, role="user",
                                     type="text", content="fork-q")
     await manager.db.flush()
     fork._message_count = 3
-    grandchild = await manager.fork_session(fork.id, 2)
+    grandchild = await manager.fork_session(fork.id, 2, user_id=None)
     assert grandchild.forked_from_session_id == fork.id
     # Each fork archives its (now-replaced) parent — only the tip stays live.
     assert parent.id not in manager.sessions
@@ -167,9 +167,9 @@ async def test_fork_repoints_schedules_to_the_successor(manager):
         interval_seconds=3600, origin_session_id=parent.id,
     )
 
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
 
-    schedules = {s["id"]: s for s in await manager.db.load_schedules()}
+    schedules = {s["id"]: s for s in await manager.db.load_schedules(user_id=None)}
     assert schedules["sch1"]["origin_session_id"] == fork.id
 
 
@@ -180,7 +180,7 @@ async def test_fork_repoints_schedules_to_the_successor(manager):
 async def test_fork_rejects_unknown_seq(manager):
     parent = await _seed_parent(manager, backend="codex")
     with pytest.raises(ForkError) as ei:
-        await manager.fork_session(parent.id, 999)
+        await manager.fork_session(parent.id, 999, user_id=None)
     assert ei.value.reason == "invalid_rewind_seq"
 
 
@@ -188,7 +188,7 @@ async def test_fork_rejects_unknown_seq(manager):
 async def test_fork_rejects_negative_seq(manager):
     parent = await _seed_parent(manager, backend="codex")
     with pytest.raises(ForkError) as ei:
-        await manager.fork_session(parent.id, -1)
+        await manager.fork_session(parent.id, -1, user_id=None)
     assert ei.value.reason == "invalid_rewind_seq"
 
 
@@ -196,14 +196,14 @@ async def test_fork_rejects_negative_seq(manager):
 async def test_fork_rejects_non_user_target(manager):
     parent = await _seed_parent(manager, backend="codex")
     with pytest.raises(ForkError) as ei:
-        await manager.fork_session(parent.id, 1)  # seq 1 is an assistant msg
+        await manager.fork_session(parent.id, 1, user_id=None)  # seq 1 is an assistant msg
     assert ei.value.reason == "target_not_user_message"
 
 
 @pytest.mark.asyncio
 async def test_fork_unknown_parent(manager):
     with pytest.raises(ForkError) as ei:
-        await manager.fork_session("nope", 0)
+        await manager.fork_session("nope", 0, user_id=None)
     assert ei.value.reason == "parent_not_found"
 
 
@@ -216,9 +216,9 @@ async def test_fork_backend_not_supported(manager, monkeypatch):
 
     monkeypatch.setattr(sm_forking, "get_harness", lambda b: _NoFork())
     with pytest.raises(BackendForkNotSupported):
-        await manager.fork_session(parent.id, 0)
+        await manager.fork_session(parent.id, 0, user_id=None)
     # No half-created row.
-    rows = await manager.db.load_sessions(include_archived=True)
+    rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     assert not any(r["origin"] == "fork" for r in rows)
 
 
@@ -236,7 +236,7 @@ async def test_fork_refused_active_task(manager):
     parent._active_task = asyncio.create_task(_never())
     try:
         with pytest.raises(ForkError) as ei:
-            await manager.fork_session(parent.id, 0)
+            await manager.fork_session(parent.id, 0, user_id=None)
         assert ei.value.reason == "fork_blocked_parent_turn_active"
     finally:
         parent._active_task.cancel()
@@ -247,7 +247,7 @@ async def test_fork_refused_queued_message(manager):
     parent = await _seed_parent(manager, backend="codex")
     parent._pending_queue.append(QueuedPrompt(prompt="x", attachment_ids=[]))
     with pytest.raises(ForkError) as ei:
-        await manager.fork_session(parent.id, 0)
+        await manager.fork_session(parent.id, 0, user_id=None)
     assert ei.value.reason == "fork_blocked_parent_turn_active"
 
 
@@ -261,7 +261,7 @@ async def test_fork_refused_active_delegation(manager):
     delegation_manager._records["child1"] = rec
     try:
         with pytest.raises(ForkError) as ei:
-            await manager.fork_session(parent.id, 0)
+            await manager.fork_session(parent.id, 0, user_id=None)
         assert ei.value.reason == "fork_blocked_parent_turn_active"
     finally:
         delegation_manager._records.pop("child1", None)
@@ -294,10 +294,10 @@ async def test_prepare_fork_failure_compensates(manager, monkeypatch):
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", fake_cleanup)
 
     with pytest.raises(RuntimeError):
-        await manager.fork_session(parent.id, 2)
+        await manager.fork_session(parent.id, 2, user_id=None)
     # Cleanup ran FIRST, then the row was deleted — no orphan fork row.
     assert "called" in cleaned
-    rows = await manager.db.load_sessions(include_archived=True)
+    rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     assert not any(r["origin"] == "fork" for r in rows)
     # `_forking` was released even on failure.
     assert parent._forking is False
@@ -318,7 +318,7 @@ async def test_prepare_fork_failure_cleanup_raises_leaves_row(manager, monkeypat
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", cleanup_boom)
 
     with pytest.raises(OSError):
-        await manager.fork_session(parent.id, 2)
+        await manager.fork_session(parent.id, 2, user_id=None)
     # Row stays as 'initializing' so the next boot retries idempotently.
     rows = await manager.db.load_incomplete_forks()
     assert len(rows) == 1 and rows[0]["fork_status"] == "initializing"
@@ -339,7 +339,7 @@ async def test_recover_purges_initializing(manager, monkeypatch):
         fork_id="orphan01", name="o", working_dir="/repo",
         created_at="2026-06-08T00:00:00+00:00", parent_id=parent.id,
         backend="claude-code", agent_id=parent.agent_id, credential_id=None,
-        resume_id="resume-xyz", fork_after_seq=1,
+        resume_id="resume-xyz", fork_after_seq=1, user_id=None,
     )
     harness = get_harness("claude-code")
     seen = {}
@@ -350,7 +350,7 @@ async def test_recover_purges_initializing(manager, monkeypatch):
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", fake_cleanup)
     await manager._recover_incomplete_forks()
     assert seen["args"] == ("/repo", "resume-xyz", "orphan01")
-    rows = await manager.db.load_sessions(include_archived=True)
+    rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     assert not any(r["id"] == "orphan01" for r in rows)
 
 
@@ -361,7 +361,7 @@ async def test_recover_keeps_initializing_when_cleanup_raises(manager, monkeypat
         fork_id="orphan02", name="o", working_dir="/repo",
         created_at="2026-06-08T00:00:00+00:00", parent_id=parent.id,
         backend="claude-code", agent_id=parent.agent_id, credential_id=None,
-        resume_id="r", fork_after_seq=1,
+        resume_id="r", fork_after_seq=1, user_id=None,
     )
     harness = get_harness("claude-code")
 
@@ -381,11 +381,11 @@ async def test_recover_finalizes_reverting(manager):
         fork_id="rev01", name="o", working_dir="/repo",
         created_at="2026-06-08T00:00:00+00:00", parent_id=parent.id,
         backend="codex", agent_id=parent.agent_id, credential_id=None,
-        resume_id=None, fork_after_seq=1,
+        resume_id=None, fork_after_seq=1, user_id=None,
     )
     await manager.db.update_session_field("rev01", fork_status="reverting")
     await manager._recover_incomplete_forks()
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     row = rows["rev01"]
     assert row["fork_status"] == "ready"
     rec = json.loads(row["fork_revert_record"])
@@ -398,12 +398,12 @@ async def test_recover_finalizes_reverting(manager):
 @pytest.mark.asyncio
 async def test_fork_metadata_survives_restart(manager, monkeypatch):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2, label="My Fork")
+    fork = await manager.fork_session(parent.id, 2, label="My Fork", user_id=None)
     fork_id = fork.id
     # Simulate a restart: a fresh manager over the same DB.
     mgr2 = SessionManager()
     await mgr2.initialize(manager.db)
-    reloaded = mgr2.get_session(fork_id)
+    reloaded = mgr2.get_session(fork_id, user_id=None)
     assert reloaded is not None
     meta = json.loads(reloaded.fork_metadata)
     assert meta["prefilled_prompt"] == "q1"
@@ -422,10 +422,10 @@ async def test_fork_metadata_survives_restart(manager, monkeypatch):
 @pytest.mark.asyncio
 async def test_unarchive_restores_fork_fields(manager):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     await manager.db.update_session_field(fork.id, archived=True)
     manager.sessions.pop(fork.id, None)
-    restored = await manager.unarchive_session(fork.id)
+    restored = await manager.unarchive_session(fork.id, user_id=None)
     assert restored.forked_from_session_id == parent.id
     assert restored.fork_after_seq == 1
     assert restored.fork_metadata is not None
@@ -452,7 +452,7 @@ async def test_fork_with_revert_restores_files(manager, tmp_path, monkeypatch):
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
                           capture_output=True, text=True).stdout.strip()
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     parent = await manager.create_session(agent["id"], "P", str(repo),
                                           backend="claude-code")
     # seq 0 user msg with clean git anchor at fork point; seq 1 the agent edits a.py.
@@ -468,7 +468,7 @@ async def test_fork_with_revert_restores_files(manager, tmp_path, monkeypatch):
     # The agent's edit is now on disk (dirty tree).
     (repo / "a.py").write_text("agent-edited\n")
 
-    fork = await manager.fork_session(parent.id, 0, revert_files=True)
+    fork = await manager.fork_session(parent.id, 0, revert_files=True, user_id=None)
     rec = json.loads(fork.fork_revert_record)
     assert rec["status"] == "completed"
     assert (repo / "a.py").read_text() == "v1\n"   # restored to fork-point
@@ -480,14 +480,14 @@ async def test_fork_with_revert_refused_non_git(manager, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     wd = tmp_path / "plain"
     wd.mkdir()
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     parent = await manager.create_session(agent["id"], "P", str(wd),
                                           backend="claude-code")
     await manager.db.append_message(session_id=parent.id, seq=0, role="user",
                                     type="text", content="x")
     await manager.db.flush()
     parent._message_count = 1
-    fork = await manager.fork_session(parent.id, 0, revert_files=True)
+    fork = await manager.fork_session(parent.id, 0, revert_files=True, user_id=None)
     rec = json.loads(fork.fork_revert_record)
     assert rec["status"] == "refused"
     # Fork still created successfully.
@@ -520,7 +520,7 @@ class _FakeRun(FakeRunBase):
 @pytest.mark.asyncio
 async def test_codex_first_turn_wraps_dispatch_only(manager, monkeypatch):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     assert fork.fork_needs_replay is True
 
     fake = _FakeRun()
@@ -545,7 +545,7 @@ async def test_codex_first_turn_wraps_dispatch_only(manager, monkeypatch):
 @pytest.mark.asyncio
 async def test_codex_turn_two_not_wrapped(manager, monkeypatch):
     parent = await _seed_parent(manager, backend="codex")
-    fork = await manager.fork_session(parent.id, 2)
+    fork = await manager.fork_session(parent.id, 2, user_id=None)
     fake = _FakeRun()
     monkeypatch.setattr(manager, "_make_run", lambda *a, **k: fake)
     async for _ in manager.send_message(fork.id, "turn one"):
@@ -572,7 +572,7 @@ async def test_a_fork_inherits_the_model_and_the_copied_times(manager):
     """
     from server.models import MessageContent, MessageRole
 
-    agent = await manager.db.get_system_agent()
+    agent = await manager.db.get_system_agent(user_id=None)
     parent = await manager.create_session(agent["id"], "Modelled Parent", "/repo")
     parent.model = "opus"
     await manager.db.update_session_field(parent.id, model="opus")
@@ -594,10 +594,10 @@ async def test_a_fork_inherits_the_model_and_the_copied_times(manager):
         agent_id=parent.agent_id,
         credential_id=parent.credential_id,
         resume_id=None,
-        fork_after_seq=0,
+        fork_after_seq=0, user_id=None,
     )
 
-    rows = {r["id"]: r for r in await manager.db.load_sessions()}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(user_id=None)}
     assert rows[fork_id]["model"] == "opus"
     copied = await manager.db.load_messages(fork_id)
     assert [m["content"] for m in copied] == ["q1"]

@@ -25,7 +25,7 @@ from pathlib import Path
 from .config import settings
 
 
-def _agents_root(user_id: str | None = None) -> Path:
+def _agents_root(user_id: str | None) -> Path:
     """Where agents' state lives — this account's, or the install's.
 
     Per account since multi-tenancy.md §6. `user_id=None` answers the legacy
@@ -39,23 +39,23 @@ def _agents_root(user_id: str | None = None) -> Path:
     return paths_for(user_id).agents
 
 
-def agent_state_dir(agent_id: str, user_id: str | None = None) -> Path:
+def agent_state_dir(agent_id: str, user_id: str | None) -> Path:
     """``<agents_root>/<agent_id>/`` — the agent's durable state root."""
     return _agents_root(user_id) / agent_id
 
 
-def agent_memory_dir(agent_id: str, user_id: str | None = None) -> Path:
+def agent_memory_dir(agent_id: str, user_id: str | None) -> Path:
     """The canonical per-agent memory dir (native markdown, shared by both
     harnesses)."""
     return agent_state_dir(agent_id, user_id) / "memory"
 
 
-def ensure_agent_dirs(agent_id: str, user_id: str | None = None) -> None:
+def ensure_agent_dirs(agent_id: str, user_id: str | None) -> None:
     """Create the canonical ``memory/`` dir (idempotent)."""
     agent_memory_dir(agent_id, user_id).mkdir(parents=True, exist_ok=True)
 
 
-def remove_agent_dir(agent_id: str, user_id: str | None = None) -> None:
+def remove_agent_dir(agent_id: str, user_id: str | None) -> None:
     """Delete the agent's entire state tree. Called on hard agent delete;
     archiving keeps the files."""
     shutil.rmtree(agent_state_dir(agent_id, user_id), ignore_errors=True)

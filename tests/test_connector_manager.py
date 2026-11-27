@@ -118,7 +118,7 @@ def _token_set(expires_in: float = 3600.0) -> OAuthTokenSet:
 
 async def _agent(db: Database, agent_id: str = "a-1") -> None:
     now = datetime.now(UTC).isoformat()
-    await db.save_agent(agent_id=agent_id, name=agent_id, created_at=now, updated_at=now)
+    await db.save_agent(agent_id=agent_id, name=agent_id, created_at=now, updated_at=now, user_id=None)
 
 
 # --- catalog ---------------------------------------------------------------
@@ -146,7 +146,7 @@ async def test_catalog_reflects_availability(db, clean_registry, provider):
 
 @pytest.mark.asyncio
 async def test_complete_install_creates_and_encrypts(mgr, db):
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set())
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
     assert inst["kind"] == "fakekind"
     assert inst["label"] == "me@x.com"
     assert inst["external_account_id"] == "ext-1"
@@ -159,16 +159,16 @@ async def test_complete_install_creates_and_encrypts(mgr, db):
 
 @pytest.mark.asyncio
 async def test_complete_install_upserts_same_account(mgr, db):
-    a = await mgr.complete_install(kind="fakekind", token_set=_token_set())
-    b = await mgr.complete_install(kind="fakekind", token_set=_token_set())
+    a = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
+    b = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
     assert a["id"] == b["id"]  # same account → same row, not a duplicate
-    assert len(await db.load_connector_installations()) == 1
+    assert len(await db.load_connector_installations(user_id=None)) == 1
 
 
 @pytest.mark.asyncio
 async def test_requested_label_overrides_identity(mgr):
     inst = await mgr.complete_install(
-        kind="fakekind", token_set=_token_set(), requested_label="Work"
+        kind="fakekind", token_set=_token_set(), requested_label="Work", user_id=None
     )
     assert inst["label"] == "Work"
 
@@ -176,7 +176,7 @@ async def test_requested_label_overrides_identity(mgr):
 @pytest.mark.asyncio
 async def test_unknown_kind_rejected(mgr):
     with pytest.raises(ConnectorError):
-        await mgr.complete_install(kind="ghost", token_set=_token_set())
+        await mgr.complete_install(kind="ghost", token_set=_token_set(), user_id=None)
 
 
 # --- token access / refresh -----------------------------------------------
@@ -184,20 +184,20 @@ async def test_unknown_kind_rejected(mgr):
 
 @pytest.mark.asyncio
 async def test_token_no_refresh_when_fresh(mgr, provider):
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(3600))
-    out = await mgr.get_access_token(inst["id"])
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(3600), user_id=None)
+    out = await mgr.get_access_token(inst["id"], user_id=None)
     assert out["access_token"] == "at"
     assert provider.refresh_calls == 0
 
 
 @pytest.mark.asyncio
 async def test_token_refreshes_near_expiry(mgr, db, provider):
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10))
-    out = await mgr.get_access_token(inst["id"])
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10), user_id=None)
+    out = await mgr.get_access_token(inst["id"], user_id=None)
     assert out["access_token"] == "refreshed"
     assert provider.refresh_calls == 1
     # New token persisted; reconnect state stays clean.
-    refreshed = await mgr.get_installation(inst["id"])
+    refreshed = await mgr.get_installation(inst["id"], user_id=None)
     assert refreshed["needs_reconnect"] is False
     blob = await db.get_connector_secret(inst["id"])
     ts = _deserialize_token_set(decrypt(blob, "changeme"))
@@ -208,10 +208,10 @@ async def test_token_refreshes_near_expiry(mgr, db, provider):
 @pytest.mark.asyncio
 async def test_refresh_failure_marks_needs_reconnect(mgr, provider):
     provider.refresh_should_fail = True
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10))
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10), user_id=None)
     with pytest.raises(ConnectorError):
-        await mgr.get_access_token(inst["id"])
-    after = await mgr.get_installation(inst["id"])
+        await mgr.get_access_token(inst["id"], user_id=None)
+    after = await mgr.get_installation(inst["id"], user_id=None)
     assert after["needs_reconnect"] is True
     assert after["last_refresh_error_code"] == "invalid_grant"
 
@@ -219,9 +219,9 @@ async def test_refresh_failure_marks_needs_reconnect(mgr, provider):
 @pytest.mark.asyncio
 async def test_concurrent_token_refreshes_once(mgr, provider):
     provider.refresh_delay = 0.05
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10))
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(10), user_id=None)
     results = await asyncio.gather(
-        mgr.get_access_token(inst["id"]), mgr.get_access_token(inst["id"])
+        mgr.get_access_token(inst["id"], user_id=None), mgr.get_access_token(inst["id"], user_id=None)
     )
     assert provider.refresh_calls == 1  # lock serializes; 2nd sees fresh token
     assert all(r["access_token"] == "refreshed" for r in results)
@@ -229,17 +229,17 @@ async def test_concurrent_token_refreshes_once(mgr, provider):
 
 @pytest.mark.asyncio
 async def test_mark_needs_reconnect_and_missing(mgr):
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set())
-    await mgr.mark_needs_reconnect(inst["id"], "invalid_grant")
-    assert (await mgr.get_installation(inst["id"]))["needs_reconnect"] is True
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
+    await mgr.mark_needs_reconnect(inst["id"], "invalid_grant", user_id=None)
+    assert (await mgr.get_installation(inst["id"], user_id=None))["needs_reconnect"] is True
     with pytest.raises(ConnectorError):
-        await mgr.mark_needs_reconnect("ghost")
+        await mgr.mark_needs_reconnect("ghost", user_id=None)
 
 
 @pytest.mark.asyncio
 async def test_delete_missing_raises(mgr):
     with pytest.raises(ConnectorError):
-        await mgr.delete_installation("ghost")
+        await mgr.delete_installation("ghost", user_id=None)
 
 
 # --- agent enablement ------------------------------------------------------
@@ -249,29 +249,29 @@ async def test_delete_missing_raises(mgr):
 async def test_agent_enable_validates_installation(mgr, db):
     await _agent(db)
     with pytest.raises(ConnectorError):
-        await mgr.set_agent_connector("a-1", "ghost", True)
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set())
-    await mgr.set_agent_connector("a-1", inst["id"], True)
+        await mgr.set_agent_connector("a-1", "ghost", True, user_id=None)
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
+    await mgr.set_agent_connector("a-1", inst["id"], True, user_id=None)
     assert await mgr.get_agent_connector_ids("a-1") == [inst["id"]]
 
 
 @pytest.mark.asyncio
 async def test_replace_agent_connectors_diffs(mgr, db):
     await _agent(db)
-    i1 = await mgr.complete_install(kind="fakekind", token_set=_token_set())
+    i1 = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
     # Make a 2nd installation by faking a different account on the connector.
     from server.connectors.registry import get_connector
 
     get_connector("fakekind")._identity = ("ext-2", "two@x.com")  # type: ignore
-    i2 = await mgr.complete_install(kind="fakekind", token_set=_token_set())
+    i2 = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
 
-    await mgr.set_agent_connector("a-1", i1["id"], True)
-    result = await mgr.replace_agent_connectors("a-1", [i2["id"]])
+    await mgr.set_agent_connector("a-1", i1["id"], True, user_id=None)
+    result = await mgr.replace_agent_connectors("a-1", [i2["id"]], user_id=None)
     assert result == [i2["id"]]
     assert await mgr.get_agent_connector_ids("a-1") == [i2["id"]]
 
     with pytest.raises(ConnectorError):
-        await mgr.replace_agent_connectors("a-1", ["ghost"])
+        await mgr.replace_agent_connectors("a-1", ["ghost"], user_id=None)
 
 
 @pytest.mark.asyncio
@@ -312,8 +312,8 @@ async def test_resolve_client_creds_db_and_env(db, clean_registry, provider, mon
 @pytest.mark.asyncio
 async def test_enabled_installations_for_agent_views(mgr, db):
     await _agent(db)
-    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set())
-    await mgr.set_agent_connector("a-1", inst["id"], True)
+    inst = await mgr.complete_install(kind="fakekind", token_set=_token_set(), user_id=None)
+    await mgr.set_agent_connector("a-1", inst["id"], True, user_id=None)
     views = await mgr.enabled_installations_for_agent("a-1")
     assert len(views) == 1
     assert views[0].id == inst["id"]

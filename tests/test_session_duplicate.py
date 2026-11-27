@@ -33,7 +33,7 @@ async def manager():
 
 
 async def _seed_parent(mgr, working_dir, *, backend="claude-code", n_user=3):
-    agent = await mgr.db.get_system_agent()
+    agent = await mgr.db.get_system_agent(user_id=None)
     parent = await mgr.create_session(
         agent["id"], "Parent", str(working_dir), backend=backend
     )
@@ -72,7 +72,7 @@ async def test_duplicate_copies_dir_and_history(manager, tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     parent = await _seed_parent(manager, repo)
 
-    fork = await manager.duplicate_session(parent.id, label="my fork")
+    fork = await manager.duplicate_session(parent.id, label="my fork", user_id=None)
 
     # New, independent session under the same lineage.
     assert fork.origin == "fork"
@@ -87,7 +87,7 @@ async def test_duplicate_copies_dir_and_history(manager, tmp_path, monkeypatch):
     # Working dir is an independent full copy under the fork dir.
     dest = Path(fork.working_dir)
     assert dest != repo
-    assert str(dest).startswith(SessionManager._fork_copy_base() + os.sep)
+    assert str(dest).startswith(SessionManager._fork_copy_base(user_id=None) + os.sep)
     assert dest.is_dir()
     assert (dest / "code.py").read_text() == "print('hi')\n"
     assert (dest / "pkg" / "mod.py").read_text() == "X = 1\n"
@@ -123,7 +123,7 @@ async def test_duplicate_native_copy_when_parent_has_transcript(manager, tmp_pat
                     "message": "remember X"}) + "\n"
     )
 
-    fork = await manager.duplicate_session(parent.id)
+    fork = await manager.duplicate_session(parent.id, user_id=None)
 
     assert fork.fork_needs_replay is False
     assert fork.claude_session_id not in (None, "parent-sid")
@@ -145,12 +145,12 @@ async def test_duplicate_pins_cleanup_credential_for_codex(manager, tmp_path, mo
     for cid, backend in (("cred-1", "codex"), ("cred-2", "claude-code")):
         await manager.db.save_credential(
             credential_id=cid, backend=backend, label=cid, auth_type="oauth",
-            secret_encrypted="", created_at="t",
+            secret_encrypted="", created_at="t", user_id=None,
         )
     cx_parent = await _seed_parent(manager, repo, backend="codex")
     cx_parent.credential_id = "cred-1"
     await manager.db.update_session_field(cx_parent.id, credential_id="cred-1")
-    cx_fork = await manager.duplicate_session(cx_parent.id)
+    cx_fork = await manager.duplicate_session(cx_parent.id, user_id=None)
     assert json.loads(cx_fork.fork_metadata)["cleanup_credential_id"] == "cred-1"
 
     b = tmp_path / "b"
@@ -158,7 +158,7 @@ async def test_duplicate_pins_cleanup_credential_for_codex(manager, tmp_path, mo
     cl_parent = await _seed_parent(manager, _repo(b), backend="claude-code")
     cl_parent.credential_id = "cred-2"
     await manager.db.update_session_field(cl_parent.id, credential_id="cred-2")
-    cl_fork = await manager.duplicate_session(cl_parent.id)
+    cl_fork = await manager.duplicate_session(cl_parent.id, user_id=None)
     assert "cleanup_credential_id" not in json.loads(cl_fork.fork_metadata)
 
 
@@ -168,12 +168,12 @@ async def test_duplicate_leaves_parent_untouched(manager, tmp_path, monkeypatch)
     repo = _repo(tmp_path)
     parent = await _seed_parent(manager, repo)
 
-    fork = await manager.duplicate_session(parent.id)
+    fork = await manager.duplicate_session(parent.id, user_id=None)
 
     # Parent stays live (NOT archived — the key difference from /rewind).
     assert parent.id in manager.sessions
     assert parent.working_dir == str(repo)
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     assert rows[parent.id]["archived"] == 0
     assert rows[fork.id]["archived"] == 0
     # Default label is "<parent> (fork)".
@@ -191,7 +191,7 @@ async def test_duplicate_broadcasts_session_forked(manager, tmp_path, monkeypatc
         manager, "_broadcast", lambda e, **kw: events.append(e) or _noop()
     )
 
-    fork = await manager.duplicate_session(parent.id)
+    fork = await manager.duplicate_session(parent.id, user_id=None)
     evt = next(e for e in events if e.get("type") == "session_forked")
     assert evt["parent_session_id"] == parent.id
     assert evt["fork_session_id"] == fork.id
@@ -208,7 +208,7 @@ async def _noop():
 @pytest.mark.asyncio
 async def test_duplicate_unknown_parent(manager):
     with pytest.raises(ForkError) as ei:
-        await manager.duplicate_session("nope")
+        await manager.duplicate_session("nope", user_id=None)
     assert ei.value.reason == "parent_not_found"
     assert ei.value.status_code == 404
 
@@ -227,7 +227,7 @@ async def test_duplicate_refused_active_task(manager, tmp_path, monkeypatch):
     parent._active_task = asyncio.create_task(_never())
     try:
         with pytest.raises(ForkError) as ei:
-            await manager.duplicate_session(parent.id)
+            await manager.duplicate_session(parent.id, user_id=None)
         assert ei.value.reason == "fork_blocked_parent_turn_active"
     finally:
         parent._active_task.cancel()
@@ -240,7 +240,7 @@ async def test_duplicate_refused_queued_message(manager, tmp_path, monkeypatch):
     parent = await _seed_parent(manager, repo)
     parent._pending_queue.append(QueuedPrompt(prompt="later", attachment_ids=[]))
     with pytest.raises(ForkError) as ei:
-        await manager.duplicate_session(parent.id)
+        await manager.duplicate_session(parent.id, user_id=None)
     assert ei.value.reason == "fork_blocked_parent_turn_active"
 
 
@@ -258,7 +258,7 @@ async def test_duplicate_backend_not_supported(manager, tmp_path, monkeypatch):
     from server.harness import BackendForkNotSupported
 
     with pytest.raises(BackendForkNotSupported):
-        await manager.duplicate_session(parent.id)
+        await manager.duplicate_session(parent.id, user_id=None)
 
 
 @pytest.mark.asyncio
@@ -279,13 +279,13 @@ async def test_duplicate_prepare_fork_failure_compensates(manager, tmp_path, mon
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", fake_cleanup)
 
     with pytest.raises(RuntimeError):
-        await manager.duplicate_session(parent.id)
+        await manager.duplicate_session(parent.id, user_id=None)
 
     # Compensation: no orphan session row, no orphan copied dir, parent freed.
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     assert parent.id in rows
     assert len(rows) == 1  # only the parent
-    fork_base = Path(SessionManager._fork_copy_base())
+    fork_base = Path(SessionManager._fork_copy_base(user_id=None))
     assert not fork_base.exists() or not any(fork_base.iterdir())
     assert parent._forking is False
 
@@ -366,7 +366,7 @@ async def test_duplicate_replay_cutoff_covers_full_history(manager, tmp_path, mo
     repo = _repo(tmp_path)
     parent = await _seed_parent(manager, repo, n_user=3)  # 6 messages, seq 0..5
 
-    fork = await manager.duplicate_session(parent.id)
+    fork = await manager.duplicate_session(parent.id, user_id=None)
     assert fork.fork_after_seq == 5  # last copied seq, not -1
 
     replayed = [
@@ -397,11 +397,11 @@ async def test_duplicate_copy_failure_removes_partial_dir(manager, tmp_path, mon
     monkeypatch.setattr(manager, "_copy_tree", boom_copy)
 
     with pytest.raises(ForkError) as ei:
-        await manager.duplicate_session(parent.id)
+        await manager.duplicate_session(parent.id, user_id=None)
     assert ei.value.reason == "copy_failed"
     # The partial dir is swept; no row was created; parent freed.
     assert not Path(captured["dest"]).exists()
-    rows = await manager.db.load_sessions(include_archived=True)
+    rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     assert len(rows) == 1
     assert parent._forking is False
 
@@ -427,16 +427,16 @@ async def test_duplicate_cleanup_failure_leaves_row_and_dir(manager, tmp_path, m
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", cleanup_boom)
 
     with pytest.raises(RuntimeError):
-        await manager.duplicate_session(parent.id)
+        await manager.duplicate_session(parent.id, user_id=None)
 
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     fork_rows = [r for r in rows.values() if r["id"] != parent.id]
     assert len(fork_rows) == 1
     fr = fork_rows[0]
     assert fr["fork_status"] == "initializing"
     # The copied dir survives for retry.
     assert Path(fr["working_dir"]).is_dir()
-    assert manager._is_fork_copy_dir(fr["working_dir"])
+    assert manager._is_fork_copy_dir(fr["working_dir"], user_id=None)
 
 
 @pytest.mark.asyncio
@@ -444,7 +444,7 @@ async def test_recover_removes_abandoned_fork_copy_dir(manager, tmp_path, monkey
     # The startup sweep purges an 'initializing' duplicate AND removes its
     # private copied dir (a /rewind fork's shared parent dir is left alone).
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    copied = Path(manager._fork_copy_dest(str(tmp_path / "proj"), "deadbeef0001"))
+    copied = Path(manager._fork_copy_dest(str(tmp_path / "proj"), "deadbeef0001", user_id=None))
     copied.mkdir(parents=True)
     (copied / "f.txt").write_text("x")
     parent = await _seed_parent(manager, tmp_path / "proj")
@@ -453,7 +453,7 @@ async def test_recover_removes_abandoned_fork_copy_dir(manager, tmp_path, monkey
         fork_id="deadbeef0001", name="o", working_dir=str(copied),
         created_at="2026-06-15T00:00:00+00:00", parent_id=parent.id,
         backend="claude-code", agent_id=parent.agent_id, credential_id=None,
-        resume_id="resume-xyz", fork_after_seq=5,
+        resume_id="resume-xyz", fork_after_seq=5, user_id=None,
     )
 
     harness = sm_forking.get_harness("claude-code")
@@ -464,7 +464,7 @@ async def test_recover_removes_abandoned_fork_copy_dir(manager, tmp_path, monkey
     monkeypatch.setattr(harness, "cleanup_incomplete_fork_artifacts", fake_cleanup)
     await manager._recover_incomplete_forks()
 
-    rows = await manager.db.load_sessions(include_archived=True)
+    rows = await manager.db.load_sessions(include_archived=True, user_id=None)
     assert not any(r["id"] == "deadbeef0001" for r in rows)
     assert not copied.exists()  # private copy removed
 
@@ -480,7 +480,7 @@ async def test_resolve_credential_require_auth_false(manager, tmp_path, monkeypa
     home = codex_home_for(cid)
     await manager.db.save_credential(
         credential_id=cid, backend="codex", label="x", auth_type="oauth",
-        secret_encrypted="", created_at="t",
+        secret_encrypted="", created_at="t", user_id=None,
     )
     # No auth.json on disk → require_auth=True yields None, =False yields the dir.
     assert await manager.resolve_credential_by_id(
@@ -502,15 +502,15 @@ def test_is_fork_copy_dir(monkeypatch, tmp_path):
     # expanduser normalisation rather than an already-absolute setting.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(settings, "fork_dir", "~/.octopus/fork")
-    base = SessionManager._fork_copy_base()
-    assert SessionManager._is_fork_copy_dir(f"{base}/proj-abc") is True
-    assert SessionManager._is_fork_copy_dir(base) is False  # the base itself
-    assert SessionManager._is_fork_copy_dir("/home/me/project") is False
-    assert SessionManager._is_fork_copy_dir(None) is False
+    base = SessionManager._fork_copy_base(user_id=None)
+    assert SessionManager._is_fork_copy_dir(f"{base}/proj-abc", user_id=None) is True
+    assert SessionManager._is_fork_copy_dir(base, user_id=None) is False  # the base itself
+    assert SessionManager._is_fork_copy_dir("/home/me/project", user_id=None) is False
+    assert SessionManager._is_fork_copy_dir(None, user_id=None) is False
     # A path that merely shares a prefix string but isn't under the base.
-    assert SessionManager._is_fork_copy_dir(f"{base}-sneaky/x") is False
+    assert SessionManager._is_fork_copy_dir(f"{base}-sneaky/x", user_id=None) is False
     # A `~`-style row still classifies (expanduser/abspath normalization).
-    assert SessionManager._is_fork_copy_dir("~/.octopus/fork/proj-abc") is True
+    assert SessionManager._is_fork_copy_dir("~/.octopus/fork/proj-abc", user_id=None) is True
 
 
 @pytest.mark.asyncio
@@ -521,7 +521,7 @@ async def test_full_copy_marker_survives_first_turn_cleanup(manager, tmp_path, m
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     repo = _repo(tmp_path)
     parent = await _seed_parent(manager, repo)
-    fork = await manager.duplicate_session(parent.id)
+    fork = await manager.duplicate_session(parent.id, user_id=None)
     # Sanity: replay flag + full_copy both set right after duplicate.
     assert fork.fork_needs_replay in (True, False)
     fork.fork_needs_replay = True  # force the cleanup to run its full path
@@ -542,7 +542,7 @@ async def test_full_copy_marker_survives_first_turn_cleanup(manager, tmp_path, m
     )
     assert fields["fork_is_full_copy"] is True
     # And it's durable in the DB, not just in memory.
-    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await manager.db.load_sessions(include_archived=True, user_id=None)}
     persisted = json.loads(rows[fork.id]["fork_metadata"])
     assert persisted["full_copy"] is True
 
@@ -554,7 +554,7 @@ async def test_rewind_metadata_fully_cleared_on_first_turn(manager, tmp_path, mo
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     repo = _repo(tmp_path)
     parent = await _seed_parent(manager, repo, n_user=3)
-    fork = await manager.fork_session(parent.id, 2)  # rewind to seq 2
+    fork = await manager.fork_session(parent.id, 2, user_id=None)  # rewind to seq 2
     assert json.loads(fork.fork_metadata).get("prefilled_prompt") is not None
     fork.fork_needs_replay = True
 

@@ -50,13 +50,13 @@ async def legacy(tmp_path, monkeypatch):
     session_manager.sessions.clear()
     await session_manager.initialize(db)
 
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     await db.save_session(
         session_id="s-old",
         name="work in progress",
         working_dir="/home/somebody/a-repo",
         created_at="2026-01-01T00:00:00Z",
-        agent_id=agent["id"],
+        agent_id=agent["id"], user_id=None,
     )
     await db.save_credential(
         credential_id="cred-1",
@@ -64,7 +64,7 @@ async def legacy(tmp_path, monkeypatch):
         label="Claude",
         auth_type="api_key",
         secret_encrypted=encrypt("sk-ant-the-real-key", "the-old-token"),
-        created_at="2026-01-01T00:00:00Z",
+        created_at="2026-01-01T00:00:00Z", user_id=None,
     )
     # Agent memory where a pre-accounts install keeps it.
     legacy_memory = tmp_path / "legacy-agents" / agent["id"] / "memory"
@@ -121,7 +121,7 @@ async def test_a_secret_that_will_not_decrypt_changes_nothing(legacy):
         label="Corrupt",
         auth_type="api_key",
         secret_encrypted="not-a-ciphertext",
-        created_at="2026-01-01T00:00:00Z",
+        created_at="2026-01-01T00:00:00Z", user_id=None,
     )
 
     with pytest.raises(BootstrapError):
@@ -250,7 +250,7 @@ async def test_every_secret_still_opens_through_the_paths_that_read_it(legacy):
             json.dumps({"access_token": "gho_real", "expires_at_epoch": None}),
             "the-old-token",
         ),
-        created_at="2026-01-01T00:00:00Z",
+        created_at="2026-01-01T00:00:00Z", user_id=None,
     )
 
     summary = await bootstrap_first_account(
@@ -267,7 +267,7 @@ async def test_every_secret_still_opens_through_the_paths_that_read_it(legacy):
     # ...so the readers find the right key. Through the real call, not a
     # key this test derived for itself.
     mgr = ConnectorManager(db)
-    token = await mgr.get_access_token("inst-1")
+    token = await mgr.get_access_token("inst-1", user_id=None)
     assert token["access_token"] == "gho_real"
 
     session_manager.sessions.clear()

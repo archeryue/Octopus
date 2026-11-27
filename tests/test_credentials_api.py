@@ -31,7 +31,7 @@ async def client():
 async def _stored(db, session_id: str) -> dict:
     """The session's row as the next boot will read it — the in-memory object
     agreeing is not the same as the change having been saved."""
-    rows = await db.load_sessions(include_archived=True)
+    rows = await db.load_sessions(include_archived=True, user_id=None)
     return next(r for r in rows if r["id"] == session_id)
 
 
@@ -55,7 +55,7 @@ async def test_create_returns_metadata_not_secret(client):
     assert "secret" not in body
     assert "secret_encrypted" not in body
     # Confirm the secret really was stored (encrypted)
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert len(rows) == 1
     assert decrypt(rows[0]["secret_encrypted"], TOKEN) == "sk-ant-abc"
 
@@ -107,7 +107,7 @@ async def test_update_renames_and_rotates_secret(client):
         headers=AUTH,
     )
     assert res.status_code == 200
-    row = await db.get_credential(cid)
+    row = await db.get_credential(cid, user_id=None)
     assert decrypt(row["secret_encrypted"], TOKEN) == "rotated"
     assert row["label"] == "New"  # unchanged
 
@@ -300,7 +300,7 @@ async def test_oauth_complete_persists_credential(client, monkeypatch):
     assert body["backend"] == "claude-code"
     assert "secret" not in body  # never leaks the token
 
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert len(rows) == 1
     assert decrypt(rows[0]["secret_encrypted"], TOKEN).startswith("sk-ant-fake-oauth")
 
@@ -343,7 +343,7 @@ async def test_oauth_complete_persists_oauth_token_bundle(client, monkeypatch):
     assert body["label"] == "Pro/Max"
     assert body["token_expires_at"] is not None
 
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert len(rows) == 1
     decrypted = decrypt(rows[0]["secret_encrypted"], TOKEN)
     bundle = json.loads(decrypted)
@@ -455,7 +455,7 @@ async def _flagged_credential(db, *, cid, backend, auth_type, secret):
         label="Personal",
         auth_type=auth_type,
         secret_encrypted=encrypt(secret, settings.auth_token),
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     await db.update_credential(
         cid,
@@ -498,7 +498,7 @@ async def test_oauth_complete_reauth_updates_in_place(client, monkeypatch):
     assert body["needs_reconnect"] is False
     assert body["status"] == "active"
 
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert len(rows) == 1                         # no duplicate credential minted
     assert decrypt(rows[0]["secret_encrypted"], TOKEN) == "sk-ant-fresh-token-1234567890"
 
@@ -541,7 +541,7 @@ async def test_patch_new_secret_clears_needs_reconnect(client):
     body = res.json()
     assert body["needs_reconnect"] is False
     assert body["status"] == "active"
-    rows = await db.load_credentials()
+    rows = await db.load_credentials(user_id=None)
     assert decrypt(rows[0]["secret_encrypted"], TOKEN) == "sk-ant-fresh-key"
 
 
@@ -578,9 +578,9 @@ async def test_codex_status_reauth_clears_flag_in_place(client):
         assert body["credential"]["id"] == "codexcred001"
         assert body["credential"]["needs_reconnect"] is False
 
-        rows = await db.load_credentials()
+        rows = await db.load_credentials(user_id=None)
         assert len(rows) == 1                     # still one row, updated in place
-        row = await db.get_credential("codexcred001")
+        row = await db.get_credential("codexcred001", user_id=None)
         assert row["needs_reconnect"] is False
         assert row["status"] == "active"
     finally:
@@ -605,7 +605,7 @@ async def test_delete_unbinds_the_sessions_that_pinned_it(client):
     c, db = client
     session_manager.sessions.clear()
     await session_manager.initialize(db)
-    agent = await AgentManager(db).create_agent(name="Binder")
+    agent = await AgentManager(db).create_agent(name="Binder", user_id=None)
 
     made = await c.post(
         "/api/credentials",
@@ -629,8 +629,8 @@ async def test_delete_unbinds_the_sessions_that_pinned_it(client):
     assert res.status_code == 204
 
     # In memory and on disk, the dead id is gone — not left dangling.
-    assert session_manager.get_session(bound.id).credential_id is None
-    rows = {r["id"]: r for r in await db.load_sessions()}
+    assert session_manager.get_session(bound.id, user_id=None).credential_id is None
+    rows = {r["id"]: r for r in await db.load_sessions(user_id=None)}
     assert rows[bound.id]["credential_id"] is None
     # Sessions that never used it are untouched.
     assert rows[free.id]["credential_id"] is None
@@ -647,7 +647,7 @@ async def test_a_session_can_be_repointed_at_another_credential(client):
     c, db = client
     session_manager.sessions.clear()
     await session_manager.initialize(db)
-    agent = await AgentManager(db).create_agent(name="Swapper")
+    agent = await AgentManager(db).create_agent(name="Swapper", user_id=None)
     session = await session_manager.create_session(agent_id=agent["id"], name="s")
 
     new_id = (
@@ -670,7 +670,7 @@ async def test_a_session_can_be_repointed_at_another_credential(client):
     )
     assert res.status_code == 200, res.text
     assert res.json()["credential_id"] == new_id
-    assert session_manager.get_session(session.id).credential_id == new_id
+    assert session_manager.get_session(session.id, user_id=None).credential_id == new_id
     assert (await _stored(db, session.id))["credential_id"] == new_id
 
     # Explicit null clears it again (back to the agent's credential) — in the
@@ -713,7 +713,7 @@ async def test_patch_renames_a_session_and_rejects_an_empty_name(client):
     c, db = client
     session_manager.sessions.clear()
     await session_manager.initialize(db)
-    agent = await AgentManager(db).create_agent(name="Renamer")
+    agent = await AgentManager(db).create_agent(name="Renamer", user_id=None)
     session = await session_manager.create_session(agent_id=agent["id"], name="old")
 
     res = await c.patch(
@@ -744,7 +744,7 @@ async def test_patch_sets_a_per_session_model_and_clears_it(client):
     c, db = client
     session_manager.sessions.clear()
     await session_manager.initialize(db)
-    agent = await AgentManager(db).create_agent(name="Modeller", model="sonnet")
+    agent = await AgentManager(db).create_agent(name="Modeller", model="sonnet", user_id=None)
     session = await session_manager.create_session(agent_id=agent["id"], name="s")
 
     # Unset to begin with: the agent's model is what runs.
@@ -757,7 +757,7 @@ async def test_patch_sets_a_per_session_model_and_clears_it(client):
     )
     assert res.status_code == 200
     assert res.json()["model"] == "opus"
-    assert session_manager.get_session(session.id).model == "opus"
+    assert session_manager.get_session(session.id, user_id=None).model == "opus"
     # Saved, not just held: the row is what a restart reads, and the write used
     # to be dropped on the floor, so the override lasted until the next boot.
     assert (await _stored(db, session.id))["model"] == "opus"
@@ -842,7 +842,7 @@ async def test_a_claude_signin_credential_belongs_to_the_account(client, monkeyp
         cid = res.json()["id"]
 
         # Owned by Nancy.
-        row = await db.get_credential(cid)
+        row = await db.get_credential(cid, user_id=None)
         assert row["user_id"] == nancy["id"], "the credential has no owner"
 
         # Shows up in HER scoped list (the "it disappeared" symptom).

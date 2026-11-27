@@ -85,7 +85,7 @@ class TestMountedNamespaces:
 
 class TestAssemblyEmitsHttpEntries:
     def test_a_session_gets_http_entries(self):
-        entries = assembly.select_mcp_servers(None, [], {}, session_id="s-1")
+        entries = assembly.select_mcp_servers(None, [], {}, session_id="s-1", user_id=None)
         assert entries, "expected the builtin namespaces"
         assert all(e.is_http for e in entries)
         assert all(e.url.endswith("/mcp") for e in entries)
@@ -94,27 +94,27 @@ class TestAssemblyEmitsHttpEntries:
     def test_the_key_is_unchanged_so_tool_names_do_not_move(self):
         """`mcp__bg__run` must stay `mcp__bg__run`. The key is what both CLIs
         build the tool name from."""
-        entries = assembly.select_mcp_servers(["bg", "ask"], [], {}, session_id="s-1")
+        entries = assembly.select_mcp_servers(["bg", "ask"], [], {}, session_id="s-1", user_id=None)
         assert {e.key for e in entries} == {"bg", "ask"}
 
     def test_each_entry_carries_its_own_session_scope(self):
-        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-9")
+        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-9", user_id=None)
         assert verify(entries[0].credential) == McpScope("s-9", None)
 
     def test_two_sessions_get_distinguishable_entries(self):
-        a = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-a")[0]
-        b = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-b")[0]
+        a = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-a", user_id=None)[0]
+        b = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-b", user_id=None)[0]
         assert a.url == b.url, "same mount"
         assert a.credential != b.credential, "different scope"
 
     def test_an_agents_selection_is_respected(self):
-        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1")
+        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)
         assert [e.key for e in entries] == ["bg"]
 
     def test_without_a_session_it_falls_back_to_stdio(self):
         """`build_argv` inspects argv without a session; there is nothing to
         scope a bearer to, so those entries stay spawnable."""
-        entries = assembly.select_mcp_servers(["bg"], [], {"X": "1"})
+        entries = assembly.select_mcp_servers(["bg"], [], {"X": "1"}, user_id=None)
         assert entries and not entries[0].is_http
         assert entries[0].command
 
@@ -123,7 +123,7 @@ class TestRendering:
     def test_claude_renders_http_with_the_bearer_inline(self):
         from server.harness import claude_code
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1")[0]
+        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
         rendered = claude_code._mcp_entry(e)
         assert rendered["type"] == "http"
         assert rendered["url"] == e.url
@@ -135,7 +135,7 @@ class TestRendering:
         so it gets the URL plus the NAME of a var to read the bearer from."""
         from server.harness import codex
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1")[0]
+        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
         ctx = type("Ctx", (), {"mcp_servers": [e]})()
         args = codex._mcp_config_args(ctx)
         flat = " ".join(args)
@@ -147,7 +147,7 @@ class TestRendering:
     def test_codex_puts_the_bearer_in_the_turn_env(self):
         from server.harness import codex
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1")[0]
+        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
         ctx = type("Ctx", (), {"mcp_servers": [e]})()
         env: dict[str, str] = {}
         codex._apply_mcp_bearers(env, ctx)

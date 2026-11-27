@@ -122,7 +122,7 @@ class AppAgentManager:
 
     # ------------------------------------------------------------- read-side
 
-    async def list_agents(self, user_id: str | None = None) -> list[dict[str, Any]]:
+    async def list_agents(self, user_id: str | None) -> list[dict[str, Any]]:
         """Who an app may address — its *owner's* agents (multi-tenancy.md §7).
 
         Name is the address (as with delegations), so the list carries exactly
@@ -142,22 +142,22 @@ class AppAgentManager:
             if not a.get("archived")
         ]
 
-    def list_conversations(self, app_id: str) -> list[dict[str, Any]]:
+    def list_conversations(self, app_id: str, owner: str | None) -> list[dict[str, Any]]:
         mgr = self._require_session_mgr()
         rows = [
             self._conversation_summary(s)
-            for s in mgr.list_sessions()
+            for s in mgr.list_sessions(user_id=owner)
             if s.origin == ORIGIN_APP and s.app_id == app_id
         ]
         rows.sort(key=lambda r: r["created_at"], reverse=True)
         return rows
 
     async def get_conversation(
-        self, app_id: str, conversation_id: str
+        self, app_id: str, conversation_id: str, owner: str | None
     ) -> dict[str, Any]:
         """One thread with its messages, so an app can render history after a
         reload instead of starting from a blank panel."""
-        session = self._require_conversation(app_id, conversation_id)
+        session = self._require_conversation(app_id, conversation_id, owner=owner)
         db = self._require_db()
         rows = await db.load_messages(conversation_id)
         messages = [
@@ -171,13 +171,15 @@ class AppAgentManager:
         ]
         return {**self._conversation_summary(session), "messages": messages}
 
-    async def delete_conversation(self, app_id: str, conversation_id: str) -> None:
-        self._require_conversation(app_id, conversation_id)
+    async def delete_conversation(
+        self, app_id: str, conversation_id: str, owner: str | None
+    ) -> None:
+        self._require_conversation(app_id, conversation_id, owner=owner)
         mgr = self._require_session_mgr()
         self._turns.pop(conversation_id, None)
         await mgr.delete_session(conversation_id)
 
-    async def delete_conversations_for_app(self, app_id: str) -> int:
+    async def delete_conversations_for_app(self, app_id: str, owner: str | None) -> int:
         """Called when an application is deleted — its threads go with it.
         Archiving deliberately doesn't: a restored app finds its history."""
         mgr = self.session_mgr
@@ -185,7 +187,7 @@ class AppAgentManager:
             return 0
         victims = [
             s.id
-            for s in mgr.list_sessions()
+            for s in mgr.list_sessions(user_id=owner)
             if s.origin == ORIGIN_APP and s.app_id == app_id
         ]
         for sid in victims:
@@ -293,7 +295,7 @@ class AppAgentManager:
             )
 
         if conversation_id:
-            session = self._require_conversation(app_id, conversation_id)
+            session = self._require_conversation(app_id, conversation_id, owner=app_row.get("user_id"))
             first_turn = False
         else:
             session = await self._open_conversation(
@@ -358,7 +360,7 @@ class AppAgentManager:
         mgr = self._require_session_mgr()
         app_id = app_row["id"]
 
-        existing = len(self.list_conversations(app_id))
+        existing = len(self.list_conversations(app_id, owner=app_row.get("user_id")))
         if existing >= MAX_CONVERSATIONS_PER_APP:
             raise AppAgentError(
                 f"this application already has {existing} conversations (max "
@@ -468,12 +470,12 @@ class AppAgentManager:
             "running": session.id in self._turns,
         }
 
-    def _require_conversation(self, app_id: str, conversation_id: str):
+    def _require_conversation(self, app_id: str, conversation_id: str, owner: str | None):
         """A conversation is only reachable through the app that owns it — the
         whole point of `sessions.app_id` (§3). A thread belonging to another
         app is a 404, not a 403: a different answer would confirm it exists."""
         mgr = self._require_session_mgr()
-        session = mgr.get_session(conversation_id)
+        session = mgr.get_session(conversation_id, user_id=owner)
         if (
             session is None
             or session.origin != ORIGIN_APP

@@ -63,7 +63,7 @@ def select_mcp_servers(
     connectors: list[tuple[Any, Any]],
     callback_env: dict[str, str],
     session_id: str | None = None,
-    user_id: str | None = None,
+    *, user_id: str | None,
 ) -> list[McpServerEntry]:
     """The built-in servers the agent enabled (None = all builtins) plus one
     entry per enabled connector installation. Order is stable: bg, ask, then
@@ -136,7 +136,7 @@ def _http_entries(
     mcp_servers: list[str] | None,
     connectors: list[tuple[Any, Any]],
     session_id: str,
-    user_id: str | None = None,
+    user_id: str | None,
 ) -> list[McpServerEntry]:
     """The same namespaces, served over HTTP by this process.
 

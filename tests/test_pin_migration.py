@@ -93,8 +93,8 @@ async def test_existing_rows_come_out_pinned_in_sidebar_order(tmp_path):
     for _ in range(2):  # the second boot must change nothing
         db = Database(path)
         await db.initialize()
-        agents = await db.load_agents(include_archived=True)
-        apps = await db.load_applications(include_archived=True)
+        agents = await db.load_agents(include_archived=True, user_id=None)
+        apps = await db.load_applications(include_archived=True, user_id=None)
         await db.close()
 
         assert _order(agents) == [
@@ -113,9 +113,9 @@ async def test_rows_written_after_the_migration_append(tmp_path):
     db = Database(path)
     await db.initialize()
     await db.save_agent(
-        agent_id="new", name="New", created_at="2026-05-01", updated_at="2026-05-01"
+        agent_id="new", name="New", created_at="2026-05-01", updated_at="2026-05-01", user_id=None
     )
-    agent = await db.get_agent("new")
+    agent = await db.get_agent("new", user_id=None)
     await db.close()
     assert agent is not None
     assert agent["pinned"] is True

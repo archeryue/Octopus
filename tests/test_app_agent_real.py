@@ -54,7 +54,7 @@ async def test_an_app_asks_a_real_agent_about_its_context(tmp_path, monkeypatch)
         agent_api = AppAgentManager()
         agent_api.bind(session_mgr=sessions, db=db, app_mgr=apps)
 
-        agent = await AgentManager(db).create_agent(name=f"Reader {uuid.uuid4().hex[:6]}")
+        agent = await AgentManager(db).create_agent(name=f"Reader {uuid.uuid4().hex[:6]}", user_id=None)
         # The row directly, not create_application: a build turn would cost a
         # second real call and has nothing to do with what's under test.
         app_id = uuid.uuid4().hex[:12]
@@ -72,9 +72,9 @@ async def test_an_app_asks_a_real_agent_about_its_context(tmp_path, monkeypatch)
             entrypoint="index.html",
             status="ready",
             created_at=now,
-            updated_at=now,
+            updated_at=now, user_id=None,
         )
-        row = await db.get_application(app_id)
+        row = await db.get_application(app_id, user_id=None)
 
         out = await agent_api.ask(
             row,
@@ -88,7 +88,7 @@ async def test_an_app_asks_a_real_agent_about_its_context(tmp_path, monkeypatch)
         assert CODEWORD in out["reply"], out
         # It happened in a real conversation session owned by the app, in the
         # app's data directory.
-        session = sessions.get_session(out["conversation_id"])
+        session = sessions.get_session(out["conversation_id"], user_id=None)
         assert session.origin == ORIGIN_APP
         assert session.app_id == app_id
         assert session.working_dir == data_dir_for(app_dir)
@@ -101,7 +101,7 @@ async def test_an_app_asks_a_real_agent_about_its_context(tmp_path, monkeypatch)
         )
         assert CODEWORD in follow_up["reply"], follow_up
         assert follow_up["conversation_id"] == out["conversation_id"]
-        assert len(agent_api.list_conversations(app_id)) == 1
+        assert len(agent_api.list_conversations(app_id, owner=None)) == 1
 
         agent_api.shutdown()
         apps.shutdown()

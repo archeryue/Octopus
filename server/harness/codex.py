@@ -763,7 +763,7 @@ class _DeviceLoginDriver:
         label: str | None = None,
         *,
         reauth_credential_id: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ):
         from ..codex_login import codex_login_manager
 

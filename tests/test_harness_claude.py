@@ -28,7 +28,7 @@ def _assemble_ctx(
 ) -> TurnContext:
     abs_wd = str(Path(wd).resolve())
     cb = assembly.build_callback_env(session_id)
-    entries = assembly.select_mcp_servers(mcp_servers, list(connectors), cb)
+    entries = assembly.select_mcp_servers(mcp_servers, list(connectors), cb, user_id=None)
     sysp = assembly.compose_system_prompt(persona, _OCTOPUS_SYSTEM_PROMPT, list(connectors))
     return TurnContext(
         prompt=prompt, working_dir=abs_wd, resume_id=resume, system_prompt=sysp,

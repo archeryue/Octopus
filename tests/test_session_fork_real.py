@@ -67,7 +67,7 @@ async def _bootstrap(tmp_path, monkeypatch):
 async def _run_turn(mgr, sid, prompt, timeout=180.0):
     """Fire a turn and wait for the session to go idle."""
     await mgr.start_message(sid, prompt)
-    sess = mgr.get_session(sid)
+    sess = mgr.get_session(sid, user_id=None)
     if sess and sess._active_task:
         await asyncio.wait_for(sess._active_task, timeout)
 
@@ -119,11 +119,11 @@ async def test_claude_fork_resumes_pre_branch_context(tmp_path, monkeypatch):
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
     try:
-        octo = await db.get_system_agent()
+        octo = await db.get_system_agent(user_id=None)
         sess = await mgr.create_session(agent_id=octo["id"], name="s",
                                         working_dir=wd, backend="claude-code")
         # Force the cheap model for these recall turns.
-        await am.update_agent(octo["id"], model="haiku")
+        await am.update_agent(octo["id"], model="haiku", user_id=None)
 
         _NO_TOOLS = " Do not use any tools or save anything; just reply in text."
         await _run_turn(mgr, sess.id,
@@ -138,7 +138,7 @@ async def test_claude_fork_resumes_pre_branch_context(tmp_path, monkeypatch):
         # Fork rewinding to the ZEPHYR user message. Claude forks use
         # HISTORY_REPLAY (Phase-5 finding): the first turn replays the truncated
         # transcript into its prompt — no synth-resume race.
-        fork = await mgr.fork_session(sess.id, second_user_seq)
+        fork = await mgr.fork_session(sess.id, second_user_seq, user_id=None)
         assert fork.fork_needs_replay is True
         assert fork.claude_session_id is None  # claude's own id arrives turn 1
 
@@ -173,8 +173,8 @@ async def test_codex_fork_history_replay_then_native_resume(tmp_path, monkeypatc
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
     try:
-        await am.create_agent(name="Codey", backend="codex")
-        agent = await db.get_agent_by_name("Codey")
+        await am.create_agent(name="Codey", backend="codex", user_id=None)
+        agent = await db.get_agent_by_name("Codey", user_id=None)
         sess = await mgr.create_session(agent_id=agent["id"], name="s",
                                         working_dir=wd, backend="codex")
 
@@ -183,7 +183,7 @@ async def test_codex_fork_history_replay_then_native_resume(tmp_path, monkeypatc
         msgs = await db.load_messages(sess.id)
         second_user_seq = _user_seqs(msgs)[1]
 
-        fork = await mgr.fork_session(sess.id, second_user_seq)
+        fork = await mgr.fork_session(sess.id, second_user_seq, user_id=None)
         assert fork.fork_needs_replay is True
         assert fork.claude_session_id is None  # thread id arrives on turn 1
 
@@ -241,8 +241,8 @@ async def test_claude_fork_safe_revert_real_repo(tmp_path, monkeypatch):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "init")
     try:
-        octo = await db.get_system_agent()
-        await am.update_agent(octo["id"], model="haiku")
+        octo = await db.get_system_agent(user_id=None)
+        await am.update_agent(octo["id"], model="haiku", user_id=None)
         sess = await mgr.create_session(agent_id=octo["id"], name="s",
                                         working_dir=str(repo), backend="claude-code")
 
@@ -255,7 +255,7 @@ async def test_claude_fork_safe_revert_real_repo(tmp_path, monkeypatch):
         assert (repo / "notes.txt").exists(), "the agent didn't create the file"
 
         # Fork at M=0 with revert — the seq-0 anchor was clean, so revert runs.
-        fork = await mgr.fork_session(sess.id, 0, revert_files=True)
+        fork = await mgr.fork_session(sess.id, 0, revert_files=True, user_id=None)
         import json
 
         rec = json.loads(fork.fork_revert_record)

@@ -17,6 +17,7 @@ from ..aio import stopped_within
 from ..attachments import delete_session_attachments
 from ..large_prompts import delete_session_large_prompts
 from ..models import MessageContent, SessionDetail, SessionStatus
+from ..scoping import UNSCOPED
 from ..workspace import confine
 from .base import (
     Session,
@@ -80,7 +81,7 @@ class LifecycleMixin(SessionManagerBase):
         """
         if not agent_id:
             raise ValueError("agent_id is required to create a session")
-        agent = await self.db.get_agent(agent_id) if self.db else None
+        agent = await self.db.get_agent(agent_id, user_id=UNSCOPED) if self.db else None  # unscoped: the session's owner is derived from this agent; callers resolved it through their account
         if self.db and agent is None:
             raise ValueError(f"Agent {agent_id} not found")
 
@@ -146,7 +147,7 @@ class LifecycleMixin(SessionManagerBase):
         origin: str = "user",
         backend: str = "claude-code",
     ) -> Session:
-        agent = await self.db.get_agent(agent_id) if (self.db and agent_id) else None
+        agent = await self.db.get_agent(agent_id, user_id=UNSCOPED) if (self.db and agent_id) else None  # unscoped: as create_session: the owner comes from this agent
         owner_id = (agent or {}).get("user_id")
         extra_roots = await self._owner_extra_roots(owner_id)
         sid = uuid.uuid4().hex[:12]
@@ -357,7 +358,7 @@ class LifecycleMixin(SessionManagerBase):
         return evicted
 
     async def list_archived_sessions(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Return SessionInfo-shaped dicts for every archived DB row.
 
@@ -402,7 +403,7 @@ class LifecycleMixin(SessionManagerBase):
         return out
 
     async def load_archived_session_detail(
-        self, session_id: str, user_id: str | None = None
+        self, session_id: str, user_id: str | None
     ) -> SessionDetail | None:
         """Read full message history for an archived session straight
         from the DB. Returns None if the id isn't an archived row — or isn't
@@ -456,7 +457,7 @@ class LifecycleMixin(SessionManagerBase):
         )
 
     async def unarchive_session(
-        self, session_id: str, user_id: str | None = None
+        self, session_id: str, user_id: str | None
     ) -> Session:
         """Flip archived=0 in the DB and reload the row into memory.
 
@@ -506,7 +507,7 @@ class LifecycleMixin(SessionManagerBase):
         # session's dir, so the read-time fallback stays valid (§5.5). Done
         # before the DB delete so the descendant message rows are still
         # readable for their attachment references.
-        await self._blit_attachments_to_descendant_forks(session_id)
+        await self._blit_attachments_to_descendant_forks(session_id, session.user_id)
         if self.db:
             await self.db.delete_session(session_id)
         # Best-effort: wipe any uploaded files for this session. We do

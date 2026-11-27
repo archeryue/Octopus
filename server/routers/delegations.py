@@ -64,7 +64,7 @@ class FollowUpDelegationRequest(BaseModel):
 
 
 def _require_session(
-    session_manager: SessionManager, session_id: str, user_id: str | None = None
+    session_manager: SessionManager, session_id: str, user_id: str | None
 ) -> None:
     """Live sessions only — delegations attach to in-memory sessions so
     the broadcast listener has a target. Archived sessions are
@@ -105,7 +105,7 @@ async def start_delegation(
             parent_session_id=session_id,
             agent_name=req.agent_name,
             request=req.request,
-            files=req.files,
+            files=req.files, user_id=user_id,
         )
     except DelegationError as e:
         raise HTTPException(e.status_code, str(e))
@@ -199,7 +199,7 @@ async def follow_up_delegation(
         rec = await delegation_manager.follow_up_delegation(
             parent_session_id=session_id,
             delegation_id=delegation_id,
-            request=req.request,
+            request=req.request, user_id=user_id,
         )
     except DelegationError as e:
         raise HTTPException(e.status_code, str(e))
@@ -236,7 +236,7 @@ async def answer_delegation_question(
         )
     try:
         return await delegation_manager.answer_pending_question(
-            delegation_id, req.choice
+            delegation_id, req.choice, user_id=user_id
         )
     except DelegationError as e:
         raise HTTPException(e.status_code, str(e))

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 from .monitor import Event as _MonEvent
 from .monitor import record as _mon_record
+from .scoping import UNSCOPED
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class ScheduleRunner:
 
     async def initialize(self) -> None:
         now = datetime.now(UTC)
-        for row in await self._db.load_schedules():
+        for row in await self._db.load_schedules(user_id=UNSCOPED):  # unscoped: registers every account's schedules at startup
             if row.get("run_at"):
                 # One-time schedule: if the fire time is already past, it was
                 # missed while the server was down. Delete it rather than
@@ -216,7 +217,7 @@ class ScheduleRunner:
         """
         if not origin_session_id:
             return None
-        session = self._session_mgr.get_session(origin_session_id)
+        session = self._session_mgr.get_session(origin_session_id, user_id=UNSCOPED)  # unscoped: checked against the schedule's own agent just below
         if session is None:
             return None
         if session.agent_id != agent_id:
@@ -246,7 +247,7 @@ class ScheduleRunner:
         """The schedule's current row, or None if it was deleted between the
         job firing and this lookup."""
         try:
-            rows = await self._db.load_schedules()
+            rows = await self._db.load_schedules(user_id=UNSCOPED)  # unscoped: the runner fires every account's schedules
         except Exception:
             logger.exception("Schedule %s: could not read its row", schedule_id)
             return None
@@ -281,7 +282,7 @@ class ScheduleRunner:
         A fire queued behind the user's in-flight turn is fine and by design;
         a *second* fire queued behind the first one is a pile-up.
         """
-        session = self._session_mgr.get_session(session_id)
+        session = self._session_mgr.get_session(session_id, user_id=UNSCOPED)  # unscoped: a fire's backlog check, on the server's behalf
         return bool(session and session._pending_queue)
 
     def _previous_fire_running(self, row: dict | None) -> bool:
@@ -293,7 +294,7 @@ class ScheduleRunner:
         sid = (row or {}).get("last_run_session_id")
         if not sid:
             return False
-        session = self._session_mgr.get_session(sid)
+        session = self._session_mgr.get_session(sid, user_id=UNSCOPED)  # unscoped: a fire's overlap check, on the server's behalf
         if session is None:
             return False
         return session.status != SessionStatus.idle or bool(session._pending_queue)

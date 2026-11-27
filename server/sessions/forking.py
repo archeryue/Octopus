@@ -74,7 +74,7 @@ class ForkingMixin(SessionManagerBase):
                     if not eff_cred_id:
                         eff_cred_id = row.get("credential_id")
                     if not eff_cred_id and row.get("agent_id") and self.db:
-                        ag = await self.db.get_agent(row["agent_id"])
+                        ag = await self.db.get_agent(row["agent_id"], user_id=row["user_id"])
                         eff_cred_id = ag.get("credential_id") if ag else None
                     cred = await self.resolve_credential_by_id(
                         eff_cred_id,
@@ -169,7 +169,7 @@ class ForkingMixin(SessionManagerBase):
         *,
         revert_files: bool = False,
         label: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> Session:
         """Fork `parent_id` by rewinding to *before* the user message at
         `seq=rewind_to_msg_seq` and re-spawning as a new branch
@@ -426,7 +426,7 @@ class ForkingMixin(SessionManagerBase):
             parent._forking = False
 
     @staticmethod
-    def _fork_copy_base(user_id: str | None = None) -> str:
+    def _fork_copy_base(user_id: str | None) -> str:
         """Base dir holding an account's /fork working-dir copies
         (session-fork.md): `paths_for(owner).forks` — `settings.fork_dir`
         before accounts, `<users_root>/<id>/forks` after. The copy is the
@@ -436,7 +436,7 @@ class ForkingMixin(SessionManagerBase):
 
     @staticmethod
     def _fork_copy_dest(
-        src_working_dir: str, fork_id: str, user_id: str | None = None
+        src_working_dir: str, fork_id: str, user_id: str | None
     ) -> str:
         """Destination for a /fork working-dir copy: <forks>/<name>-<id>
         (session-fork.md). Keeps the project basename for readability +
@@ -447,7 +447,7 @@ class ForkingMixin(SessionManagerBase):
         return os.path.join(base, f"{name}-{fork_id}")
 
     @staticmethod
-    def _is_fork_copy_dir(working_dir: str | None, user_id: str | None = None) -> bool:
+    def _is_fork_copy_dir(working_dir: str | None, user_id: str | None) -> bool:
         """True iff `working_dir` is a private /fork copy (under the owner's
         fork base) and so safe to delete on cleanup — a /rewind fork instead
         SHARES the parent's dir, which must never be removed.
@@ -484,7 +484,7 @@ class ForkingMixin(SessionManagerBase):
         parent_id: str,
         *,
         label: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> Session:
         """`/fork`: duplicate `parent_id` at HEAD onto an INDEPENDENT full copy
         of its working directory (session-fork.md). The new session carries
@@ -709,7 +709,7 @@ class ForkingMixin(SessionManagerBase):
         self,
         parent_id: str,
         rewind_to_msg_seq: int,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> dict[str, Any]:
         """Run the side-effect classifier + revert preflight for the popover
         WITHOUT committing anything (session-rewind.md §5.6.2). Powers
@@ -754,14 +754,14 @@ class ForkingMixin(SessionManagerBase):
             "can_fork": get_harness(parent.backend).can_fork,
         }
 
-    async def fork_ancestor_ids(self, session_id: str) -> list[str]:
+    async def fork_ancestor_ids(self, session_id: str, user_id: str | None) -> list[str]:
         """The `forked_from_session_id` chain above `session_id` (nearest
         first), reading archived rows too so the walk survives parent archive
         (session-rewind.md §5.1 step 5.2 read-time fallback). Visited-set
         guarded against corrupted pointers."""
         if self.db is None:
             return []
-        rows = {r["id"]: r for r in await self.db.load_sessions(include_archived=True)}
+        rows = {r["id"]: r for r in await self.db.load_sessions(include_archived=True, user_id=user_id)}
         out: list[str] = []
         seen: set[str] = set()
         cur = rows.get(session_id)
@@ -774,14 +774,14 @@ class ForkingMixin(SessionManagerBase):
             cur = rows.get(pid)
         return out
 
-    async def fork_descendant_ids(self, session_id: str) -> list[str]:
+    async def fork_descendant_ids(self, session_id: str, user_id: str | None) -> list[str]:
         """Every fork descending from `session_id` at ANY depth (breadth-first,
         visited-set guard — session-rewind.md §5.5). Uncapped depth: fork
         chains are a static DAG of past branches, so 'don't loop' is the only
         invariant worth enforcing."""
         if self.db is None:
             return []
-        rows = await self.db.load_sessions(include_archived=True)
+        rows = await self.db.load_sessions(include_archived=True, user_id=user_id)
         children: dict[str, list[str]] = {}
         for r in rows:
             p = r.get("forked_from_session_id")
@@ -802,14 +802,16 @@ class ForkingMixin(SessionManagerBase):
             frontier = nxt
         return out
 
-    async def _blit_attachments_to_descendant_forks(self, session_id: str) -> None:
+    async def _blit_attachments_to_descendant_forks(
+        self, session_id: str, user_id: str | None
+    ) -> None:
         """Before a session's attachment dir is removed, materialize into each
         descendant fork's own dir any attachment file the fork references only
         by metadata (session-rewind.md §5.5) — keeping the read-time
         fallback valid after this parent is gone."""
         if self.db is None:
             return
-        descendants = await self.fork_descendant_ids(session_id)
+        descendants = await self.fork_descendant_ids(session_id, user_id=user_id)
         if not descendants:
             return
         from ..attachments import blit_attachment, get_path_with_fork_fallback
@@ -819,7 +821,7 @@ class ForkingMixin(SessionManagerBase):
                 msgs = await self.db.load_messages(fork_id)
             except Exception:
                 continue
-            ancestors = await self.fork_ancestor_ids(fork_id)
+            ancestors = await self.fork_ancestor_ids(fork_id, user_id=user_id)
             for m in msgs:
                 for att in m.get("attachments") or []:
                     aid = att.get("id")

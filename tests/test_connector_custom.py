@@ -221,9 +221,9 @@ async def test_delete_custom_cascades_installations(db):
         client_id="cid", client_secret="csec",
     )
     inst = await m.complete_install(
-        kind="linear", token_set=OAuthTokenSet("at", "rt", time.time() + 3600)
+        kind="linear", token_set=OAuthTokenSet("at", "rt", time.time() + 3600), user_id=None
     )
-    assert await m.get_installation(inst["id"]) is not None
+    assert await m.get_installation(inst["id"], user_id=None) is not None
     await m.delete_custom_connector("linear")
     # Installation of that kind is gone too.
-    assert await m.get_installation(inst["id"]) is None
+    assert await m.get_installation(inst["id"], user_id=None) is None

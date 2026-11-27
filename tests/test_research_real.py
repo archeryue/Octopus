@@ -129,7 +129,7 @@ async def test_real_codex_deep_research_end_to_end(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rm_mod, "run_research", small_run)
 
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     # Bind the session to the directory-backed codex credential id — the
     # manager resolves it to its CODEX_HOME (no DB row needed).
     session = await mgr.create_session(
@@ -139,6 +139,7 @@ async def test_real_codex_deep_research_end_to_end(tmp_path, monkeypatch):
     row = await rm.start(
         session.id,
         "What is the latest stable version of Python 3? Cite python.org.",
+        session.user_id,
     )
     await asyncio.wait_for(rm._tasks[row["id"]], timeout=360)
 

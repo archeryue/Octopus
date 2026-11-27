@@ -128,7 +128,7 @@ class AgentsMixin(DatabaseBase):
         tool_deny: str = "",
         is_system: bool = False,
         subagents: list[dict[str, Any]] | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> None:
         await self._ensure_connected()
         servers_json = json.dumps(
@@ -152,7 +152,7 @@ class AgentsMixin(DatabaseBase):
         await self.conn.commit()
 
     async def load_agents(
-        self, *, include_archived: bool = False, user_id: str | None = None
+        self, *, include_archived: bool = False, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Agents, optionally only one account's (multi-tenancy.md §5).
 
@@ -182,7 +182,7 @@ class AgentsMixin(DatabaseBase):
         return [self._row_to_agent(row) for row in rows]
 
     async def get_agent(
-        self, agent_id: str, user_id: str | None = None
+        self, agent_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """One agent, or None — including when it exists and belongs to someone
         else, which a caller must not be able to tell from "no such agent"."""
@@ -202,7 +202,7 @@ class AgentsMixin(DatabaseBase):
         name: str,
         *,
         include_archived: bool = False,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> dict[str, Any] | None:
         """One agent by name, within an account.
 
@@ -227,7 +227,7 @@ class AgentsMixin(DatabaseBase):
         return self._row_to_agent(row) if row else None
 
     async def get_system_agent(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> dict[str, Any] | None:
         """This account's protected Default Agent (is_system=1).
 
@@ -260,12 +260,15 @@ class AgentsMixin(DatabaseBase):
             "subagents",
             "archived",
         }
+        # A field this cannot write is an error, not a no-op: skipping unknown
+        # fields is how `/model` once went unsaved (update_session_field).
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"update_agent cannot write {sorted(unknown)}")
         # credential_id / model / avatar are nullable and may be cleared.
         nullable = {"credential_id", "model", "avatar"}
         updates: dict[str, Any] = {}
         for k, v in fields.items():
-            if k not in allowed:
-                continue
             if v is None and k not in nullable:
                 continue
             if k in ("mcp_servers", "subagents"):

@@ -43,7 +43,7 @@ async def rm(mgr, db):
 
 
 async def _session(mgr, db, *, backend="claude-code"):
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     return await mgr.create_session(agent["id"], "S", "/tmp", backend=backend)
 
 
@@ -86,7 +86,7 @@ async def test_start_completes_and_injects_report(rm, mgr, db, monkeypatch):
     monkeypatch.setattr(rm_mod, "run_research", fake_run_research)
 
     session = await _session(mgr, db)
-    row = await rm.start(session.id, "what is X?")
+    row = await rm.start(session.id, "what is X?", None)
     rid = row["id"]
     # let the background task finish
     await asyncio.wait_for(rm._tasks[rid], timeout=5)
@@ -111,7 +111,7 @@ async def test_start_rejects_backend_without_web(rm, mgr, db, monkeypatch):
 
     monkeypatch.setattr(rm_mod, "get_harness", lambda _b: _NoWeb())
     with pytest.raises(rm_mod.ResearchError) as ei:
-        await rm.start(session.id, "q")
+        await rm.start(session.id, "q", None)
     assert ei.value.status_code == 409
 
 
@@ -128,7 +128,7 @@ async def test_cancel_marks_cancelled(rm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", lambda *a, **k: asyncio.sleep(0))
 
     session = await _session(mgr, db)
-    row = await rm.start(session.id, "q")
+    row = await rm.start(session.id, "q", None)
     rid = row["id"]
     await asyncio.wait_for(started.wait(), timeout=5)
     # cancel() records the state transition BEFORE interrupting, so the

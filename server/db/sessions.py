@@ -30,7 +30,7 @@ class SessionsMixin(DatabaseBase):
         backend: str = "claude-code",
         parent_session_id: str | None = None,
         delegation_request: str | None = None,
-        user_id: str | None = None,
+        *, user_id: str | None,
         app_id: str | None = None,
     ) -> None:
         await self._ensure_connected()
@@ -73,7 +73,7 @@ class SessionsMixin(DatabaseBase):
         parent_id: str,
         backend: str,
         model: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
         agent_id: str | None,
         credential_id: str | None,
         resume_id: str | None,
@@ -124,7 +124,7 @@ class SessionsMixin(DatabaseBase):
             raise
 
     async def load_sessions(
-        self, *, include_archived: bool = False, user_id: str | None = None
+        self, *, include_archived: bool = False, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Every session row, or only one account's (multi-tenancy.md §5).
 

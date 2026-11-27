@@ -31,7 +31,7 @@ class ConnectorsMixin(DatabaseBase):
         scopes: list[str] | None = None,
         enable_by_default: bool = False,
         token_expires_at: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
@@ -55,7 +55,7 @@ class ConnectorsMixin(DatabaseBase):
         await self.conn.commit()
 
     async def load_connector_installations(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Every installation, or one account's (multi-tenancy.md §5).
 
@@ -73,7 +73,7 @@ class ConnectorsMixin(DatabaseBase):
         return [self._row_to_connector(row) for row in rows]
 
     async def get_connector_installation(
-        self, installation_id: str, user_id: str | None = None
+        self, installation_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """One installation — `None` for "belongs to someone else" as much as
         for "does not exist"."""
@@ -91,7 +91,7 @@ class ConnectorsMixin(DatabaseBase):
         return self._row_to_connector(row) if row else None
 
     async def get_connector_installation_by_account(
-        self, kind: str, external_account_id: str, user_id: str | None = None
+        self, kind: str, external_account_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """Look up by (kind, external account) — the dedup key the install
         flow upserts on. Per account, matching the unique index: two people

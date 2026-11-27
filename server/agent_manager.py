@@ -27,14 +27,14 @@ class AgentManager:
         self.db = db
 
     async def list_agents(
-        self, *, include_archived: bool = False, user_id: str | None = None
+        self, *, include_archived: bool = False, user_id: str | None
     ) -> list[dict[str, Any]]:
         return await self.db.load_agents(
             include_archived=include_archived, user_id=user_id
         )
 
     async def get_agent(
-        self, agent_id: str, user_id: str | None = None
+        self, agent_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """One agent, scoped when a scope is given. `None` covers "belongs to
         someone else" as well as "does not exist", which a caller must not be
@@ -42,7 +42,7 @@ class AgentManager:
         return await self.db.get_agent(agent_id, user_id=user_id)
 
     async def get_default_agent(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> dict[str, Any] | None:
         """This account's protected Default Agent (is_system=1)."""
         return await self.db.get_system_agent(user_id)
@@ -56,7 +56,7 @@ class AgentManager:
         system_prompt: str = "",
         model: str | None = None,
         credential_id: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
         backend: str = "claude-code",
         mcp_servers: list[str] | None = None,
         tool_allow: str = "",
@@ -89,7 +89,7 @@ class AgentManager:
             is_system=False,
             user_id=user_id,
         )
-        agent = await self.db.get_agent(agent_id)
+        agent = await self.db.get_agent(agent_id, user_id=user_id)
         assert agent is not None
         # Provision the agent's canonical memory/ dir up front; also ensured
         # lazily per turn. Under the owner's root (multi-tenancy.md §6), so two
@@ -98,7 +98,7 @@ class AgentManager:
         return agent
 
     async def update_agent(
-        self, agent_id: str, user_id: str | None = None, **fields: Any
+        self, agent_id: str, user_id: str | None, **fields: Any
     ) -> dict[str, Any]:
         agent = await self.db.get_agent(agent_id, user_id=user_id)
         if agent is None:
@@ -120,7 +120,7 @@ class AgentManager:
                 agent.get("user_id"),
             )
         await self.db.update_agent(agent_id, **fields)
-        updated = await self.db.get_agent(agent_id)
+        updated = await self.db.get_agent(agent_id, user_id=user_id)
         assert updated is not None
         return updated
 
@@ -155,12 +155,12 @@ class AgentManager:
         if agent["is_system"]:
             raise AgentError("The Default Agent cannot be archived")
         await self.db.archive_agent(agent_id)
-        archived = await self.db.get_agent(agent_id)
+        archived = await self.db.get_agent(agent_id, user_id=user_id)
         assert archived is not None
         return archived
 
     async def unarchive_agent(
-        self, agent_id: str, user_id: str | None = None
+        self, agent_id: str, user_id: str | None
     ) -> dict[str, Any]:
         """Bring an archived agent back. Refuses if a live agent has taken the
         name in the meantime — the unique index only covers live rows, so two
@@ -183,12 +183,12 @@ class AgentManager:
         # (where it was, if it was pinned when it left).
         await self.db.set_agent_pinned(agent_id, True)
         agent_memory.ensure_agent_dirs(agent_id, agent.get("user_id"))
-        restored = await self.db.get_agent(agent_id)
+        restored = await self.db.get_agent(agent_id, user_id=user_id)
         assert restored is not None
         return restored
 
     async def set_pinned(
-        self, agent_id: str, pinned: bool, user_id: str | None = None
+        self, agent_id: str, pinned: bool, user_id: str | None
     ) -> dict[str, Any]:
         """Pin an agent to the sidebar or unpin it (sidebar-pins.md).
 
@@ -205,12 +205,12 @@ class AgentManager:
         if agent["is_system"] and not pinned:
             raise AgentError("The Default Agent is always pinned")
         await self.db.set_agent_pinned(agent_id, pinned)
-        updated = await self.db.get_agent(agent_id)
+        updated = await self.db.get_agent(agent_id, user_id=user_id)
         assert updated is not None
         return updated
 
     async def reorder_pins(
-        self, ordered_ids: list[str], user_id: str | None = None
+        self, ordered_ids: list[str], user_id: str | None
     ) -> list[dict[str, Any]]:
         """Set the sidebar order of the pinned agents; returns every live
         agent. Every id must name a pinned, live agent of this account's,

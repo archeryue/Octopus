@@ -47,7 +47,7 @@ def _record_to_json(rec: BgTaskRecord) -> dict[str, Any]:
 
 
 def _require_session(
-    session_manager: SessionManager, session_id: str, user_id: str | None = None
+    session_manager: SessionManager, session_id: str, user_id: str | None
 ) -> str:
     """Live sessions only — bg tasks attach to in-memory sessions so
     the cross-turn delivery has a target. Archived sessions are

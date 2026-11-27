@@ -363,13 +363,13 @@ class TestOwnership:
         mgr, db = users
         # A pre-accounts install: an agent, a session and a credential, none of
         # which knows about users.
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         await db.save_session(
             session_id="s1",
             name="old work",
             working_dir="/tmp",
             created_at="2026-01-01T00:00:00Z",
-            agent_id=agent["id"],
+            agent_id=agent["id"], user_id=None,
         )
         orphans = await db.count_orphan_rows()
         assert orphans.get("agents", 0) >= 1 and orphans.get("sessions", 0) == 1
@@ -380,7 +380,7 @@ class TestOwnership:
         assert await db.count_orphan_rows() == {}
 
         # The row itself, not just the counter.
-        loaded = {r["id"]: r for r in await db.load_sessions()}
+        loaded = {r["id"]: r for r in await db.load_sessions(user_id=None)}
         assert loaded["s1"]["user_id"] == user["id"]
 
         # A second run moves nothing: the predicate is "unowned", not a stamp.

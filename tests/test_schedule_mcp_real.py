@@ -95,7 +95,7 @@ async def test_real_claude_schedules_a_weekday_morning_run(tmp_path, monkeypatch
     model learns the field order."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         assert agent is not None
         session = await session_manager.create_session(
             agent_id=agent["id"], name="sched", working_dir=wd
@@ -111,7 +111,7 @@ async def test_real_claude_schedules_a_weekday_morning_run(tmp_path, monkeypatch
             "crontab. Reply with the schedule id when it's set.",
         )
 
-        rows = await db.load_schedules()
+        rows = await db.load_schedules(user_id=None)
         assert len(rows) == 1, f"expected one schedule, got {rows}"
         row = rows[0]
         assert row["agent_id"] == agent["id"]
@@ -141,7 +141,7 @@ async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monke
     pause rather than delete, which is what the tool docs push toward."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         assert agent is not None
         session = await session_manager.create_session(
             agent_id=agent["id"], name="sched", working_dir=wd
@@ -156,7 +156,7 @@ async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monke
             session_manager=session_manager,
             interval_seconds=900,
             recurrence_label="Every 15m",
-            origin_session_id=session.id,
+            origin_session_id=session.id, user_id=None,
         )
 
         await _turn(
@@ -166,7 +166,7 @@ async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monke
             "with mcp__schedule__update; don't use any other tool.",
         )
 
-        rows = await db.load_schedules()
+        rows = await db.load_schedules(user_id=None)
         assert [r["id"] for r in rows] == [seeded["id"]], "the schedule was deleted"
         assert rows[0]["enabled"] is False, "the schedule is still running"
     finally:
@@ -183,7 +183,7 @@ async def test_real_codex_schedules_an_interval_run(tmp_path, monkeypatch):
         from server.agent_manager import AgentManager
 
         am = AgentManager(db)
-        agent = await am.create_agent(name="Codexy", backend="codex")
+        agent = await am.create_agent(name="Codexy", backend="codex", user_id=None)
         session = await session_manager.create_session(
             agent_id=agent["id"], name="sched", working_dir=wd, backend="codex"
         )
@@ -198,7 +198,7 @@ async def test_real_codex_schedules_an_interval_run(tmp_path, monkeypatch):
             "touch the system crontab and don't use any other tool.",
         )
 
-        rows = await db.load_schedules()
+        rows = await db.load_schedules(user_id=None)
         assert len(rows) == 1, f"expected one schedule, got {rows}"
         assert rows[0]["interval_seconds"] == 1800
         assert rows[0]["agent_id"] == agent["id"]

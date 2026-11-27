@@ -215,7 +215,7 @@ class ConnectorManager:
         return out
 
     async def list_installations(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """This account's connected accounts. An installation *is* somebody's
         access to a third-party account, so this is the per-account half of a
@@ -223,7 +223,7 @@ class ConnectorManager:
         return await self.db.load_connector_installations(user_id=user_id)
 
     async def get_installation(
-        self, installation_id: str, user_id: str | None = None
+        self, installation_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         return await self.db.get_connector_installation(installation_id, user_id)
 
@@ -233,7 +233,7 @@ class ConnectorManager:
         kind: str,
         token_set: OAuthTokenSet,
         requested_label: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> dict[str, Any]:
         """Persist a freshly-authorized installation, upserting on the
         provider account so re-auth of the same account overwrites.
@@ -289,22 +289,22 @@ class ConnectorManager:
                 token_expires_at=token_expires_at,
                 user_id=user_id,
             )
-        inst = await self.db.get_connector_installation(iid)
+        inst = await self.db.get_connector_installation(iid, user_id=user_id)
         assert inst is not None
         return inst
 
     async def update_installation(
-        self, installation_id: str, user_id: str | None = None, **fields: Any
+        self, installation_id: str, user_id: str | None, **fields: Any
     ) -> dict[str, Any]:
         if await self.db.get_connector_installation(installation_id, user_id) is None:
             raise ConnectorError("connector installation not found")
         await self.db.update_connector_installation(installation_id, **fields)
-        updated = await self.db.get_connector_installation(installation_id)
+        updated = await self.db.get_connector_installation(installation_id, user_id=user_id)
         assert updated is not None
         return updated
 
     async def delete_installation(
-        self, installation_id: str, user_id: str | None = None
+        self, installation_id: str, user_id: str | None
     ) -> None:
         # Resolved within the account first: a DELETE straight to the id would
         # remove anybody's, and report the same success either way.
@@ -317,7 +317,7 @@ class ConnectorManager:
         self,
         installation_id: str,
         error_code: str = "invalid_grant",
-        user_id: str | None = None,
+        *, user_id: str | None,
     ) -> None:
         if await self.db.get_connector_installation(installation_id, user_id) is None:
             raise ConnectorError("connector installation not found")
@@ -343,7 +343,7 @@ class ConnectorManager:
         return lock
 
     async def get_access_token(
-        self, installation_id: str, user_id: str | None = None
+        self, installation_id: str, user_id: str | None
     ) -> dict[str, Any]:
         """Return {access_token, expires_at_epoch, api_base}, refreshing
         server-side if near expiry. On refresh failure marks needs_reconnect
@@ -423,7 +423,7 @@ class ConnectorManager:
         agent_id: str,
         installation_id: str,
         enabled: bool,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> None:
         if await self.db.get_connector_installation(installation_id, user_id) is None:
             raise ConnectorError("connector installation not found")
@@ -433,7 +433,7 @@ class ConnectorManager:
         self,
         agent_id: str,
         installation_ids: list[str],
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> list[str]:
         current = set(await self.db.get_agent_connector_ids(agent_id))
         target = set(installation_ids)

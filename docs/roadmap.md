@@ -56,6 +56,11 @@ rule, on write *and* on use", §7.1):
   browser), and a structural test lists every sender.
 - Audit the remaining internal helpers still called without a `user_id` (the
   legacy single-user signatures), so scoping is never optional by default.
+  **Fixed** (step 4): `user_id` has no default anywhere in `server/` outside
+  FastAPI dependencies; a cross-account read is written `UNSCOPED` with its
+  reason, never in a request handler (`tests/test_scoping_explicit.py`). The
+  audit found an archived session's transcript readable by any account that
+  knew its id, and a connector route that would have 500ed on every call.
 
 **Schedules and the harness** (§4, §5):
 

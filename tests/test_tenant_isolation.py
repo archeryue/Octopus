@@ -359,7 +359,7 @@ async def test_one_account_cannot_run_the_box_out_of_memory(two_accounts, monkey
         # Far enough to prove the quota did not refuse it; the turn itself
         # needs a CLI, which is the real tier's business.
         session_manager._check_turn_quota(
-            session_manager.get_session(vera_second.id)
+            session_manager.get_session(vera_second.id, user_id=None)
         )
     finally:
         busy.cancel()
@@ -403,10 +403,10 @@ async def test_two_accounts_can_both_have_an_application_called_notes(two_accoun
     application_manager.bind(db=ctx["db"], session_mgr=session_manager)
 
     first = await application_manager.create_application(
-        name="Notes", description="Archer's", agent_id=ctx["archer"]["agent"]["id"]
+        name="Notes", description="Archer's", agent_id=ctx["archer"]["agent"]["id"], user_id=None
     )
     second = await application_manager.create_application(
-        name="Notes", description="Vera's", agent_id=ctx["vera"]["agent"]["id"]
+        name="Notes", description="Vera's", agent_id=ctx["vera"]["agent"]["id"], user_id=None
     )
 
     assert first["user_id"] == ctx["archer"]["user"]["id"]
@@ -418,7 +418,7 @@ async def test_two_accounts_can_both_have_an_application_called_notes(two_accoun
     # Still taken within one account.
     with pytest.raises(Exception) as e:
         await application_manager.create_application(
-            name="notes", description="again", agent_id=ctx["archer"]["agent"]["id"]
+            name="notes", description="again", agent_id=ctx["archer"]["agent"]["id"], user_id=None
         )
     assert "already exists" in str(e.value)
 
@@ -561,7 +561,7 @@ async def test_an_agent_belongs_to_the_account_that_made_it(two_accounts):
     assert made.status_code == 201, made.text
     agent_id = made.json()["id"]
 
-    row = await ctx["db"].get_agent(agent_id)
+    row = await ctx["db"].get_agent(agent_id, user_id=None)
     assert row["user_id"] == ctx["vera"]["user"]["id"], "the agent has no owner"
 
     listed = await c.get("/api/agents", headers=vera)
@@ -601,7 +601,7 @@ async def test_nobody_can_rename_pin_or_restore_someone_elses_agent(two_accounts
         )
 
     # Untouched.
-    still = await ctx["db"].get_agent(victim)
+    still = await ctx["db"].get_agent(victim, user_id=None)
     assert still["name"] == "Archer's agent"
 
 

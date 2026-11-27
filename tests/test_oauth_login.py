@@ -88,7 +88,7 @@ def test_split_code_handles_both_formats():
 @pytest.mark.asyncio
 async def test_start_returns_authorize_url_with_pkce_params():
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
     assert session.state == LoginState.awaiting_code
     assert session.provider_name == "claude-code"
 
@@ -110,8 +110,8 @@ async def test_start_returns_authorize_url_with_pkce_params():
 @pytest.mark.asyncio
 async def test_two_starts_get_independent_verifiers():
     mgr = OAuthLoginManager()
-    s1 = await mgr.start()
-    s2 = await mgr.start()
+    s1 = await mgr.start(user_id=None)
+    s2 = await mgr.start(user_id=None)
     assert s1.id != s2.id
     assert s1._verifier != s2._verifier
     assert s1._state != s2._state
@@ -121,7 +121,7 @@ async def test_two_starts_get_independent_verifiers():
 async def test_start_unknown_provider_raises():
     mgr = OAuthLoginManager()
     with pytest.raises(KeyError, match="unknown OAuth provider"):
-        await mgr.start("not-a-provider")
+        await mgr.start("not-a-provider", user_id=None)
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ def _patch_claude_provider(monkeypatch, *, exchange=None, mint=None, refresh=Non
 async def test_submit_code_happy_path(monkeypatch):
     """code → token endpoint → access_token → api-key endpoint → sk-ant- key."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     calls: list[tuple[str, dict]] = []
 
@@ -178,7 +178,7 @@ async def test_submit_code_accepts_bare_code_without_state(monkeypatch):
     """If the user only pasted the code half (no #state), it still works
     but we skip the state check."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     async def fake_exchange(*, code, code_verifier, state):
         return _fresh_token_set(access_token="tok")
@@ -197,7 +197,7 @@ async def test_submit_code_falls_back_to_oauth_when_scope_missing(monkeypatch):
     """Pro/Max account: mint_api_key raises ScopeMissingError → store
     the OAuthTokenSet instead of an API key."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     ts = _fresh_token_set(
         access_token="sk-ant-oat01-personal",
@@ -228,7 +228,7 @@ async def test_submit_code_scope_missing_without_refresh_token_errors(monkeypatc
     """If we somehow get a scope error AND no refresh_token, we can't
     sustain auth — surface this as a login error (not silent success)."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     async def fake_exchange(*, code, code_verifier, state):
         return _fresh_token_set(refresh_token=None)
@@ -252,7 +252,7 @@ async def test_submit_code_scope_missing_without_refresh_token_errors(monkeypatc
 async def test_submit_code_wrong_state_rejected(monkeypatch):
     """Mismatched state must abort before any network call."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     called = False
 
@@ -272,7 +272,7 @@ async def test_submit_code_wrong_state_rejected(monkeypatch):
 @pytest.mark.asyncio
 async def test_submit_code_token_endpoint_failure(monkeypatch):
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     async def fake_exchange(*, code, code_verifier, state):
         raise RuntimeError("token endpoint returned 400: invalid_grant")
@@ -289,7 +289,7 @@ async def test_submit_code_api_key_endpoint_failure(monkeypatch):
     """Non-scope api-key failures still surface as login errors —
     only ScopeMissingError triggers the fallback."""
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     async def fake_exchange(*, code, code_verifier, state):
         return _fresh_token_set(access_token="good-access-token")
@@ -314,7 +314,7 @@ async def test_submit_code_unknown_id_raises():
 @pytest.mark.asyncio
 async def test_submit_code_wrong_state_raises_on_completed_session(monkeypatch):
     mgr = OAuthLoginManager()
-    session = await mgr.start()
+    session = await mgr.start(user_id=None)
 
     async def fake_exchange(*, code, code_verifier, state):
         return _fresh_token_set(access_token="tok")
@@ -337,7 +337,7 @@ async def test_submit_code_wrong_state_raises_on_completed_session(monkeypatch):
 @pytest.mark.asyncio
 async def test_cancel_is_idempotent():
     mgr = OAuthLoginManager()
-    s = await mgr.start()
+    s = await mgr.start(user_id=None)
     await mgr.cancel(s.id)
     assert mgr.get(s.id).state == LoginState.cancelled
     await mgr.cancel(s.id)
@@ -346,8 +346,8 @@ async def test_cancel_is_idempotent():
 @pytest.mark.asyncio
 async def test_shutdown_clears_state():
     mgr = OAuthLoginManager()
-    await mgr.start()
-    await mgr.start()
+    await mgr.start(user_id=None)
+    await mgr.start(user_id=None)
     assert len(mgr._sessions) == 2
     await mgr.shutdown()
     assert mgr._sessions == {}

@@ -114,7 +114,7 @@ class OutcomesMixin(SessionManagerBase):
                 cred_id, RefreshErrorCode.invalid_credentials
             )
             if self.db:
-                row = await self.db.get_credential(cred_id)
+                row = await self.db.get_credential(cred_id, user_id=session.user_id)
                 if row:
                     label = row.get("label")
         display = self._BACKEND_DISPLAY.get(backend, backend)

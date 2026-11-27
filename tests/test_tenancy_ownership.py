@@ -55,7 +55,7 @@ async def test_archiving_another_accounts_agent_is_refused_and_changes_nothing(t
     )
 
     assert resp.status_code == 404
-    row = await ctx["db"].get_agent(vera_agent)
+    row = await ctx["db"].get_agent(vera_agent, user_id=None)
     assert row is not None and not row["archived"], "Vera's agent was archived"
     assert vera_session in session_manager.sessions, "Vera's sessions were evicted"
 
@@ -72,7 +72,7 @@ async def test_deleting_another_accounts_agent_is_refused_and_changes_nothing(tw
     )
 
     assert resp.status_code == 404
-    assert await ctx["db"].get_agent(spare["id"]) is not None, "Vera's agent was deleted"
+    assert await ctx["db"].get_agent(spare["id"], user_id=None) is not None, "Vera's agent was deleted"
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_another_accounts_credential_cannot_be_attached(two_accounts, whic
     ctx = two_accounts
     vera_cred = await _credential(ctx["db"], user_id=ctx["vera"]["user"]["id"])
     before_sessions = set(session_manager.sessions)
-    before_agents = {a["id"]: a for a in await ctx["db"].load_agents(include_archived=True)}
+    before_agents = {a["id"]: a for a in await ctx["db"].load_agents(include_archived=True, user_id=None)}
     method, path, body = _write_paths(ctx, vera_cred)[which]
 
     resp = await getattr(ctx["client"], method)(path, json=body, headers=_as(ctx["archer"]["token"]))
@@ -127,7 +127,7 @@ async def test_another_accounts_credential_cannot_be_attached(two_accounts, whic
     assert resp.status_code == 404, resp.text
     assert set(session_manager.sessions) == before_sessions, "a session was created"
     assert ctx["archer"]["session"].credential_id is None, "the session was repointed"
-    after_agents = {a["id"]: a for a in await ctx["db"].load_agents(include_archived=True)}
+    after_agents = {a["id"]: a for a in await ctx["db"].load_agents(include_archived=True, user_id=None)}
     assert after_agents == before_agents, "an agent was created or changed"
 
 
@@ -265,3 +265,36 @@ async def test_an_agent_loads_only_its_owners_connectors(two_accounts):  # noqa:
     rows = await db.get_enabled_connectors_for_agent(archer_agent)
 
     assert [r["id"] for r in rows] == ["inst-archer"]
+
+
+# ------------------------------- the connector routes the audit had to retype
+
+
+@pytest.mark.asyncio
+async def test_marking_an_installation_for_reconnect_is_the_owners_alone(two_accounts, monkeypatch):  # noqa: F811
+    """`POST …/mark-needs-reconnect` had no test, and the audit found it passing
+    the account positionally to a parameter made keyword-only — every call a
+    500. A connector tool calls it on a provider 401, so in production it is
+    how a revoked Gmail sign-in gets flagged at all."""
+    from server.connector_manager import ConnectorManager
+    from server.routers import connectors as connectors_router
+
+    ctx = two_accounts
+    db = ctx["db"]
+    monkeypatch.setattr(connectors_router, "_manager", ConnectorManager(db))
+    for iid, owner in (("inst-archer", "archer"), ("inst-vera", "vera")):
+        await db.save_connector_installation(
+            installation_id=iid, kind="gmail", label=iid, auth_type="oauth",
+            secret_encrypted="x", created_at="t", user_id=ctx[owner]["user"]["id"],
+        )
+    headers = _as(ctx["archer"]["token"])
+
+    own = await ctx["client"].post("/api/connectors/inst-archer/mark-needs-reconnect", headers=headers)
+    foreign = await ctx["client"].post("/api/connectors/inst-vera/mark-needs-reconnect", headers=headers)
+
+    assert own.status_code == 204, own.text
+    assert foreign.status_code == 404, foreign.text
+    archer_row = await db.get_connector_installation("inst-archer", None)
+    vera_row = await db.get_connector_installation("inst-vera", None)
+    assert archer_row["needs_reconnect"]
+    assert not vera_row["needs_reconnect"], "Vera's installation was flagged"

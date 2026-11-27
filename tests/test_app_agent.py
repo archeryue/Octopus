@@ -136,11 +136,11 @@ def turns(mgr, monkeypatch):
 
 
 async def _make_app(am, db, *, name="SmartReader") -> dict:
-    agent = await AgentManager(db).create_agent(name=f"{name} Agent")
+    agent = await AgentManager(db).create_agent(name=f"{name} Agent", user_id=None)
     return await am.create_application(
         name=name,
         description="Reads a page and talks about it",
-        agent_id=agent["id"],
+        agent_id=agent["id"], user_id=None,
     )
 
 
@@ -204,7 +204,7 @@ async def test_ask_opens_a_conversation_and_returns_the_reply(aam, am, db, turns
 
     assert out["reply"] == turns.reply
     assert out["cost"] == 0.004
-    session = aam.session_mgr.get_session(out["conversation_id"])
+    session = aam.session_mgr.get_session(out["conversation_id"], user_id=None)
     assert session.origin == ORIGIN_APP
     assert session.app_id == row["id"]
     # Files the agent writes belong to the app's state, not its source.
@@ -235,7 +235,7 @@ async def test_the_first_turn_carries_the_preamble_and_later_ones_do_not(
     assert "inside \"SmartReader\"" not in second
     assert "[app:SmartReader]\nAnd the second point?" in second
     # One session, two turns — that's what makes it a conversation.
-    assert len(aam.list_conversations(row["id"])) == 1
+    assert len(aam.list_conversations(row["id"], owner=None)) == 1
 
 
 @pytest.mark.asyncio
@@ -243,13 +243,13 @@ async def test_agent_is_addressed_by_name_and_defaults_to_the_apps_own(
     aam, am, db, turns
 ):
     row = await _make_app(am, db)
-    other = await AgentManager(db).create_agent(name="Vera")
+    other = await AgentManager(db).create_agent(name="Vera", user_id=None)
 
     out = await aam.ask(row, message="hi")
-    assert aam.session_mgr.get_session(out["conversation_id"]).agent_id == row["agent_id"]
+    assert aam.session_mgr.get_session(out["conversation_id"], user_id=None).agent_id == row["agent_id"]
 
     named = await aam.ask(row, message="hi", agent="vera")
-    assert aam.session_mgr.get_session(named["conversation_id"]).agent_id == other["id"]
+    assert aam.session_mgr.get_session(named["conversation_id"], user_id=None).agent_id == other["id"]
 
     with pytest.raises(AppAgentError) as e:
         await aam.ask(row, message="hi", agent="nobody")
@@ -259,8 +259,8 @@ async def test_agent_is_addressed_by_name_and_defaults_to_the_apps_own(
 @pytest.mark.asyncio
 async def test_listing_agents_says_who_can_be_addressed(aam, am, db):
     await _make_app(am, db)
-    await AgentManager(db).create_agent(name="Vera", description="researcher")
-    listed = await aam.list_agents()
+    await AgentManager(db).create_agent(name="Vera", description="researcher", user_id=None)
+    listed = await aam.list_agents(user_id=None)
     assert "Vera" in [a["name"] for a in listed]
     # Nothing about how an agent is wired up leaks to an app.
     assert set(listed[0]) == {"name", "description", "avatar", "is_default"}
@@ -276,7 +276,7 @@ async def test_a_conversation_belongs_to_exactly_one_app(aam, am, db, turns):
         await aam.ask(b, message="hi", conversation_id=out["conversation_id"])
     # 404, not 403: a different answer would confirm the thread exists.
     assert e.value.status_code == 404
-    assert aam.list_conversations(b["id"]) == []
+    assert aam.list_conversations(b["id"], owner=None) == []
 
 
 @pytest.mark.asyncio
@@ -284,12 +284,12 @@ async def test_transcript_comes_back_for_a_reload(aam, am, db, turns, mgr):
     row = await _make_app(am, db)
     out = await aam.ask(row, message="What does it say?")
     # The fake harness never persists, so write what a real turn would.
-    session = mgr.get_session(out["conversation_id"])
+    session = mgr.get_session(out["conversation_id"], user_id=None)
     await mgr._persist_message(
         session,
         MessageContent(role="assistant", type="text", content=turns.reply),
     )
-    detail = await aam.get_conversation(row["id"], out["conversation_id"])
+    detail = await aam.get_conversation(row["id"], out["conversation_id"], owner=None)
     assert detail["id"] == out["conversation_id"]
     assert [m["text"] for m in detail["messages"]] == [turns.reply]
 
@@ -299,10 +299,10 @@ async def test_deleting_a_conversation_and_deleting_the_app(aam, am, db, turns):
     row = await _make_app(am, db)
     first = await aam.ask(row, message="one")
     second = await aam.ask(row, message="two")
-    assert len(aam.list_conversations(row["id"])) == 2
+    assert len(aam.list_conversations(row["id"], owner=None)) == 2
 
-    await aam.delete_conversation(row["id"], first["conversation_id"])
-    assert [c["id"] for c in aam.list_conversations(row["id"])] == [
+    await aam.delete_conversation(row["id"], first["conversation_id"], owner=None)
+    assert [c["id"] for c in aam.list_conversations(row["id"], owner=None)] == [
         second["conversation_id"]
     ]
 
@@ -312,10 +312,10 @@ async def test_deleting_a_conversation_and_deleting_the_app(aam, am, db, turns):
         session_mgr=aam.session_mgr, db=db, app_mgr=am
     )
     try:
-        await am.delete_application(row["id"])
+        await am.delete_application(row["id"], user_id=None)
     finally:
         app_agent_mod.app_agent_manager.shutdown()
-    assert aam.session_mgr.get_session(second["conversation_id"]) is None
+    assert aam.session_mgr.get_session(second["conversation_id"], user_id=None) is None
 
 
 # ------------------------------------------------------------------ caps
@@ -383,7 +383,7 @@ async def test_a_turn_still_unwinding_is_waited_out_not_refused(
     unwinding = asyncio.Event()
 
     async def start(session_id, prompt, attachment_ids=None, **kw):
-        session = mgr.get_session(session_id)
+        session = mgr.get_session(session_id, user_id=None)
 
         async def tail():
             await unwinding.wait()
@@ -416,7 +416,7 @@ async def test_a_conversation_busy_with_someone_elses_turn_is_refused(
     monkeypatch.setattr(app_agent_mod, "IDLE_WAIT_SECONDS", 0.05)
 
     async def start(session_id, prompt, attachment_ids=None, **kw):
-        session = mgr.get_session(session_id)
+        session = mgr.get_session(session_id, user_id=None)
         session._active_task = asyncio.ensure_future(asyncio.sleep(30))
         await mgr._broadcast(
             {"type": "result", "session_id": session_id, "is_error": False}
@@ -430,7 +430,7 @@ async def test_a_conversation_busy_with_someone_elses_turn_is_refused(
 
     # Tidy the stand-in turn up rather than leaving a cancelled task for the
     # loop to complain about at collection time.
-    task = mgr.get_session(first["conversation_id"])._active_task
+    task = mgr.get_session(first["conversation_id"], user_id=None)._active_task
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
@@ -701,7 +701,7 @@ async def test_app_id_survives_a_restart(db, apps_root, mgr, am, aam, turns):
 
     reborn = SessionManager()
     await reborn.initialize(db)
-    session = reborn.get_session(out["conversation_id"])
+    session = reborn.get_session(out["conversation_id"], user_id=None)
     assert session is not None
     assert session.app_id == row["id"]
     assert session.origin == ORIGIN_APP

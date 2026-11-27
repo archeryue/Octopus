@@ -777,7 +777,7 @@ class _OAuthLoginDriver:
         label: str | None = None,
         *,
         reauth_credential_id: str | None = None,
-        user_id: str | None = None,
+        user_id: str | None,
     ):
         # Claude re-auth targets the existing credential on the `complete`
         # route (it carries `credential_id`), so the redirect start itself is

@@ -36,7 +36,7 @@ CODENAME = "BLUEOCTOPUS7723"
 
 
 def _seed(agent_id: str) -> None:
-    mem = agent_memory.agent_memory_dir(agent_id)
+    mem = agent_memory.agent_memory_dir(agent_id, user_id=None)
     mem.mkdir(parents=True, exist_ok=True)
     (mem / "MEMORY.md").write_text(
         "# Memory Index\n\n- [User Profile](user-profile.md) — secret project codename\n"
@@ -88,11 +88,11 @@ async def _recall(backend: str, cfg: dict, wd: str) -> str:
 async def test_claude_reads_per_agent_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-claude"
-    agent_memory.ensure_agent_dirs(aid)
+    agent_memory.ensure_agent_dirs(aid, user_id=None)
     _seed(aid)
     wd = str(tmp_path / "ws")
     os.makedirs(wd)
-    cfg = dict(model="haiku", memory_dir=str(agent_memory.agent_memory_dir(aid)))
+    cfg = dict(model="haiku", memory_dir=str(agent_memory.agent_memory_dir(aid, user_id=None)))
     out = await _recall("claude-code", cfg, wd)
     assert CODENAME in out.upper()
 
@@ -102,11 +102,11 @@ async def test_claude_reads_per_agent_memory(tmp_path, monkeypatch):
 async def test_codex_reads_per_agent_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-codex"
-    agent_memory.ensure_agent_dirs(aid)
+    agent_memory.ensure_agent_dirs(aid, user_id=None)
     _seed(aid)
     wd = str(tmp_path / "ws")
     os.makedirs(wd)
-    cfg = dict(memory_dir=str(agent_memory.agent_memory_dir(aid)))
+    cfg = dict(memory_dir=str(agent_memory.agent_memory_dir(aid, user_id=None)))
     out = await _recall("codex", cfg, wd)
     assert CODENAME in out.upper()
 
@@ -119,8 +119,8 @@ async def test_claude_resume_survives_memory_override(tmp_path, monkeypatch):
     Turn 1 states a fact; a fresh process RESUMES and recalls it."""
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-resume"
-    agent_memory.ensure_agent_dirs(aid)
-    cfg = dict(model="haiku", memory_dir=str(agent_memory.agent_memory_dir(aid)))
+    agent_memory.ensure_agent_dirs(aid, user_id=None)
+    cfg = dict(model="haiku", memory_dir=str(agent_memory.agent_memory_dir(aid, user_id=None)))
     wd = str(tmp_path / "ws")
     os.makedirs(wd)
 

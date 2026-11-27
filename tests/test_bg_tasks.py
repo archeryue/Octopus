@@ -92,7 +92,7 @@ async def _make_session_row(db, session_id: str, working_dir: str) -> None:
         session_id=session_id,
         name="t",
         working_dir=working_dir,
-        created_at="2026-05-18T00:00:00Z",
+        created_at="2026-05-18T00:00:00Z", user_id=None,
     )
 
 
@@ -444,7 +444,7 @@ async def api_client(tmp_path):
 async def test_rest_start_and_get_bg_task(api_client):
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="rest", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
     )
     r = await client.post(
         f"/api/sessions/{sess.id}/bg-tasks",
@@ -473,7 +473,7 @@ async def test_rest_start_and_get_bg_task(api_client):
 async def test_rest_rejects_empty_command(api_client):
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="rest", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
     )
     r = await client.post(
         f"/api/sessions/{sess.id}/bg-tasks",
@@ -486,7 +486,7 @@ async def test_rest_rejects_empty_command(api_client):
 async def test_rest_list(api_client):
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="rest", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
     )
     await client.post(
         f"/api/sessions/{sess.id}/bg-tasks",
@@ -501,7 +501,7 @@ async def test_rest_list(api_client):
 async def test_rest_cancel_running(api_client):
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="rest", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
     )
     start = await client.post(
         f"/api/sessions/{sess.id}/bg-tasks",
@@ -521,7 +521,7 @@ async def test_rest_cancel_running(api_client):
 async def test_rest_cancel_already_finished(api_client):
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="rest", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
     )
     start = await client.post(
         f"/api/sessions/{sess.id}/bg-tasks",
@@ -569,7 +569,7 @@ async def test_deliver_bg_result_starts_a_new_session_turn(api_client):
     which is what we're checking."""
     client, wd = api_client
     sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent())["id"], name="delivery", working_dir=str(wd)
+        (await session_manager.db.get_system_agent(user_id=None))["id"], name="delivery", working_dir=str(wd)
     )
 
     captured: list[dict] = []

@@ -26,7 +26,7 @@ def _now() -> str:
 
 async def _make_agent(db: Database, agent_id: str, name: str) -> None:
     now = _now()
-    await db.save_agent(agent_id=agent_id, name=name, created_at=now, updated_at=now)
+    await db.save_agent(agent_id=agent_id, name=name, created_at=now, updated_at=now, user_id=None)
 
 
 async def _make_installation(
@@ -50,7 +50,7 @@ async def _make_installation(
         external_account_id=external_account_id,
         scopes=scopes if scopes is not None else ["repo"],
         enable_by_default=enable_by_default,
-        token_expires_at=None,
+        token_expires_at=None, user_id=None,
     )
 
 
@@ -60,7 +60,7 @@ async def _make_installation(
 @pytest.mark.asyncio
 async def test_save_and_load_installation(db):
     await _make_installation(db, "i-1", label="octocat", scopes=["repo", "read:org"])
-    rows = await db.load_connector_installations()
+    rows = await db.load_connector_installations(user_id=None)
     assert len(rows) == 1
     r = rows[0]
     assert r["id"] == "i-1"
@@ -78,17 +78,17 @@ async def test_save_and_load_installation(db):
 
 @pytest.mark.asyncio
 async def test_get_installation_none_for_unknown(db):
-    assert await db.get_connector_installation("nope") is None
+    assert await db.get_connector_installation("nope", user_id=None) is None
     assert await db.get_connector_secret("nope") is None
 
 
 @pytest.mark.asyncio
 async def test_get_installation_by_account(db):
     await _make_installation(db, "i-1", kind="gmail", external_account_id="me@x.com")
-    found = await db.get_connector_installation_by_account("gmail", "me@x.com")
+    found = await db.get_connector_installation_by_account("gmail", "me@x.com", user_id=None)
     assert found is not None and found["id"] == "i-1"
-    assert await db.get_connector_installation_by_account("gmail", "other@x.com") is None
-    assert await db.get_connector_installation_by_account("github", "me@x.com") is None
+    assert await db.get_connector_installation_by_account("gmail", "other@x.com", user_id=None) is None
+    assert await db.get_connector_installation_by_account("github", "me@x.com", user_id=None) is None
 
 
 @pytest.mark.asyncio
@@ -104,7 +104,7 @@ async def test_null_account_not_deduped(db):
     """Mid-install rows (identity unknown) share a NULL account without colliding."""
     await _make_installation(db, "i-1", external_account_id=None)
     await _make_installation(db, "i-2", external_account_id=None)
-    assert len(await db.load_connector_installations()) == 2
+    assert len(await db.load_connector_installations(user_id=None)) == 2
 
 
 @pytest.mark.asyncio
@@ -121,7 +121,7 @@ async def test_update_installation_metadata_and_secret(db):
         token_expires_at="2030-01-01T00:00:00+00:00",
         secret_encrypted=encrypt("tok-new", "auth"),
     )
-    r = await db.get_connector_installation("i-1")
+    r = await db.get_connector_installation("i-1", user_id=None)
     assert r["label"] == "renamed"
     assert r["scopes"] == ["repo", "gist"]
     assert r["enable_by_default"] is True
@@ -139,7 +139,7 @@ async def test_update_can_clear_nullable_and_reconnect(db):
     # A successful refresh clears the error and the flag.
     await db.update_connector_installation("i-1", needs_reconnect=False,
                                            last_refresh_error_code=None)
-    r = await db.get_connector_installation("i-1")
+    r = await db.get_connector_installation("i-1", user_id=None)
     assert r["needs_reconnect"] is False
     assert r["last_refresh_error_code"] is None
 
@@ -148,7 +148,7 @@ async def test_update_can_clear_nullable_and_reconnect(db):
 async def test_delete_installation_cascades_secret(db):
     await _make_installation(db, "i-1")
     assert await db.delete_connector_installation("i-1") is True
-    assert await db.get_connector_installation("i-1") is None
+    assert await db.get_connector_installation("i-1", user_id=None) is None
     assert await db.get_connector_secret("i-1") is None
     assert await db.delete_connector_installation("i-1") is False
 
@@ -216,7 +216,7 @@ async def test_delete_agent_drops_connector_links(db):
     await db.set_agent_connector("a-1", "i-1", True)
     await db.delete_agent("a-1")
     # The installation survives; only the link is gone.
-    assert await db.get_connector_installation("i-1") is not None
+    assert await db.get_connector_installation("i-1", user_id=None) is not None
     assert await db.get_enabled_connectors_for_agent("a-1") == []
 
 

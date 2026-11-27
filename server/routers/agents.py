@@ -203,7 +203,7 @@ async def list_agent_sessions(session_manager: SessionMgr, agent_id: str, user_i
 
     return [
         _to_session_info(s)
-        for s in session_manager.list_sessions()
+        for s in session_manager.list_sessions(user_id=user_id)
         if s.agent_id == agent_id
     ]
 
@@ -254,7 +254,7 @@ async def list_agent_schedules(agent_id: str, user_id: ScopeUser = None, _: str 
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
     from .schedules import _get_db, to_schedule_info
 
-    rows = await _get_db().load_schedules()
+    rows = await _get_db().load_schedules(user_id)
     return [to_schedule_info(r) for r in rows if r["agent_id"] == agent_id]
 
 
@@ -277,7 +277,7 @@ async def create_agent_schedule(
         req.prompt,
         session_manager=session_manager,
         interval_seconds=req.interval_seconds,
-        origin_session_id=req.session_id,
+        origin_session_id=req.session_id, user_id=user_id,
     )
     return to_schedule_info(row)
 
@@ -334,6 +334,6 @@ async def create_agent_schedule_from_text(
         tz=parsed.timezone,
         recurrence_label=parsed.recurrence_label,
         origin_session_id=req.session_id,
-        run_at=parsed.run_at,
+        run_at=parsed.run_at, user_id=user_id,
     )
     return to_schedule_info(row)

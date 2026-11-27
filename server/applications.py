@@ -33,6 +33,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from .config import settings
+from .scoping import UNSCOPED
 from .workspace import paths_for
 
 if TYPE_CHECKING:
@@ -111,7 +112,7 @@ def slugify(name: str) -> str:
     return slug[:48] or "app"
 
 
-def allocate_app_dir(name: str, user_id: str | None = None) -> str:
+def allocate_app_dir(name: str, user_id: str | None) -> str:
     """Pick an unused directory for `name` under the managed root.
 
     The slug is the readable part; collisions get a `-2`, `-3`, … suffix so
@@ -346,7 +347,7 @@ class ApplicationManager:
         *,
         include_archived: bool = False,
         only_archived: bool = False,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> list[dict[str, Any]]:
         return await self._require_db().load_applications(
             include_archived=include_archived,
@@ -355,7 +356,7 @@ class ApplicationManager:
         )
 
     async def get_application(
-        self, app_id: str, user_id: str | None = None
+        self, app_id: str, user_id: str | None
     ) -> dict[str, Any]:
         """One application, or a 404 — which is also the answer for one that
         belongs to another account (multi-tenancy.md §5).
@@ -380,6 +381,7 @@ class ApplicationManager:
         icon: str | None = None,
         instructions: str = "",
         entrypoint: str = DEFAULT_ENTRYPOINT,
+        user_id: str | None,
     ) -> dict[str, Any]:
         """Create the directory + row, open the build session under `agent_id`,
         and fire the build brief. Returns the row immediately — the app is
@@ -395,7 +397,7 @@ class ApplicationManager:
         # owns the agent that builds the app owns the app (multi-tenancy.md §5)
         # — and the name check below is "taken for *this account*", not for the
         # whole box: two people must both be able to have an app called Notes.
-        agent = await db.get_agent(agent_id) if agent_id else None
+        agent = await db.get_agent(agent_id, user_id=user_id) if agent_id else None
         if agent is None:
             raise ApplicationError("Agent not found", status_code=404)
         owner_id = agent.get("user_id")
@@ -444,7 +446,7 @@ class ApplicationManager:
         # event can never land after an `updated` one produced by that turn
         # (clients upsert by id — a late `created` would re-apply the stale
         # building row over a finished build).
-        row = await db.get_application(app_id)
+        row = await db.get_application(app_id, user_id=user_id)
         await self._broadcast_application("application_created", row)
 
         prompt = self.compose_build_prompt(
@@ -464,7 +466,7 @@ class ApplicationManager:
                 error=f"failed to start the build session: {exc}",
                 updated_at=_now(),
             )
-            row = await db.get_application(app_id)
+            row = await db.get_application(app_id, user_id=user_id)
             await self._broadcast_application("application_updated", row)
         assert row is not None  # written immediately above
         return row
@@ -472,7 +474,7 @@ class ApplicationManager:
     # ------------------------------------------------------------------ build
 
     async def request_build(
-        self, app_id: str, prompt: str, user_id: str | None = None
+        self, app_id: str, prompt: str, user_id: str | None
     ) -> dict[str, Any]:
         """Run another build turn — "make the header sticky", "add a dark
         mode". Reuses the build session so the agent keeps its context; if that
@@ -489,7 +491,7 @@ class ApplicationManager:
 
         session_id = row["session_id"]
         session = (
-            self.session_mgr.get_session(session_id) if session_id else None
+            self.session_mgr.get_session(session_id, user_id=user_id) if session_id else None
         )
         if session is None:
             agent_id = row["agent_id"]
@@ -525,7 +527,7 @@ class ApplicationManager:
         await db.update_application(
             app_id, status=STATUS_BUILDING, error=None, updated_at=_now()
         )
-        updated = await db.get_application(app_id)
+        updated = await db.get_application(app_id, user_id=user_id)
         await self._broadcast_application("application_updated", updated)
         await self.session_mgr.start_message(session.id, body)
         assert updated is not None  # written immediately above
@@ -534,7 +536,7 @@ class ApplicationManager:
     # ----------------------------------------------------------------- update
 
     async def update_application(
-        self, app_id: str, user_id: str | None = None, **fields: Any
+        self, app_id: str, user_id: str | None, **fields: Any
     ) -> dict[str, Any]:
         """Rename / re-icon / repoint the entrypoint. The directory never
         moves — `app_dir` is the identity of the files on disk."""
@@ -574,7 +576,7 @@ class ApplicationManager:
         # re-derive rather than trusting the stored status.
         if "entrypoint" in updates:
             await self._evaluate(app_id, broadcast=False)
-        updated = await db.get_application(app_id)
+        updated = await db.get_application(app_id, user_id=user_id)
         await self._broadcast_application("application_updated", updated)
         assert updated is not None  # written immediately above
         return updated
@@ -582,7 +584,7 @@ class ApplicationManager:
     # ---------------------------------------------------------------- archive
 
     async def set_archived(
-        self, app_id: str, archived: bool, user_id: str | None = None
+        self, app_id: str, archived: bool, user_id: str | None
     ) -> dict[str, Any]:
         """Archive an application (it leaves the sidebar) or restore it.
 
@@ -613,7 +615,7 @@ class ApplicationManager:
             # Restoring is choosing to use it again: it comes back to the
             # sidebar (where it was, if it was pinned when it left).
             await db.set_application_pinned(app_id, True)
-        updated = await db.get_application(app_id)
+        updated = await db.get_application(app_id, user_id=user_id)
         await self._broadcast_application(
             "application_archived" if archived else "application_updated",
             updated,
@@ -624,7 +626,7 @@ class ApplicationManager:
     # ------------------------------------------------------------------ pins
 
     async def set_pinned(
-        self, app_id: str, pinned: bool, user_id: str | None = None
+        self, app_id: str, pinned: bool, user_id: str | None
     ) -> dict[str, Any]:
         """Pin an application to the sidebar or unpin it (sidebar-pins.md).
 
@@ -636,13 +638,13 @@ class ApplicationManager:
         if row["archived"]:
             raise ApplicationError("Restore the application before pinning it")
         await db.set_application_pinned(app_id, pinned)
-        updated = await db.get_application(app_id)
+        updated = await db.get_application(app_id, user_id=user_id)
         await self._broadcast_application("application_updated", updated)
         assert updated is not None  # written immediately above
         return updated
 
     async def reorder_pins(
-        self, ordered_ids: list[str], user_id: str | None = None
+        self, ordered_ids: list[str], user_id: str | None
     ) -> list[dict[str, Any]]:
         """Set the sidebar order of the pinned applications; returns every
         live application. Every id must name a pinned, live one, once — and
@@ -673,7 +675,7 @@ class ApplicationManager:
     # ----------------------------------------------------------------- delete
 
     async def delete_application(
-        self, app_id: str, *, keep_files: bool = False, user_id: str | None = None
+        self, app_id: str, *, keep_files: bool = False, user_id: str | None
     ) -> None:
         """Drop the row and (by default) the directory. The build session is
         never deleted — sessions are history.
@@ -690,7 +692,7 @@ class ApplicationManager:
         from .app_agent import app_agent_manager
 
         try:
-            await app_agent_manager.delete_conversations_for_app(app_id)
+            await app_agent_manager.delete_conversations_for_app(app_id, owner=row.get("user_id"))
         except Exception:
             logger.exception(
                 "failed deleting agent conversations for application %s", app_id
@@ -751,7 +753,7 @@ class ApplicationManager:
         """
         db = self._require_db()
         changed = 0
-        for row in await db.load_applications(include_archived=False):
+        for row in await db.load_applications(include_archived=False, user_id=UNSCOPED):  # unscoped: refreshes every account's app icons at startup
             try:
                 found = discover_icon_src(row["app_dir"], row["entrypoint"])
             except Exception:
@@ -774,7 +776,7 @@ class ApplicationManager:
         message, used only when the entrypoint is also missing (an agent can
         hit an error *after* writing a perfectly good app)."""
         db = self._require_db()
-        row = await db.get_application(app_id)
+        row = await db.get_application(app_id, user_id=UNSCOPED)  # unscoped: re-derives status after any build turn, on the server's behalf
         if row is None:
             return None
         built = self.is_built(row)
@@ -815,7 +817,7 @@ class ApplicationManager:
 
         fields["updated_at"] = _now()
         await db.update_application(app_id, **fields)
-        updated = await db.get_application(app_id)
+        updated = await db.get_application(app_id, user_id=row.get("user_id"))
         if broadcast:
             await self._broadcast_application("application_updated", updated)
         return updated
@@ -849,7 +851,7 @@ class ApplicationManager:
                     await self.db.update_application(
                         row["id"], status=STATUS_BUILDING, updated_at=_now()
                     )
-                    updated = await self.db.get_application(row["id"])
+                    updated = await self.db.get_application(row["id"], user_id=row.get("user_id"))
                     await self._broadcast_application("application_updated", updated)
                 elif kind == "result":
                     err = (

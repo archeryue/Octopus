@@ -54,7 +54,7 @@ async def client():
 @pytest.mark.asyncio
 async def test_start_scrapes_url_and_code():
     mgr = codex_login.CodexLoginManager()
-    session = await mgr.start("My ChatGPT")
+    session = await mgr.start("My ChatGPT", user_id=None)
     # `start` returns immediately (non-blocking); the URL+code are scraped by
     # the drive task. Wait for it, then assert what was captured.
     assert os.path.isdir(session.codex_home)
@@ -66,7 +66,7 @@ async def test_start_scrapes_url_and_code():
 @pytest.mark.asyncio
 async def test_success_writes_authjson_and_marks_success():
     mgr = codex_login.CodexLoginManager()
-    session = await mgr.start("ok")
+    session = await mgr.start("ok", user_id=None)
     await session._task
     assert session.state == codex_login.CodexLoginState.success
     assert os.path.exists(os.path.join(session.codex_home, "auth.json"))
@@ -76,7 +76,7 @@ async def test_success_writes_authjson_and_marks_success():
 async def test_failure_marks_error_and_cleans_dir(monkeypatch):
     monkeypatch.setenv("CODEX_FAKE_LOGIN_MODE", "fail")
     mgr = codex_login.CodexLoginManager()
-    session = await mgr.start("bad")
+    session = await mgr.start("bad", user_id=None)
     await session._task
     assert session.state == codex_login.CodexLoginState.error
     assert not os.path.exists(session.codex_home)
@@ -86,7 +86,7 @@ async def test_failure_marks_error_and_cleans_dir(monkeypatch):
 async def test_cancel_kills_and_cleans(monkeypatch):
     monkeypatch.setenv("CODEX_FAKE_LOGIN_MODE", "hang")
     mgr = codex_login.CodexLoginManager()
-    session = await mgr.start("hang")  # returns after scrape; proc still running
+    session = await mgr.start("hang", user_id=None)  # returns after scrape; proc still running
     assert session.state == codex_login.CodexLoginState.pending
     await mgr.cancel(session.id)
     assert session.state == codex_login.CodexLoginState.cancelled
@@ -166,7 +166,7 @@ async def test_codex_home_credential_resolution():
     mgr.db = db
     await db.save_credential(
         credential_id="credX", backend="codex", label="x", auth_type="oauth",
-        secret_encrypted="", created_at="t",
+        secret_encrypted="", created_at="t", user_id=None,
     )
     codex = get_harness("codex")  # credential_style == "home_dir"
     sess = SimpleNamespace(credential_id="credX", id="s1", user_id=None)

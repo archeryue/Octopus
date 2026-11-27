@@ -215,7 +215,7 @@ async def test_create_session_rejects_credential_backend_mismatch(client):
         label="L",
         auth_type="api_key",
         secret_encrypted=enc,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
     resp = await client.post(
         "/api/sessions",

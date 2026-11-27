@@ -51,7 +51,7 @@ async def start_research(
     final report is injected into the session as a turn when it finishes."""
     await _own_session(session_manager, session_id, user_id)
     try:
-        return await research_manager.start(session_id, req.question)
+        return await research_manager.start(session_id, req.question, user_id=user_id)
     except ResearchError as e:
         raise HTTPException(e.status_code, e.message)
 

@@ -26,7 +26,7 @@ async def test_fire_materializes_scheduled_session_and_auto_archives(
     setup, monkeypatch
 ):
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     # Stub the turn — no real backend; just record what ran.
     ran: dict = {}
@@ -54,17 +54,17 @@ async def test_fire_materializes_scheduled_session_and_auto_archives(
     assert ran["prompt"].endswith("do it")
     assert ran["prompt"].startswith("[scheduled:daily — Every 1m]")
     fired_sid = ran["session_id"]
-    rows = await db.load_sessions(include_archived=True)
+    rows = await db.load_sessions(include_archived=True, user_id=None)
     fired = next(r for r in rows if r["id"] == fired_sid)
     assert fired["agent_id"] == agent["id"]
     assert fired["origin"] == "schedule"
 
     # ...and auto-archived on idle: gone from the live map, archived in DB.
-    assert mgr.get_session(fired_sid) is None
+    assert mgr.get_session(fired_sid, user_id=None) is None
     assert fired["archived"] is True
 
     # last_run_at recorded.
-    scheds = await db.load_schedules()
+    scheds = await db.load_schedules(user_id=None)
     assert scheds[0]["last_run_at"] is not None
 
 
@@ -73,7 +73,7 @@ async def test_fire_uses_agent_id_from_job_args(setup, monkeypatch):
     """The scheduled job carries agent_id (not session_id) and each fire
     creates its own session — no persistent session reuse."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     created_sessions: list[str] = []
     orig_create = mgr.create_session
@@ -104,7 +104,7 @@ async def test_fire_appends_into_live_origin_session(setup, monkeypatch):
     appends each fire into that same, still-live session — queued via
     start_message — and does NOT create or archive a throwaway session."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     # The session the command was issued from (a normal user session).
     origin = await mgr.create_session(agent["id"], name="chat")
@@ -145,12 +145,12 @@ async def test_fire_appends_into_live_origin_session(setup, monkeypatch):
     assert started["prompt"].startswith("[scheduled:daily — Every 1m]")
     assert started["prompt"].endswith("summarize")
     # The session the fire ran in is recorded, so "last run" can open it.
-    assert (await db.load_schedules())[0]["last_run_session_id"] == origin.id
+    assert (await db.load_schedules(user_id=None))[0]["last_run_session_id"] == origin.id
     assert created == []  # no throwaway session materialized
     # Origin session is left intact (it's a user session, never archived).
-    assert mgr.get_session(origin.id) is not None
+    assert mgr.get_session(origin.id, user_id=None) is not None
     # last_run_at recorded.
-    assert (await db.load_schedules())[0]["last_run_at"] is not None
+    assert (await db.load_schedules(user_id=None))[0]["last_run_at"] is not None
 
 
 @pytest.mark.asyncio
@@ -159,7 +159,7 @@ async def test_fire_falls_back_to_fresh_session_when_origin_gone(setup, monkeypa
     fire degrades to materializing a fresh schedule-origin session that
     auto-archives on idle — the schedule keeps working regardless."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     ran: dict = {}
 
@@ -185,11 +185,11 @@ async def test_fire_falls_back_to_fresh_session_when_origin_gone(setup, monkeypa
     # A fresh schedule-origin session ran the prompt and was auto-archived.
     fired_sid = ran["session_id"]
     assert fired_sid != "ghost-session-that-was-deleted"
-    rows = await db.load_sessions(include_archived=True)
+    rows = await db.load_sessions(include_archived=True, user_id=None)
     fired = next(r for r in rows if r["id"] == fired_sid)
     assert fired["origin"] == "schedule"
     assert fired["archived"] is True
-    assert mgr.get_session(fired_sid) is None
+    assert mgr.get_session(fired_sid, user_id=None) is None
 
 
 @pytest.mark.asyncio
@@ -197,7 +197,7 @@ async def test_add_job_carries_origin_session_id_to_fire(setup):
     """`_add_job` threads origin_session_id from the schedule row into the job's
     args so the fire knows which session to append into."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     await db.save_schedule(
         schedule_id="sch3",
         agent_id=agent["id"],
@@ -207,7 +207,7 @@ async def test_add_job_carries_origin_session_id_to_fire(setup):
         created_at="t",
         origin_session_id="origin-abc",
     )
-    row = (await db.load_schedules())[0]
+    row = (await db.load_schedules(user_id=None))[0]
     await runner.add(row)
 
     job = runner._scheduler.get_job("sch3")
@@ -223,7 +223,7 @@ async def test_cron_schedule_registers_cron_trigger(setup):
     from apscheduler.triggers.cron import CronTrigger
 
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     await db.save_schedule(
         schedule_id="cron1",
         agent_id=agent["id"],
@@ -234,7 +234,7 @@ async def test_cron_schedule_registers_cron_trigger(setup):
         timezone="America/Los_Angeles",
         recurrence_label="Every day at 9:00 AM",
     )
-    row = (await db.load_schedules())[0]
+    row = (await db.load_schedules(user_id=None))[0]
     await runner.add(row)
 
     job = runner._scheduler.get_job("cron1")
@@ -248,7 +248,7 @@ async def test_initialize_deletes_missed_run_at_schedules(setup):
     while the server was down) are deleted from the DB rather than silently
     dropped by APScheduler."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     # A one-time schedule with a fire time in the distant past.
     await db.save_schedule(
@@ -269,11 +269,11 @@ async def test_initialize_deletes_missed_run_at_schedules(setup):
         created_at="2026-01-01T00:00:00+00:00",
         interval_seconds=3600,
     )
-    assert len(await db.load_schedules()) == 2
+    assert len(await db.load_schedules(user_id=None)) == 2
 
     await runner.initialize()
 
-    remaining = await db.load_schedules()
+    remaining = await db.load_schedules(user_id=None)
     assert [r["id"] for r in remaining] == ["recurring1"]
     assert runner._scheduler.get_job("missed1") is None
     assert runner._scheduler.get_job("recurring1") is not None
@@ -285,7 +285,7 @@ async def test_run_at_schedule_registers_date_trigger(setup):
     from apscheduler.triggers.date import DateTrigger
 
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     run_at = "2030-01-15T09:00:00+00:00"
     await db.save_schedule(
         schedule_id="once1",
@@ -296,7 +296,7 @@ async def test_run_at_schedule_registers_date_trigger(setup):
         run_at=run_at,
         recurrence_label="Once on Jan 15 at 9:00 AM",
     )
-    row = (await db.load_schedules())[0]
+    row = (await db.load_schedules(user_id=None))[0]
     await runner.add(row)
 
     job = runner._scheduler.get_job("once1")
@@ -310,7 +310,7 @@ async def test_run_at_schedule_registers_date_trigger(setup):
 async def test_run_at_schedule_deleted_after_fire(setup, monkeypatch):
     """After a one-time (run_at) schedule fires, its DB row is deleted."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     async def fake_send(session_id, prompt):
         if False:
@@ -327,20 +327,20 @@ async def test_run_at_schedule_deleted_after_fire(setup, monkeypatch):
         run_at="2030-01-15T09:00:00+00:00",
         recurrence_label="Once on Jan 15 at 9:00 AM",
     )
-    assert len(await db.load_schedules()) == 1
+    assert len(await db.load_schedules(user_id=None)) == 1
 
     # Simulate fire: _fire deletes the row regardless of success.
     await runner._fire("once2", agent["id"], "do it once", run_at="2030-01-15T09:00:00+00:00")
 
     # Row gone from DB.
-    assert await db.load_schedules() == []
+    assert await db.load_schedules(user_id=None) == []
 
 
 @pytest.mark.asyncio
 async def test_run_at_schedule_deleted_after_fire_with_origin_session(setup, monkeypatch):
     """One-time schedule fires into an origin session and is deleted from DB."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     origin = await mgr.create_session(agent["id"], name="chat")
 
     started: dict = {}
@@ -360,13 +360,13 @@ async def test_run_at_schedule_deleted_after_fire_with_origin_session(setup, mon
         recurrence_label="Once on Jan 15 at 9:00 AM",
         origin_session_id=origin.id,
     )
-    assert len(await db.load_schedules()) == 1
+    assert len(await db.load_schedules(user_id=None)) == 1
 
     await runner._fire("once3", agent["id"], "remind me", origin.id, "2030-01-15T09:00:00+00:00")
 
     assert started["session_id"] == origin.id
     # DB row auto-deleted after the one-time fire.
-    assert await db.load_schedules() == []
+    assert await db.load_schedules(user_id=None) == []
 
 
 @pytest.mark.asyncio
@@ -376,7 +376,7 @@ async def test_repoint_schedules_origin():
     db = Database(":memory:")
     await db.initialize()
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         await db.save_schedule(
             schedule_id="a",
             agent_id=agent["id"],
@@ -403,7 +403,7 @@ async def test_repoint_schedules_origin():
         assert [r["id"] for r in affected] == ["a"]
         assert affected[0]["origin_session_id"] == "new-sess"
 
-        rows = {r["id"]: r for r in await db.load_schedules()}
+        rows = {r["id"]: r for r in await db.load_schedules(user_id=None)}
         assert rows["a"]["origin_session_id"] == "new-sess"
         assert rows["b"]["origin_session_id"] == "someone-else"
     finally:
@@ -417,7 +417,7 @@ async def test_schedule_recurrence_columns_roundtrip():
     db = Database(":memory:")
     await db.initialize()
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         await db.save_schedule(
             schedule_id="s1",
             agent_id=agent["id"],
@@ -428,7 +428,7 @@ async def test_schedule_recurrence_columns_roundtrip():
             timezone="UTC",
             recurrence_label="Every 15 minutes",
         )
-        row = (await db.load_schedules())[0]
+        row = (await db.load_schedules(user_id=None))[0]
         assert row["cron"] == "*/15 * * * *"
         assert row["timezone"] == "UTC"
         assert row["recurrence_label"] == "Every 15 minutes"
@@ -444,7 +444,7 @@ async def test_run_at_column_roundtrip():
     db = Database(":memory:")
     await db.initialize()
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         run_at = "2030-01-15T09:00:00+00:00"
         await db.save_schedule(
             schedule_id="once-db",
@@ -455,7 +455,7 @@ async def test_run_at_column_roundtrip():
             run_at=run_at,
             recurrence_label="Once on Jan 15 at 9:00 AM",
         )
-        row = (await db.load_schedules())[0]
+        row = (await db.load_schedules(user_id=None))[0]
         assert row["run_at"] == run_at
         assert row["interval_seconds"] is None
         assert row["cron"] is None
@@ -470,7 +470,7 @@ async def test_migrate_schedule_recurrence_from_legacy_shape():
     db = Database(":memory:")
     await db.initialize()
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         conn = db._conn
         # Recreate the legacy schema + a legacy interval schedule.
         await conn.executescript(
@@ -500,7 +500,7 @@ async def test_migrate_schedule_recurrence_from_legacy_shape():
         await db._migrate_schedule_run_at()
 
         assert await db._has_column("schedules", "cron")
-        rows = await db.load_schedules()
+        rows = await db.load_schedules(user_id=None)
         assert len(rows) == 1
         assert rows[0]["id"] == "leg1"
         assert rows[0]["interval_seconds"] == 120
@@ -521,7 +521,7 @@ async def test_migrate_schedule_recurrence_from_legacy_shape():
         )
         # Idempotent: re-running the migration is a no-op.
         await db._migrate_schedule_recurrence()
-        assert len(await db.load_schedules()) == 2
+        assert len(await db.load_schedules(user_id=None)) == 2
     finally:
         await db.close()
 
@@ -533,7 +533,7 @@ async def test_migrate_schedule_run_at_from_legacy_shape():
     db = Database(":memory:")
     await db.initialize()
     try:
-        agent = await db.get_system_agent()
+        agent = await db.get_system_agent(user_id=None)
         conn = db._conn
         # Simulate a pre-run_at table by dropping and recreating without run_at.
         await conn.executescript(
@@ -566,7 +566,7 @@ async def test_migrate_schedule_run_at_from_legacy_shape():
         await db._migrate_schedule_run_at()
 
         assert await db._has_column("schedules", "run_at")
-        rows = await db.load_schedules()
+        rows = await db.load_schedules(user_id=None)
         assert len(rows) == 1
         assert rows[0]["run_at"] is None
 
@@ -587,7 +587,7 @@ async def test_a_fire_is_skipped_while_the_previous_one_is_still_running(
     """A schedule that runs every 5 minutes and takes 10 would otherwise stack
     runs on top of each other until the box gives out."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     sends: list[str] = []
 
@@ -609,7 +609,7 @@ async def test_a_fire_is_skipped_while_the_previous_one_is_still_running(
     # Fire once — it records the session it ran in…
     await runner._fire("busy1", agent["id"], "do it")
     assert len(sends) == 1
-    first_sid = (await db.load_schedules())[0]["last_run_session_id"]
+    first_sid = (await db.load_schedules(user_id=None))[0]["last_run_session_id"]
     assert first_sid == sends[0]
 
     # …and pretend that run is still going when the next tick arrives.
@@ -631,7 +631,7 @@ async def test_a_gone_or_idle_previous_session_never_blocks(setup, monkeypatch):
     """The guard must not wedge a schedule: a deleted or finished session is
     not a reason to skip forever."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
 
     sends: list[str] = []
 
@@ -662,7 +662,7 @@ async def test_a_fire_does_not_pile_up_behind_another_fire_in_a_chat(
     """Origin-session mode queues behind the user's own turn — that's the
     design. Queuing behind a *previous fire* is a pile-up."""
     mgr, db, runner = setup
-    agent = await db.get_system_agent()
+    agent = await db.get_system_agent(user_id=None)
     origin = await mgr.create_session(agent["id"], name="chat")
 
     started: list[str] = []

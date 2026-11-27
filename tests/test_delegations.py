@@ -81,7 +81,7 @@ async def dm(mgr, db):
 
 async def _make_agent(db, name: str) -> dict:
     am = AgentManager(db)
-    return await am.create_agent(name=name)
+    return await am.create_agent(name=name, user_id=None)
 
 
 async def _make_session(
@@ -111,7 +111,7 @@ async def test_schema_has_new_columns(db):
 
 @pytest.mark.asyncio
 async def test_origin_delegation_round_trips(mgr, db):
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     child_agent = await _make_agent(db, "Vera")
     parent = await _make_session(mgr, parent_agent["id"], name="parent")
     child = await mgr.create_session(
@@ -127,7 +127,7 @@ async def test_origin_delegation_round_trips(mgr, db):
     assert child.delegation_request == "please review"
 
     # Persists across a reload from the DB.
-    rows = await db.load_sessions()
+    rows = await db.load_sessions(user_id=None)
     raw = next(r for r in rows if r["id"] == child.id)
     assert raw["origin"] == "delegation"
     assert raw["parent_session_id"] == parent.id
@@ -136,7 +136,7 @@ async def test_origin_delegation_round_trips(mgr, db):
 
 @pytest.mark.asyncio
 async def test_parent_delete_sets_null_on_child(mgr, db):
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     child_agent = await _make_agent(db, "Vera")
     parent = await _make_session(mgr, parent_agent["id"])
     child = await mgr.create_session(
@@ -148,7 +148,7 @@ async def test_parent_delete_sets_null_on_child(mgr, db):
         delegation_request="r",
     )
     await db.delete_session(parent.id)
-    rows = await db.load_sessions()
+    rows = await db.load_sessions(user_id=None)
     raw = next(r for r in rows if r["id"] == child.id)
     assert raw["parent_session_id"] is None
     # The child itself survives — orphaning beats mass-delete.
@@ -163,14 +163,14 @@ async def test_parent_delete_sets_null_on_child(mgr, db):
 @pytest.mark.asyncio
 async def test_resolve_target_agent_case_insensitive(dm, db):
     await _make_agent(db, "Vera")
-    assert (await dm._resolve_target_agent("vera"))["name"] == "Vera"
-    assert (await dm._resolve_target_agent("VERA"))["name"] == "Vera"
-    assert (await dm._resolve_target_agent("  Vera  "))["name"] == "Vera"
+    assert (await dm._resolve_target_agent("vera", user_id=None))["name"] == "Vera"
+    assert (await dm._resolve_target_agent("VERA", user_id=None))["name"] == "Vera"
+    assert (await dm._resolve_target_agent("  Vera  ", user_id=None))["name"] == "Vera"
 
 
 @pytest.mark.asyncio
 async def test_resolve_target_agent_missing_returns_none(dm, db):
-    assert await dm._resolve_target_agent("nobody") is None
+    assert await dm._resolve_target_agent("nobody", user_id=None) is None
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +200,7 @@ async def test_files_resolved_against_working_dir(
     abs_real = tmp_path / "abs.txt"
     abs_real.write_text("there")
 
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await mgr.create_session(
         agent_id=octo["id"], name="parent", working_dir=str(wd),
@@ -209,7 +209,7 @@ async def test_files_resolved_against_working_dir(
         parent_session_id=parent.id,
         agent_name="vera",
         request="review",
-        files=["real.tsx", str(abs_real), "missing.tsx"],
+        files=["real.tsx", str(abs_real), "missing.tsx"], user_id=None,
     )
     assert started
     _, prompt = started[0]
@@ -235,13 +235,13 @@ async def test_delegation_session_archived_after_terminal_inject(
     itself, so the chain work is genuinely complete by the time the
     archive runs."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     assert child is not None
     child._active_task = None
     # Drive the terminal event. _inject_terminal should both inject
@@ -250,7 +250,7 @@ async def test_delegation_session_archived_after_terminal_inject(
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     assert rec.state == "completed"
-    assert mgr.get_session(rec.delegation_id) is None
+    assert mgr.get_session(rec.delegation_id, user_id=None) is None
 
 
 @pytest.mark.asyncio
@@ -269,13 +269,13 @@ async def test_idle_handler_does_not_archive_delegation_child(
     archives after terminal inject), but the idle path no longer
     calls it for delegation children."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     assert child is not None
     # The session is still alive; the auto-archive idle-origins set
     # does NOT include "delegation", so a generic idle wouldn't fire
@@ -287,7 +287,7 @@ async def test_idle_handler_does_not_archive_delegation_child(
     child._active_task = None
     ok = await mgr.auto_archive_scheduled_session(rec.delegation_id)
     assert ok is True  # helper still accepts delegation origin
-    assert mgr.get_session(rec.delegation_id) is None
+    assert mgr.get_session(rec.delegation_id, user_id=None) is None
 
 
 @pytest.mark.asyncio
@@ -295,12 +295,12 @@ async def test_auto_archive_skips_user_origin_sessions(mgr, db, monkeypatch):
     """Sanity check: the auto-archive helper still respects origin —
     user-origin sessions must NOT be auto-archived even when the
     helper is called directly."""
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     sess = await _make_session(mgr, octo["id"], origin="user")
     sess._active_task = None
     ok = await mgr.auto_archive_scheduled_session(sess.id)
     assert ok is False
-    assert mgr.get_session(sess.id) is not None
+    assert mgr.get_session(sess.id, user_id=None) is not None
 
 
 @pytest.mark.asyncio
@@ -317,7 +317,7 @@ async def test_orphaned_delegation_archived_on_restart(db):
     # the process dies).
     m1 = SessionManager()
     await m1.initialize(db)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     vera = await _make_agent(db, "Vera")
     parent = await _make_session(m1, octo["id"], name="parent")
     child = await m1.create_session(
@@ -335,7 +335,7 @@ async def test_orphaned_delegation_archived_on_restart(db):
     # from memory; the user-origin parent survives as a live session.
     assert child.id not in m2.sessions
     assert parent.id in m2.sessions
-    rows = {r["id"]: r for r in await db.load_sessions(include_archived=True)}
+    rows = {r["id"]: r for r in await db.load_sessions(include_archived=True, user_id=None)}
     assert rows[child.id]["archived"]
     assert not rows[parent.id]["archived"]
 
@@ -360,7 +360,7 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
     the assertion via the captured exception list, not silently
     succeed.
     """
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     octo_sess = await _make_session(mgr, octo["id"], name="octo-user")
@@ -399,13 +399,13 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
 
     # Octo → Vera.
     vera_rec = await dm.start_delegation(
-        parent_session_id=octo_sess.id, agent_name="vera", request="r1",
+        parent_session_id=octo_sess.id, agent_name="vera", request="r1", user_id=None,
     )
-    vera_sess = mgr.get_session(vera_rec.delegation_id)
+    vera_sess = mgr.get_session(vera_rec.delegation_id, user_id=None)
     assert vera_sess is not None
     # Vera → Pete.
     pete_rec = await dm.start_delegation(
-        parent_session_id=vera_sess.id, agent_name="pete", request="r2",
+        parent_session_id=vera_sess.id, agent_name="pete", request="r2", user_id=None,
     )
     # Vera is now waiting for Pete; she has no active work of her own.
     vera_sess._active_task = None
@@ -439,9 +439,9 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
         f"delivered={delivered!r}"
     )
     # Pete's session is archived now that his chain work is done.
-    assert mgr.get_session(pete_rec.delegation_id) is None
+    assert mgr.get_session(pete_rec.delegation_id, user_id=None) is None
     # Vera is STILL alive — she hasn't fired her own terminal yet.
-    assert mgr.get_session(vera_rec.delegation_id) is not None
+    assert mgr.get_session(vera_rec.delegation_id, user_id=None) is not None
 
     # Vera's turn 1 ends — the turn that only asked Pete. Even though Pete is
     # already done (he answered above, before she wrapped up), that turn isn't
@@ -452,7 +452,7 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
         "session_id": vera_rec.delegation_id,
         "is_error": False,
     })
-    assert mgr.get_session(vera_rec.delegation_id) is not None, (
+    assert mgr.get_session(vera_rec.delegation_id, user_id=None) is not None, (
         "Vera was archived on the turn that merely asked Pete"
     )
 
@@ -467,8 +467,8 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
         f"{inject_errors!r}"
     )
     # Vera is archived now. Octo (root user session) is untouched.
-    assert mgr.get_session(vera_rec.delegation_id) is None
-    assert mgr.get_session(octo_sess.id) is octo_sess
+    assert mgr.get_session(vera_rec.delegation_id, user_id=None) is None
+    assert mgr.get_session(octo_sess.id, user_id=None) is octo_sess
 
 
 @pytest.mark.asyncio
@@ -481,7 +481,7 @@ async def test_start_delegation_happy_path(dm, mgr, db, monkeypatch):
 
     monkeypatch.setattr(mgr, "start_message", fake_start_message)
 
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, parent_agent["id"], name="parent")
 
@@ -489,7 +489,7 @@ async def test_start_delegation_happy_path(dm, mgr, db, monkeypatch):
         parent_session_id=parent.id,
         agent_name="vera",
         request="review the dashboard",
-        files=["web/src/Dashboard.tsx"],
+        files=["web/src/Dashboard.tsx"], user_id=None,
     )
     assert rec.state == "running"
     assert rec.delegation_id != parent.id
@@ -497,7 +497,7 @@ async def test_start_delegation_happy_path(dm, mgr, db, monkeypatch):
     assert rec.parent_session_id == parent.id
 
     # A child session row exists with origin=delegation, parent set.
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     assert child is not None
     assert child.origin == "delegation"
     assert child.parent_session_id == parent.id
@@ -518,13 +518,13 @@ async def test_start_delegation_happy_path(dm, mgr, db, monkeypatch):
 async def test_start_delegation_rejects_empty_request(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
     await _make_agent(db, "Vera")
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     parent = await _make_session(mgr, parent_agent["id"])
     with pytest.raises(DelegationError) as excinfo:
         await dm.start_delegation(
             parent_session_id=parent.id,
             agent_name="vera",
-            request="   ",
+            request="   ", user_id=None,
         )
     assert excinfo.value.status_code == 400
 
@@ -535,7 +535,7 @@ async def test_start_delegation_unknown_parent(dm):
         await dm.start_delegation(
             parent_session_id="nonexistent",
             agent_name="vera",
-            request="hi",
+            request="hi", user_id=None,
         )
     assert excinfo.value.status_code == 404
 
@@ -543,13 +543,13 @@ async def test_start_delegation_unknown_parent(dm):
 @pytest.mark.asyncio
 async def test_start_delegation_unknown_target(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     parent = await _make_session(mgr, parent_agent["id"])
     with pytest.raises(DelegationError) as excinfo:
         await dm.start_delegation(
             parent_session_id=parent.id,
             agent_name="ghost",
-            request="hi",
+            request="hi", user_id=None,
         )
     assert excinfo.value.status_code == 404
 
@@ -557,13 +557,13 @@ async def test_start_delegation_unknown_target(dm, mgr, db, monkeypatch):
 @pytest.mark.asyncio
 async def test_start_delegation_rejects_self(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    parent_agent = await db.get_system_agent()
+    parent_agent = await db.get_system_agent(user_id=None)
     parent = await _make_session(mgr, parent_agent["id"])
     with pytest.raises(DelegationError) as excinfo:
         await dm.start_delegation(
             parent_session_id=parent.id,
             agent_name=parent_agent["name"],
-            request="hi",
+            request="hi", user_id=None,
         )
     assert excinfo.value.status_code == 409
     assert "yourself" in str(excinfo.value)
@@ -573,7 +573,7 @@ async def test_start_delegation_rejects_self(dm, mgr, db, monkeypatch):
 async def test_cycle_rejected(dm, mgr, db, monkeypatch):
     """Octo → Vera → Octo is rejected at the cycle check."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     vera = await _make_agent(db, "Vera")
 
     # Octo's user session
@@ -592,7 +592,7 @@ async def test_cycle_rejected(dm, mgr, db, monkeypatch):
         await dm.start_delegation(
             parent_session_id=vera_sess.id,
             agent_name=octo["name"],
-            request="back to you",
+            request="back to you", user_id=None,
         )
     assert excinfo.value.status_code == 409
     assert "Cycle" in str(excinfo.value)
@@ -607,7 +607,7 @@ async def test_chain_walk_rejects_session_id_cycle(dm, mgr, db, monkeypatch):
     parent_session_id (which would catch the obvious construction
     error) doesn't apply."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     a = await _make_agent(db, "A")
     # Build a valid 2-session chain first so the FK is satisfied.
@@ -623,7 +623,7 @@ async def test_chain_walk_rejects_session_id_cycle(dm, mgr, db, monkeypatch):
     sess_a.parent_session_id = sess_b.id
     with pytest.raises(DelegationError) as ex:
         await dm.start_delegation(
-            parent_session_id=sess_a.id, agent_name="vera", request="r",
+            parent_session_id=sess_a.id, agent_name="vera", request="r", user_id=None,
         )
     assert ex.value.status_code == 409
     assert "session-id cycle" in str(ex.value)
@@ -641,7 +641,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
     every fresh delegation from an unarchived child would 409 with
     "no longer exists"."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     vera = await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     # Build a valid chain Octo (root) → Vera-child (delegation).
@@ -659,7 +659,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
     # cleanly. With Vera + Pete + Octo's archived agent in the
     # chain, we still satisfy the depth+cycle checks.
     rec = await dm.start_delegation(
-        parent_session_id=vera_child.id, agent_name="pete", request="r",
+        parent_session_id=vera_child.id, agent_name="pete", request="r", user_id=None,
     )
     assert rec.state == "running"
 
@@ -673,7 +673,7 @@ async def test_chain_walk_rejects_truly_missing_ancestor(
     row still produces a 409 — that's actual corruption, not a
     legitimate archived state."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     ancestor = await _make_session(mgr, octo["id"], name="ancestor")
     child = await mgr.create_session(
@@ -686,7 +686,7 @@ async def test_chain_walk_rejects_truly_missing_ancestor(
     await db.delete_session(ancestor.id)
     with pytest.raises(DelegationError) as ex:
         await dm.start_delegation(
-            parent_session_id=child.id, agent_name="vera", request="r",
+            parent_session_id=child.id, agent_name="vera", request="r", user_id=None,
         )
     assert ex.value.status_code == 409
     assert "neither memory nor the database" in str(ex.value)
@@ -696,7 +696,7 @@ async def test_chain_walk_rejects_truly_missing_ancestor(
 async def test_depth_cap_rejected(dm, mgr, db, monkeypatch):
     """A 4th delegation hop is rejected (DEPTH_CAP=3)."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     a = await _make_agent(db, "A")
     b = await _make_agent(db, "B")
     c = await _make_agent(db, "C")
@@ -718,7 +718,7 @@ async def test_depth_cap_rejected(dm, mgr, db, monkeypatch):
     # Chain so far: 3 delegation hops (A, B, C). Adding D would make 4.
     with pytest.raises(DelegationError) as excinfo:
         await dm.start_delegation(
-            parent_session_id=s_c.id, agent_name=d["name"], request="r",
+            parent_session_id=s_c.id, agent_name=d["name"], request="r", user_id=None,
         )
     assert excinfo.value.status_code == 409
     assert str(DEPTH_CAP) in str(excinfo.value)
@@ -742,11 +742,11 @@ async def test_reply_injection_on_result(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"], name="parent")
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     # First call was the child's start_message; clear it so we only
     # see the injection.
@@ -785,17 +785,17 @@ async def test_parent_delegation_waits_for_its_own_sub_delegation(
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     parent = await _make_session(mgr, octo["id"], name="parent")
 
     vera_rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="ask pete",
+        parent_session_id=parent.id, agent_name="vera", request="ask pete", user_id=None,
     )
     vera_sid = vera_rec.delegation_id
     pete_rec = await dm.start_delegation(
-        parent_session_id=vera_sid, agent_name="pete", request="reply HOP-7",
+        parent_session_id=vera_sid, agent_name="pete", request="reply HOP-7", user_id=None,
     )
     pete_sid = pete_rec.delegation_id
     injected.clear()
@@ -855,17 +855,17 @@ async def test_parent_delegation_waits_when_its_sub_delegation_finished_first(
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     parent = await _make_session(mgr, octo["id"], name="parent")
 
     vera_rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="ask pete",
+        parent_session_id=parent.id, agent_name="vera", request="ask pete", user_id=None,
     )
     vera_sid = vera_rec.delegation_id
     pete_rec = await dm.start_delegation(
-        parent_session_id=vera_sid, agent_name="pete", request="reply HOP-7",
+        parent_session_id=vera_sid, agent_name="pete", request="reply HOP-7", user_id=None,
     )
     pete_sid = pete_rec.delegation_id
     injected.clear()
@@ -921,12 +921,12 @@ async def test_plain_delegation_finalises_on_its_first_result(
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"], name="parent")
 
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="just answer",
+        parent_session_id=parent.id, agent_name="vera", request="just answer", user_id=None,
     )
     injected.clear()
 
@@ -952,16 +952,16 @@ async def test_parent_delegation_still_fails_fast_on_error(dm, mgr, db, monkeypa
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     parent = await _make_session(mgr, octo["id"], name="parent")
 
     vera_rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="ask pete",
+        parent_session_id=parent.id, agent_name="vera", request="ask pete", user_id=None,
     )
     await dm.start_delegation(
-        parent_session_id=vera_rec.delegation_id, agent_name="pete", request="r",
+        parent_session_id=vera_rec.delegation_id, agent_name="pete", request="r", user_id=None,
     )
     injected.clear()
 
@@ -981,11 +981,11 @@ async def test_error_injection_on_result_error(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
 
@@ -1007,11 +1007,11 @@ async def test_error_injection_on_error_event(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
 
@@ -1029,11 +1029,11 @@ async def test_error_injection_on_error_event(dm, mgr, db, monkeypatch):
 async def test_post_terminal_events_ignored(dm, mgr, db, monkeypatch):
     """Once a delegation is terminal, late events don't reopen it."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     cid = rec.delegation_id
     await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
@@ -1053,11 +1053,11 @@ async def test_empty_reply_gets_placeholder(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
     cid = rec.delegation_id
@@ -1083,11 +1083,11 @@ async def test_cancel_delegation(dm, mgr, db, monkeypatch):
 
     monkeypatch.setattr(mgr, "start_message", capture)
     monkeypatch.setattr(mgr, "interrupt", fake_interrupt)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
     updated = await dm.cancel_delegation(rec.delegation_id, reason="user clicked stop")
@@ -1119,25 +1119,25 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"], name="octo")
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="round 1",
+        parent_session_id=parent.id, agent_name="vera", request="round 1", user_id=None,
     )
     # Drive Vera to terminal so she auto-archives.
     await dm._on_broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     assert rec.state == "completed"
-    assert mgr.get_session(rec.delegation_id) is None  # archived
+    assert mgr.get_session(rec.delegation_id, user_id=None) is None  # archived
 
     # Follow up.
     injected.clear()
     updated = await dm.follow_up_delegation(
         parent_session_id=parent.id,
         delegation_id=rec.delegation_id,
-        request="round 2 — please re-check finding 3",
+        request="round 2 — please re-check finding 3", user_id=None,
     )
     # Same identity, fresh round.
     assert updated.delegation_id == rec.delegation_id
@@ -1148,7 +1148,7 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
     assert updated.finished_at is None
     assert updated._terminal_injected is False
     # Child is back in the live map.
-    assert mgr.get_session(rec.delegation_id) is not None
+    assert mgr.get_session(rec.delegation_id, user_id=None) is not None
     # The new request was delivered to the child's session.
     assert injected
     sid, prompt = injected[0]
@@ -1174,18 +1174,18 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
 @pytest.mark.asyncio
 async def test_follow_up_rejects_while_running(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     assert rec.state == "running"
     with pytest.raises(DelegationError) as ex:
         await dm.follow_up_delegation(
             parent_session_id=parent.id,
             delegation_id=rec.delegation_id,
-            request="round 2",
+            request="round 2", user_id=None,
         )
     assert ex.value.status_code == 409
     assert "still running" in str(ex.value)
@@ -1194,13 +1194,13 @@ async def test_follow_up_rejects_while_running(dm, mgr, db, monkeypatch):
 @pytest.mark.asyncio
 async def test_follow_up_rejects_unknown_delegation(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     parent = await _make_session(mgr, octo["id"])
     with pytest.raises(DelegationError) as ex:
         await dm.follow_up_delegation(
             parent_session_id=parent.id,
             delegation_id="ghost",
-            request="hi",
+            request="hi", user_id=None,
         )
     assert ex.value.status_code == 404
 
@@ -1210,12 +1210,12 @@ async def test_follow_up_rejects_wrong_parent(dm, mgr, db, monkeypatch):
     """A delegation can only be followed up by its OWN parent — a
     different session can't continue someone else's conversation."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent_a = await _make_session(mgr, octo["id"], name="A")
     parent_b = await _make_session(mgr, octo["id"], name="B")
     rec = await dm.start_delegation(
-        parent_session_id=parent_a.id, agent_name="vera", request="r",
+        parent_session_id=parent_a.id, agent_name="vera", request="r", user_id=None,
     )
     await dm._on_broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
@@ -1224,7 +1224,7 @@ async def test_follow_up_rejects_wrong_parent(dm, mgr, db, monkeypatch):
         await dm.follow_up_delegation(
             parent_session_id=parent_b.id,
             delegation_id=rec.delegation_id,
-            request="hi",
+            request="hi", user_id=None,
         )
     assert ex.value.status_code == 404
 
@@ -1232,11 +1232,11 @@ async def test_follow_up_rejects_wrong_parent(dm, mgr, db, monkeypatch):
 @pytest.mark.asyncio
 async def test_follow_up_rejects_empty_request(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     await dm._on_broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
@@ -1245,7 +1245,7 @@ async def test_follow_up_rejects_empty_request(dm, mgr, db, monkeypatch):
         await dm.follow_up_delegation(
             parent_session_id=parent.id,
             delegation_id=rec.delegation_id,
-            request="   ",
+            request="   ", user_id=None,
         )
     assert ex.value.status_code == 400
 
@@ -1349,17 +1349,17 @@ async def test_cancel_cascades_to_descendants(dm, mgr, db, monkeypatch):
 
     monkeypatch.setattr(mgr, "start_message", capture)
     monkeypatch.setattr(mgr, "interrupt", fake_interrupt)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     octo_sess = await _make_session(mgr, octo["id"], name="octo")
     vera_rec = await dm.start_delegation(
-        parent_session_id=octo_sess.id, agent_name="vera", request="r1",
+        parent_session_id=octo_sess.id, agent_name="vera", request="r1", user_id=None,
     )
     pete_rec = await dm.start_delegation(
         parent_session_id=vera_rec.delegation_id,
         agent_name="pete",
-        request="r2",
+        request="r2", user_id=None,
     )
     assert pete_rec.state == "running"
     injected.clear()
@@ -1419,11 +1419,11 @@ async def test_cancel_delegation_single_inject_under_interrupt_broadcast(
         return True
 
     monkeypatch.setattr(mgr, "interrupt", fake_interrupt)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
     updated = await dm.cancel_delegation(
@@ -1454,11 +1454,11 @@ async def test_terminal_injection_is_idempotent(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
     # Force the bypass: call `_inject_terminal` twice directly.
@@ -1471,15 +1471,15 @@ async def test_terminal_injection_is_idempotent(dm, mgr, db, monkeypatch):
 @pytest.mark.asyncio
 async def test_list_delegations_newest_first(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     await _make_agent(db, "Pete")
     parent = await _make_session(mgr, octo["id"])
     r1 = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r1",
+        parent_session_id=parent.id, agent_name="vera", request="r1", user_id=None,
     )
     r2 = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="pete", request="r2",
+        parent_session_id=parent.id, agent_name="pete", request="r2", user_id=None,
     )
     listed = dm.list_delegations(parent.id)
     assert [r.delegation_id for r in listed] == [r2.delegation_id, r1.delegation_id]
@@ -1495,15 +1495,15 @@ async def test_concurrent_delegations_to_same_target(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
 
     rec1 = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r1",
+        parent_session_id=parent.id, agent_name="vera", request="r1", user_id=None,
     )
     rec2 = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r2",
+        parent_session_id=parent.id, agent_name="vera", request="r2", user_id=None,
     )
     assert rec1.delegation_id != rec2.delegation_id
     injected.clear()
@@ -1703,11 +1703,11 @@ async def test_question_request_routed_to_parent(dm, mgr, db, monkeypatch):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     injected.clear()
 
@@ -1764,11 +1764,11 @@ async def test_question_with_empty_questions_does_not_crash(
         captured.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     captured.clear()
     await dm._on_broadcast({
@@ -1788,11 +1788,11 @@ async def test_terminated_delegations_ignore_questions(
     """A late question event after a child finished is dropped — the
     parent's reply has already been injected."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     # Drive to terminal.
     await dm._on_broadcast({
@@ -1838,13 +1838,13 @@ def _seed_pending_question(
 @pytest.mark.asyncio
 async def test_answer_pending_question_happy(dm, mgr, db, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     _seed_pending_question(
         child, "q-1", [{"question": "X?", "options": [{"label": "A"}, {"label": "B"}]}]
     )
@@ -1860,7 +1860,7 @@ async def test_answer_pending_question_happy(dm, mgr, db, monkeypatch):
 
     monkeypatch.setattr(mgr, "answer_question", fake_answer)
 
-    out = await dm.answer_pending_question(rec.delegation_id, "A")
+    out = await dm.answer_pending_question(rec.delegation_id, "A", user_id=None)
     assert out["ok"] is True
     assert out["question_id"] == "q-1"
     assert called["sid"] == rec.delegation_id
@@ -1873,13 +1873,13 @@ async def test_answer_pending_question_pads_multi_question_batch(
     dm, mgr, db, monkeypatch
 ):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     _seed_pending_question(
         child,
         "q-1",
@@ -1898,7 +1898,7 @@ async def test_answer_pending_question_pads_multi_question_batch(
 
     monkeypatch.setattr(mgr, "answer_question", fake_answer)
 
-    await dm.answer_pending_question(rec.delegation_id, "A")
+    await dm.answer_pending_question(rec.delegation_id, "A", user_id=None)
     # First question gets the parent's choice; the rest get blank
     # selected, same shape the human UI sends when entries are skipped.
     assert seen["answers"][0] == {"selected": ["A"], "text": None}
@@ -1911,16 +1911,16 @@ async def test_answer_pending_question_rejects_empty_choice(
     dm, mgr, db, monkeypatch
 ):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     _seed_pending_question(child, "q-1", [{"question": "?", "options": []}])
     with pytest.raises(DelegationError) as ex:
-        await dm.answer_pending_question(rec.delegation_id, "   ")
+        await dm.answer_pending_question(rec.delegation_id, "   ", user_id=None)
     assert ex.value.status_code == 400
 
 
@@ -1929,14 +1929,14 @@ async def test_answer_pending_question_when_no_pending(
     dm, mgr, db, monkeypatch
 ):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     with pytest.raises(DelegationError) as ex:
-        await dm.answer_pending_question(rec.delegation_id, "A")
+        await dm.answer_pending_question(rec.delegation_id, "A", user_id=None)
     assert ex.value.status_code == 409
 
 
@@ -1945,17 +1945,17 @@ async def test_answer_pending_question_after_terminal(
     dm, mgr, db, monkeypatch
 ):
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     await dm._on_broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     with pytest.raises(DelegationError) as ex:
-        await dm.answer_pending_question(rec.delegation_id, "A")
+        await dm.answer_pending_question(rec.delegation_id, "A", user_id=None)
     assert ex.value.status_code == 409
 
 
@@ -1966,13 +1966,13 @@ async def test_answer_pending_question_human_race_409(
     """If session_manager.answer_question returns False (the human UI
     drained the queue first) we surface 409."""
     monkeypatch.setattr(mgr, "start_message", _noop_start_message)
-    octo = await db.get_system_agent()
+    octo = await db.get_system_agent(user_id=None)
     await _make_agent(db, "Vera")
     parent = await _make_session(mgr, octo["id"])
     rec = await dm.start_delegation(
-        parent_session_id=parent.id, agent_name="vera", request="r",
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    child = mgr.get_session(rec.delegation_id)
+    child = mgr.get_session(rec.delegation_id, user_id=None)
     _seed_pending_question(child, "q-1", [{"question": "?", "options": []}])
 
     async def fake_answer(*a, **k):
@@ -1980,7 +1980,7 @@ async def test_answer_pending_question_human_race_409(
 
     monkeypatch.setattr(mgr, "answer_question", fake_answer)
     with pytest.raises(DelegationError) as ex:
-        await dm.answer_pending_question(rec.delegation_id, "A")
+        await dm.answer_pending_question(rec.delegation_id, "A", user_id=None)
     assert ex.value.status_code == 409
 
 
@@ -2007,7 +2007,7 @@ async def test_route_answer_happy(client, monkeypatch):
 
     # Seed the child's pending-question queue directly + patch the
     # underlying answer_question to capture.
-    child = session_manager.get_session(did)
+    child = session_manager.get_session(did, user_id=None)
     _seed_pending_question(
         child, "q-route", [{"question": "?", "options": [{"label": "Yes"}]}]
     )

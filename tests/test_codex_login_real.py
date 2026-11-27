@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.real, pytest.mark.codex_bin]
 async def test_real_codex_device_login_starts(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "codex_home_dir", str(tmp_path / "codex"))
     mgr = codex_login.CodexLoginManager()
-    session = await mgr.start("real-probe")
+    session = await mgr.start("real-probe", user_id=None)
     try:
         # start() is non-blocking; wait for the drive task to scrape the code.
         await asyncio.wait_for(session._scraped.wait(), 30)

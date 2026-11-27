@@ -266,7 +266,7 @@ async def _seed_turn(session) -> None:
 
 
 async def _stored_owner(session_id: str) -> str | None:
-    rows = await session_manager.db.load_sessions(include_archived=True)
+    rows = await session_manager.db.load_sessions(include_archived=True, user_id=None)
     return next(r["user_id"] for r in rows if r["id"] == session_id)
 
 
@@ -462,7 +462,7 @@ async def schedule_runner(two_accounts, monkeypatch):  # noqa: F811
 
 
 async def _schedules_pointing_at(db, session_id: str) -> list[dict]:
-    return [r for r in await db.load_schedules() if r.get("origin_session_id") == session_id]
+    return [r for r in await db.load_schedules(user_id=None) if r.get("origin_session_id") == session_id]
 
 
 def _schedule_routes(ctx) -> list[tuple[str, dict]]:

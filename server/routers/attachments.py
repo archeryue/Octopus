@@ -44,7 +44,7 @@ router = APIRouter(prefix="/api/sessions", tags=["attachments"])
 
 
 def _require_session(
-    session_manager: SessionManager, session_id: str, user_id: str | None = None
+    session_manager: SessionManager, session_id: str, user_id: str | None
 ) -> None:
     """404 if the session isn't in memory — or isn't this account's. We don't
     allow uploads to archived sessions: they're read-only history."""
@@ -119,7 +119,7 @@ async def download_attachment(
     # its `forked_from_session_id` ancestors.
     path = get_path(session_id, attachment_id)
     if path is None:
-        ancestors = await session_manager.fork_ancestor_ids(session_id)
+        ancestors = await session_manager.fork_ancestor_ids(session_id, user_id=user_id)
         path = get_path_with_fork_fallback(ancestors, attachment_id)
     if path is None or not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")

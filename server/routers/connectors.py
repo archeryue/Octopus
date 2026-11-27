@@ -390,7 +390,7 @@ async def mark_needs_reconnect(
 ):
     try:
         await _require_manager().mark_needs_reconnect(
-            installation_id, error_code, user_id
+            installation_id, error_code, user_id=user_id
         )
     except ConnectorError as e:
         raise _http_error(e)

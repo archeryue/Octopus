@@ -90,7 +90,7 @@ async def test_backfill_from_old_schema(tmp_path):
     await db.initialize()  # runs _apply_migrations once
     try:
         # Exactly one protected Default Agent.
-        agents = await db.load_agents()
+        agents = await db.load_agents(user_id=None)
         system = [a for a in agents if a["is_system"]]
         assert len(system) == 1
         default = system[0]
@@ -109,14 +109,14 @@ async def test_backfill_from_old_schema(tmp_path):
 
         # Session backfilled onto it, origin defaults to 'user', backend to
         # claude-code (codex-backend.md §4.1 migration).
-        sessions = await db.load_sessions()
+        sessions = await db.load_sessions(user_id=None)
         assert len(sessions) == 1
         assert sessions[0]["agent_id"] == default["id"]
         assert sessions[0]["origin"] == "user"
         assert sessions[0]["backend"] == "claude-code"
 
         # Schedule re-owned by the agent; session_id column gone.
-        schedules = await db.load_schedules()
+        schedules = await db.load_schedules(user_id=None)
         assert len(schedules) == 1
         assert schedules[0]["agent_id"] == default["id"]
         assert "session_id" not in await _column_names(db, "schedules")
@@ -127,12 +127,12 @@ async def test_backfill_from_old_schema(tmp_path):
 
         # Idempotency: a second migration run changes nothing.
         await db._apply_migrations()
-        agents2 = await db.load_agents()
+        agents2 = await db.load_agents(user_id=None)
         assert len([a for a in agents2 if a["is_system"]]) == 1
-        assert (await db.get_agent(default["id"]))["id"] == default["id"]
-        assert len(await db.load_schedules()) == 1
+        assert (await db.get_agent(default["id"], user_id=None))["id"] == default["id"]
+        assert len(await db.load_schedules(user_id=None)) == 1
         assert not await _table_exists(db, "bridge_mappings")
-        sessions2 = await db.load_sessions()
+        sessions2 = await db.load_sessions(user_id=None)
         assert all(s["agent_id"] == default["id"] for s in sessions2)
     finally:
         await db.close()
@@ -144,7 +144,7 @@ async def test_fresh_db_gets_default_agent(tmp_path):
     db = Database(str(tmp_path / "fresh.db"))
     await db.initialize()
     try:
-        system = await db.get_system_agent()
+        system = await db.get_system_agent(user_id=None)
         assert system is not None
         assert system["name"] == "Octo"
         # No session_id leftover on the freshly-created tables.
@@ -153,7 +153,7 @@ async def test_fresh_db_gets_default_agent(tmp_path):
 
         # Second run no-ops (still exactly one system agent).
         await db._apply_migrations()
-        agents = await db.load_agents(include_archived=True)
+        agents = await db.load_agents(include_archived=True, user_id=None)
         assert len([a for a in agents if a["is_system"]]) == 1
     finally:
         await db.close()
@@ -177,8 +177,8 @@ async def test_orphan_schedule_falls_back_to_default(tmp_path):
     db = Database(db_path)
     await db.initialize()
     try:
-        default = await db.get_system_agent()
-        schedules = await db.load_schedules()
+        default = await db.get_system_agent(user_id=None)
+        schedules = await db.load_schedules(user_id=None)
         assert len(schedules) == 1
         assert schedules[0]["agent_id"] == default["id"]
     finally:

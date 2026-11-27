@@ -23,7 +23,7 @@ class ApplicationsMixin(DatabaseBase):
         name: str,
         app_dir: str,
         created_at: str,
-        user_id: str | None = None,
+        user_id: str | None,
         updated_at: str,
         description: str = "",
         icon: str | None = None,
@@ -62,7 +62,7 @@ class ApplicationsMixin(DatabaseBase):
         *,
         include_archived: bool = False,
         only_archived: bool = False,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> list[dict[str, Any]]:
         await self._ensure_connected()
         clauses: list[str] = []
@@ -84,7 +84,7 @@ class ApplicationsMixin(DatabaseBase):
         return [self._row_to_application(r) for r in rows]
 
     async def get_application(
-        self, app_id: str, user_id: str | None = None
+        self, app_id: str, user_id: str | None
     ) -> dict[str, Any] | None:
         """One application, scoped when a scope is given — `None` for "belongs
         to someone else" as well as "does not exist"."""
@@ -103,7 +103,7 @@ class ApplicationsMixin(DatabaseBase):
         name: str,
         *,
         include_archived: bool = False,
-        user_id: str | None = None,
+        user_id: str | None,
     ) -> dict[str, Any] | None:
         """Live applications only by default — an archived app doesn't hold its
         name (the unique index is live-only), so creating a replacement with
@@ -128,10 +128,11 @@ class ApplicationsMixin(DatabaseBase):
         """Patch any of: name, description, icon, icon_src, agent_id,
         session_id, entrypoint, status, error, updated_at, last_built_at.
 
-        Anything not on the list is ignored rather than written — which is why
-        `icon_src` has to be added here explicitly even though only `_evaluate`
-        ever sets it. (The API models keep it out of Create/Update, so this
-        list is not the thing protecting it from clients.)
+        Anything not on the list is an error rather than silently dropped — a
+        field written and never saved is how `/model` once went unsaved
+        (update_session_field). `icon_src` is on it even though only
+        `_evaluate` sets it; the API models keep it out of Create/Update, so
+        this list is not the thing protecting it from clients.
         """
         await self._ensure_connected()
         allowed = {
@@ -139,7 +140,10 @@ class ApplicationsMixin(DatabaseBase):
             "session_id", "entrypoint", "status", "error", "archived",
             "updated_at", "last_built_at",
         }
-        updates = {k: v for k, v in fields.items() if k in allowed}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"update_application cannot write {sorted(unknown)}")
+        updates = dict(fields)
         if not updates:
             return
         set_clause = ", ".join(f"{k} = ?" for k in updates)

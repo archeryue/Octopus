@@ -1345,7 +1345,7 @@ class TurnsMixin(SessionManagerBase):
         """Fetch the session's owning agent row (or None for legacy/no-DB)."""
         if self.db is None or not session.agent_id:
             return None
-        return await self.db.get_agent(session.agent_id)
+        return await self.db.get_agent(session.agent_id, user_id=session.user_id)
 
     async def _load_connectors(
         self, agent: dict[str, Any] | None

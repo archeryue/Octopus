@@ -335,7 +335,7 @@ async def get_session(
         )
 
     # Archived session: not in memory; read history straight from DB.
-    archived_detail = await session_manager.load_archived_session_detail(session_id)
+    archived_detail = await session_manager.load_archived_session_detail(session_id, user_id=user_id)
     if archived_detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     return archived_detail
@@ -367,7 +367,7 @@ async def older_messages(
     if session_manager.db is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no database")
     if session_manager.get_session(session_id, user_id) is None:
-        rows = await session_manager.db.load_sessions(include_archived=True)
+        rows = await session_manager.db.load_sessions(include_archived=True, user_id=user_id)
         owned = [
             r
             for r in rows

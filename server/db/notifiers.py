@@ -25,7 +25,7 @@ class NotifiersMixin(DatabaseBase):
         config: dict[str, Any],
         created_at: str,
         enabled: bool = True,
-        user_id: str | None = None,
+        *, user_id: str | None,
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
@@ -45,7 +45,7 @@ class NotifiersMixin(DatabaseBase):
         await self.conn.commit()
 
     async def load_notifiers(
-        self, user_id: str | None = None
+        self, user_id: str | None
     ) -> list[dict[str, Any]]:
         """Every notifier, or one account's. The owner is on the row because
         the manager needs it: an event must only reach its own account's

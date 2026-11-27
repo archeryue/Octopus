@@ -25,12 +25,16 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .config import settings
 from .crypto import decrypt, encrypt
+from .scoping import UNSCOPED
 from .users import UserError, UserManager
 from .workspace import paths_for
+
+if TYPE_CHECKING:  # annotations only
+    from .database import Database
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +61,7 @@ class BootstrapError(Exception):
         self.status_code = status_code
 
 
-async def _rekey_secrets(db: Any, old_key: str, new_key: str) -> dict[str, int]:
+async def _rekey_secrets(db: Database, old_key: str, new_key: str) -> dict[str, int]:
     """Move every stored secret off the old key. All, or none.
 
     A user's secrets go to `new_key`, their own DEK; the install's own go to the
@@ -115,7 +119,7 @@ async def _rekey_secrets(db: Any, old_key: str, new_key: str) -> dict[str, int]:
     return counts
 
 
-async def _existing_working_dirs(db: Any) -> list[str]:
+async def _existing_working_dirs(db: Database) -> list[str]:
     """Every distinct directory this install's sessions already work in.
 
     They become the first account's `extra_roots`, because confining them to a
@@ -123,7 +127,7 @@ async def _existing_working_dirs(db: Any) -> list[str]:
     sessions on the first turn after the upgrade — including, on the machine
     this was written on, the ones working on Octopus itself.
     """
-    rows = await db.load_sessions(include_archived=True)
+    rows = await db.load_sessions(include_archived=True, user_id=UNSCOPED)  # unscoped: the upgrade adopts every row; no account exists yet
     roots: list[str] = []
     for row in rows:
         raw = (row.get("working_dir") or "").strip()

@@ -122,7 +122,9 @@ async def create_application(
     if await session_manager.db.get_agent(req.agent_id, user_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
     try:
-        app_row = await _get_manager().create_application(**req.model_dump())
+        app_row = await _get_manager().create_application(
+            **req.model_dump(), user_id=user_id
+        )
     except ApplicationError as e:
         raise _http_error(e)
     return _read(app_row)
@@ -481,9 +483,9 @@ async def list_app_agents(request: Request, app_id: str):
     "/apps/{app_id}/agent/conversations", response_model=list[AppConversation]
 )
 async def list_app_conversations(request: Request, app_id: str):
-    await _app_for_agent_api(request, app_id)
+    row = await _app_for_agent_api(request, app_id)
     try:
-        return app_agent_manager.list_conversations(app_id)
+        return app_agent_manager.list_conversations(app_id, owner=row.get("user_id"))
     except AppAgentError as e:
         raise _agent_error(e)
 
@@ -496,9 +498,9 @@ async def get_app_conversation(
     request: Request, app_id: str, conversation_id: str
 ):
     """One thread with its messages — what an app renders after a reload."""
-    await _app_for_agent_api(request, app_id)
+    row = await _app_for_agent_api(request, app_id)
     try:
-        return await app_agent_manager.get_conversation(app_id, conversation_id)
+        return await app_agent_manager.get_conversation(app_id, conversation_id, owner=row.get("user_id"))
     except AppAgentError as e:
         raise _agent_error(e)
 
@@ -510,9 +512,9 @@ async def get_app_conversation(
 async def delete_app_conversation(
     request: Request, app_id: str, conversation_id: str
 ):
-    await _app_for_agent_api(request, app_id)
+    row = await _app_for_agent_api(request, app_id)
     try:
-        await app_agent_manager.delete_conversation(app_id, conversation_id)
+        await app_agent_manager.delete_conversation(app_id, conversation_id, owner=row.get("user_id"))
     except AppAgentError as e:
         raise _agent_error(e)
 

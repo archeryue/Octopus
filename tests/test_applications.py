@@ -99,7 +99,7 @@ def sent(mgr, monkeypatch):
 
 
 async def _make_agent(db, name: str = "Octo Builder") -> dict:
-    return await AgentManager(db).create_agent(name=name)
+    return await AgentManager(db).create_agent(name=name, user_id=None)
 
 
 async def _create_app(am, db, *, name="Todo App", **extra) -> dict:
@@ -108,6 +108,7 @@ async def _create_app(am, db, *, name="Todo App", **extra) -> dict:
         name=name,
         description=extra.pop("description", "A todo list with checkboxes"),
         agent_id=agent["id"],
+        user_id=extra.pop("user_id", None),
         **extra,
     )
 
@@ -125,13 +126,13 @@ def test_slugify_is_filesystem_safe():
 
 
 def test_allocate_app_dir_dedupes(apps_root):
-    first = allocate_app_dir("Notes")
+    first = allocate_app_dir("Notes", user_id=None)
     os.makedirs(first)
-    second = allocate_app_dir("Notes")
+    second = allocate_app_dir("Notes", user_id=None)
     assert os.path.basename(first) == "notes"
     assert os.path.basename(second) == "notes-2"
     os.makedirs(second)
-    assert os.path.basename(allocate_app_dir("notes")) == "notes-3"
+    assert os.path.basename(allocate_app_dir("notes", user_id=None)) == "notes-3"
 
 
 def test_is_safe_relative_path():
@@ -185,7 +186,7 @@ async def test_create_makes_dir_row_and_build_session(am, db, mgr, sent):
         name="Todo App",
         description="A todo list with checkboxes",
         agent_id=agent["id"],
-        icon="✅",
+        icon="✅", user_id=None,
     )
 
     assert row["status"] == "building"
@@ -194,7 +195,7 @@ async def test_create_makes_dir_row_and_build_session(am, db, mgr, sent):
     assert os.path.isdir(row["app_dir"])
     assert os.path.basename(row["app_dir"]) == "todo-app"
 
-    session = mgr.get_session(row["session_id"])
+    session = mgr.get_session(row["session_id"], user_id=None)
     assert session is not None
     assert session.origin == "application"
     assert session.working_dir == row["app_dir"]
@@ -219,7 +220,7 @@ async def test_create_appends_extra_instructions(am, db, sent):
         name="Notes",
         description="A notepad",
         agent_id=agent["id"],
-        instructions="Use a dark theme and a monospace font.",
+        instructions="Use a dark theme and a monospace font.", user_id=None,
     )
     assert "Use a dark theme and a monospace font." in sent[0][1]
 
@@ -228,11 +229,11 @@ async def test_create_appends_extra_instructions(am, db, sent):
 async def test_create_rejects_duplicate_name_case_insensitively(am, db, sent):
     agent = await _make_agent(db)
     await am.create_application(
-        name="Todo", description="d", agent_id=agent["id"]
+        name="Todo", description="d", agent_id=agent["id"], user_id=None
     )
     with pytest.raises(ApplicationError) as e:
         await am.create_application(
-            name="  todo  ", description="d", agent_id=agent["id"]
+            name="  todo  ", description="d", agent_id=agent["id"], user_id=None
         )
     assert e.value.status_code == 409
 
@@ -241,11 +242,11 @@ async def test_create_rejects_duplicate_name_case_insensitively(am, db, sent):
 async def test_create_requires_name_description_and_agent(am, db, sent):
     agent = await _make_agent(db)
     with pytest.raises(ApplicationError):
-        await am.create_application(name="  ", description="d", agent_id=agent["id"])
+        await am.create_application(name="  ", description="d", agent_id=agent["id"], user_id=None)
     with pytest.raises(ApplicationError):
-        await am.create_application(name="X", description=" ", agent_id=agent["id"])
+        await am.create_application(name="X", description=" ", agent_id=agent["id"], user_id=None)
     with pytest.raises(ApplicationError) as e:
-        await am.create_application(name="X", description="d", agent_id="nope")
+        await am.create_application(name="X", description="d", agent_id="nope", user_id=None)
     assert e.value.status_code == 404
 
 
@@ -254,7 +255,7 @@ async def test_create_rejects_escaping_entrypoint(am, db, sent):
     agent = await _make_agent(db)
     with pytest.raises(ApplicationError):
         await am.create_application(
-            name="X", description="d", agent_id=agent["id"], entrypoint="../x.html"
+            name="X", description="d", agent_id=agent["id"], entrypoint="../x.html", user_id=None
         )
 
 
@@ -268,7 +269,7 @@ async def test_create_marks_failed_when_the_build_session_wont_start(
     monkeypatch.setattr(mgr, "start_message", boom)
     agent = await _make_agent(db)
     row = await am.create_application(
-        name="Doomed", description="d", agent_id=agent["id"]
+        name="Doomed", description="d", agent_id=agent["id"], user_id=None
     )
     assert row["status"] == "failed"
     assert "harness exploded" in row["error"]
@@ -286,7 +287,7 @@ async def test_result_with_entrypoint_flips_to_ready(am, db, mgr, sent):
 
     await mgr._broadcast({"type": "result", "session_id": row["session_id"]})
 
-    updated = await db.get_application(row["id"])
+    updated = await db.get_application(row["id"], user_id=None)
     assert updated["status"] == "ready"
     assert updated["error"] is None
     assert updated["last_built_at"]
@@ -296,7 +297,7 @@ async def test_result_with_entrypoint_flips_to_ready(am, db, mgr, sent):
 async def test_result_without_entrypoint_flips_to_failed(am, db, mgr, sent):
     row = await _create_app(am, db)
     await mgr._broadcast({"type": "result", "session_id": row["session_id"]})
-    updated = await db.get_application(row["id"])
+    updated = await db.get_application(row["id"], user_id=None)
     assert updated["status"] == "failed"
     assert "index.html" in updated["error"]
 
@@ -307,7 +308,7 @@ async def test_error_event_flips_to_failed_with_the_message(am, db, mgr, sent):
     await mgr._broadcast(
         {"type": "error", "session_id": row["session_id"], "message": "credit exhausted"}
     )
-    updated = await db.get_application(row["id"])
+    updated = await db.get_application(row["id"], user_id=None)
     assert updated["status"] == "failed"
     assert updated["error"] == "credit exhausted"
 
@@ -321,7 +322,7 @@ async def test_a_written_app_stays_ready_even_if_the_turn_errored(am, db, mgr, s
     await mgr._broadcast(
         {"type": "error", "session_id": row["session_id"], "message": "late failure"}
     )
-    assert (await db.get_application(row["id"]))["status"] == "ready"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -329,18 +330,18 @@ async def test_running_status_returns_the_app_to_building(am, db, mgr, sent):
     row = await _create_app(am, db)
     open(os.path.join(row["app_dir"], "index.html"), "w").write("<h1>hi</h1>")
     await mgr._broadcast({"type": "result", "session_id": row["session_id"]})
-    assert (await db.get_application(row["id"]))["status"] == "ready"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "ready"
 
     # A change typed straight into the build session's chat — no REST call.
     await mgr._broadcast(
         {"type": "status", "session_id": row["session_id"], "status": "running"}
     )
-    assert (await db.get_application(row["id"]))["status"] == "building"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "building"
 
     await mgr._broadcast(
         {"type": "status", "session_id": row["session_id"], "status": "idle"}
     )
-    assert (await db.get_application(row["id"]))["status"] == "building"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "building"
 
 
 @pytest.mark.asyncio
@@ -350,7 +351,7 @@ async def test_events_for_other_sessions_are_ignored(am, db, mgr, sent):
     other = await mgr.create_session(agent_id=agent["id"], name="unrelated")
     open(os.path.join(row["app_dir"], "index.html"), "w").write("x")
     await mgr._broadcast({"type": "result", "session_id": other.id})
-    assert (await db.get_application(row["id"]))["status"] == "building"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "building"
 
 
 @pytest.mark.asyncio
@@ -379,7 +380,7 @@ async def test_request_build_reuses_the_session(am, db, mgr, sent):
     row = await _create_app(am, db)
     sent.clear()
 
-    updated = await am.request_build(row["id"], "Add a dark mode toggle")
+    updated = await am.request_build(row["id"], "Add a dark mode toggle", user_id=None)
     assert updated["status"] == "building"
     assert len(sent) == 1
     sid, prompt = sent[0]
@@ -394,10 +395,10 @@ async def test_request_build_reuses_the_session(am, db, mgr, sent):
 async def test_request_build_clears_a_previous_failure(am, db, mgr, sent):
     row = await _create_app(am, db)
     await mgr._broadcast({"type": "result", "session_id": row["session_id"]})
-    assert (await db.get_application(row["id"]))["status"] == "failed"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "failed"
 
-    await am.request_build(row["id"], "try again")
-    after = await db.get_application(row["id"])
+    await am.request_build(row["id"], "try again", user_id=None)
+    after = await db.get_application(row["id"], user_id=None)
     assert after["status"] == "building"
     assert after["error"] is None
 
@@ -410,9 +411,9 @@ async def test_request_build_opens_a_new_session_when_the_old_one_is_gone(
     await mgr.delete_session(row["session_id"])
     sent.clear()
 
-    updated = await am.request_build(row["id"], "Add a footer")
+    updated = await am.request_build(row["id"], "Add a footer", user_id=None)
     assert updated["session_id"] != row["session_id"]
-    assert mgr.get_session(updated["session_id"]) is not None
+    assert mgr.get_session(updated["session_id"], user_id=None) is not None
     # No transcript to inherit → the agent gets the full brief again.
     assert "STATIC FILES" in sent[0][1]
     assert "Add a footer" in sent[0][1]
@@ -422,13 +423,13 @@ async def test_request_build_opens_a_new_session_when_the_old_one_is_gone(
 async def test_request_build_rejects_an_empty_prompt(am, db, sent):
     row = await _create_app(am, db)
     with pytest.raises(ApplicationError):
-        await am.request_build(row["id"], "   ")
+        await am.request_build(row["id"], "   ", user_id=None)
 
 
 @pytest.mark.asyncio
 async def test_request_build_on_a_missing_application_is_404(am, db, sent):
     with pytest.raises(ApplicationError) as e:
-        await am.request_build("nope", "hi")
+        await am.request_build("nope", "hi", user_id=None)
     assert e.value.status_code == 404
 
 
@@ -440,7 +441,7 @@ async def test_request_build_on_a_missing_application_is_404(am, db, sent):
 @pytest.mark.asyncio
 async def test_rename_keeps_the_directory(am, db, sent):
     row = await _create_app(am, db, name="Todo App")
-    renamed = await am.update_application(row["id"], name="Task Board")
+    renamed = await am.update_application(row["id"], name="Task Board", user_id=None)
     assert renamed["name"] == "Task Board"
     assert renamed["app_dir"] == row["app_dir"]
 
@@ -448,10 +449,10 @@ async def test_rename_keeps_the_directory(am, db, sent):
 @pytest.mark.asyncio
 async def test_rename_to_an_existing_name_is_409(am, db, sent):
     agent = await _make_agent(db)
-    a = await am.create_application(name="A", description="d", agent_id=agent["id"])
-    await am.create_application(name="B", description="d", agent_id=agent["id"])
+    a = await am.create_application(name="A", description="d", agent_id=agent["id"], user_id=None)
+    await am.create_application(name="B", description="d", agent_id=agent["id"], user_id=None)
     with pytest.raises(ApplicationError) as e:
-        await am.update_application(a["id"], name="b")
+        await am.update_application(a["id"], name="b", user_id=None)
     assert e.value.status_code == 409
 
 
@@ -460,9 +461,9 @@ async def test_entrypoint_change_re_derives_status(am, db, mgr, sent):
     row = await _create_app(am, db)
     open(os.path.join(row["app_dir"], "main.html"), "w").write("<h1>hi</h1>")
     await mgr._broadcast({"type": "result", "session_id": row["session_id"]})
-    assert (await db.get_application(row["id"]))["status"] == "failed"
+    assert (await db.get_application(row["id"], user_id=None))["status"] == "failed"
 
-    updated = await am.update_application(row["id"], entrypoint="main.html")
+    updated = await am.update_application(row["id"], entrypoint="main.html", user_id=None)
     assert updated["entrypoint"] == "main.html"
     assert updated["status"] == "ready"
 
@@ -472,25 +473,25 @@ async def test_archive_hides_it_but_keeps_row_and_files(am, db, sent):
     row = await _create_app(am, db)
     open(os.path.join(row["app_dir"], "index.html"), "w").write("<h1>hi</h1>")
 
-    archived = await am.set_archived(row["id"], True)
+    archived = await am.set_archived(row["id"], True, user_id=None)
     assert archived["archived"] is True
-    assert [a["id"] for a in await am.list_applications()] == []
-    assert [a["id"] for a in await am.list_applications(only_archived=True)] == [
+    assert [a["id"] for a in await am.list_applications(user_id=None)] == []
+    assert [a["id"] for a in await am.list_applications(only_archived=True, user_id=None)] == [
         row["id"]
     ]
     # The whole point of archiving over deleting: the app is still on disk.
     assert os.path.isfile(os.path.join(row["app_dir"], "index.html"))
 
-    restored = await am.set_archived(row["id"], False)
+    restored = await am.set_archived(row["id"], False, user_id=None)
     assert restored["archived"] is False
-    assert [a["id"] for a in await am.list_applications()] == [row["id"]]
+    assert [a["id"] for a in await am.list_applications(user_id=None)] == [row["id"]]
 
 
 @pytest.mark.asyncio
 async def test_archiving_twice_is_a_no_op(am, db, sent):
     row = await _create_app(am, db)
-    await am.set_archived(row["id"], True)
-    again = await am.set_archived(row["id"], True)
+    await am.set_archived(row["id"], True, user_id=None)
+    again = await am.set_archived(row["id"], True, user_id=None)
     assert again["archived"] is True
 
 
@@ -498,31 +499,31 @@ async def test_archiving_twice_is_a_no_op(am, db, sent):
 async def test_restore_refuses_a_name_taken_since(am, db, sent):
     agent = await _make_agent(db)
     row = await am.create_application(
-        name="Tracker", description="d", agent_id=agent["id"]
+        name="Tracker", description="d", agent_id=agent["id"], user_id=None
     )
-    await am.set_archived(row["id"], True)
+    await am.set_archived(row["id"], True, user_id=None)
     # The unique index only covers live rows, so the name is free again.
     await am.create_application(
-        name="Tracker", description="d2", agent_id=agent["id"]
+        name="Tracker", description="d2", agent_id=agent["id"], user_id=None
     )
     with pytest.raises(ApplicationError) as e:
-        await am.set_archived(row["id"], False)
+        await am.set_archived(row["id"], False, user_id=None)
     assert e.value.status_code == 409
 
 
 @pytest.mark.asyncio
 async def test_delete_removes_row_and_directory(am, db, sent):
     row = await _create_app(am, db)
-    await am.delete_application(row["id"])
-    assert await db.get_application(row["id"]) is None
+    await am.delete_application(row["id"], user_id=None)
+    assert await db.get_application(row["id"], user_id=None) is None
     assert not os.path.exists(row["app_dir"])
 
 
 @pytest.mark.asyncio
 async def test_delete_can_keep_the_files(am, db, sent):
     row = await _create_app(am, db)
-    await am.delete_application(row["id"], keep_files=True)
-    assert await db.get_application(row["id"]) is None
+    await am.delete_application(row["id"], keep_files=True, user_id=None)
+    assert await db.get_application(row["id"], user_id=None) is None
     assert os.path.isdir(row["app_dir"])
 
 
@@ -534,18 +535,25 @@ async def test_delete_refuses_to_touch_a_dir_outside_the_root(
     outside = tmp_path / "precious"
     outside.mkdir()
     (outside / "keepme.txt").write_text("hi")
-    await db.update_application(row["id"], app_dir=str(outside))
+    # Written directly: `app_dir` is not an updatable field, by design. This
+    # used `update_application`, which silently dropped it — so the row never
+    # pointed outside and the guard below was never exercised.
+    await db.conn.execute(
+        "UPDATE applications SET app_dir = ? WHERE id = ?", (str(outside), row["id"])
+    )
+    await db.conn.commit()
+    assert (await db.get_application(row["id"], user_id=None))["app_dir"] == str(outside)
 
-    await am.delete_application(row["id"])
-    assert await db.get_application(row["id"]) is None
+    await am.delete_application(row["id"], user_id=None)
+    assert await db.get_application(row["id"], user_id=None) is None
     assert (outside / "keepme.txt").exists()
 
 
 @pytest.mark.asyncio
 async def test_delete_keeps_the_build_session(am, db, mgr, sent):
     row = await _create_app(am, db)
-    await am.delete_application(row["id"])
-    assert mgr.get_session(row["session_id"]) is not None
+    await am.delete_application(row["id"], user_id=None)
+    assert mgr.get_session(row["session_id"], user_id=None) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -1025,7 +1033,7 @@ async def test_existing_database_migrates_to_icon_src(tmp_path):
     try:
         cur = await db._conn.execute("PRAGMA table_info(applications)")
         assert "icon_src" in [r[1] for r in await cur.fetchall()]
-        row = await db.get_application("a1")
+        row = await db.get_application("a1", user_id=None)
         assert row is not None
         assert row["name"] == "Legacy"    # the old row survived
         assert row["icon_src"] is None    # and simply has no icon yet
@@ -1043,13 +1051,13 @@ async def test_evaluate_discovers_and_clears_the_icon(am, db, sent):
     Path(app_dir, "icon.svg").write_text("<svg/>")
 
     await am._evaluate(app["id"], broadcast=False)
-    assert (await db.get_application(app["id"]))["icon_src"] == "icon.svg"
+    assert (await db.get_application(app["id"], user_id=None))["icon_src"] == "icon.svg"
 
     # Agent removes it in a later build → the record must not keep pointing at
     # a file that no longer exists.
     os.remove(Path(app_dir, "icon.svg"))
     await am._evaluate(app["id"], broadcast=False)
-    assert (await db.get_application(app["id"]))["icon_src"] is None
+    assert (await db.get_application(app["id"], user_id=None))["icon_src"] is None
 
 
 async def test_discovered_icon_never_overwrites_a_user_emoji(am, db, sent):
@@ -1060,7 +1068,7 @@ async def test_discovered_icon_never_overwrites_a_user_emoji(am, db, sent):
     Path(app["app_dir"], "icon.svg").write_text("<svg/>")
 
     await am._evaluate(app["id"], broadcast=False)
-    row = await db.get_application(app["id"])
+    row = await db.get_application(app["id"], user_id=None)
     assert row["icon"] == "💠"          # untouched
     assert row["icon_src"] == "icon.svg"  # and the file was still found
 
@@ -1072,10 +1080,10 @@ async def test_refresh_icons_backfills_existing_applications(am, db, sent):
     app = await _create_app(am, db, name="Already Built")
     Path(app["app_dir"], "index.html").write_text("<html></html>")
     Path(app["app_dir"], "icon.svg").write_text("<svg/>")
-    assert (await db.get_application(app["id"]))["icon_src"] is None
+    assert (await db.get_application(app["id"], user_id=None))["icon_src"] is None
 
     assert await am.refresh_icons() == 1
-    assert (await db.get_application(app["id"]))["icon_src"] == "icon.svg"
+    assert (await db.get_application(app["id"], user_id=None))["icon_src"] == "icon.svg"
 
     # Idempotent: nothing changed, nothing rewritten.
     assert await am.refresh_icons() == 0
@@ -1085,10 +1093,10 @@ async def test_refresh_icons_leaves_the_emoji_and_status_alone(am, db, sent):
     app = await _create_app(am, db, name="Untouched", icon="💠")
     Path(app["app_dir"], "index.html").write_text("<html></html>")
     Path(app["app_dir"], "icon.svg").write_text("<svg/>")
-    before = await db.get_application(app["id"])
+    before = await db.get_application(app["id"], user_id=None)
 
     await am.refresh_icons()
-    after = await db.get_application(app["id"])
+    after = await db.get_application(app["id"], user_id=None)
     assert after["icon"] == "💠"
     assert after["status"] == before["status"]
     assert after["icon_src"] == "icon.svg"
@@ -1351,7 +1359,7 @@ async def test_new_applications_are_pinned_at_the_bottom(am, db, sent):
     first = await _create_app(am, db, name="First")
     second = await _create_app(am, db, name="Second")
     assert first["pinned"] and second["pinned"]
-    assert _pinned_ids(await db.load_applications()) == [first["id"], second["id"]]
+    assert _pinned_ids(await db.load_applications(user_id=None)) == [first["id"], second["id"]]
 
 
 @pytest.mark.asyncio
@@ -1369,31 +1377,31 @@ async def test_unpin_and_repin_broadcast_and_append(am, db, mgr, sent, monkeypat
 
     monkeypatch.setattr(mgr, "_broadcast", capture)
 
-    unpinned = await am.set_pinned(a["id"], False)
+    unpinned = await am.set_pinned(a["id"], False, user_id=None)
     assert unpinned["pinned"] is False
     # Still live — listed, servable — just not a shortcut.
-    assert [x["id"] for x in await db.load_applications()] == [a["id"], b["id"]]
+    assert [x["id"] for x in await db.load_applications(user_id=None)] == [a["id"], b["id"]]
     assert events[-1]["type"] == "application_updated"
     assert events[-1]["application"]["pinned"] is False
 
-    await am.set_pinned(a["id"], True)
-    assert _pinned_ids(await db.load_applications()) == [b["id"], a["id"]]
+    await am.set_pinned(a["id"], True, user_id=None)
+    assert _pinned_ids(await db.load_applications(user_id=None)) == [b["id"], a["id"]]
 
 
 @pytest.mark.asyncio
 async def test_pinning_an_archived_application_is_refused(am, db, sent):
     a = await _create_app(am, db, name="Shelved")
-    await am.set_archived(a["id"], True)
+    await am.set_archived(a["id"], True, user_id=None)
     with pytest.raises(ApplicationError, match="Restore"):
-        await am.set_pinned(a["id"], True)
+        await am.set_pinned(a["id"], True, user_id=None)
 
 
 @pytest.mark.asyncio
 async def test_restoring_an_application_pins_it(am, db, sent):
     a = await _create_app(am, db, name="Returning")
-    await am.set_pinned(a["id"], False)
-    await am.set_archived(a["id"], True)
-    restored = await am.set_archived(a["id"], False)
+    await am.set_pinned(a["id"], False, user_id=None)
+    await am.set_archived(a["id"], True, user_id=None)
+    restored = await am.set_archived(a["id"], False, user_id=None)
     assert restored["pinned"] is True
 
 
@@ -1416,7 +1424,7 @@ async def test_reorder_broadcasts_only_the_rows_that_moved(
     monkeypatch.setattr(mgr, "_broadcast", capture)
 
     # [A, B, C] -> [A, C, B]: A keeps position 1, so only B and C travel.
-    rows = await am.reorder_pins([a["id"], c["id"], b["id"]])
+    rows = await am.reorder_pins([a["id"], c["id"], b["id"]], user_id=None)
     assert _pinned_ids(rows) == [a["id"], c["id"], b["id"]]
     assert sorted(e["application_id"] for e in events) == sorted([b["id"], c["id"]])
 
@@ -1425,10 +1433,10 @@ async def test_reorder_broadcasts_only_the_rows_that_moved(
 async def test_reorder_rejects_unpinned_unknown_and_repeated(am, db, sent):
     a = await _create_app(am, db, name="A")
     b = await _create_app(am, db, name="B")
-    await am.set_pinned(b["id"], False)
+    await am.set_pinned(b["id"], False, user_id=None)
     for ids in ([a["id"], b["id"]], [a["id"], "ghost"], [a["id"], a["id"]]):
         with pytest.raises(ApplicationError):
-            await am.reorder_pins(ids)
+            await am.reorder_pins(ids, user_id=None)
 
 
 @pytest.mark.asyncio
