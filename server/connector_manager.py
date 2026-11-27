@@ -361,6 +361,11 @@ class ConnectorManager:
 
         from . import deps
 
+        # A disabled account's connectors stay installed but hand out nothing
+        # (multi-tenancy-gaps.md C5) — not even a refresh.
+        if not await deps.account_active(inst.get("user_id")):
+            raise ConnectorError("connector installation not found")
+
         secret_key = await deps.data_key_for(inst.get("user_id"))
         connector = await resolve_connector(self.db, inst["kind"])
         async with self._lock(installation_id):

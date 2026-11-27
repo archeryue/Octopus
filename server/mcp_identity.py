@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import time
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -43,6 +44,9 @@ class McpScope:
     # without a round trip — and so the signature covers it, which is what
     # stops a bearer being edited into somebody else's.
     user_id: str | None = None
+    # Wall-clock second after which the bearer proves nothing. Signed with the
+    # rest, so it cannot be pushed back.
+    expires_at: int = 0
 
 
 def _sign(payload: str) -> str:
@@ -66,6 +70,7 @@ def _sign(payload: str) -> str:
 def _payload(scope: McpScope) -> str:
     return (
         f"mcp:{scope.session_id}:{scope.installation_id or ''}:{scope.user_id or ''}"
+        f":{scope.expires_at}"
     )
 
 
@@ -79,11 +84,20 @@ def mint(
     The scope is carried in the clear alongside its signature so the server can
     tell *which* session is calling without a lookup table, while the signature
     is what makes the claim trustworthy. Nothing here is stored.
+
+    It expires `settings.mcp_scope_ttl_seconds` from now: a bearer lives in a
+    CLI's argv for the life of the process, and one captured from there must
+    stop working on its own (multi-tenancy-gaps.md H5).
     """
-    scope = McpScope(session_id, installation_id, user_id)
+    from .config import settings
+
+    scope = McpScope(
+        session_id, installation_id, user_id,
+        expires_at=int(time.time()) + settings.mcp_scope_ttl_seconds,
+    )
     return (
         f"{scope.session_id}.{scope.installation_id or ''}."
-        f"{scope.user_id or ''}.{_sign(_payload(scope))}"
+        f"{scope.user_id or ''}.{scope.expires_at}.{_sign(_payload(scope))}"
     )
 
 
@@ -96,13 +110,17 @@ def verify(bearer: str | None) -> McpScope | None:
     if not bearer:
         return None
     parts = bearer.split(".")
-    if len(parts) != 4:
+    if len(parts) != 5:
         return None
-    session_id, installation_id, user_id, signature = parts
-    if not session_id:
+    session_id, installation_id, user_id, expires, signature = parts
+    if not session_id or not expires.isdigit():
         return None
-    scope = McpScope(session_id, installation_id or None, user_id or None)
+    scope = McpScope(
+        session_id, installation_id or None, user_id or None, expires_at=int(expires)
+    )
     if not hmac.compare_digest(signature, _sign(_payload(scope))):
+        return None
+    if scope.expires_at <= time.time():
         return None
     return scope
 

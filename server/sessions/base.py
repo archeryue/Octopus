@@ -283,6 +283,9 @@ class Session:
     # When the held CLI process last finished a turn — the reaper's clock
     # (inline-steering.md §7). None whenever no process is being held.
     _held_run_at: float | None = field(default=None, repr=False)
+    # When the held process was spawned (wall clock) — the age its MCP scope
+    # bearers have, since they are minted at spawn (multi-tenancy-gaps.md H5).
+    _backend_spawned_at: float | None = field(default=None, repr=False)
     _pending_approvals: dict[str, PendingApproval] = field(default_factory=dict, repr=False)
     _pending_questions: dict[str, PendingQuestion] = field(default_factory=dict, repr=False)
     # question_id -> background timer that auto-answers if the user
@@ -429,6 +432,9 @@ class SessionManagerBase:
         agent: dict[str, Any] | None,
         connectors: list[tuple[Any, Any]] | None,
     ) -> HarnessRun | None:
+        raise NotImplementedError  # provided by a mixin
+
+    async def interrupt(self, session_id: str) -> bool:
         raise NotImplementedError  # provided by a mixin
 
     async def _safe_backend_interrupt(self, backend: HarnessRun) -> None:

@@ -178,7 +178,30 @@ class QuotaExceeded(Exception):
     """
 
 
+class AccountDisabled(ValueError):
+    """The session's owner is disabled, so nothing runs for it
+    (multi-tenancy-gaps.md §7.3).
+
+    A ValueError because every caller that starts a turn already handles one as
+    "this message cannot run": the socket answers with an error frame, the
+    scheduler logs a skip, an injection is dropped with a log line.
+    """
+
+
 class TurnsMixin(SessionManagerBase):
+
+    async def _require_active_owner(self, session: Session) -> None:
+        """Refuse a turn for a disabled account — the one point every turn
+        passes, so a schedule, a delegation reply, a bg result or a research
+        report cannot start one either."""
+        from ..deps import account_active
+
+        if not await account_active(session.user_id):
+            _monitor.record(_MonEvent(
+                kind="turn_refused", session_id=session.id, ok=False,
+                error_code="owner_disabled",
+            ))
+            raise AccountDisabled(f"Session {session.id}'s account is disabled")
 
     @staticmethod
     def _tag_persisted(
@@ -333,6 +356,7 @@ class TurnsMixin(SessionManagerBase):
                 f"too many attachments: max {MAX_ATTACHMENTS_PER_MESSAGE}"
             )
 
+        await self._require_active_owner(session)
         self._check_turn_quota(session)
 
         queued = QueuedPrompt(prompt=prompt, attachment_ids=list(attachment_ids or []))
@@ -487,6 +511,10 @@ class TurnsMixin(SessionManagerBase):
         session = self.sessions.get(session_id)
         if session is None:
             raise ValueError(f"Session {session_id} not found")
+        # Checked again here, not only at `start_message`: a queued message
+        # runs through this, and the account may have been disabled while it
+        # waited.
+        await self._require_active_owner(session)
 
         try:
             await asyncio.wait_for(session._lock.acquire(), timeout=5.0)
@@ -753,6 +781,10 @@ class TurnsMixin(SessionManagerBase):
                     "session %s: abandoning a process we couldn't stop", session.id
                 )
         backend = reused or self._make_run(session, agent, connectors)
+        if reused is None:
+            # The process's MCP scope bearers are minted at its spawn and expire
+            # `mcp_scope_ttl_seconds` later; `_reusable_run` reads this.
+            session._backend_spawned_at = time.time()
         session._backend = backend
         return backend, reused is not None
 

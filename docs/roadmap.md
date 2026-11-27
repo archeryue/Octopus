@@ -66,7 +66,12 @@ rule, on write *and* on use", §7.1):
 
 - **H1** 🔴 — a turn with no usable credential runs on the operator's own CLI
   login. No silent fallback (§7.4).
-- **S3, H5** — disabled means off, everywhere (§7.3).
+- **S3, H5** — disabled means off, everywhere (§7.3). **Fixed** (step 5): one
+  `is_active` predicate behind every scope-bearer check (REST, socket, MCP
+  mounts), the turn gate, the scheduler, connector tokens (C5) and credential
+  resolution; disabling stops the account's turns, queue and held processes
+  now; scope bearers expire (12 h), and a held process is not reused past
+  them.
 - **S4, H4** — turn caps incomplete; hitting one silently loses work.
 - **S6** — Codex agents' scheduled fires run on the Claude backend.
 - **S7** — archived agents' schedules keep firing.

@@ -97,6 +97,13 @@ class CredentialsMixin(SessionManagerBase):
         (its transcripts aren't keyed by credential, so no home to locate)."""
         if not cred_id or self.db is None:
             return None
+        from ..deps import account_active
+
+        if not await account_active(owner):
+            # Disabled means off (multi-tenancy-gaps.md §7.3): no turn starts
+            # for the account, and nothing hands its credentials to one.
+            logger.warning("%s: account is disabled; not resolving %s", context or "caller", cred_id)
+            return None
         row = await self.db.get_credential(cred_id, owner)
         if row is None:
             logger.warning(

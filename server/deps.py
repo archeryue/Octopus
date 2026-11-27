@@ -26,6 +26,7 @@ from typing import Annotated, Any
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from .mcp_identity import McpScope
 from .mcp_identity import verify as verify_mcp_scope
 from .sessions import SessionManager
 from .sessions import session_manager as _singleton
@@ -177,7 +178,7 @@ async def scope_user_id(
     # A tool call from inside a turn acts as its session's owner (§7). The
     # bearer is the MCP scope the CLI was given; `auth._allowed` has already
     # accepted it, and this is the same claim read for the same request.
-    scope = verify_mcp_scope(presented)
+    scope = await verified_scope(presented)
     owner = scope.user_id if scope else None
     if owner is None and await accounts_exist():
         # Once accounts exist every row has an owner, and None means "filter by
@@ -209,7 +210,7 @@ async def scope_user_id_for(token: str) -> tuple[bool, str | None]:
     user = await _user_manager.resolve_token(token)
     if user is not None:
         return True, user["id"]
-    scope = verify_mcp_scope(token)
+    scope = await verified_scope(token)
     owner = scope.user_id if scope else None
     if owner is None and await accounts_exist():
         # The same rule as `scope_user_id`: once accounts exist, an admitted
@@ -239,6 +240,31 @@ async def browser_user_for(token: str) -> tuple[bool, str | None]:
     from .config import settings
 
     return token == settings.auth_token, None
+
+
+async def account_active(user_id: str | None) -> bool:
+    """Whether `user_id` may act (multi-tenancy-gaps.md §7.3). None — the
+    pre-accounts install, or no account layer bound — is the operator, who is
+    always active."""
+    if user_id is None or _user_manager is None:
+        return True
+    return await _user_manager.is_active(user_id)
+
+
+async def verified_scope(bearer: str | None) -> McpScope | None:
+    """The MCP scope a bearer proves, or None: a valid signature, not expired,
+    and naming an account that is still active.
+
+    The one check every place a scope bearer is accepted goes through — REST
+    (`auth._allowed`, `scope_user_id`), the socket, and the MCP mounts — so a
+    disabled account's turn stops at its next tool call, and a bearer copied
+    out of a process listing stops on its own (H5)."""
+    scope = verify_mcp_scope(bearer)
+    if scope is None:
+        return None
+    if not await account_active(scope.user_id):
+        return None
+    return scope
 
 
 async def data_key_for(user_id: str | None) -> str:

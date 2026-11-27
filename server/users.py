@@ -295,6 +295,16 @@ class UserManager:
             user_id, at=_now(), keep=keep_token_hash
         )
 
+    async def is_active(self, user_id: str) -> bool:
+        """Whether this account may act at all (multi-tenancy-gaps.md §7.3).
+
+        The one predicate every path consults where an account acts without
+        signing in — a schedule firing, a tool call carrying a scope bearer, a
+        connector token, a credential, a turn starting. A missing account is
+        not active."""
+        user = await self.db.get_user(user_id)
+        return user is not None and not user.get("disabled_at")
+
     async def set_disabled(self, user_id: str, disabled: bool) -> None:
         user = await self.db.get_user(user_id)
         if user is None:

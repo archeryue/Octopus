@@ -26,7 +26,6 @@ _bearer = HTTPBearer()
 
 async def _allowed(presented: str) -> bool:
     from . import deps
-    from .mcp_identity import verify as verify_mcp_scope
 
     if presented and deps._user_manager is not None:
         if await deps._user_manager.resolve_token(presented) is not None:
@@ -37,7 +36,8 @@ async def _allowed(presented: str) -> bool:
     # naming the session and its owner. It used to be `OCTOPUS_AUTH_TOKEN`,
     # which stops opening anything the moment an account exists: every tool an
     # agent has would have failed on the first account's first turn.
-    if presented and verify_mcp_scope(presented) is not None:
+    # Verified, unexpired, and naming an account that is still active (H5).
+    if presented and await deps.verified_scope(presented) is not None:
         return True
     # Pre-accounts only, and never once an account exists.
     if await deps.accounts_exist():

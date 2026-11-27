@@ -17,15 +17,21 @@ import pytest
 
 from server import mcp_http
 from server.harness import assembly
-from server.mcp_identity import McpScope, mint, verify
+from server.mcp_identity import mint, verify
+
+
+def _claim(scope):
+    """What a bearer claims — session, installation, owner — without its
+    expiry, which is minted fresh each time."""
+    return None if scope is None else (scope.session_id, scope.installation_id, scope.user_id)
 
 
 class TestIdentity:
     def test_a_bearer_round_trips_to_its_scope(self):
-        assert verify(mint("sess-a")) == McpScope("sess-a", None)
+        assert _claim(verify(mint("sess-a"))) == ("sess-a", None, None)
 
     def test_an_installation_rides_along(self):
-        assert verify(mint("sess-a", "inst-1")) == McpScope("sess-a", "inst-1")
+        assert _claim(verify(mint("sess-a", "inst-1"))) == ("sess-a", "inst-1", None)
 
     def test_one_sessions_bearer_is_not_anothers(self):
         a, b = mint("sess-a"), mint("sess-b")
@@ -42,16 +48,16 @@ class TestIdentity:
         """Swapping the session in the clear part must not survive: the
         signature covers it, so the claim no longer verifies."""
         good = mint("sess-a")
-        _, install, user, sig = good.split(".")
-        assert verify(f"sess-b.{install}.{user}.{sig}") is None
+        _, install, user, expires, sig = good.split(".")
+        assert verify(f"sess-b.{install}.{user}.{expires}.{sig}") is None
 
     def test_the_owner_cannot_be_edited_either(self):
         """The bearer carries whose call this is (multi-tenancy.md §7), so the
         signature has to cover that too — otherwise a tool call could be
         relabelled as another account's and the scope would agree."""
         good = mint("sess-a", None, "user-1")
-        session, install, _user, sig = good.split(".")
-        assert verify(f"{session}.{install}.user-2.{sig}") is None
+        session, install, _user, expires, sig = good.split(".")
+        assert verify(f"{session}.{install}.user-2.{expires}.{sig}") is None
         # And the honest one still verifies, with the owner intact.
         scope = verify(good)
         assert scope is not None and scope.user_id == "user-1"
@@ -99,7 +105,7 @@ class TestAssemblyEmitsHttpEntries:
 
     def test_each_entry_carries_its_own_session_scope(self):
         entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-9", user_id=None)
-        assert verify(entries[0].credential) == McpScope("s-9", None)
+        assert _claim(verify(entries[0].credential)) == ("s-9", None, None)
 
     def test_two_sessions_get_distinguishable_entries(self):
         a = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-a", user_id=None)[0]

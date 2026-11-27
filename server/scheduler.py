@@ -136,6 +136,19 @@ class ScheduleRunner:
         row = await self._schedule_row(schedule_id)
         body = self._compose_prompt(row, prompt)
 
+        # A disabled account's schedules stay — re-enabling brings them back —
+        # but they do not fire (multi-tenancy-gaps.md S3; the schema comment on
+        # `users.disabled_at` always promised this).
+        from .deps import account_active
+
+        agent = await self._db.get_agent(agent_id, UNSCOPED)  # unscoped: the runner reads the owner of whichever schedule fires
+        if not await account_active((agent or {}).get("user_id")):
+            _mon_record(_MonEvent(kind="schedule_fire", agent_id=agent_id,
+                                 ok=False, error_code="owner_disabled",
+                                 detail={"schedule_id": schedule_id}))
+            logger.info("Schedule %s skipped: its account is disabled", schedule_id)
+            return
+
         try:
             if self._origin_session(schedule_id, agent_id, origin_session_id) is not None:
                 if self._backlogged(origin_session_id):

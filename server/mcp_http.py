@@ -28,7 +28,7 @@ import anyio.to_thread
 from fastapi import FastAPI
 from starlette.types import Receive, Scope, Send
 
-from .mcp_identity import reset_current_scope, set_current_scope, verify
+from .mcp_identity import reset_current_scope, set_current_scope
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +161,12 @@ class _ScopeMiddleware:
         raw = headers.get(b"authorization", b"").decode("latin-1")
         if raw.lower().startswith("bearer "):
             bearer = raw[7:].strip()
-        resolved = verify(bearer)
+        # The same check REST applies (deps.verified_scope): signed, unexpired,
+        # and an active owner — so a disabled account's turn stops at its next
+        # tool call rather than when it finishes (multi-tenancy-gaps.md H5).
+        from .deps import verified_scope
+
+        resolved = await verified_scope(bearer)
         if resolved is None:
             logger.warning("mcp/%s: call carried no verifiable scope", self.name)
         token = set_current_scope(resolved)

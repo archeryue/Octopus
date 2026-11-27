@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from ..aio import drain_cancelled
+from ..config import settings
 from ..harness import HarnessRun, SubagentUpdate
 from .base import (
     _HELD_PROCESS_IDLE_SECONDS,
@@ -168,6 +169,34 @@ class ProcessesMixin(SessionManagerBase):
                 )
         return stopped
 
+    async def stop_account(self, user_id: str) -> int:
+        """Stop everything running for one account: its turns, its queued
+        messages and its held processes (multi-tenancy-gaps.md §7.3 —
+        disabling has to take effect now, not when each turn happens to end).
+        Nothing is deleted; re-enabling the account restores it. Returns how
+        many sessions had something stopped."""
+        stopped = 0
+        for session in list(self.sessions.values()):
+            if session.user_id != user_id:
+                continue
+            busy = bool(session._pending_queue) or session._backend is not None or (
+                session._active_task is not None and not session._active_task.done()
+            )
+            session._pending_queue.clear()
+            if session._active_task is not None and not session._active_task.done():
+                await self.interrupt(session.id)
+            backend = session._backend
+            self._forget_backend(session)
+            if backend is not None:
+                try:
+                    await asyncio.wait_for(backend.stop(), timeout=_HELD_STOP_TIMEOUT)
+                except Exception:
+                    logger.warning(
+                        "session %s: process didn't stop on account disable", session.id
+                    )
+            stopped += int(busy)
+        return stopped
+
     async def stop_reaper(self) -> None:
         task = self._reaper_task
         self._reaper_task = None
@@ -202,6 +231,17 @@ class ProcessesMixin(SessionManagerBase):
                 session.id,
             )
             return None
+        # Its MCP scope bearers were minted at spawn and expire a fixed time
+        # later. A turn may run for `turn_max_seconds`, so a process is not
+        # handed a turn it could outlive its own bearers in (H5).
+        spawned = session._backend_spawned_at
+        usable_for = settings.mcp_scope_ttl_seconds - settings.turn_max_seconds - 60
+        if spawned is not None and time.time() - spawned > usable_for:
+            logger.info(
+                "session %s: held process is near its scope expiry; respawning",
+                session.id,
+            )
+            return None
         want = self._make_run(session, agent, connectors).spawn_signature(
             working_dir, credential
         )
@@ -223,6 +263,7 @@ class ProcessesMixin(SessionManagerBase):
         """
         session._backend = None
         session._held_run_at = None
+        session._backend_spawned_at = None
         for key, run in list(session._subagents.items()):
             if run.status == "running":
                 session._subagents[key] = SubagentUpdate(

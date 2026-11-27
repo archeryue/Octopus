@@ -342,7 +342,11 @@ async def list_users(users: UserMgr, _admin: AdminUser) -> list[UserInfo]:
 
 @router.post("/users/{user_id}/disabled", response_model=UserInfo)
 async def set_user_disabled(
-    user_id: str, req: UserDisabledRequest, users: UserMgr, admin: AdminUser
+    user_id: str,
+    req: UserDisabledRequest,
+    users: UserMgr,
+    admin: AdminUser,
+    session_manager: SessionMgr,
 ) -> UserInfo:
     """Disable or restore an account.
 
@@ -357,6 +361,10 @@ async def set_user_disabled(
         await users.set_disabled(user_id, req.disabled)
     except UserError as e:
         raise HTTPException(e.status_code, e.message) from e
+    if req.disabled:
+        # Now, not when each turn happens to end (§7.3): the turns, queued
+        # messages and held processes stop; the rows all stay.
+        await session_manager.stop_account(user_id)
     row = await users.db.get_user(user_id)
     assert row is not None
     return UserInfo(**row)

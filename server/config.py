@@ -101,6 +101,14 @@ class Settings(BaseSettings):
     turn_idle_timeout_seconds: int = 300
     turn_max_seconds: int = 1800
 
+    # How long an MCP scope bearer is good for (multi-tenancy-gaps.md §7.3).
+    # It sits in a CLI's argv or environment for as long as the process lives,
+    # so it has to outlive every turn that process serves — a held process is
+    # not reused past `mcp_scope_ttl_seconds - turn_max_seconds` — and expire
+    # on its own afterwards, so one copied out of a process listing stops
+    # working without anybody having to notice.
+    mcp_scope_ttl_seconds: int = 12 * 3600
+
     # Native deep research (native-deep-research.md §6/§8). Max jobs running
     # concurrently across all sessions (per-job leaf fan-out is bounded inside
     # the pipeline); and a hard per-job wall-clock cap.
