@@ -35,7 +35,9 @@ def test_truncate_caps_and_marks():
     assert "truncated" in out
 
 
-def test_context_token_fetch_and_cache(monkeypatch):
+def test_context_fetches_the_token_on_every_call(monkeypatch):
+    """No cache: one mount serves every installation, and a cached token is
+    the next caller's token (multi-tenancy-gaps.md C1)."""
     monkeypatch.setenv("OCTOPUS_API_BASE", "http://host")
     monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "tok")
     monkeypatch.setenv("OCTOPUS_INSTALLATION_ID", "i-1")
@@ -44,13 +46,15 @@ def test_context_token_fetch_and_cache(monkeypatch):
     def fake_get(url, headers=None, timeout=None):
         calls["n"] += 1
         assert url.endswith("/api/connectors/i-1/token")
-        return FakeResp(json_body={"access_token": "AT", "expires_at_epoch": 0})
+        return FakeResp(json_body={"access_token": "AT", "expires_at_epoch": 0,
+                                   "api_base": "https://api.x.test"})
 
     monkeypatch.setattr(_shared.httpx, "get", fake_get)
     ctx = _shared.ConnectorContext()
     assert ctx.access_token() == "AT"
-    assert ctx.access_token() == "AT"  # cached → no second HTTP
-    assert calls["n"] == 1
+    assert ctx.grant() == _shared.Grant("AT", "https://api.x.test")
+    assert calls["n"] == 2
+    assert vars(ctx) == {}
 
 
 def test_context_token_401_returns_none(monkeypatch):
@@ -66,7 +70,7 @@ def test_context_not_ready_returns_none(monkeypatch):
     assert _shared.ConnectorContext().access_token() is None
 
 
-def test_mark_needs_reconnect_posts_and_clears_cache(monkeypatch):
+def test_mark_needs_reconnect_posts(monkeypatch):
     monkeypatch.setenv("OCTOPUS_API_BASE", "http://host")
     monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "tok")
     monkeypatch.setenv("OCTOPUS_INSTALLATION_ID", "i-1")
@@ -77,13 +81,9 @@ def test_mark_needs_reconnect_posts_and_clears_cache(monkeypatch):
         return FakeResp()
 
     monkeypatch.setattr(_shared.httpx, "post", fake_post)
-    ctx = _shared.ConnectorContext()
-    ctx._access_token = "stale"
-    ctx._token_exp = 9e18
-    ctx.mark_needs_reconnect("invalid_grant")
+    _shared.ConnectorContext().mark_needs_reconnect("invalid_grant")
     assert cap["url"].endswith("/api/connectors/i-1/mark-needs-reconnect")
     assert cap["params"] == {"error_code": "invalid_grant"}
-    assert ctx._access_token is None  # cache dropped
 
 
 # --- GitHub tools ----------------------------------------------------------

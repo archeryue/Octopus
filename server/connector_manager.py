@@ -345,8 +345,11 @@ class ConnectorManager:
     async def get_access_token(
         self, installation_id: str, user_id: str | None = None
     ) -> dict[str, Any]:
-        """Return {access_token, expires_at_epoch}, refreshing server-side if
-        near expiry. On refresh failure marks needs_reconnect and raises.
+        """Return {access_token, expires_at_epoch, api_base}, refreshing
+        server-side if near expiry. On refresh failure marks needs_reconnect
+        and raises. `api_base` is the custom kind's API, so the generic tool
+        learns where it may call from the call's own installation rather than
+        from a process environment (multi-tenancy-gaps.md C2).
 
         The secret is keyed to the installation's *owner*, read off the row —
         so the boot-time refresh sweep, which passes no scope, decrypts the same
@@ -359,6 +362,7 @@ class ConnectorManager:
         from . import deps
 
         secret_key = await deps.data_key_for(inst.get("user_id"))
+        connector = await resolve_connector(self.db, inst["kind"])
         async with self._lock(installation_id):
             blob = await self.db.get_connector_secret(installation_id)
             if blob is None:
@@ -370,7 +374,6 @@ class ConnectorManager:
                 and ts.expires_at_epoch - time.time() < _REFRESH_SKEW_SECONDS
             )
             if near_expiry and ts.refresh_token:
-                connector = await resolve_connector(self.db, inst["kind"])
                 provider = getattr(connector, "oauth", None)
                 if provider is None:
                     raise ConnectorError(f"no provider for kind {inst['kind']!r}")
@@ -407,6 +410,7 @@ class ConnectorManager:
             return {
                 "access_token": ts.access_token,
                 "expires_at_epoch": ts.expires_at_epoch,
+                "api_base": connector.api_base if connector is not None else None,
             }
 
     # --- agent-scoped enablement -----------------------------------------

@@ -2675,13 +2675,17 @@ export interface components {
         };
         /**
          * ConnectorTokenResponse
-         * @description Internal — returned only to the connector MCP subprocess.
+         * @description Internal — returned only to a connector MCP tool call, for its own
+         *     installation. `api_base` is the custom kind's API (non-secret); None for
+         *     the built-in kinds.
          */
         ConnectorTokenResponse: {
             /** Access Token */
             access_token: string;
             /** Expires At Epoch */
             expires_at_epoch: number;
+            /** Api Base */
+            api_base?: string | null;
         };
         /** CreateCredentialRequest */
         CreateCredentialRequest: {

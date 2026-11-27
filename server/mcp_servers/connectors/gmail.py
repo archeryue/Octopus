@@ -26,6 +26,8 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from server.mcp_servers.connectors._shared import (  # noqa: E402
     ConnectorContext,
+    ConnectorURLError,
+    resolve_url,
     to_text,
     truncate,
 )
@@ -55,7 +57,10 @@ def _api(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
     if token is None:
         return {}, "Error: connector unavailable — reconnect Gmail in Octopus."
     headers = {"Authorization": f"Bearer {token}"}
-    url = path if path.startswith("http") else f"{_API}{path}"
+    try:
+        url = resolve_url(_API, path)
+    except ConnectorURLError as e:
+        return {}, f"Error: {e}."
     for attempt in range(3):
         try:
             r = httpx.request(method, url, headers=headers, timeout=30.0, **kw)

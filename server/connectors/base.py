@@ -87,6 +87,10 @@ class ConnectorBase(abc.ABC):
     # app-registration page + ordered steps.
     setup_url: str = ""
     setup_steps: tuple[str, ...] = ()
+    # The API a custom kind's generic `request` tool may reach. None for the
+    # built-in kinds, whose base is fixed in their MCP module. Handed to the
+    # tool by `/token` with the call's own token (multi-tenancy-gaps.md C2).
+    api_base: str | None = None
 
     @property
     def mcp_module(self) -> str:

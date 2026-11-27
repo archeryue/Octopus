@@ -25,7 +25,12 @@ class.
 **Connector isolation** (§3):
 
 - **C1** 🔴 — the token cache is shared by every installation of a kind.
+  **Fixed** (step 2): connector tool modules hold no state; every call fetches
+  its own installation's token, and a structural test fails on any module-level
+  state under `server/mcp_servers/`.
 - **C2** 🔴 — custom connectors are broken in-process and can leak their token.
+  **Fixed** (step 2): the API base arrives with the call's token, and every
+  connector (Gmail and GitHub included) refuses a URL outside its own API.
 - **C3–C7** — OAuth callback not bound to its browser; ownership checked on write
   but never on use; disabled accounts keep their connectors; disconnect does not
   revoke; every refresh failure treated as revocation.

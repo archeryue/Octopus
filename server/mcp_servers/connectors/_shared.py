@@ -1,9 +1,17 @@
 """Shared plumbing for connector MCP servers (connectors.md §5.3).
 
-Each connector MCP server runs as a grandchild of the FastAPI process and
-calls back to it for the per-installation access token. Tokens are cached
-in-process until just before expiry so we don't HTTP every tool call. Results
-are capped so a large payload can't trip the CLI premature-exit bug
+Every connector namespace is served in-process, one mount per kind for every
+installation of every account (polish-2026-09.md §4 B1). So **nothing here
+outlives one tool call** (multi-tenancy-gaps.md §7.2): which installation a
+call is for comes from its verified scope, and its token is fetched from the
+host's `/token` route on every call. That route is the one place ownership is
+checked, and a decrypt per call is noise beside the provider round trip.
+
+It used to cache the token on a module-level object. With one mount serving
+everyone, that cache handed the first caller's token to the next installation
+of the same kind — another account's mailbox, answered 200 (C1).
+
+Results are capped so a large payload can't trip the CLI premature-exit bug
 (docs/post-mortems/2026-05-18-bg-pipeline-hardening.md §2).
 """
 
@@ -11,8 +19,10 @@ from __future__ import annotations
 
 import json
 import logging
-import time
+import posixpath
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 
@@ -26,16 +36,61 @@ MAX_RESULT_BYTES = 32 * 1024
 _HTTP_TIMEOUT = 10.0
 
 
-class ConnectorContext:
-    """Reads the host callback env and brokers the installation's token.
+@dataclass(frozen=True)
+class Grant:
+    """What one call may use: the installation's access token, and — for a
+    custom kind — the API base that token is for. `api_base` is None for the
+    built-in kinds, whose base is fixed in their module."""
 
-    Env (api base / auth token / installation id) is read lazily so tests can
-    set it after import; only the fetched token is cached on the instance.
+    access_token: str
+    api_base: str | None = None
+
+
+class ConnectorURLError(ValueError):
+    """A request that would leave the connector's own API."""
+
+
+def resolve_url(api_base: str, path: str) -> str:
+    """The URL for `path` under `api_base`, or ConnectorURLError.
+
+    The installation's token is attached to whatever this returns, so it only
+    ever returns a URL on the base's own scheme, host and port, under the
+    base's path (multi-tenancy-gaps.md C2). An absolute or scheme-relative
+    path, a backslash or control character, or a `..` that climbs out of the
+    base's path — including its percent-encoded form, which the far server may
+    decode — is refused rather than repaired.
     """
+    if not isinstance(path, str):
+        raise ConnectorURLError("path must be a string")
+    if any(ord(ch) < 32 or ch == "\\" for ch in path):
+        raise ConnectorURLError("path contains a control character or a backslash")
+    rel = urlsplit(path)
+    if rel.scheme or rel.netloc or path.startswith("//"):
+        raise ConnectorURLError(
+            "path must be relative to the connector's API base, not a full URL"
+        )
+    base = urlsplit(api_base.rstrip("/"))
+    prefix = base.path.rstrip("/")
 
-    def __init__(self) -> None:
-        self._access_token: str | None = None
-        self._token_exp: float = 0.0
+    def joined(p: str) -> str:
+        out = posixpath.normpath(f"{prefix}/{p.lstrip('/')}") if p.strip("/") else (prefix or "/")
+        return "/" + out.lstrip("/")
+
+    # Checked on the decoded form, sent in the original: the decoded one is
+    # what a server that decodes `%2e%2e` would act on.
+    for candidate in (joined(rel.path), joined(unquote(rel.path))):
+        if prefix and candidate != prefix and not candidate.startswith(prefix + "/"):
+            raise ConnectorURLError("path leaves the connector's API base")
+    final = joined(rel.path)
+    if rel.path.endswith("/") and not final.endswith("/"):
+        final += "/"
+    return urlunsplit((base.scheme, base.netloc, final, rel.query, ""))
+
+
+class ConnectorContext:
+    """Brokers one call's installation token. Holds no state: every property
+    resolves from the call's verified scope, and every token is fetched for the
+    call that asks (multi-tenancy-gaps.md §7.2)."""
 
     # Resolved per call from the request's verified scope and from settings.
     # These used to read the process environment, which worked when each
@@ -60,12 +115,10 @@ class ConnectorContext:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.auth_token}"}
 
-    def access_token(self) -> str | None:
-        """Fresh access token for this installation, or None if unavailable.
-        Caches until ~30s before expiry; non-expiring tokens cache for 1h."""
-        now = time.time()
-        if self._access_token and now < self._token_exp - 30:
-            return self._access_token
+    def grant(self) -> Grant | None:
+        """This call's installation token (refreshed by the host if near
+        expiry), or None if it is unavailable. Fetched every call: there is no
+        cache to hand one installation's token to another."""
         if not self.ready():
             logger.error("connector MCP misconfigured: missing callback env")
             return None
@@ -84,10 +137,14 @@ class ConnectorContext:
                               error_code=f"token_http_{r.status_code}")
             return None
         body = r.json()
-        self._access_token = body["access_token"]
-        exp = body.get("expires_at_epoch") or 0.0
-        self._token_exp = exp if exp else now + 3600
-        return self._access_token
+        return Grant(
+            access_token=body["access_token"],
+            api_base=body.get("api_base") or None,
+        )
+
+    def access_token(self) -> str | None:
+        grant = self.grant()
+        return grant.access_token if grant else None
 
     def mark_needs_reconnect(self, error_code: str = "invalid_grant") -> None:
         if not self.ready():
@@ -102,9 +159,6 @@ class ConnectorContext:
             )
         except httpx.HTTPError as e:
             logger.warning("mark-needs-reconnect failed: %s", e)
-        # Drop the cached token so the next call re-fetches (and 401s cleanly).
-        self._access_token = None
-        self._token_exp = 0.0
 
 
 def _record_connector(installation_id, *, ok: bool, error_code: str | None = None,

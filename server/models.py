@@ -758,10 +758,13 @@ class UpdateConnectorRequest(BaseModel):
 
 
 class ConnectorTokenResponse(BaseModel):
-    """Internal — returned only to the connector MCP subprocess."""
+    """Internal — returned only to a connector MCP tool call, for its own
+    installation. `api_base` is the custom kind's API (non-secret); None for
+    the built-in kinds."""
 
     access_token: str
     expires_at_epoch: float
+    api_base: str | None = None
 
 
 class AgentConnectorsResponse(BaseModel):

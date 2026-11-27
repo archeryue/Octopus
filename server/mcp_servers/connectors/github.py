@@ -14,6 +14,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -27,6 +28,8 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from server.mcp_servers.connectors._shared import (  # noqa: E402
     ConnectorContext,
+    ConnectorURLError,
+    resolve_url,
     to_text,
     truncate,
 )
@@ -42,10 +45,12 @@ mcp = FastMCP("octopus-github")
 ctx = ConnectorContext()
 
 _API = "https://api.github.com"
-_GH_HEADERS = {
+# Read-only: one mount serves every account, so nothing at module level may be
+# writable (multi-tenancy-gaps.md §7.2).
+_GH_HEADERS = MappingProxyType({
     "Accept": "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
-}
+})
 _RECONNECT_MSG = (
     "Error: GitHub token expired or revoked — ask the user to reconnect "
     "GitHub in Octopus's sidebar."
@@ -68,7 +73,10 @@ def _gh(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
     if token is None:
         return {}, "Error: connector unavailable — reconnect GitHub in Octopus."
     headers = {**_GH_HEADERS, "Authorization": f"Bearer {token}"}
-    url = path if path.startswith("http") else f"{_API}{path}"
+    try:
+        url = resolve_url(_API, path)
+    except ConnectorURLError as e:
+        return {}, f"Error: {e}."
     for attempt in range(3):
         try:
             r = httpx.request(method, url, headers=headers, timeout=30.0, **kw)

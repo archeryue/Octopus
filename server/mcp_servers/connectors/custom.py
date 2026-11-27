@@ -1,15 +1,16 @@
 """Generic MCP server for custom (user-defined) connectors.
 
-One module serves every custom connector kind: it reads the connector's API
-base from env (injected per-installation by CustomConnector.mcp_entry) and
-exposes a single authenticated `request` tool the agent uses to call that API.
-Token fetch + reconnect handling are shared with the typed connectors.
+One module serves every custom connector kind, in-process, for every
+installation. Which kind and which API a call is for comes with its token from
+the host's `/token` route — the call's own installation, never a process
+environment (multi-tenancy-gaps.md C2) — and the single `request` tool reaches
+only that API (`resolve_url`). Token fetch and reconnect handling are shared
+with the typed connectors.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import time
 from pathlib import Path
@@ -25,6 +26,8 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from server.mcp_servers.connectors._shared import (  # noqa: E402
     ConnectorContext,
+    ConnectorURLError,
+    resolve_url,
     to_text,
     truncate,
 )
@@ -45,10 +48,6 @@ _RECONNECT = (
 )
 
 
-def _api_base() -> str:
-    return (os.environ.get("OCTOPUS_CONNECTOR_API_BASE") or "").rstrip("/")
-
-
 @mcp.tool(name="request")
 def request(
     method: str, path: str, query: dict | None = None, body: Any = None
@@ -57,15 +56,19 @@ def request(
     GET/POST/PATCH/DELETE/…; `path` is relative to the connector's API base
     (e.g. '/issues'); `query` are optional query params; `body` is an optional
     JSON body for writes. The connector's OAuth token is attached automatically.
+    Only the connector's own API can be reached: a full URL, or a path that
+    climbs out of the API base, is refused.
     """
-    token = ctx.access_token()
-    if token is None:
+    grant = ctx.grant()
+    if grant is None:
         return "Error: connector unavailable — reconnect it in Octopus."
-    api_base = _api_base()
-    if not api_base:
+    if not grant.api_base:
         return "Error: connector misconfigured (no API base)."
-    url = path if path.startswith("http") else f"{api_base}/{path.lstrip('/')}"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    try:
+        url = resolve_url(grant.api_base, path)
+    except ConnectorURLError as e:
+        return f"Error: {e}."
+    headers = {"Authorization": f"Bearer {grant.access_token}", "Accept": "application/json"}
     for attempt in range(3):
         try:
             r = httpx.request(

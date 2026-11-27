@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from server.mcp_servers.connectors import custom as cu
+from server.mcp_servers.connectors._shared import Grant
 
 
 class FakeResp:
@@ -25,12 +26,12 @@ class FakeResp:
 
 @pytest.fixture
 def authed(monkeypatch):
-    monkeypatch.setattr(cu.ctx, "access_token", lambda: "tok")
+    # The API base arrives with the call's token, from `/token`.
+    monkeypatch.setattr(cu.ctx, "grant", lambda: Grant("tok", "https://api.x.com"))
     recon: list[str] = []
     monkeypatch.setattr(
         cu.ctx, "mark_needs_reconnect", lambda code="invalid_grant": recon.append(code)
     )
-    monkeypatch.setenv("OCTOPUS_CONNECTOR_API_BASE", "https://api.x.com")
     return recon
 
 
@@ -70,12 +71,11 @@ def test_request_401_marks_reconnect(monkeypatch, authed):
 
 
 def test_request_no_api_base(monkeypatch):
-    monkeypatch.setattr(cu.ctx, "access_token", lambda: "tok")
-    monkeypatch.delenv("OCTOPUS_CONNECTOR_API_BASE", raising=False)
+    monkeypatch.setattr(cu.ctx, "grant", lambda: Grant("tok", None))
     assert "misconfigured" in cu.request(method="get", path="/x").lower()
 
 
 def test_request_no_token(monkeypatch):
-    monkeypatch.setattr(cu.ctx, "access_token", lambda: None)
+    monkeypatch.setattr(cu.ctx, "grant", lambda: None)
     out = cu.request(method="get", path="/x").lower()
     assert "unavailable" in out or "reconnect" in out
