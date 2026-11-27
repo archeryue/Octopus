@@ -16,7 +16,7 @@ from typing import Any
 from ..aio import stopped_within
 from ..attachments import delete_session_attachments
 from ..large_prompts import delete_session_large_prompts
-from ..models import MessageContent, SessionDetail, SessionStatus
+from ..models import MESSAGE_WINDOW, MessageContent, SessionDetail, SessionStatus
 from ..scoping import UNSCOPED
 from ..workspace import confine
 from .base import (
@@ -26,12 +26,6 @@ from .base import (
     resolve_working_dir,
     session_from_row,
 )
-
-# The window an archived open returns, matching the live one in
-# `routers/sessions.MESSAGE_WINDOW`. Declared here rather than imported to keep
-# the slice free of a router import; the read-only manage view pages back
-# through the same `…/messages` cursor.
-_ARCHIVED_MESSAGE_WINDOW = 200
 
 
 class LifecycleMixin(SessionManagerBase):
@@ -425,7 +419,7 @@ class LifecycleMixin(SessionManagerBase):
         # stopped being the message count once a window is all we fetch
         # (polish-2026-09.md §4 B2).
         messages_raw = await self.db.load_messages(
-            session_id, limit=_ARCHIVED_MESSAGE_WINDOW, newest_first=True
+            session_id, limit=MESSAGE_WINDOW, newest_first=True
         )
         messages = [MessageContent(**m) for m in messages_raw]
         total = await self.db.count_messages(session_id)

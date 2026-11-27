@@ -1,6 +1,16 @@
 # Chat scroll: open at the newest message, and stay there
 
-> **Status:** in-progress — Plan (2026-11-16): a session opens at its newest message and stays there; nothing built yet.
+> **Status:** shipped — A session opens at its newest message and stays there while the reader is at the bottom; late content has its size reserved; reconnects keep loaded pages; a 100-message window.
+
+> **Implementation status: SHIPPED** (2026-11-27, to main; not yet deployed).
+> `lib/stickToBottom.ts` + `hooks/useStickToBottom.ts` wired into `ChatView`
+> (list, header and footer heights all watched; Virtuoso's `followOutput`
+> off; `defaultItemHeight` 46, measured); `applyTranscript` merges; image
+> dimensions recorded at upload (`server/image_size.py`) and backfilled at
+> startup; thumbnails, markdown images, bg-task and delegation placeholders
+> reserve their size; `models.MESSAGE_WINDOW = 100`; `e2e/chat-scroll.spec.ts`.
+> The WebKit project is opt-in (`OCTOPUS_E2E_WEBKIT=1`) until the box has
+> WebKit's system libraries.
 
 Opening a session often leaves the view somewhere in the middle of the
 conversation instead of at its newest message — most often in long sessions,

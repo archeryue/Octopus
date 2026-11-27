@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  initialStick,
+  stickReduce,
+  type StickEvent,
+  type StickState,
+} from "../lib/stickToBottom";
+
+/** How long after a wheel or key event the reader's gesture still counts. */
+const WHEEL_KEY_QUIET_MS = 250;
+/** How long scroll must be quiet after a touch ends — iOS keeps scrolling with
+ * momentum after the finger lifts (chat-scroll.md §3.2). */
+const MOMENTUM_QUIET_MS = 150;
+
+const SCROLL_KEYS = new Set([
+  "PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " ",
+]);
+
+export interface StickToBottom {
+  /** Pass to Virtuoso's `scrollerRef`. */
+  scrollerRef: (el: HTMLElement | Window | null) => void;
+  /** Pass to Virtuoso's `totalListHeightChanged`. */
+  onListHeightChanged: () => void;
+  /** Attach to the footer's root element (streamed text grows there). */
+  footerRef: (el: HTMLElement | null) => void;
+  /** Attach to the header's root element. It sits above the list, so when it
+   * changes height ("Loading…" becoming a button) everything below moves. */
+  headerRef: (el: HTMLElement | null) => void;
+  stuck: boolean;
+  /** The view has reached the bottom since the session opened. */
+  settled: boolean;
+  unseen: number;
+  /** The reader sent a message, or pressed "Latest". */
+  jumpToLatest: () => void;
+}
+
+/**
+ * Keep a chat anchored to its newest message while the reader is there
+ * (docs/plans/chat-scroll.md §3). The decision is `stickReduce`; this hook
+ * feeds it the DOM's events and does what it says.
+ */
+export function useStickToBottom(sessionId: string | null, newest: unknown): StickToBottom {
+  const scroller = useRef<HTMLElement | null>(null);
+  const state = useRef<StickState>(initialStick);
+  const [view, setView] = useState({ stuck: true, settled: false, unseen: 0 });
+
+  // Intent: is the reader's own input in progress?
+  const pointerDown = useRef(false);
+  const touching = useRef(false);
+  const intentUntil = useRef(0);
+  const quietTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const gap = () => {
+    const el = scroller.current;
+    return el ? Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight) : 0;
+  };
+
+  const toBottom = () => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+
+  const dispatch = useCallback((event: StickEvent) => {
+    const r = stickReduce(state.current, event);
+    state.current = r.state;
+    if (r.scroll) toBottom();
+    setView((v) =>
+      v.stuck === r.state.stuck && v.settled === r.state.settled && v.unseen === r.state.unseen
+        ? v
+        : { stuck: r.state.stuck, settled: r.state.settled, unseen: r.state.unseen }
+    );
+  }, []);
+
+  const intent = () => pointerDown.current || touching.current || Date.now() < intentUntil.current;
+
+  // The gesture ends once scroll has been quiet for a while after the input.
+  const scheduleGestureEnd = useCallback(
+    (ms: number) => {
+      clearTimeout(quietTimer.current);
+      quietTimer.current = setTimeout(() => {
+        if (pointerDown.current || touching.current) return;
+        dispatch({ type: "gestureEnded", gap: gap() });
+      }, ms);
+    },
+    [dispatch]
+  );
+
+  // Listeners live on the scroller element, which Virtuoso hands us.
+  const detach = useRef<(() => void) | null>(null);
+  const scrollerRef = useCallback(
+    (el: HTMLElement | Window | null) => {
+      detach.current?.();
+      detach.current = null;
+      scroller.current = el instanceof HTMLElement ? el : null;
+      const node = scroller.current;
+      if (!node) return;
+
+      const onScroll = () => {
+        dispatch({ type: "scrolled", scrollTop: node.scrollTop, gap: gap(), intent: intent() });
+        if (touching.current || pointerDown.current) return;
+        if (Date.now() < intentUntil.current + MOMENTUM_QUIET_MS) scheduleGestureEnd(MOMENTUM_QUIET_MS);
+      };
+      const onWheel = () => {
+        intentUntil.current = Date.now() + WHEEL_KEY_QUIET_MS;
+        scheduleGestureEnd(WHEEL_KEY_QUIET_MS);
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (!SCROLL_KEYS.has(e.key)) return;
+        intentUntil.current = Date.now() + WHEEL_KEY_QUIET_MS;
+        scheduleGestureEnd(WHEEL_KEY_QUIET_MS);
+      };
+      const onTouchStart = () => {
+        touching.current = true;
+        clearTimeout(quietTimer.current);
+      };
+      const onTouchEnd = () => {
+        touching.current = false;
+        intentUntil.current = Date.now() + MOMENTUM_QUIET_MS;
+        scheduleGestureEnd(MOMENTUM_QUIET_MS);
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.pointerType === "touch") return; // covered by touch events
+        pointerDown.current = true;
+      };
+      const onPointerUp = () => {
+        if (!pointerDown.current) return;
+        pointerDown.current = false;
+        intentUntil.current = Date.now() + MOMENTUM_QUIET_MS;
+        scheduleGestureEnd(MOMENTUM_QUIET_MS);
+      };
+
+      node.addEventListener("scroll", onScroll, { passive: true });
+      node.addEventListener("wheel", onWheel, { passive: true });
+      node.addEventListener("keydown", onKey);
+      node.addEventListener("touchstart", onTouchStart, { passive: true });
+      node.addEventListener("touchend", onTouchEnd, { passive: true });
+      node.addEventListener("touchcancel", onTouchEnd, { passive: true });
+      node.addEventListener("pointerdown", onPointerDown);
+      window.addEventListener("pointerup", onPointerUp);
+      detach.current = () => {
+        node.removeEventListener("scroll", onScroll);
+        node.removeEventListener("wheel", onWheel);
+        node.removeEventListener("keydown", onKey);
+        node.removeEventListener("touchstart", onTouchStart);
+        node.removeEventListener("touchend", onTouchEnd);
+        node.removeEventListener("touchcancel", onTouchEnd);
+        node.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointerup", onPointerUp);
+      };
+    },
+    [dispatch, scheduleGestureEnd]
+  );
+
+  useEffect(() => () => {
+    detach.current?.();
+    clearTimeout(quietTimer.current);
+  }, []);
+
+  // A text selection inside the list pauses following.
+  useEffect(() => {
+    const onSelection = () => {
+      const sel = document.getSelection();
+      const node = scroller.current;
+      const active = Boolean(
+        sel && !sel.isCollapsed && node && sel.anchorNode && node.contains(sel.anchorNode)
+      );
+      if (active !== state.current.selecting) dispatch({ type: "selection", active, gap: gap() });
+    };
+    document.addEventListener("selectionchange", onSelection);
+    return () => document.removeEventListener("selectionchange", onSelection);
+  }, [dispatch]);
+
+  const onListHeightChanged = useCallback(() => dispatch({ type: "heightChanged", gap: gap() }), [dispatch]);
+
+  // The header and footer sit outside the list's own height: streamed text and
+  // the running indicator in the footer, the "earlier messages" notice in the
+  // header. Each is watched for size changes on its own.
+  const onResize = useCallback(() => dispatch({ type: "heightChanged", gap: gap() }), [dispatch]);
+  const footerRef = useObservedRef(onResize);
+  const headerRef = useObservedRef(onResize);
+
+  // A new session starts anchored at its bottom.
+  useEffect(() => {
+    dispatch({ type: "open" });
+  }, [sessionId, dispatch]);
+
+  // A message that arrives while the reader is away from the bottom. Keyed on
+  // the newest message, not the count: paging back prepends older ones and
+  // grows the count without anything new having arrived.
+  const lastNewest = useRef({ sessionId, newest });
+  useEffect(() => {
+    const prev = lastNewest.current;
+    if (prev.sessionId === sessionId && prev.newest !== undefined && newest !== prev.newest) {
+      dispatch({ type: "appended" });
+    }
+    lastNewest.current = { sessionId, newest };
+  }, [sessionId, newest, dispatch]);
+
+  const jumpToLatest = useCallback(() => dispatch({ type: "jumpToLatest" }), [dispatch]);
+
+  return { scrollerRef, onListHeightChanged, footerRef, headerRef, ...view, jumpToLatest };
+}
+
+/** A callback ref that calls `onResize` whenever the element changes size. */
+function useObservedRef(onResize: () => void): (el: HTMLElement | null) => void {
+  const observer = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => observer.current?.disconnect(), []);
+  return useCallback(
+    (el: HTMLElement | null) => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (!el || typeof ResizeObserver === "undefined") return;
+      const ro = new ResizeObserver(onResize);
+      ro.observe(el);
+      observer.current = ro;
+    },
+    [onResize]
+  );
+}

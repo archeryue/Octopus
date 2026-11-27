@@ -135,6 +135,17 @@ async def lifespan(app: FastAPI):
     research_manager.bind(session_mgr=session_manager, db=db)
     await research_manager.recover_interrupted()
 
+    # Image attachments uploaded before their dimensions were recorded get
+    # them now, so their thumbnails reserve the right box (chat-scroll.md §5.1).
+    from .attachments import backfill_dimensions
+
+    try:
+        filled = await backfill_dimensions(db)
+        if filled:
+            logger.info("recorded image dimensions on %d older messages", filled)
+    except Exception:
+        logger.exception("image dimensions backfill failed; thumbnails fall back to a fixed box")
+
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
     if settings.enable_tunnel:

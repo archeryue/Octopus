@@ -43,6 +43,7 @@ import {
 import { Button } from "./ui/button";
 import { isSessionBusy } from "../lib/deferredFork";
 import { loadOlderMessages } from "../lib/transcript";
+import { useStickToBottom } from "../hooks/useStickToBottom";
 
 const EMPTY_MESSAGES: Message[] = [];
 
@@ -50,6 +51,12 @@ const EMPTY_MESSAGES: Message[] = [];
 // constant rather than a contract type because it's a UX cap (so we can
 // disable the file picker once full), not a wire shape.
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
+// Virtuoso's estimate for a message it has not measured yet (chat-scroll.md
+// §3.4): the median rendered height of 300 real messages — the latest 100 of
+// the three longest sessions on the deployed install, measured at 1280×900 on
+// 2026-11-27 (p25 45, median 46, p75 48; the mean, 104, is a few long replies).
+// Most messages are short — collapsed thinking, tool cards, one-line results.
+const DEFAULT_MESSAGE_HEIGHT = 46;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /** True on a device whose primary input can't hover — a phone or tablet.
@@ -188,6 +195,10 @@ export function ChatView({
     forkAttempts.current.delete(sid);
   };
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  // Anchored to the newest message while the reader is there
+  // (docs/plans/chat-scroll.md): any height change — an image arriving, a
+  // card filling in, streamed text — keeps the bottom on screen.
+  const stick = useStickToBottom(activeSessionId, messages[messages.length - 1]);
 
   // Scroll-back over a windowed transcript (polish-2026-09.md §4 B2). An open
   // returns the most recent 200 messages; reaching the top asks for the page
@@ -198,10 +209,6 @@ export function ChatView({
   const START_INDEX = 1_000_000;
   const [firstItemIndex, setFirstItemIndex] = useState(START_INDEX);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  // Whether the conversation has been parked at its newest message yet. Until
-  // it has, "at the top" means nothing: the list mounts at scroll 0 and
-  // reports its top as reached before there is anything to scroll to.
-  const [parked, setParked] = useState(false);
   // Whether the list is scrolled to its top, and whether the last automatic
   // load there came back empty (a failed fetch). The second stops a failure
   // from retrying in a tight loop; leaving the top clears it, so coming back
@@ -214,7 +221,6 @@ export function ChatView({
   useEffect(() => {
     setFirstItemIndex(START_INDEX);
     setLoadingOlder(false);
-    setParked(false);
     setAtTop(false);
     setOlderStalled(false);
   }, [activeSessionId]);
@@ -236,48 +242,20 @@ export function ChatView({
   // and it used to be ignored until Virtuoso had also reported the bottom —
   // a report that can land after the reader has already scrolled up, so the
   // one event passed with nothing listening and the older messages never
-  // came. Here the top is a state, armed by the moment parking finishes
-  // (which also clears whatever the mount-time scroll 0 left behind), so an
-  // "at the top" after that is always the reader's, and loads.
+  // came. Here the top is a state, armed once the view has reached the bottom
+  // after opening (`stick.settled`; that also clears whatever the mount-time
+  // scroll 0 left behind), so an "at the top" after that is always the
+  // reader's, and loads.
+  const settled = stick.settled;
   useEffect(() => {
-    if (atTop && parked && hasOlder && !loadingOlder && !olderStalled) {
+    if (settled) setAtTop(false);
+  }, [settled]);
+  useEffect(() => {
+    if (atTop && settled && hasOlder && !loadingOlder && !olderStalled) {
       loadOlder();
     }
-  }, [atTop, parked, hasOlder, loadingOlder, olderStalled, loadOlder]);
+  }, [atTop, settled, hasOlder, loadingOlder, olderStalled, loadOlder]);
 
-  // Scroll to the bottom when switching into a session whose history has
-  // already loaded. `initialTopMostItemIndex` is captured at mount time, so
-  // it doesn't help when messages arrive asynchronously after the click.
-  const hasMessages = messages.length > 0;
-  useEffect(() => {
-    if (!activeSessionId || !hasMessages) return;
-    // Re-issued over the next frames rather than once. `initialTopMostItemIndex`
-    // cannot do this job — it is captured at mount, before the transcript fetch
-    // returns — and a single `scrollToIndex` can land before Virtuoso has
-    // measured the items that just arrived, which leaves the conversation open
-    // at its oldest loaded message instead of its newest.
-    let frames = 3;
-    let raf = 0;
-    const park = () => {
-      virtuosoRef.current?.scrollToIndex({
-        index: "LAST",
-        align: "end",
-        behavior: "auto",
-      });
-      if (--frames > 0) {
-        raf = requestAnimationFrame(park);
-        return;
-      }
-      // Parked. Any "at the top" reported so far came from the mount-time
-      // scroll 0, not the reader; drop it and arm paging in one render, so
-      // the paging effect never sees the stale value with paging armed.
-      setAtTop(false);
-      setParked(true);
-    };
-    park();
-    // A session switched mid-park must not arm the next one early.
-    return () => cancelAnimationFrame(raf);
-  }, [activeSessionId, hasMessages]);
 
   // Prefilled chat input on fork open (session-rewind.md §6.1). When the
   // active session carries a non-null fork_prefilled_prompt (the rewound user
@@ -529,10 +507,12 @@ export function ChatView({
   // `seq`, so the fork affordance stays off it.
   // What the top of a windowed transcript says. Silent when the whole thing is
   // loaded, so an ordinary short conversation looks exactly as it did.
+  const headerRef = stick.headerRef;
   const olderHeader = useCallback(() => {
-    if (!hasOlder) return null;
+    // Always rendered, so the anchor can watch it (it sits above the list).
+    if (!hasOlder) return <div ref={headerRef} />;
     return (
-      <div className="chat-older-notice px-4 py-3 text-center text-xs text-muted-foreground">
+      <div ref={headerRef} className="chat-older-notice px-4 py-3 text-center text-xs text-muted-foreground">
         {loadingOlder ? (
           <span className="chat-older-loading">Loading earlier messages…</span>
         ) : (
@@ -546,13 +526,16 @@ export function ChatView({
         )}
       </div>
     );
-  }, [hasOlder, loadingOlder, loadOlder]);
+  }, [hasOlder, loadingOlder, loadOlder, headerRef]);
 
+  const footerRef = stick.footerRef;
   const footer = useCallback(() => {
-    if (!isRunning) return null;
+    // Always rendered, so the anchor can watch it: streamed text grows here,
+    // outside the list's own height.
+    if (!isRunning) return <div ref={footerRef} />;
     if (streamingText) {
       return (
-        <div className="msg-streaming" data-testid="streaming-text">
+        <div ref={footerRef} className="msg-streaming" data-testid="streaming-text">
           <MessageBubble
             message={{ role: "assistant", type: "text", content: streamingText }}
             sessionId={activeSessionId ?? ""}
@@ -564,7 +547,7 @@ export function ChatView({
       );
     }
     return (
-      <div className="msg msg-loading flex items-center gap-1.5 px-3 py-2">
+      <div ref={footerRef} className="msg msg-loading flex items-center gap-1.5 px-3 py-2">
         <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.32s]" />
         <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.16s]" />
         <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse" />
@@ -576,6 +559,7 @@ export function ChatView({
     activeSessionId,
     activeAgent?.name,
     activeAgent?.avatar,
+    footerRef,
   ]);
 
   // Slash-command autocomplete state, derived from the current input.
@@ -1025,6 +1009,8 @@ export function ChatView({
       return;
     }
 
+    // Sending is coming back to the conversation's end.
+    stick.jumpToLatest();
     sendMessage(
       activeSessionId,
       trimmed,
@@ -1639,30 +1625,56 @@ export function ChatView({
         </div>
       )}
 
-      <Virtuoso
-        ref={virtuosoRef}
-        className="chat-messages flex-1 min-h-0"
-        data={messages}
-        itemContent={renderMessage}
-        initialTopMostItemIndex={messages.length ? messages.length - 1 : 0}
-        firstItemIndex={firstItemIndex}
-        // Paging back is armed only once the conversation has been parked at
-        // its newest message (`parked`). A chat mounts empty and fills in
-        // asynchronously, so `initialTopMostItemIndex` is captured before there
-        // is anything to scroll to and the effect above is what parks it;
-        // until that has happened the list is briefly at scroll 0, where
-        // Virtuoso reports the top as reached. Unguarded, that loads a page of
-        // older messages on open — which then holds the view at the top,
-        // exactly where the user did not want to be. The load itself is the
-        // `atTop` effect above.
-        atTopStateChange={(top) => {
-          setAtTop(top);
-          if (!top) setOlderStalled(false);
-        }}
-        followOutput="smooth"
-        increaseViewportBy={{ top: 400, bottom: 400 }}
-        components={{ Header: olderHeader, Footer: footer }}
-      />
+      <div
+        className="chat-scroll-area relative flex min-h-0 flex-1 flex-col"
+        data-stuck={stick.stuck ? "true" : "false"}
+      >
+        <Virtuoso
+          ref={virtuosoRef}
+          className="chat-messages flex-1 min-h-0"
+          data={messages}
+          itemContent={renderMessage}
+          initialTopMostItemIndex={messages.length ? messages.length - 1 : 0}
+          firstItemIndex={firstItemIndex}
+          // Estimate for messages not yet measured. Without it Virtuoso sizes
+          // every unmeasured message from the first one it renders, and a
+          // first message with an attachment skews the whole list
+          // (chat-scroll.md §3.4).
+          defaultItemHeight={DEFAULT_MESSAGE_HEIGHT}
+          // Paging back is armed only once the view has reached the bottom
+          // after opening (`stick.settled`): until then the list is briefly at
+          // scroll 0, where Virtuoso reports the top as reached, and loading a
+          // page there would hold the view at the top.
+          atTopStateChange={(top) => {
+            setAtTop(top);
+            if (!top) setOlderStalled(false);
+          }}
+          // Following the bottom is the anchor's job, not Virtuoso's: its own
+          // follow only reacts for 100 ms after a new message, and two scroll
+          // writers fight (chat-scroll.md §2.1).
+          followOutput={false}
+          scrollerRef={stick.scrollerRef}
+          totalListHeightChanged={stick.onListHeightChanged}
+          increaseViewportBy={{ top: 400, bottom: 400 }}
+          components={{ Header: olderHeader, Footer: footer }}
+        />
+        {!stick.stuck && (
+          <button
+            type="button"
+            onClick={stick.jumpToLatest}
+            className="btn-latest absolute bottom-3 left-1/2 inline-flex min-h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm text-foreground shadow-md hover:bg-accent md:min-h-9"
+            aria-label="Scroll to the latest message"
+          >
+            Latest
+            {stick.unseen > 0 && (
+              <span className="latest-unseen rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
+                {stick.unseen}
+              </span>
+            )}
+            <span aria-hidden>↓</span>
+          </button>
+        )}
+      </div>
 
       {activeSessionId && (
         <div className="research-card-wrap shrink-0 px-4 empty:hidden">

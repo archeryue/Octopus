@@ -182,6 +182,29 @@ class SessionsMixin(DatabaseBase):
             for row in rows
         ]
 
+    async def image_attachment_rows(self) -> list[tuple[int, str, list[dict[str, Any]]]]:
+        """`(row id, session id, attachments)` for every message carrying an
+        image attachment — what the dimensions backfill walks."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT id, session_id, attachments FROM messages "
+            "WHERE attachments IS NOT NULL AND attachments LIKE '%image/%'"
+        )
+        out = []
+        for row_id, session_id, raw in await cursor.fetchall():
+            try:
+                out.append((row_id, session_id, json.loads(raw)))
+            except (json.JSONDecodeError, TypeError):
+                continue
+        return out
+
+    async def set_message_attachments(self, row_id: int, attachments: list[dict[str, Any]]) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE messages SET attachments = ? WHERE id = ?", (json.dumps(attachments), row_id)
+        )
+        await self.conn.commit()
+
     async def count_messages(self, session_id: str) -> int:
         return await self._count(
             "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)

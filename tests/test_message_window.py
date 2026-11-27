@@ -201,3 +201,15 @@ async def test_paging_requires_auth(client):
     sid = await _imported(client, 3)
     resp = await client.get(f"/api/sessions/{sid}/messages?before_seq=3")
     assert resp.status_code in (401, 403)
+
+
+def test_the_window_is_one_hundred_messages_everywhere():
+    """chat-scroll.md §7: one constant for the live open, the archived open
+    and the page route."""
+    from server import models
+    from server.routers import sessions as sessions_router
+    from server.sessions import lifecycle
+
+    assert models.MESSAGE_WINDOW == 100
+    assert sessions_router.MESSAGE_WINDOW is models.MESSAGE_WINDOW
+    assert lifecycle.MESSAGE_WINDOW is models.MESSAGE_WINDOW

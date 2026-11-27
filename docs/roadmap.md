@@ -249,3 +249,8 @@ back (§1).
 
 *Done when* the scroll e2e (§9) passes in Chromium and mobile WebKit, and a long
 real session opens at its newest message on the iPhone, the iPad and the PC.
+
+**Done on main** (2026-11-27): all five steps, with the scroll e2e passing in
+Chromium. Remaining for *done*: the WebKit run (needs `sudo npx playwright
+install-deps webkit` on the box) and the check on the iPhone, iPad and PC
+after it is deployed.

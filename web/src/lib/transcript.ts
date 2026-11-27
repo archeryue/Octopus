@@ -16,12 +16,28 @@ export function applyTranscript(
 ): void {
   const store = useSessionStore.getState();
   const messages = (data.messages as Message[]) || [];
-  store.setMessages(sessionId, messages);
-  store.setMessageWindow(
-    sessionId,
-    typeof data.oldest_loaded_seq === "number" ? data.oldest_loaded_seq : null,
-    Boolean(data.has_more_messages)
-  );
+  const snapshotOldest =
+    typeof data.oldest_loaded_seq === "number" ? data.oldest_loaded_seq : null;
+  // A snapshot is authoritative for its own window and says nothing about what
+  // lies before it (chat-scroll.md §4). Pages already loaded by scrolling back
+  // are kept: replacing them shortened the list from the front while the chat
+  // view's index offset still counted them. The older end's cursor is then
+  // the held one, since it describes those pages.
+  const held = store.messages[sessionId] || [];
+  const older =
+    snapshotOldest === null
+      ? []
+      : held.filter((m) => typeof m.seq === "number" && m.seq < snapshotOldest);
+  store.setMessages(sessionId, older.length ? [...older, ...messages] : messages);
+  if (older.length) {
+    store.setMessageWindow(
+      sessionId,
+      store.oldestSeq[sessionId] ?? older[0].seq ?? snapshotOldest,
+      Boolean(store.hasMoreMessages[sessionId])
+    );
+  } else {
+    store.setMessageWindow(sessionId, snapshotOldest, Boolean(data.has_more_messages));
+  }
   // Any WS event at or below the snapshot's high-water mark is already in the
   // messages above, so the handler must drop it rather than render it twice.
   if (typeof data.next_message_seq === "number") {

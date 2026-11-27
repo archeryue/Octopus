@@ -7,6 +7,7 @@ from ..auth import verify_token
 from ..deps import ScopeUser, SessionMgr
 from ..harness import BackendForkNotSupported, StdinMode, get_harness
 from ..models import (
+    MESSAGE_WINDOW,
     CreateSessionRequest,
     DuplicateSessionRequest,
     ForkSessionRequest,
@@ -27,8 +28,7 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 # How much transcript an open returns. 46,448 messages live in this database
 # across 66 sessions, and the largest single session holds 4,873 — which the
 # client was handed in full every time it opened one (polish-2026-09.md §4 B2).
-# 200 covers the great majority of sessions whole; the rest arrive by cursor.
-MESSAGE_WINDOW = 200
+# The size is `models.MESSAGE_WINDOW`; the rest arrive by cursor.
 
 
 def _fork_fields(s) -> dict:

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 // Isolate the e2e backend's per-agent state (canonical memory/ + claude-home/)
 // under a temp dir so runs never litter the developer's real
@@ -92,6 +92,22 @@ export default defineConfig({
       name: "chromium",
       use: { browserName: "chromium" },
     },
+    // The chat-scroll cases tagged @webkit, under mobile Safari's engine: the
+    // iPhone and iPad are where a transcript is read most, and WebKit's
+    // scrolling (momentum, no `overflow-anchor`) is not Chromium's
+    // (chat-scroll.md §9). Opt-in with OCTOPUS_E2E_WEBKIT=1, because WebKit
+    // needs system libraries a box may not have: `npx playwright install
+    // webkit` then `sudo npx playwright install-deps webkit`.
+    ...(process.env.OCTOPUS_E2E_WEBKIT === "1"
+      ? [
+          {
+            name: "mobile-safari",
+            use: { ...devices["iPhone 13"] },
+            testMatch: /chat-scroll\.spec\.ts/,
+            grep: /@webkit/,
+          },
+        ]
+      : []),
   ],
   webServer: [
     {

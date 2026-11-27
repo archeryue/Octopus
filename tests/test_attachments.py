@@ -444,3 +444,23 @@ async def test_attachments_column_migration(tmp_path):
     assert len(msgs) == 1
     assert msgs[0]["attachments"] == []  # default for legacy rows
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_image_reports_its_dimensions(client):
+    """So the chat reserves the thumbnail's box before it loads
+    (chat-scroll.md §5.1); a non-image reports none."""
+    from tests.test_image_size import png
+
+    sid = (await client.post("/api/sessions", headers=HEADERS, json={"name": "D"})).json()["id"]
+    img = await client.post(
+        f"/api/sessions/{sid}/attachments", headers=HEADERS,
+        files={"file": ("shot.png", png(1280, 720), "image/png")},
+    )
+    assert img.status_code == 201
+    assert (img.json()["width"], img.json()["height"]) == (1280, 720)
+    txt = await client.post(
+        f"/api/sessions/{sid}/attachments", headers=HEADERS,
+        files={"file": ("a.txt", b"x", "text/plain")},
+    )
+    assert txt.json()["width"] is None and txt.json()["height"] is None

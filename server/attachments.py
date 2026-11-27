@@ -22,6 +22,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .config import settings
 
@@ -138,6 +139,40 @@ def save_upload(
         mime_type=_detect_mime(sanitized, declared_mime),
         path=dest.resolve(),
     )
+
+
+def dimensions(path: Path, mime_type: str) -> tuple[int | None, int | None]:
+    """An image attachment's displayed width and height, or (None, None)."""
+    if not mime_type.startswith("image/"):
+        return None, None
+    from .image_size import image_dimensions
+
+    dims = image_dimensions(path)
+    return dims if dims else (None, None)
+
+
+async def backfill_dimensions(db: Any) -> int:
+    """Record the dimensions of image attachments uploaded before they were
+    recorded (chat-scroll.md §5.1). Idempotent: entries that have them are
+    skipped, and a file that is gone is left as it is. Returns how many
+    messages were updated."""
+    updated = 0
+    for row_id, session_id, attachments in await db.image_attachment_rows():
+        changed = False
+        for a in attachments:
+            if not str(a.get("mime_type", "")).startswith("image/") or a.get("width"):
+                continue
+            path = get_path(session_id, str(a.get("id", "")))
+            if path is None:
+                continue
+            width, height = dimensions(path, a["mime_type"])
+            if width is not None:
+                a["width"], a["height"] = width, height
+                changed = True
+        if changed:
+            await db.set_message_attachments(row_id, attachments)
+            updated += 1
+    return updated
 
 
 def get_path(session_id: str, attachment_id: str) -> Path | None:

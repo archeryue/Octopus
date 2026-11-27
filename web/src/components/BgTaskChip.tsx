@@ -61,6 +61,23 @@ function lastLine(text: string): string {
   return lines[lines.length - 1]?.slice(0, 120) || "";
 }
 
+/** What a chip shows before its task record has arrived: the collapsed chip's
+ * own two rows, so filling in does not change the message's height
+ * (chat-scroll.md §5.3) — the newest message stays where it was. */
+export function BgTaskChipPlaceholder({ label }: { label: string }) {
+  return (
+    <div className="octo-bgtask-chip octo-bgtask-placeholder mt-2 rounded-md border border-border bg-muted/40 overflow-hidden text-muted-foreground">
+      <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+        <span className="-mx-1 flex flex-1 min-w-0 items-center gap-2 px-1 py-0.5">
+          <IconLoader2 size={12} className="animate-spin shrink-0" />
+          <span className="truncate">{label}</span>
+        </span>
+      </div>
+      <div className="border-t border-border/60 px-3 py-1 font-mono text-[11px] truncate">&nbsp;</div>
+    </div>
+  );
+}
+
 export function BgTaskChip({ sessionId, taskId }: Props) {
   const token = useSessionStore((s) => s.token);
   const upsertBgTask = useSessionStore((s) => s.upsertBgTask);
@@ -102,12 +119,7 @@ export function BgTaskChip({ sessionId, taskId }: Props) {
   }, [expanded, sessionId, taskId, token, upsertBgTask]);
 
   if (!task) {
-    return (
-      <div className="octo-bgtask-chip mt-2 inline-flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-        <IconLoader2 size={12} className="animate-spin" />
-        <span>Loading bg task {taskId}…</span>
-      </div>
-    );
+    return <BgTaskChipPlaceholder label={`Loading bg task ${taskId}…`} />;
   }
 
   const isRunning = task.status === "running" || task.status === "pending";
@@ -192,9 +204,11 @@ export function BgTaskChip({ sessionId, taskId }: Props) {
           </button>
         )}
       </div>
-      {!expanded && lastOut && (
-        <div className="border-t border-border/60 px-3 py-1 font-mono text-[11px] text-muted-foreground truncate">
-          {lastOut}
+      {!expanded && (
+        // Always present, so the collapsed chip is one height whatever its
+        // output — the height its placeholder reserves (chat-scroll.md §5.3).
+        <div className="octo-bgtask-lastout border-t border-border/60 px-3 py-1 font-mono text-[11px] text-muted-foreground truncate">
+          {lastOut || "no output yet"}
         </div>
       )}
       {expanded && (

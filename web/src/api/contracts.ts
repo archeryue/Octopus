@@ -2485,6 +2485,10 @@ export interface components {
             size: number;
             /** Mime Type */
             mime_type: string;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
         };
         /**
          * AuthStateResponse

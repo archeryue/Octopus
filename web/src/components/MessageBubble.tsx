@@ -18,7 +18,8 @@ import {
   type AttachmentMetadata,
   type Message,
 } from "../stores/sessionStore";
-import { BgTaskChip } from "./BgTaskChip";
+import { BgTaskChip, BgTaskChipPlaceholder } from "./BgTaskChip";
+import { MARKDOWN_IMAGE_HEIGHT, thumbnailBox } from "../lib/thumbnailBox";
 import {
   AgentDelegationEventCard,
   parseDelegationEvent,
@@ -59,6 +60,30 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** A markdown image's size is unknown until it loads, so it renders in a fixed
+ * frame (chat-scroll.md §5.2) — at its natural size it could be anything, and
+ * the message would grow when it arrived. Click opens the full image. */
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  if (!src) return null;
+  return (
+    <a
+      href={src}
+      target="_blank"
+      rel="noreferrer"
+      className="md-image my-2 block w-full overflow-hidden rounded-md border border-border bg-muted/30"
+      style={{ height: MARKDOWN_IMAGE_HEIGHT }}
+    >
+      <img src={src} alt={alt ?? ""} className="block h-full w-full object-contain" />
+    </a>
+  );
+}
+
+const MARKDOWN_COMPONENTS = {
+  img: ({ src, alt }: { src?: string | Blob; alt?: string }) => (
+    <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />
+  ),
+};
+
 function AttachmentList({
   attachments,
   sessionId,
@@ -78,6 +103,7 @@ function AttachmentList({
         )}/attachments/${encodeURIComponent(a.id)}?token=${encodeURIComponent(token)}`;
         const isImage = a.mime_type.startsWith("image/");
         if (isImage) {
+          const box = thumbnailBox(a.width, a.height);
           return (
             <a
               key={a.id}
@@ -87,10 +113,16 @@ function AttachmentList({
               className="attachment-thumb block rounded-md border border-border overflow-hidden bg-muted/40 hover:border-primary/60 transition-colors"
               title={`${a.filename} (${formatBytes(a.size)})`}
             >
+              {/* Sized before it loads (chat-scroll.md §5.1): a thumbnail
+                  that grows when it arrives pushes the newest message off
+                  screen. */}
               <img
                 src={url}
                 alt={a.filename}
-                className="block max-h-40 max-w-[16rem] object-contain"
+                width={box.width}
+                height={box.height}
+                style={{ width: box.width, height: box.height }}
+                className="block object-contain"
               />
             </a>
           );
@@ -219,6 +251,7 @@ export function MessageBubble({
               <Markdown
                 remarkPlugins={[remarkGfm, remarkMath]}
                 rehypePlugins={[rehypeKatex]}
+                components={MARKDOWN_COMPONENTS}
               >
                 {message.content || ""}
               </Markdown>
@@ -430,11 +463,7 @@ function BgChipForToolUse({
     return match?.id ?? null;
   });
   if (!matchedId) {
-    return (
-      <div className="octo-bgtask-chip inline-flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-        <span>Waiting for bg task to register…</span>
-      </div>
-    );
+    return <BgTaskChipPlaceholder label="Waiting for bg task to register…" />;
   }
   return <BgTaskChip sessionId={sessionId} taskId={matchedId} />;
 }

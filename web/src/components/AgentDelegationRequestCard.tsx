@@ -235,11 +235,12 @@ export function AgentDelegationRequestCard({
             <StatusIcon state={state} />
             <span>{label}</span>
           </span>
-          {match && (
-            <span className="text-[10px] text-muted-foreground/70 font-mono">
-              ({delegationIdShort})
-            </span>
-          )}
+          {/* Present before the record arrives, so filling it in changes
+              neither the line's wrap nor the card's height (chat-scroll.md
+              §5.4). */}
+          <span className="delegation-id text-[10px] text-muted-foreground/70 font-mono">
+            ({delegationIdShort})
+          </span>
         </div>
         <div className="text-muted-foreground truncate" title={request}>
           “{request}”
@@ -251,16 +252,18 @@ export function AgentDelegationRequestCard({
         )}
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        {match && (
-          <button
+        {/* Reserved before the record arrives (§5.4); usable once it has. */}
+        <button
             type="button"
             onClick={openChild}
-            className="btn-open inline-flex items-center justify-center h-6 px-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-accent"
+            disabled={!match}
+            aria-hidden={!match}
+            tabIndex={match ? undefined : -1}
+            className={`btn-open inline-flex items-center justify-center h-6 px-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-accent ${match ? "" : "invisible"}`}
             title={`Open ${agentName}'s session`}
           >
             <IconExternalLink size={12} />
           </button>
-        )}
         {state === "running" && match && (
           <button
             type="button"

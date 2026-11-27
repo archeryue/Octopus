@@ -158,6 +158,15 @@ class MessageRole(str, Enum):
     tool = "tool"
 
 
+# How many of a session's most recent messages an open returns, and how many
+# each page back adds (polish-2026-09.md §4 B2). The window keeps opening
+# fast: with long tool output a message is often tens of kilobytes, and the
+# chat list renders only what is on screen whatever the window. 100, not 200
+# (chat-scroll.md §7). One constant for the live open, the archived open and
+# the page route.
+MESSAGE_WINDOW = 100
+
+
 class AttachmentMetadata(BaseModel):
     """Metadata for a user-uploaded file attached to a message.
 
@@ -170,6 +179,11 @@ class AttachmentMetadata(BaseModel):
     filename: str
     size: int
     mime_type: str
+    # An image's displayed size, read from its header at upload, so the chat
+    # can reserve the thumbnail's box before it loads (chat-scroll.md §5.1).
+    # None for non-images and for images whose header could not be read.
+    width: int | None = None
+    height: int | None = None
 
 
 class MessageContent(BaseModel):

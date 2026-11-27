@@ -268,13 +268,14 @@ test.describe("Scheduled Tasks UI @llm", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("Windowed transcript", () => {
-  // A transcript arrives as its most recent 200 messages, and pages back from
-  // there (polish-2026-09.md §4 B2). The two things that go wrong are invisible
-  // in a unit test: the view jumping when older messages are prepended, and a
-  // message rendered twice across the seam. Both are asserted here, in a real
-  // browser, against a 260-message session — 200 in the window, 60 behind it.
-  const TOTAL = 260;
-  const WINDOW = 200;
+  // A transcript arrives as its most recent 100 messages (`MESSAGE_WINDOW`),
+  // and pages back from there (polish-2026-09.md §4 B2, chat-scroll.md §7). The
+  // two things that go wrong are invisible in a unit test: the view jumping
+  // when older messages are prepended, and a message rendered twice across
+  // the seam. Both are asserted here, in a real browser, against a
+  // 160-message session — 100 in the window, 60 behind it.
+  const TOTAL = 160;
+  const WINDOW = 100;
   const BOUNDARY = `msg-${TOTAL - WINDOW}`; // the oldest message the open returns
 
   test("opens at the newest, pages back without jumping or duplicating", async ({
@@ -298,16 +299,35 @@ test.describe("Windowed transcript", () => {
       "Windowed Transcript"
     );
 
-    // It opens where the conversation left off, not at its beginning.
+    // It opens where the conversation left off, not at its beginning — at
+    // the bottom, not merely with the last message somewhere on screen.
     await expect(
       page.getByText(`msg-${TOTAL - 1}`, { exact: true })
     ).toBeVisible();
+    await expect
+      .poll(() =>
+        page.locator(".chat-messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+      )
+      .toBeLessThanOrEqual(2);
 
-    // Reaching the top is what asks for more, so go there.
+    // Reaching the top is what asks for more, so go there — the way a reader
+    // does. A bare `scrollTop = 0` is not the reader's scroll, and the view
+    // stays anchored to the bottom through it (chat-scroll.md §3.2).
     const scroller = page.locator(".chat-messages");
-    await scroller.evaluate((el) => {
-      el.scrollTop = 0;
-    });
+    // Wheel until `target` is on screen, then stop: once a page is prepended
+    // the view holds still by moving `scrollTop` down, so "until scrollTop is
+    // 0" would wheel straight past the message this is about.
+    const wheelUntil = async (target: string) => {
+      await scroller.hover();
+      const t = page.getByText(target, { exact: true });
+      // Small steps: a large one jumps clean over the message once a page has
+      // been prepended above it.
+      for (let i = 0; i < 200 && !(await t.isVisible()); i++) {
+        await page.mouse.wheel(0, -300);
+        await page.waitForTimeout(60);
+      }
+    };
+    await wheelUntil(BOUNDARY);
     await expect(page.getByText(BOUNDARY, { exact: true })).toBeVisible();
 
     // Reaching the top starts the fetch; the notice at the top of the list is
@@ -325,9 +345,7 @@ test.describe("Windowed transcript", () => {
     expect(await page.getByText(BOUNDARY, { exact: true }).count()).toBe(1);
 
     // The real top is now reachable, and the first message is the first one.
-    await scroller.evaluate((el) => {
-      el.scrollTop = 0;
-    });
+    await wheelUntil("msg-0");
     await expect(page.getByText("msg-0", { exact: true })).toBeVisible();
     expect(await page.getByText("msg-0", { exact: true }).count()).toBe(1);
   });
@@ -647,10 +665,16 @@ test.describe("Virtualized Chat", () => {
     // Virtuoso decorates its scroller container with this attribute
     await expect(page.locator("[data-virtuoso-scroller]")).toBeVisible();
 
-    // The bottom item should be rendered and visible (followOutput on mount)
+    // The bottom item is rendered, and the view is at the bottom — not merely
+    // showing it from the middle of the screen (chat-scroll.md §9).
     await expect(
       page.locator(".msg-assistant .msg-content").last()
     ).toContainText(`assistant-${PAIRS - 1}`);
+    await expect
+      .poll(() =>
+        page.locator(".chat-messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+      )
+      .toBeLessThanOrEqual(2);
 
     // Virtualization: rendered .msg count should be far less than 2*PAIRS.
     // (Virtuoso only mounts visible items + a viewport buffer.)

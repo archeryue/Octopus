@@ -33,6 +33,7 @@ from ..attachments import (
     get_path_with_fork_fallback,
     save_upload,
 )
+from ..attachments import dimensions as attachment_dimensions
 from ..auth import verify_token
 from ..deps import ScopeUser, SessionMgr, ViewerUser
 from ..models import AttachmentMetadata
@@ -88,11 +89,14 @@ async def upload_attachment(
     except AttachmentError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
 
+    width, height = attachment_dimensions(record.path, record.mime_type)
     return AttachmentMetadata(
         id=record.id,
         filename=record.filename,
         size=record.size,
         mime_type=record.mime_type,
+        width=width,
+        height=height,
     )
 
 

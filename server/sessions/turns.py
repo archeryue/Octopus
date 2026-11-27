@@ -21,6 +21,7 @@ from .. import fork_helpers
 from .. import monitor as _monitor
 from ..aio import drain_cancelled, stopped_within
 from ..attachments import MAX_ATTACHMENTS_PER_MESSAGE
+from ..attachments import dimensions as attachment_dimensions
 from ..attachments import get_path as get_attachment_path
 from ..harness import (
     Harness,
@@ -546,12 +547,16 @@ class TurnsMixin(SessionManagerBase):
                 # Reconstruct the user-visible filename from the on-disk
                 # `<id>__<filename>` layout.
                 fname = path.name.split("__", 1)[1] if "__" in path.name else path.name
+                mime = _guess_mime(fname)
+                width, height = attachment_dimensions(path, mime)
                 attachments_meta.append(
                     AttachmentMetadata(
                         id=aid,
                         filename=fname,
                         size=path.stat().st_size,
-                        mime_type=_guess_mime(fname),
+                        mime_type=mime,
+                        width=width,
+                        height=height,
                     )
                 )
                 attachment_paths.append(str(path))

@@ -52,6 +52,38 @@ describe("applyTranscript", () => {
     });
     expect(useSessionStore.getState().hasMoreMessages.s1).toBe(false);
   });
+
+  it("keeps pages loaded before its window, and their cursor (chat-scroll.md §4)", () => {
+    // Scrolled back to seq 4; a reconnect brings a snapshot starting at 10.
+    useSessionStore.setState({
+      messages: { s1: [msg(4), msg(5), msg(10), msg(11)] },
+      oldestSeq: { s1: 4 },
+      hasMoreMessages: { s1: true },
+    });
+    applyTranscript("s1", {
+      messages: [msg(10), msg(11), msg(12)],
+      oldest_loaded_seq: 10,
+      has_more_messages: true,
+      next_message_seq: 13,
+    });
+    const s = useSessionStore.getState();
+    expect(s.messages.s1.map((m) => m.seq)).toEqual([4, 5, 10, 11, 12]);
+    expect(s.oldestSeq.s1).toBe(4);
+    expect(s.hasMoreMessages.s1).toBe(true);
+  });
+
+  it("replaces as before when nothing older is held", () => {
+    useSessionStore.setState({ messages: { s1: [msg(10)] }, oldestSeq: { s1: 10 } });
+    applyTranscript("s1", {
+      messages: [msg(10), msg(11)],
+      oldest_loaded_seq: 10,
+      has_more_messages: false,
+      next_message_seq: 12,
+    });
+    const s = useSessionStore.getState();
+    expect(s.messages.s1.map((m) => m.seq)).toEqual([10, 11]);
+    expect(s.hasMoreMessages.s1).toBe(false);
+  });
 });
 
 describe("loadOlderMessages", () => {
