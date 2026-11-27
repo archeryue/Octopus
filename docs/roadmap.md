@@ -51,7 +51,7 @@ rule, on write *and* on use", §7.1):
 - **X2** — archiving or deleting an agent acts before checking ownership.
   **Fixed** (step 4): looked up through the owner first.
 - Broadcasts to every account: **S2** `session_archived`, **S8**
-  `schedules_changed`. **Fixed** (step 1), by class: every frame names its
+  `schedules_changed`. **Fixed** (steps 1 and 6), by class: every frame names its
   owner, the bus fails closed (a frame with no owner reaches no account's
   browser), and a structural test lists every sender.
 - Audit the remaining internal helpers still called without a `user_id` (the
@@ -73,6 +73,11 @@ rule, on write *and* on use", §7.1):
   now; scope bearers expire (12 h), and a held process is not reused past
   them.
 - **S4, H4** — turn caps incomplete; hitting one silently loses work.
+  **Fixed** (step 6): one turn gate in `send_message` with a per-account and a
+  global cap; schedule fires, research leaves and one-shots counted; system
+  injections wait for a slot instead of being dropped (a child's question to
+  its parent is admitted over the cap); held processes and research capped
+  per account.
 - **S6** — Codex agents' scheduled fires run on the Claude backend.
 - **S7** — archived agents' schedules keep firing.
 - **H6–H9** — per-account Codex sign-ins, re-auth that destroys a working

@@ -9,6 +9,7 @@ so no call site moved.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator
@@ -21,7 +22,6 @@ from .. import monitor as _monitor
 from ..aio import drain_cancelled, stopped_within
 from ..attachments import MAX_ATTACHMENTS_PER_MESSAGE
 from ..attachments import get_path as get_attachment_path
-from ..config import settings
 from ..harness import (
     Harness,
     HarnessCredential,
@@ -293,35 +293,13 @@ class TurnsMixin(SessionManagerBase):
             )
         return len(done)
 
-    def running_turns_for(self, user_id: str | None) -> int:
-        """How many of this account's sessions are mid-turn."""
-        return sum(
-            1
-            for s in self.sessions.values()
-            if s.user_id == user_id and s._active_task and not s._active_task.done()
-        )
+    def gated(self, harness: Any, owner: str | None) -> Any:
+        """`harness` with its one-shots and runs counted against `owner`'s
+        turns — for the callers that drive a harness directly rather than
+        through `send_message` (research leaves, schedule parsing, `/showme`)."""
+        from .turn_gate import GatedHarness
 
-    def _check_turn_quota(self, session: Session) -> None:
-        """Refuse a turn that would put an account over its cap (§8).
-
-        Checked before the busy/idle split rather than after, so it applies to
-        the message that *starts* a turn and not to one queued behind a turn
-        that is already running — a queue is one CLI process however long it
-        gets, and refusing to queue would make the cap feel like data loss.
-
-        A single-user install is unaffected: `user_id` is None there, and a cap
-        on "everybody's sessions" is not what this is for.
-        """
-        cap = settings.max_concurrent_turns_per_user
-        if cap <= 0 or session.user_id is None:
-            return
-        if session._active_task and not session._active_task.done():
-            return  # this one is already counted; the message will queue
-        if self.running_turns_for(session.user_id) >= cap:
-            raise QuotaExceeded(
-                f"You already have {cap} turns running. Wait for one to finish, "
-                "or interrupt it."
-            )
+        return GatedHarness(harness, self.turn_gate, owner)
 
     async def start_message(
         self,
@@ -330,6 +308,8 @@ class TurnsMixin(SessionManagerBase):
         attachment_ids: list[str] | None = None,
         *,
         steerable: bool = False,
+        interactive: bool = False,
+        unblocks: bool = False,
     ) -> None:
         """Kick off a message, or queue it if the session is already running.
 
@@ -346,6 +326,13 @@ class TurnsMixin(SessionManagerBase):
         its own right, with a marker prefix the model is expected to read as a
         fresh instruction. Steering one of those into the middle of an
         unrelated turn delivers it somewhere it was never meant to land.
+
+        `interactive` is a person typing (the WebSocket composer): a message
+        that would start a turn in an account already at its cap is refused
+        now, with `QuotaExceeded`, rather than left waiting behind a spinner.
+        Every other caller's message waits for a slot inside `send_message` —
+        a cap delays an injection and never drops it (multi-tenancy-gaps.md
+        H4). `unblocks` admits the turn over the caps; see `QueuedPrompt`.
         """
         session = self.sessions.get(session_id)
         if session is None:
@@ -357,9 +344,18 @@ class TurnsMixin(SessionManagerBase):
             )
 
         await self._require_active_owner(session)
-        self._check_turn_quota(session)
+        if interactive and not (session._active_task and not session._active_task.done()):
+            # A message that would *start* a turn: one queued behind a running
+            # turn is the same CLI process however long the queue gets.
+            if not self.turn_gate.would_admit(session.user_id):
+                raise QuotaExceeded(
+                    "Too many turns are running right now. Wait for one to "
+                    "finish, or interrupt it."
+                )
 
-        queued = QueuedPrompt(prompt=prompt, attachment_ids=list(attachment_ids or []))
+        queued = QueuedPrompt(
+            prompt=prompt, attachment_ids=list(attachment_ids or []), unblocks=unblocks
+        )
 
         # Busy path. First chance: steer — hand the message to the turn that's
         # already running instead of queueing behind it (inline-steering.md §8).
@@ -498,7 +494,7 @@ class TurnsMixin(SessionManagerBase):
         self, session_id: str, queued: QueuedPrompt
     ) -> None:
         async for _event in self.send_message(
-            session_id, queued.prompt, queued.attachment_ids
+            session_id, queued.prompt, queued.attachment_ids, unblocks=queued.unblocks
         ):
             pass  # send_message persists + broadcasts each event
 
@@ -507,6 +503,8 @@ class TurnsMixin(SessionManagerBase):
         session_id: str,
         prompt: str,
         attachment_ids: list[str] | None = None,
+        *,
+        unblocks: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         session = self.sessions.get(session_id)
         if session is None:
@@ -521,7 +519,16 @@ class TurnsMixin(SessionManagerBase):
         except TimeoutError:
             raise ValueError(f"Session {session_id} is busy")
 
+        slot = contextlib.AsyncExitStack()
         try:
+            # The turn slot (multi-tenancy-gaps.md §7.5): every turn passes
+            # here, so this is the one place the per-account and global caps
+            # hold. Taken before the turn starts — nothing is persisted or
+            # spawned while it waits, and an interrupt cancels the wait — and
+            # released in the `finally` below.
+            await slot.enter_async_context(
+                self.turn_gate.slot(session.user_id, unblocks=unblocks, session_id=session_id)
+            )
             # Resolve attachment ids → on-disk paths so the prompt can
             # cite absolute paths the agent's `Read` tool will open.
             # Missing files are dropped (with a logged warning) rather
@@ -653,6 +660,7 @@ class TurnsMixin(SessionManagerBase):
                     {"type": "status", "session_id": session_id, "status": "idle"}
                 )
         finally:
+            await slot.aclose()
             session._lock.release()
 
     async def interrupt(self, session_id: str) -> bool:

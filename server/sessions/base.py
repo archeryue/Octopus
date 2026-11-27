@@ -184,6 +184,10 @@ class QueuedPrompt:
 
     prompt: str
     attachment_ids: list[str]
+    # Admitted over the turn caps: an injection whose turn unblocks one that
+    # already holds a slot (a child agent waiting on this session's answer).
+    # Waiting for a slot would wait on the turn that waits for it.
+    unblocks: bool = False
 
 
 @dataclass
@@ -510,7 +514,12 @@ class SessionManagerBase:
     )
 
     def __init__(self) -> None:
+        from .turn_gate import TurnGate
+
         self.sessions: dict[str, Session] = {}
+        # Every turn takes a slot here before it runs (multi-tenancy-gaps.md
+        # §7.5): the per-account cap and the global one.
+        self.turn_gate = TurnGate()
         # key -> (callback, subscriber user_id or None for internal)
         self._broadcast_callbacks: dict[str, tuple[Callable, str | None]] = {}
         self.db: Database | None = None
@@ -613,6 +622,19 @@ class SessionManagerBase:
                 continue
             try:
                 await cb(message)
+            except asyncio.CancelledError:
+                # A subscriber's own CancelledError (a closed Database raises
+                # one, by design) is not this task being cancelled. Letting it
+                # through ended the *turn* that was broadcasting — silently,
+                # since the turn reads a CancelledError as an interrupt. Only a
+                # real cancellation of this task propagates.
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+                logger.error(
+                    "Broadcast callback for %r raised CancelledError; skipped",
+                    message.get("type"),
+                )
             except Exception:
                 logger.exception("Broadcast callback error")
 

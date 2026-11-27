@@ -126,11 +126,15 @@ def _intercept_parent_injections(
     captured: list[tuple[str, str]] = []
     real = mgr.start_message
 
-    async def wrapped(sid, prompt, attachment_ids=None):
+    async def wrapped(sid, prompt, attachment_ids=None, **kwargs):
+        # **kwargs: start_message grows keywords (`unblocks`, `interactive`);
+        # a wrapper that names only today's turns the next one into a
+        # TypeError the injection path logs and swallows, and the child waits
+        # 35 minutes for an answer that was never delivered.
         if sid == parent_session_id:
             captured.append((sid, prompt))
             return None
-        return await real(sid, prompt, attachment_ids)
+        return await real(sid, prompt, attachment_ids, **kwargs)
 
     mgr.start_message = wrapped  # type: ignore[assignment]
     return captured

@@ -1,10 +1,12 @@
 """Global test configuration — ensure tests use known default settings."""
 
 import atexit
+import http.server
 import os
 import shutil
 import signal
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -126,6 +128,86 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, "fork_dir", str(root / "fork"))
 
 
+class _RefuseEverything(http.server.BaseHTTPRequestHandler):
+    """Answers every request 401 at once."""
+
+    def _refuse(self) -> None:
+        body = b'{"detail":"test stand-in: nothing is served here"}'
+        self.send_response(401)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _refuse
+
+    def log_message(self, *args) -> None:  # quiet
+        pass
+
+
+@pytest.fixture(scope="session")
+def _inert_api_port():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RefuseEverything)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _api_port_is_never_the_deployed_install(_inert_api_port, monkeypatch):
+    """`settings.port` is where a turn's MCP tools call back to. The suite runs
+    in a shell that may carry a deployed install's `OCTOPUS_PORT` — this
+    agent's own does — so every MCP URL a test built pointed at that install.
+
+    It points at a stand-in that refuses everything instead, at once: a closed
+    loopback port is no good here, because connecting to one on this box
+    hangs for about two minutes rather than being refused. A test that needs
+    real callbacks starts its own server and points `settings.port` at it
+    (tests/callback_api.py), which overrides this.
+    """
+    from server.config import settings
+
+    monkeypatch.setattr(settings, "port", _inert_api_port)
+
+
+_MODEL_CLIS = {"claude", "codex"}
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_tests_start_no_cli(request, monkeypatch):
+    """A test without the `real` marker starts no model CLI. One did — a
+    hermetic application test that let its build turn run spawned a real
+    `claude`, which cost a model call on every run and outlived the test into
+    the next one. Every CLI starts through `server.harness.spawn.spawn_cli`;
+    here that refuses, and the test fails even if the code under test
+    swallowed the refusal.
+    """
+    if request.node.get_closest_marker("real") is not None:
+        yield
+        return
+    from server.harness import spawn
+
+    attempts: list[tuple[str, ...]] = []
+    real_spawn = spawn.spawn_cli
+
+    async def guarded(*argv, **kwargs):
+        # A model CLI by its executable's name. The engine's own tests start
+        # a stand-in (tests/_fixtures/fake_cli.py) through the same seam, and
+        # that is exactly what they are for.
+        if Path(argv[0]).name in _MODEL_CLIS:
+            attempts.append(tuple(argv[:2]))
+            raise RuntimeError("a hermetic test tried to start a model CLI")
+        return await real_spawn(*argv, **kwargs)
+
+    monkeypatch.setattr(spawn, "spawn_cli", guarded)
+    yield
+    assert attempts == [], (
+        f"a hermetic test started a model CLI {attempts} — stub the turn "
+        "(start_message / _run_backend) or mark the test `real`"
+    )
+
+
 @pytest.fixture(autouse=True)
 def _accounts_start_empty():
     """Every test begins in the pre-accounts era.
@@ -159,7 +241,8 @@ def _no_cli_left_behind(request):
     the tool as unavailable. (inline-steering.md §7 records the OOM this caused
     the first time.)
 
-    Hermetic tests spawn nothing, so this only runs for the `real` marker.
+    Hermetic tests spawn nothing — `_hermetic_tests_start_no_cli` makes sure —
+    so this only runs for the `real` marker.
     """
     yield
     if request.node.get_closest_marker("real") is None:

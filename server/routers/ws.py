@@ -137,6 +137,7 @@ async def handle_client_message(
                 content,
                 attachment_ids=attachment_ids,
                 steerable=True,
+                interactive=True,
             )
         except QuotaExceeded as e:
             # Its own branch: this is "you, shortly" rather than

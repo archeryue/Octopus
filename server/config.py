@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     # question of when. 0 disables the cap, which is what a single-user
     # install has always effectively had.
     max_concurrent_turns_per_user: int = 4
+    # The same for the whole box (multi-tenancy.md §8, multi-tenancy-gaps.md
+    # H4): however many accounts there are, this many turns run at once and
+    # the rest wait for a slot. Counts every turn — a schedule's fire, a
+    # research leaf, a one-shot — not only a message typed into a session.
+    # 0 disables it.
+    max_concurrent_turns: int = 8
+    # Held CLI processes one account may keep between turns, under the box's
+    # `_MAX_HELD_PROCESSES`, so one busy account cannot evict everyone else's
+    # warm processes (H4).
+    max_held_processes_per_user: int = 2
     host: str = "0.0.0.0"
     port: int = 8000
     default_working_dir: str = "."

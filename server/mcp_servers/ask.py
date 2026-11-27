@@ -83,6 +83,8 @@ def _env_or_log(name: str) -> str | None:
 # safety net for a hung host. Re-loops the 60s long-polls until met.
 _MAX_WAIT_SECONDS = 35 * 60  # 35 min — a bit larger than auto-answer.
 _PER_POLL_TIMEOUT = 60.0
+_BACKOFF_FIRST = 1.0
+_BACKOFF_MAX = 30.0
 
 
 @mcp.tool(name="user")
@@ -141,6 +143,12 @@ def ask_user(questions: list[dict[str, Any]]) -> str:
     # Step 2: long-poll for the answer, looping per-call timeouts
     # until we get one or hit the outer wait cap.
     deadline = time.monotonic() + _MAX_WAIT_SECONDS
+    # Backoff for transport failures only. The host being unreachable — a
+    # restart, a shutdown — used to be retried with no pause at all: a tight
+    # loop of refused connections for up to 35 minutes, one per waiting
+    # question, which on one occasion drove the box's load to 12. A 408 is the
+    # host answering "not yet" and is retried at once, as before.
+    backoff = _BACKOFF_FIRST
     while time.monotonic() < deadline:
         try:
             r = httpx.get(
@@ -153,8 +161,11 @@ def ask_user(questions: list[dict[str, Any]]) -> str:
                 timeout=_PER_POLL_TIMEOUT + 5.0,
             )
         except httpx.HTTPError as e:
-            logger.warning("long-poll failed transiently: %s", e)
-            continue  # try again
+            logger.warning("long-poll failed transiently (retry in %.0fs): %s", backoff, e)
+            time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
+            backoff = min(backoff * 2, _BACKOFF_MAX)
+            continue
+        backoff = _BACKOFF_FIRST
         if r.status_code == 200:
             ans = r.json().get("answer")
             if ans is None:

@@ -27,6 +27,7 @@ from typing import Any
 
 from ..aio import drain_cancelled
 from . import assembly
+from . import spawn as _spawn
 from .events import HarnessCredential, HarnessEvent
 from .profile import RuntimeProfile, StdinMode, TurnContext
 
@@ -301,7 +302,7 @@ class HarnessRun:
         argv, kwargs = prepare_spawn(argv, kwargs)
 
         logger.info("Spawning harness %s: %s (cwd=%s)", self._profile.backend, argv, kwargs.get("cwd"))
-        self._process = await asyncio.create_subprocess_exec(
+        self._process = await _spawn.spawn_cli(
             *argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,

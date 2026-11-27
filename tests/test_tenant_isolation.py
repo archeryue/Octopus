@@ -333,37 +333,23 @@ async def test_one_account_cannot_run_the_box_out_of_memory(two_accounts, monkey
     monkeypatch.setattr(cfg, "max_concurrent_turns_per_user", 1)
     ctx = two_accounts
     archer, vera = ctx["archer"], ctx["vera"]
+    gate = session_manager.turn_gate
 
-    # Pretend one of Archer's sessions is mid-turn.
-    async def forever():
-        await asyncio.sleep(3600)
-
-    busy = asyncio.create_task(forever())
-    archer["session"]._active_task = busy
-    try:
+    # One of Archer's turns holds his only slot.
+    async with gate.slot(archer["user"]["id"]):
         second = await session_manager.create_session(
             archer["agent"]["id"],
             "another",
             str(paths_for(archer["user"]["id"]).workspace),
         )
+        # A person typing is told now (the socket's path).
         with pytest.raises(QuotaExceeded):
-            await session_manager.start_message(second.id, "hello")
+            await session_manager.start_message(second.id, "hello", interactive=True)
 
         # Vera is unaffected by Archer's allowance.
-        assert session_manager.running_turns_for(vera["user"]["id"]) == 0
-        vera_second = await session_manager.create_session(
-            vera["agent"]["id"],
-            "vera's second",
-            str(paths_for(vera["user"]["id"]).workspace),
-        )
-        # Far enough to prove the quota did not refuse it; the turn itself
-        # needs a CLI, which is the real tier's business.
-        session_manager._check_turn_quota(
-            session_manager.get_session(vera_second.id, user_id=None)
-        )
-    finally:
-        busy.cancel()
-        archer["session"]._active_task = None
+        assert gate.held_by(vera["user"]["id"]) == 0
+        assert gate.would_admit(vera["user"]["id"])
+        assert not gate.would_admit(archer["user"]["id"])
 
 
 @pytest.mark.asyncio
@@ -393,7 +379,7 @@ async def test_a_message_queued_behind_a_running_turn_is_not_refused(
 
 
 @pytest.mark.asyncio
-async def test_two_accounts_can_both_have_an_application_called_notes(two_accounts):
+async def test_two_accounts_can_both_have_an_application_called_notes(two_accounts, monkeypatch):
     """The name index was unique across the box. That is a bug with accounts:
     the second person who wants an app called "Notes" cannot have one, and the
     refusal tells them somebody else already does."""
@@ -402,25 +388,38 @@ async def test_two_accounts_can_both_have_an_application_called_notes(two_accoun
     ctx = two_accounts
     application_manager.bind(db=ctx["db"], session_mgr=session_manager)
 
-    first = await application_manager.create_application(
-        name="Notes", description="Archer's", agent_id=ctx["archer"]["agent"]["id"], user_id=None
-    )
-    second = await application_manager.create_application(
-        name="Notes", description="Vera's", agent_id=ctx["vera"]["agent"]["id"], user_id=None
-    )
+    # The build turn is not what this tests, and left alone it starts a real
+    # CLI (tests/conftest.py refuses that in this tier).
+    async def no_build(session_id, prompt, attachment_ids=None, **kw):
+        return None
 
-    assert first["user_id"] == ctx["archer"]["user"]["id"]
-    assert second["user_id"] == ctx["vera"]["user"]["id"]
-    # Separate directories, so the files cannot collide either.
-    assert first["app_dir"] != second["app_dir"]
-    assert str(paths_for(ctx["archer"]["user"]["id"]).applications) in first["app_dir"]
+    monkeypatch.setattr(session_manager, "start_message", no_build)
 
-    # Still taken within one account.
-    with pytest.raises(Exception) as e:
-        await application_manager.create_application(
-            name="notes", description="again", agent_id=ctx["archer"]["agent"]["id"], user_id=None
+    # `bind` subscribes the global manager to the global bus, holding this
+    # test's database; left subscribed, it reads a closed database on every
+    # later test's status frames.
+    try:
+        first = await application_manager.create_application(
+            name="Notes", description="Archer's", agent_id=ctx["archer"]["agent"]["id"], user_id=None
         )
-    assert "already exists" in str(e.value)
+        second = await application_manager.create_application(
+            name="Notes", description="Vera's", agent_id=ctx["vera"]["agent"]["id"], user_id=None
+        )
+
+        assert first["user_id"] == ctx["archer"]["user"]["id"]
+        assert second["user_id"] == ctx["vera"]["user"]["id"]
+        # Separate directories, so the files cannot collide either.
+        assert first["app_dir"] != second["app_dir"]
+        assert str(paths_for(ctx["archer"]["user"]["id"]).applications) in first["app_dir"]
+
+        # Still taken within one account.
+        with pytest.raises(Exception) as e:
+            await application_manager.create_application(
+                name="notes", description="again", agent_id=ctx["archer"]["agent"]["id"], user_id=None
+            )
+        assert "already exists" in str(e.value)
+    finally:
+        application_manager.shutdown()
 
 
 @pytest.mark.asyncio

@@ -102,7 +102,8 @@ async def resolve_showme(
         )
         result = await resolve_showme_reference(
             req.text,
-            harness=harness,
+            # A one-shot is a turn: counted against the account (H4).
+            harness=session_manager.gated(harness, session.user_id),
             model=agent.get("model"),
             credential=credential,
             working_dir=session.working_dir,

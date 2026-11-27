@@ -738,7 +738,7 @@ async def test_reply_injection_on_result(dm, mgr, db, monkeypatch):
     """assistant_text + result(is_error=False) → [agent-reply:...] turn."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -781,7 +781,7 @@ async def test_parent_delegation_waits_for_its_own_sub_delegation(
     """
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -851,7 +851,7 @@ async def test_parent_delegation_waits_when_its_sub_delegation_finished_first(
     """
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -917,7 +917,7 @@ async def test_plain_delegation_finalises_on_its_first_result(
     """
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -948,7 +948,7 @@ async def test_parent_delegation_still_fails_fast_on_error(dm, mgr, db, monkeypa
     crashed middle agent would hang its caller forever."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -977,7 +977,7 @@ async def test_error_injection_on_result_error(dm, mgr, db, monkeypatch):
     """result(is_error=True) → [agent-error:...] turn, state=failed."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1003,7 +1003,7 @@ async def test_error_injection_on_error_event(dm, mgr, db, monkeypatch):
     """An explicit error event from the child also terminates."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1049,7 +1049,7 @@ async def test_empty_reply_gets_placeholder(dm, mgr, db, monkeypatch):
     gets a reply injection, with a placeholder body."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1075,7 +1075,7 @@ async def test_empty_reply_gets_placeholder(dm, mgr, db, monkeypatch):
 async def test_cancel_delegation(dm, mgr, db, monkeypatch):
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     async def fake_interrupt(sid):
@@ -1115,7 +1115,7 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
     her transcript when she resumes."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1341,7 +1341,7 @@ async def test_cancel_cascades_to_descendants(dm, mgr, db, monkeypatch):
     cancelled with a reason naming the parent cancel."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     async def fake_interrupt(sid):
@@ -1403,7 +1403,7 @@ async def test_cancel_delegation_single_inject_under_interrupt_broadcast(
     so `_on_broadcast` short-circuits on `rec.state != "running"`."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1450,7 +1450,7 @@ async def test_terminal_injection_is_idempotent(dm, mgr, db, monkeypatch):
     `[agent-…]` turn lands in the parent."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1491,7 +1491,7 @@ async def test_concurrent_delegations_to_same_target(dm, mgr, db, monkeypatch):
     independently, parent sees both terminal turns."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1699,7 +1699,7 @@ async def test_question_request_routed_to_parent(dm, mgr, db, monkeypatch):
     drains it later."""
     injected: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         injected.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1760,7 +1760,7 @@ async def test_question_with_empty_questions_does_not_crash(
     can decide to cancel."""
     captured: list[tuple[str, str]] = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         captured.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
@@ -1801,7 +1801,7 @@ async def test_terminated_delegations_ignore_questions(
     # Now a stray question_request should be a no-op.
     captured = []
 
-    async def capture(sid, prompt, attachment_ids=None):
+    async def capture(sid, prompt, attachment_ids=None, **kw):
         captured.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)

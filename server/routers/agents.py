@@ -315,7 +315,8 @@ async def create_agent_schedule_from_text(
     try:
         parsed = await parse_schedule_text(
             req.text,
-            harness=harness,
+            # A one-shot is a turn: counted against the account (H4).
+            harness=session_manager.gated(harness, agent.get("user_id")),
             timezone=req.timezone,
             now_iso=req.now,
             model=agent.get("model") or None,

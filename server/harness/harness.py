@@ -17,6 +17,7 @@ import logging
 import signal
 
 from ..aio import stopped_within
+from . import spawn as _spawn
 from .events import HarnessOneshotError
 from .login import LoginDriver
 from .profile import OneShotContext, RuntimeProfile
@@ -198,7 +199,7 @@ class Harness:
         argv, kwargs = self.profile.build_oneshot_argv(ctx)
         try:
             argv, kwargs = prepare_spawn(argv, kwargs)
-            proc = await asyncio.create_subprocess_exec(
+            proc = await _spawn.spawn_cli(
                 *argv,
                 # DEVNULL so a CLI that reads stdin (codex exec) gets EOF
                 # immediately and proceeds with the argv prompt instead of

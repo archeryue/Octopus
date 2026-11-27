@@ -853,8 +853,11 @@ class DelegationManager:
             f"`mcp__ask_agent__cancel`."
         )
         try:
+            # `unblocks`: the child is mid-turn, holding a turn slot, waiting
+            # for this answer. Making the parent wait for a slot would wait on
+            # the child that waits for it (multi-tenancy-gaps.md §7.5).
             await self.session_mgr.start_message(
-                rec.parent_session_id, prompt
+                rec.parent_session_id, prompt, unblocks=True
             )
         except Exception:
             logger.exception(

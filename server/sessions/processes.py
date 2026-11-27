@@ -41,14 +41,19 @@ class ProcessesMixin(SessionManagerBase):
             logger.exception("Background backend.interrupt() failed")
 
     async def _enforce_held_cap(self, *, keep_session_id: str | None = None) -> int:
-        """Drop least-recently-used held processes until at most
-        `_MAX_HELD_PROCESSES` remain, never touching `keep_session_id` (the
-        session that just finished a turn) or any session mid-turn.
+        """Drop least-recently-used held processes until each account holds at
+        most `settings.max_held_processes_per_user` and the box at most
+        `_MAX_HELD_PROCESSES`, never touching `keep_session_id` (the session
+        that just finished a turn) or any session mid-turn.
 
         This is the hard bound on the memory reuse costs. The reaper's idle
         timeout is the soft one — it releases processes nobody is using, while
         this stops a busy workspace from holding more than we budgeted for.
+        The per-account cap comes first, so one busy account cannot evict
+        every other account's warm processes (multi-tenancy-gaps.md H4); the
+        box's cap still wins when many accounts are active at once.
         """
+        keep = self.sessions.get(keep_session_id) if keep_session_id else None
         held = [
             s
             for s in self.sessions.values()
@@ -57,13 +62,27 @@ class ProcessesMixin(SessionManagerBase):
             and s.id != keep_session_id
             and (s._active_task is None or s._active_task.done())
         ]
-        if len(held) < _MAX_HELD_PROCESSES:
-            return 0
         held.sort(key=lambda s: s._held_run_at or 0.0)
-        # `keep_session_id` occupies one slot of the budget.
-        excess = len(held) - (_MAX_HELD_PROCESSES - (1 if keep_session_id else 0))
+        victims: list[Session] = []
+
+        per_user = settings.max_held_processes_per_user
+        if per_user > 0:
+            by_owner: dict[str | None, list[Session]] = {}
+            for s in held:
+                by_owner.setdefault(s.user_id, []).append(s)
+            for owner, sessions in by_owner.items():
+                if owner is None:
+                    continue  # before accounts there is one operator: only the box caps
+                budget = per_user - (1 if keep is not None and keep.user_id == owner else 0)
+                victims.extend(sessions[: max(0, len(sessions) - budget)])
+
+        survivors = [s for s in held if s not in victims]
+        # `keep_session_id` occupies one slot of the box's budget.
+        excess = len(survivors) - (_MAX_HELD_PROCESSES - (1 if keep is not None else 0))
+        victims.extend(survivors[: max(0, excess)])
+
         stopped = 0
-        for session in held[: max(0, excess)]:
+        for session in victims:
             backend = session._backend
             self._forget_backend(session)
             if backend is None:

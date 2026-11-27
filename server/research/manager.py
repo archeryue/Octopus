@@ -68,12 +68,20 @@ class ResearchManager:
         self.session_mgr: SessionManager | None = None
         self.db: Database | None = None
         self._tasks: dict[str, asyncio.Task] = {}
-        self._job_sem: asyncio.Semaphore | None = None
+        # Jobs at once, per account (multi-tenancy-gaps.md H4): one global
+        # semaphore let one account's research queue everyone else's.
+        self._job_sems: dict[str | None, asyncio.Semaphore] = {}
 
     def bind(self, session_mgr: SessionManager, db: Database) -> None:
         self.session_mgr = session_mgr
         self.db = db
-        self._job_sem = asyncio.Semaphore(max(1, settings.research_max_concurrent_jobs))
+
+    def _job_sem(self, owner: str | None) -> asyncio.Semaphore:
+        sem = self._job_sems.get(owner)
+        if sem is None:
+            sem = asyncio.Semaphore(max(1, settings.research_max_concurrent_jobs))
+            self._job_sems[owner] = sem
+        return sem
 
     async def recover_interrupted(self) -> int:
         """Boot sweep — mark prior-process `running` jobs interrupted."""
@@ -132,9 +140,8 @@ class ResearchManager:
         self, job_id: str, session_id: str, question: str, owner: str | None
     ) -> None:
         assert self.session_mgr is not None and self.db is not None
-        assert self._job_sem is not None
         try:
-            async with self._job_sem:  # bound concurrent jobs
+            async with self._job_sem(owner):  # bound this account's concurrent jobs
                 session = self.session_mgr.get_session(session_id, user_id=owner)
                 if session is None:
                     raise ResearchError("session disappeared", status_code=404)
@@ -165,7 +172,10 @@ class ResearchManager:
                 report = await asyncio.wait_for(
                     run_research(
                         question,
-                        harness=harness,
+                        # Every leaf takes a turn slot for the owner (H4):
+                        # research is turns like any other, just not through
+                        # `send_message`.
+                        harness=self.session_mgr.gated(harness, owner),
                         credential=credential,
                         model=model,
                         working_dir=scratch,
