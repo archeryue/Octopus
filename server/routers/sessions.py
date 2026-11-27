@@ -109,17 +109,28 @@ def _own_session(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
 
 
-async def _check_credential_backend(
-    session_manager: SessionManager, credential_id: str | None, backend: str
+async def _check_credential(
+    session_manager: SessionManager,
+    credential_id: str | None,
+    backend: str,
+    user_id: str | None,
 ) -> None:
-    """A session must not run a credential whose backend differs from its own
-    (codex-backend.md §4.2) — e.g. a Codex subscription on a Claude session.
-    400 on mismatch. A missing credential is tolerated (resolved later)."""
+    """A session may only be bound to its owner's credential, of its own
+    backend.
+
+    - Another account's credential is "not found" (404), exactly like one that
+      does not exist (multi-tenancy-gaps.md H2): it used to be accepted, and the
+      turn then decrypted the other account's secret into this one's CLI.
+    - An unknown id is refused rather than stored, because a dangling id is a
+      session that silently runs on whatever login the CLI finds (§7.1).
+    - A different backend is a 400 (codex-backend.md §4.2): a Codex
+      subscription cannot run a Claude session.
+    """
     if not credential_id:
         return
-    row = await session_manager.db.get_credential(credential_id)
+    row = await session_manager.db.get_credential(credential_id, user_id)
     if row is None:
-        return
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Credential not found")
     if row["backend"] != backend:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
@@ -151,13 +162,7 @@ async def update_session(
 
     if "credential_id" in fields:
         cred_id = fields["credential_id"] or None
-        if cred_id is not None:
-            row = await session_manager.db.get_credential(cred_id)
-            if row is None:
-                raise HTTPException(
-                    status.HTTP_404_NOT_FOUND, "Credential not found"
-                )
-            await _check_credential_backend(session_manager, cred_id, session.backend)
+        await _check_credential(session_manager, cred_id, session.backend, user_id)
         updates["credential_id"] = cred_id
 
     # `/model`. Deliberately not validated against a list: both CLIs accept
@@ -209,7 +214,7 @@ async def create_session(
         if req.backend is not None
         else (agent.get("backend") if agent else None) or "claude-code"
     )
-    await _check_credential_backend(session_manager, req.credential_id, backend)
+    await _check_credential(session_manager, req.credential_id, backend, user_id)
     try:
         s = await session_manager.create_session(
             agent_id,
@@ -236,6 +241,7 @@ async def import_session(
         agent_id = sys_agent["id"] if sys_agent else None
     elif await session_manager.db.get_agent(agent_id, user_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    await _check_credential(session_manager, req.credential_id, req.backend.value, user_id)
     s = await session_manager.import_session(
         name=req.name,
         working_dir=req.working_dir,

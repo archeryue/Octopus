@@ -273,7 +273,7 @@ async def test_every_secret_still_opens_through_the_paths_that_read_it(legacy):
     session_manager.sessions.clear()
     await session_manager.initialize(db)
     resolved = await session_manager.resolve_credential_by_id(
-        cred["id"], style="env", context="test"
+        cred["id"], owner=uid, style="env", context="test"
     )
     assert resolved is not None, (
         "the credential resolved to nothing — the turn would have run without it"

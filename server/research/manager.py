@@ -135,10 +135,8 @@ class ResearchManager:
                 harness = get_harness(session.backend)
                 agent = await self.db.get_agent(session.agent_id) if session.agent_id else None
                 model = (agent or {}).get("model")
-                credential = await self.session_mgr.resolve_credential_by_id(
-                    session.credential_id or (agent or {}).get("credential_id"),
-                    style=harness.profile.credential_style,
-                    context=f"research {job_id}",
+                credential = await self.session_mgr.resolve_session_credential(
+                    session, agent, harness, context=f"research {job_id}",
                 )
 
                 async def on_progress(p: ResearchProgress) -> None:

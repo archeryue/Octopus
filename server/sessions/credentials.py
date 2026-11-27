@@ -28,28 +28,45 @@ from .base import (
 
 class CredentialsMixin(SessionManagerBase):
 
-    async def _resolve_credential(
-        self, session: Session, agent: dict[str, Any] | None, harness
-    ) -> HarnessCredential | None:
-        """Look up the effective credential and resolve it for `harness`.
+    @staticmethod
+    def effective_credential_id(
+        session: Session, agent: dict[str, Any] | None
+    ) -> str | None:
+        """The credential a session runs under: its own if set, else its
+        agent's (agent-refactor.md §5.2 / decision #2)."""
+        return session.credential_id or (agent.get("credential_id") if agent else None)
 
-        Effective id is `session.credential_id` if set, else the agent's
-        (agent-refactor.md §5.2 / decision #2). The harness's profile
-        `credential_style` picks the shape: `env_secret` decrypts the secret
-        (refreshing an OAuth bundle if near expiry); `home_dir` resolves the
-        CODEX_HOME directory. Returns None when nothing's attached / resolvable.
+    async def resolve_session_credential(
+        self,
+        session: Session,
+        agent: dict[str, Any] | None,
+        harness,
+        *,
+        context: str | None = None,
+        require_auth: bool = True,
+    ) -> HarnessCredential | None:
+        """The session's effective credential, resolved for `harness` — and
+        only if it belongs to the session's owner (multi-tenancy-gaps.md H2).
+
+        The one place a turn, a research job, a fork and the file viewer get
+        their credential, so the owner check cannot be skipped by one of them.
+        The harness's profile `credential_style` picks the shape: `env_secret`
+        decrypts the secret (refreshing an OAuth bundle if near expiry);
+        `home_dir` resolves the CODEX_HOME directory.
         """
-        cred_id = session.credential_id or (
-            agent.get("credential_id") if agent else None
-        )
         return await self.resolve_credential_by_id(
-            cred_id, style=harness.profile.credential_style, context=f"session {session.id}"
+            self.effective_credential_id(session, agent),
+            owner=session.user_id,
+            style=harness.profile.credential_style,
+            context=context or f"session {session.id}",
+            require_auth=require_auth,
         )
 
     async def resolve_credential_by_id(
         self,
         cred_id: str | None,
         *,
+        owner: str | None,
         style: str = "env_secret",
         context: str = "",
         require_auth: bool = True,
@@ -59,9 +76,16 @@ class CredentialsMixin(SessionManagerBase):
         missing/needs_reconnect, or it can't be resolved — the caller then runs
         with whatever auth the CLI finds on its own. `context` labels log lines.
 
+        `owner` is the account the credential is used for. The row is looked
+        up through it, so another account's credential resolves exactly like a
+        missing one (multi-tenancy-gaps.md H2): it used to be decrypted with
+        *its* owner's key and handed to this owner's CLI.
+
         - ``home_dir`` (Codex): the credential is directory-backed; its dir is
-          deterministic (`<codex_home_dir>/<credential_id>/`), so we resolve it
-          with no DB read and require a completed login (auth.json present).
+          deterministic (`<codex_home_dir>/<credential_id>/`). The row is still
+          read, for the owner check — resolving the directory from the id
+          alone ran any account's Codex subscription for whoever named it — and
+          a completed login (auth.json present) is required.
         - ``env_secret`` (Claude): decrypt the secret; refresh an OAuth bundle
           if near expiry, else use the long-lived key as-is.
 
@@ -71,7 +95,16 @@ class CredentialsMixin(SessionManagerBase):
         missing/revoked `auth.json` (the rollout still lives there and must be
         cleaned up — Vera review), and a secret-backed credential returns None
         (its transcripts aren't keyed by credential, so no home to locate)."""
-        if not cred_id:
+        if not cred_id or self.db is None:
+            return None
+        row = await self.db.get_credential(cred_id, owner)
+        if row is None:
+            logger.warning(
+                "%s references credential %s, which does not exist or is not "
+                "its owner's; running without auth override",
+                context or "caller",
+                cred_id,
+            )
             return None
 
         if style == "home_dir":
@@ -87,16 +120,6 @@ class CredentialsMixin(SessionManagerBase):
             # locate, so artifact copy/cleanup needs no credential.
             return None
 
-        if self.db is None:
-            return None
-        row = await self.db.get_credential(cred_id)
-        if row is None:
-            logger.warning(
-                "%s references missing credential %s; running without auth override",
-                context or "caller",
-                cred_id,
-            )
-            return None
         if row.get("needs_reconnect"):
             logger.warning(
                 "Credential %s is in needs_reconnect state (%s); running without auth override",

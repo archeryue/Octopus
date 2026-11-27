@@ -345,7 +345,10 @@ async def oauth_complete(
     # needs_reconnect flag so every agent/session already bound to this
     # credential id keeps working (harness-credential-reauth.md §5).
     if req.credential_id is not None:
-        existing = await db.get_credential(req.credential_id)
+        # Scoped (multi-tenancy-gaps.md H3): unscoped, this wrote the caller's
+        # token — encrypted under the caller's key — into another account's
+        # row, which then could not be decrypted by its owner.
+        existing = await db.get_credential(req.credential_id, user_id)
         if existing is None:
             raise HTTPException(status_code=404, detail="credential not found")
         if existing["backend"] != BackendKind.claude_code.value:

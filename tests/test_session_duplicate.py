@@ -142,6 +142,11 @@ async def test_duplicate_pins_cleanup_credential_for_codex(manager, tmp_path, mo
     # credential later changes. Claude (no per-credential store) does NOT pin.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     repo = _repo(tmp_path)
+    for cid, backend in (("cred-1", "codex"), ("cred-2", "claude-code")):
+        await manager.db.save_credential(
+            credential_id=cid, backend=backend, label=cid, auth_type="oauth",
+            secret_encrypted="", created_at="t",
+        )
     cx_parent = await _seed_parent(manager, repo, backend="codex")
     cx_parent.credential_id = "cred-1"
     await manager.db.update_session_field(cx_parent.id, credential_id="cred-1")
@@ -473,15 +478,20 @@ async def test_resolve_credential_require_auth_false(manager, tmp_path, monkeypa
 
     cid = "cred-xyz"
     home = codex_home_for(cid)
+    await manager.db.save_credential(
+        credential_id=cid, backend="codex", label="x", auth_type="oauth",
+        secret_encrypted="", created_at="t",
+    )
     # No auth.json on disk → require_auth=True yields None, =False yields the dir.
-    assert await manager.resolve_credential_by_id(cid, style="home_dir") is None
+    assert await manager.resolve_credential_by_id(
+        cid, owner=None, style="home_dir") is None
     cred = await manager.resolve_credential_by_id(
-        cid, style="home_dir", require_auth=False
+        cid, owner=None, style="home_dir", require_auth=False
     )
     assert cred is not None and cred.home_dir == home
     # Secret-backed: no on-disk store keyed by credential → None for cleanup.
     assert await manager.resolve_credential_by_id(
-        cid, style="env_secret", require_auth=False
+        cid, owner=None, style="env_secret", require_auth=False
     ) is None
 
 

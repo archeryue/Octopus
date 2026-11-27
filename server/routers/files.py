@@ -95,11 +95,9 @@ async def resolve_showme(
     # proper HarnessCredential (decrypted, OAuth-refreshed for Claude, or
     # `home_dir` for Codex), not a raw DB row. Effective id: session override
     # wins over the agent's default (agent-refactor.md §5.2 / decision #2).
-    cred_id = session.credential_id or agent.get("credential_id")
     try:
-        credential = await session_manager.resolve_credential_by_id(
-            cred_id,
-            style=harness.profile.credential_style,
+        credential = await session_manager.resolve_session_credential(
+            session, agent, harness,
             context=f"showme resolver for session {session_id}",
         )
         result = await resolve_showme_reference(

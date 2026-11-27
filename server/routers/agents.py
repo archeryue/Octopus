@@ -131,15 +131,12 @@ async def update_agent(
 @router.post("/{agent_id}/archive", response_model=AgentRead)
 async def archive_agent(session_manager: SessionMgr, agent_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)):
     try:
-        await _get_manager().archive_agent(agent_id)
+        agent = await _get_manager().archive_agent(agent_id, user_id)
     except AgentError as e:
         raise _agent_http_error(e)
-    # DB rows are archived by the manager; evict the agent's sessions from
-    # the in-memory map so they leave the live list immediately.
+    # Only once the agent is known to be this account's: its sessions leave
+    # the in-memory map so they drop off the live list immediately.
     await session_manager.evict_agent_sessions(agent_id)
-    agent = await _get_manager().get_agent(agent_id, user_id)
-    if agent is None:
-        raise HTTPException(status_code=404, detail="agent not found")
     await _publish(session_manager, "agent_archived", agent)
     return AgentRead(**agent)
 
@@ -191,12 +188,10 @@ async def unpin_agent(
 async def delete_agent(
     session_manager: SessionMgr, agent_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
-    agent = await _get_manager().get_agent(agent_id, user_id)
     try:
-        await _get_manager().delete_agent(agent_id)
+        agent = await _get_manager().delete_agent(agent_id, user_id)
     except AgentError as e:
         raise _agent_http_error(e)
-    assert agent is not None  # delete_agent raised "not found" otherwise
     await _publish(session_manager, "agent_deleted", agent)
 
 
@@ -224,7 +219,7 @@ async def create_agent_session(
 ):
     """Preferred path to start a session — the agent comes from the URL, so
     the body's `agent_id` (if any) is ignored."""
-    from .sessions import _check_credential_backend, _to_session_info
+    from .sessions import _check_credential, _to_session_info
 
     # Scoped, and *enforced*: the lookup was already scoped, but a `None` fell
     # through to `create_session` below, which takes the session's owner from
@@ -239,7 +234,7 @@ async def create_agent_session(
         if req.backend is not None
         else agent.get("backend") or "claude-code"
     )
-    await _check_credential_backend(session_manager, req.credential_id, backend)
+    await _check_credential(session_manager, req.credential_id, backend, user_id)
     try:
         s = await session_manager.create_session(
             agent_id,
@@ -313,6 +308,7 @@ async def create_agent_schedule_from_text(
     harness = get_harness(agent.get("backend"))
     credential = await session_manager.resolve_credential_by_id(
         agent.get("credential_id"),
+        owner=agent.get("user_id"),
         style=harness.profile.credential_style,
         context=f"schedule-parse agent {agent_id}",
     )

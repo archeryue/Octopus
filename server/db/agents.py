@@ -53,13 +53,21 @@ class AgentsMixin(DatabaseBase):
         self, agent_id: str
     ) -> list[dict[str, Any]]:
         """Full installation rows for an agent's enabled connectors — the
-        join SessionManager reads at spawn time to build the MCP set."""
+        join SessionManager reads at spawn time to build the MCP set.
+
+        Only installations of the agent's own owner (multi-tenancy-gaps.md C4):
+        enabling checks ownership when a link is written, and this checks it
+        again when it is used, so a link that somehow crosses accounts puts no
+        other account's name or tools into the agent's prompt. `IS` rather than
+        `=` so the pre-accounts install, where both are NULL, still matches."""
         await self._ensure_connected()
         cols = ", ".join(f"ci.{c}" for c in self._CONNECTOR_COLS.split(", "))
         cursor = await self.conn.execute(
             f"SELECT {cols} FROM connector_installations ci "
             "JOIN agent_connectors ac ON ac.installation_id = ci.id "
-            "WHERE ac.agent_id = ? ORDER BY ci.created_at",
+            "JOIN agents a ON a.id = ac.agent_id "
+            "WHERE ac.agent_id = ? AND ci.user_id IS a.user_id "
+            "ORDER BY ci.created_at",
             (agent_id,),
         )
         rows = await cursor.fetchall()

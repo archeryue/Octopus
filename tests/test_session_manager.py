@@ -603,7 +603,7 @@ async def test_resolve_credential_returns_decrypted_secret(manager):
     session = await _new(manager,"S", credential_id="c-1")
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is not None
     assert cred.backend == "claude-code"
     assert cred.auth_type == "api_key"
@@ -615,7 +615,7 @@ async def test_resolve_credential_returns_none_when_missing(manager):
     session = await _new(manager,"S", credential_id="ghost")
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is None
 
 
@@ -652,7 +652,7 @@ async def test_resolve_credential_oauth_bundle_returns_oauth_credential(manager)
     session = await _new(manager,"S-oauth", credential_id="c-oauth")
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is not None
     assert cred.auth_type == "oauth"
     assert cred.secret == "oat-fresh-access"
@@ -709,7 +709,7 @@ async def test_resolve_credential_refreshes_expired_oauth_token(manager, monkeyp
     session = await _new(manager,"S-stale", credential_id="c-stale")
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
 
     assert captured_refresh == ["ort-still-valid"]
     assert cred is not None
@@ -719,7 +719,7 @@ async def test_resolve_credential_refreshes_expired_oauth_token(manager, monkeyp
     # The new bundle was persisted: a second resolve should find a fresh
     # row (and NOT refresh again, since the new bundle is not expired).
     captured_refresh.clear()
-    cred2 = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred2 = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred2 is not None
     assert cred2.secret == "oat-brand-new"
     assert captured_refresh == []  # no second refresh
@@ -777,7 +777,7 @@ async def test_resolve_credential_marks_needs_reconnect_on_refresh_failure(
     session = await _new(manager,"S-dead", credential_id="c-dead")
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is None
 
     row = await manager.db.get_credential("c-dead")
@@ -786,7 +786,7 @@ async def test_resolve_credential_marks_needs_reconnect_on_refresh_failure(
 
     # A subsequent resolve sees needs_reconnect and returns None without
     # retrying the refresh.
-    cred2 = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred2 = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred2 is None
 
 
@@ -826,7 +826,7 @@ async def test_oauth_credential_env_var_reaches_subprocess(manager, monkeypatch)
 
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is not None
     backend = manager._make_run(session)
     _, kwargs = backend.build_argv(
@@ -869,7 +869,7 @@ async def test_credential_env_var_reaches_spawned_subprocess(manager):
     # 1. Resolve through the session_manager pipeline
     from server.harness import get_harness
 
-    cred = await manager._resolve_credential(session, None, get_harness("claude-code"))
+    cred = await manager.resolve_session_credential(session, None, get_harness("claude-code"))
     assert cred is not None and cred.secret == "sk-real-secret"
 
     # 2. The backend factory the session_manager would use must then turn

@@ -401,8 +401,20 @@ class SessionManagerBase:
     async def _recover_incomplete_forks(self) -> None:
         raise NotImplementedError  # provided by a mixin
 
-    async def _resolve_credential(
-        self, session: Session, agent: dict[str, Any] | None, harness
+    @staticmethod
+    def effective_credential_id(
+        session: Session, agent: dict[str, Any] | None
+    ) -> str | None:
+        raise NotImplementedError  # provided by a mixin
+
+    async def resolve_session_credential(
+        self,
+        session: Session,
+        agent: dict[str, Any] | None,
+        harness,
+        *,
+        context: str | None = None,
+        require_auth: bool = True,
     ) -> HarnessCredential | None:
         raise NotImplementedError  # provided by a mixin
 
@@ -459,6 +471,7 @@ class SessionManagerBase:
         self,
         cred_id: str | None,
         *,
+        owner: str | None,
         style: str = "env_secret",
         context: str = "",
         require_auth: bool = True,

@@ -64,7 +64,7 @@ async def test_agent_manager_provisions_and_cleans_dirs(agents_root, tmp_path):
         aid = agent["id"]
         assert agent_memory.agent_memory_dir(aid).is_dir()
 
-        await mgr.delete_agent(aid)
+        await mgr.delete_agent(aid, None)
         assert not agent_memory.agent_state_dir(aid).exists()
     finally:
         await db.close()

@@ -32,7 +32,7 @@ class.
   **Fixed** (step 2): the API base arrives with the call's token, and every
   connector (Gmail and GitHub included) refuses a URL outside its own API.
 - **C3–C7** — OAuth callback not bound to its browser; ownership checked on write
-  but never on use; disabled accounts keep their connectors; disconnect does not
+  but never on use (**C4 fixed**, step 4); disabled accounts keep their connectors; disconnect does not
   revoke; every refresh failure treated as revocation.
 
 **Old interfaces that don't take or check the user** (class A, "one ownership
@@ -43,9 +43,13 @@ rule, on write *and* on use", §7.1):
 - **S1** 🔴 — a schedule can fire into another account's session.
   **Fixed** (step 1): checked when created and again when it fires.
 - **H2 / H3** — another account's credential can be attached, used, or
-  overwritten on re-auth.
-- **S5** — an agent's credential is never checked for ownership.
+  overwritten on re-auth. **Fixed** (step 4): refused on every write path
+  (and an unknown id with it), checked again at use for both backends, and
+  re-auth is scoped.
+- **S5** — an agent's credential is never checked for ownership. **Fixed**
+  (step 4), with H2.
 - **X2** — archiving or deleting an agent acts before checking ownership.
+  **Fixed** (step 4): looked up through the owner first.
 - Broadcasts to every account: **S2** `session_archived`, **S8**
   `schedules_changed`. **Fixed** (step 1), by class: every frame names its
   owner, the bus fails closed (a frame with no owner reaches no account's

@@ -151,7 +151,7 @@ async def test_codex_login_status_unknown(client):
 async def test_codex_home_credential_resolution():
     """The codex home_dir credential resolves deterministically and only when
     it's a completed login (auth.json present). Resolution now lives in
-    resolve_credential_by_id(style="home_dir") + _resolve_credential's
+    resolve_credential_by_id(style="home_dir") + resolve_session_credential's
     session→agent precedence (the old _codex_home_for, folded in)."""
     from types import SimpleNamespace
 
@@ -159,27 +159,44 @@ async def test_codex_home_credential_resolution():
     from server.session_manager import SessionManager
 
     mgr = SessionManager()
+    # The row is read too: a directory is only used for its owner
+    # (multi-tenancy-gaps.md H2), and only a credential that exists has one.
+    db = Database(":memory:")
+    await db.initialize()
+    mgr.db = db
+    await db.save_credential(
+        credential_id="credX", backend="codex", label="x", auth_type="oauth",
+        secret_encrypted="", created_at="t",
+    )
     codex = get_harness("codex")  # credential_style == "home_dir"
-    sess = SimpleNamespace(credential_id="credX", id="s1")
+    sess = SimpleNamespace(credential_id="credX", id="s1", user_id=None)
 
     # No dir yet → fall back to host login (None).
-    assert await mgr._resolve_credential(sess, None, codex) is None
+    assert await mgr.resolve_session_credential(sess, None, codex) is None
 
     home = codex_login.codex_home_for("credX")
     os.makedirs(home, exist_ok=True)
     # Dir exists but no auth.json (interrupted login) → still None.
-    assert await mgr._resolve_credential(sess, None, codex) is None
+    assert await mgr.resolve_session_credential(sess, None, codex) is None
 
     open(os.path.join(home, "auth.json"), "w").close()
-    cred = await mgr._resolve_credential(sess, None, codex)
+    cred = await mgr.resolve_session_credential(sess, None, codex)
     assert cred is not None and cred.home_dir == home and cred.backend == "codex"
 
     # Falls back to the agent's default credential when the session has none.
-    no_cred = SimpleNamespace(credential_id=None, id="s2")
-    cred2 = await mgr._resolve_credential(no_cred, {"credential_id": "credX"}, codex)
+    no_cred = SimpleNamespace(credential_id=None, id="s2", user_id=None)
+    cred2 = await mgr.resolve_session_credential(no_cred, {"credential_id": "credX"}, codex)
     assert cred2 is not None and cred2.home_dir == home
     # No credential anywhere → None.
-    assert await mgr._resolve_credential(no_cred, None, codex) is None
+    assert await mgr.resolve_session_credential(no_cred, None, codex) is None
+    # A directory with a login in it, but no row: not a credential.
+    stray = codex_login.codex_home_for("credY")
+    os.makedirs(stray, exist_ok=True)
+    open(os.path.join(stray, "auth.json"), "w").close()
+    assert await mgr.resolve_session_credential(
+        SimpleNamespace(credential_id="credY", id="s3", user_id=None), None, codex
+    ) is None
+    await db.close()
 
 
 @pytest.mark.asyncio

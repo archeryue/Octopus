@@ -68,6 +68,7 @@ class AgentManager:
             raise AgentError("Agent name is required")
         if await self.db.get_agent_by_name(name, user_id=user_id) is not None:
             raise AgentError(f"An agent named {name!r} already exists")
+        await self._check_credential(credential_id, backend, user_id)
         agent_id = uuid.uuid4().hex[:12]
         now = datetime.now(UTC).isoformat()
         await self.db.save_agent(
@@ -112,18 +113,51 @@ class AgentManager:
             if clash is not None and clash["id"] != agent_id:
                 raise AgentError(f"An agent named {new_name!r} already exists")
             fields["name"] = new_name
+        if "credential_id" in fields or "backend" in fields:
+            await self._check_credential(
+                fields.get("credential_id", agent.get("credential_id")),
+                fields.get("backend") or agent.get("backend") or "claude-code",
+                agent.get("user_id"),
+            )
         await self.db.update_agent(agent_id, **fields)
         updated = await self.db.get_agent(agent_id)
         assert updated is not None
         return updated
 
-    async def archive_agent(self, agent_id: str) -> None:
-        agent = await self.db.get_agent(agent_id)
+    async def _check_credential(
+        self, credential_id: str | None, backend: str, user_id: str | None
+    ) -> None:
+        """An agent may only be bound to its owner's credential, of its own
+        backend (multi-tenancy-gaps.md H2/S5). Another account's id is "not
+        found", like an id that does not exist — refused at write rather than
+        stored to fail, or worse to work, at the next turn."""
+        if not credential_id:
+            return
+        row = await self.db.get_credential(credential_id, user_id)
+        if row is None:
+            raise AgentError("Credential not found")
+        if row["backend"] != backend:
+            raise AgentError(
+                f"Credential backend {row['backend']!r} does not match agent "
+                f"backend {backend!r}"
+            )
+
+    async def archive_agent(
+        self, agent_id: str, user_id: str | None
+    ) -> dict[str, Any]:
+        """Archive one of this account's agents and return it. Resolved through
+        the owner *before* anything changes (multi-tenancy-gaps.md X2): it
+        used to archive first and look up after, so another account's agent
+        was archived and the caller was told 404."""
+        agent = await self.db.get_agent(agent_id, user_id=user_id)
         if agent is None:
             raise AgentError("Agent not found")
         if agent["is_system"]:
             raise AgentError("The Default Agent cannot be archived")
         await self.db.archive_agent(agent_id)
+        archived = await self.db.get_agent(agent_id)
+        assert archived is not None
+        return archived
 
     async def unarchive_agent(
         self, agent_id: str, user_id: str | None = None
@@ -195,8 +229,12 @@ class AgentManager:
         await self.db.reorder_agent_pins(ordered_ids)
         return await self.db.load_agents(user_id=user_id)
 
-    async def delete_agent(self, agent_id: str) -> None:
-        agent = await self.db.get_agent(agent_id)
+    async def delete_agent(
+        self, agent_id: str, user_id: str | None
+    ) -> dict[str, Any]:
+        """Delete one of this account's session-less agents and return the row
+        it was. Scoped like `archive_agent`, for the same reason (X2)."""
+        agent = await self.db.get_agent(agent_id, user_id=user_id)
         if agent is None:
             raise AgentError("Agent not found")
         if agent["is_system"]:
@@ -210,3 +248,4 @@ class AgentManager:
         # Hard delete also removes the agent's memory dir. Archiving keeps it,
         # mirroring archived-session history.
         agent_memory.remove_agent_dir(agent_id, owner_id)
+        return agent

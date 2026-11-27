@@ -1292,14 +1292,13 @@ class TurnsMixin(SessionManagerBase):
         # already-open sessions on their next turn (agent-refactor.md §5.2).
         agent = await self._load_agent(session)
         harness = get_harness(session.backend)
-        credential = await self._resolve_credential(session, agent, harness)
+        credential = await self.resolve_session_credential(session, agent, harness)
         connectors = await self._load_connectors(agent)
         turn = _Turn(
             prompt=prompt,
             current_prompt=prompt,
             harness=harness,
-            cred_id=session.credential_id
-            or (agent.get("credential_id") if agent else None),
+            cred_id=self.effective_credential_id(session, agent),
             resume_at_turn_start=session.claude_session_id,
         )
 

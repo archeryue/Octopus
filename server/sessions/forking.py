@@ -78,6 +78,7 @@ class ForkingMixin(SessionManagerBase):
                         eff_cred_id = ag.get("credential_id") if ag else None
                     cred = await self.resolve_credential_by_id(
                         eff_cred_id,
+                        owner=row["user_id"],
                         style=harness.profile.credential_style,
                         context=f"fork recovery {fork_id}",
                         require_auth=False,
@@ -538,11 +539,9 @@ class ForkingMixin(SessionManagerBase):
             # require_auth=False: the rollout must be locatable even if the login
             # later lapses, and we make no API call here (Vera review).
             agent = await self._load_agent(parent)
-            eff_cred_id = parent.credential_id or (
-                agent.get("credential_id") if agent else None
-            )
-            parent_cred = await self.resolve_credential_by_id(
-                eff_cred_id, style=harness.profile.credential_style,
+            eff_cred_id = self.effective_credential_id(parent, agent)
+            parent_cred = await self.resolve_session_credential(
+                parent, agent, harness,
                 context=f"fork {parent.id}", require_auth=False,
             )
 
