@@ -13,7 +13,6 @@ render it into their own MCP config shape (Claude `--mcp-config` JSON, Codex
 from __future__ import annotations
 
 import abc
-import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -92,11 +91,6 @@ class ConnectorBase(abc.ABC):
     # tool by `/token` with the call's own token (multi-tenancy-gaps.md C2).
     api_base: str | None = None
 
-    @property
-    def mcp_module(self) -> str:
-        """The python module path of this kind's stdio MCP server."""
-        return f"server.mcp_servers.connectors.{self.kind}"
-
     def mcp_key(self, installation: ConnectorInstallation) -> str:
         """The `mcpServers` key for one installation. Includes a short id
         slice so two accounts of the same kind don't collide."""
@@ -105,26 +99,6 @@ class ConnectorBase(abc.ABC):
     def tool_name(self, installation: ConnectorInstallation, verb: str) -> str:
         """The full tool name the model sees, e.g. `mcp__gmail_4a2f__search`."""
         return f"mcp__{self.mcp_key(installation)}__{verb}"
-
-    def mcp_entry(
-        self,
-        installation: ConnectorInstallation,
-        callback_env: dict[str, str],
-    ) -> dict[str, Any]:
-        """Backend-neutral spawn spec for this installation's MCP server.
-
-        `callback_env` is the shared MCP env (OCTOPUS_API_BASE / _AUTH_TOKEN /
-        _SESSION_ID / PYTHONPATH); we add OCTOPUS_INSTALLATION_ID so the server
-        knows which installation's token to fetch.
-        """
-        return {
-            "command": sys.executable,
-            "args": ["-m", self.mcp_module],
-            "env": {
-                **callback_env,
-                "OCTOPUS_INSTALLATION_ID": installation.id,
-            },
-        }
 
     def system_prompt_blurb(self, installation: ConnectorInstallation) -> str:
         """The `== Connectors ==` section entry appended to the system prompt

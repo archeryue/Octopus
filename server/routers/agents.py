@@ -33,6 +33,17 @@ def _get_manager() -> AgentManager:
     return _manager
 
 
+async def _schedule_runner_do(method: str, agent_id: str) -> None:
+    """Tell the schedule runner an agent went out of (or back into) use. No
+    runner — a test, or startup not yet complete — means nothing is
+    registered to change."""
+    from . import schedules as schedules_router
+
+    runner = schedules_router._runner
+    if runner is not None:
+        await getattr(runner, method)(agent_id)
+
+
 async def _publish(session_manager, kind: str, agent: dict) -> None:
     """Tell every open client about an agent change (sidebar-pins.md §7).
 
@@ -135,8 +146,10 @@ async def archive_agent(session_manager: SessionMgr, agent_id: str, user_id: Sco
     except AgentError as e:
         raise _agent_http_error(e)
     # Only once the agent is known to be this account's: its sessions leave
-    # the in-memory map so they drop off the live list immediately.
+    # the in-memory map so they drop off the live list immediately, and its
+    # schedules stop firing (S7) — the rows stay for an unarchive.
     await session_manager.evict_agent_sessions(agent_id)
+    await _schedule_runner_do("remove_for_agent", agent_id)
     await _publish(session_manager, "agent_archived", agent)
     return AgentRead(**agent)
 
@@ -152,6 +165,7 @@ async def unarchive_agent(
         agent = await _get_manager().unarchive_agent(agent_id, user_id)
     except AgentError as e:
         raise _agent_http_error(e)
+    await _schedule_runner_do("add_for_agent", agent_id)
     await _publish(session_manager, "agent_updated", agent)
     return AgentRead(**agent)
 
@@ -188,10 +202,25 @@ async def unpin_agent(
 async def delete_agent(
     session_manager: SessionMgr, agent_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
+    from .schedules import _runner as runner
+
+    # The rows go with the agent (ON DELETE CASCADE) but its jobs would not,
+    # and a job whose row is gone fails every tick until a restart (S7). Read
+    # which they are before, unregister them after — only once the delete has
+    # actually happened. Read through the agent manager's database: it is the
+    # one this delete acts on.
+    doomed = [
+        r["id"]
+        for r in await _get_manager().db.load_schedules(user_id)
+        if r["agent_id"] == agent_id
+    ]
     try:
         agent = await _get_manager().delete_agent(agent_id, user_id)
     except AgentError as e:
         raise _agent_http_error(e)
+    if runner is not None:
+        for schedule_id in doomed:
+            await runner.remove(schedule_id)
     await _publish(session_manager, "agent_deleted", agent)
 
 

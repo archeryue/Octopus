@@ -17,6 +17,7 @@ import httpx
 
 from ..oauth_providers import OAuthTokenSet
 from .base import ConnectorBase
+from .oauth import post_refresh, post_revoke
 from .registry import get_connector as _get_builtin
 
 _TIMEOUT = 15.0
@@ -38,8 +39,10 @@ class GenericOAuthProvider:
         token_url: str,
         default_scopes: list[str],
         pkce: bool,
+        revoke_url: str | None = None,
     ) -> None:
         self.kind = kind
+        self.revoke_url = revoke_url or None
         self.authorize_url = authorize_url
         self.token_url = token_url
         self.default_scopes = list(default_scopes)
@@ -91,26 +94,32 @@ class GenericOAuthProvider:
             raise RuntimeError(body.get("error_description") or body["error"])
         return self._parse(body)
 
+    async def revoke(self, *, client_id: str, client_secret: str, token_set: OAuthTokenSet) -> None:
+        """RFC 7009 at the kind's `revoke_url`, if it declared one."""
+        if not self.revoke_url:
+            raise NotImplementedError
+        await post_revoke(
+            self.revoke_url,
+            token=token_set.refresh_token or token_set.access_token,
+            timeout=_TIMEOUT,
+            auth=(client_id, client_secret),
+        )
+
     async def refresh(
         self, *, client_id: str, client_secret: str, refresh_token: str
     ) -> OAuthTokenSet:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.post(
-                self.token_url,
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "refresh_token": refresh_token,
-                    "grant_type": "refresh_token",
-                },
-                headers={"Accept": "application/json"},
-            )
-        if resp.status_code != 200:
-            body = resp.json() if resp.content else {}
-            err = RuntimeError(body.get("error") or f"HTTP {resp.status_code}")
-            err.code = body.get("error", "refresh_failed")  # type: ignore[attr-defined]
-            raise err
-        ts = self._parse(resp.json())
+        body = await post_refresh(
+            self.token_url,
+            {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            timeout=_TIMEOUT,
+            headers={"Accept": "application/json"},
+        )
+        ts = self._parse(body)
         if ts.refresh_token is None:
             ts.refresh_token = refresh_token
         return ts
@@ -148,22 +157,13 @@ class CustomConnector(ConnectorBase):
             token_url=row["token_url"],
             default_scopes=row.get("scopes") or [],
             pkce=bool(row.get("pkce")),
+            revoke_url=row.get("revoke_url"),
         )
         self.blurb_intro = (
             f"Authenticated HTTP access to {self.display_name} at "
             f"{self.api_base}. Call request(method, path, query?, body?) — path "
             "is relative to that base."
         )
-
-    @property
-    def mcp_module(self) -> str:
-        return "server.mcp_servers.connectors.custom"
-
-    def mcp_entry(self, installation, callback_env):
-        entry = super().mcp_entry(installation, callback_env)
-        # The generic server needs the API base to call.
-        entry["env"]["OCTOPUS_CONNECTOR_API_BASE"] = self.api_base
-        return entry
 
     async def fetch_external_identity(self, token_set):
         # No known profile endpoint for an arbitrary API; label by name.

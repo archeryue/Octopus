@@ -47,9 +47,9 @@ class FakeProvider:
         if self.refresh_delay:
             await asyncio.sleep(self.refresh_delay)
         if self.refresh_should_fail:
-            err = RuntimeError("token revoked")
-            err.code = "invalid_grant"  # type: ignore[attr-defined]
-            raise err
+            from server.connectors.oauth import ConnectorRefreshError
+
+            raise ConnectorRefreshError("token revoked", code="invalid_grant", revoked=True)
         return OAuthTokenSet("refreshed", None, time.time() + 3600, scopes=["s"])
 
 

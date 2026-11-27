@@ -53,10 +53,11 @@ def _api(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
     """Authenticated Gmail call. Returns (parsed_body, None) on success or
     ({}, error) on failure. The failure body is an empty dict, never None —
     see the note on github.py's _gh for why."""
-    token = ctx.access_token()
-    if token is None:
-        return {}, "Error: connector unavailable — reconnect Gmail in Octopus."
-    headers = {"Authorization": f"Bearer {token}"}
+    grant, unavailable = ctx.fetch_grant()
+    if grant is None:
+        return {}, unavailable
+    headers = {"Authorization": f"Bearer {grant.access_token}"}
+    refreshed = False
     try:
         url = resolve_url(_API, path)
     except ConnectorURLError as e:
@@ -67,6 +68,13 @@ def _api(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
         except httpx.HTTPError as e:
             return {}, f"Error: Gmail request failed: {e}"
         if r.status_code == 401:
+            # Once, refresh and retry before concluding the grant is gone: a
+            # token can be rejected for reasons a fresh one fixes (C7).
+            fresh = None if refreshed else ctx.grant(force_refresh=True)
+            refreshed = True
+            if fresh is not None and fresh.access_token != headers["Authorization"][7:]:
+                headers["Authorization"] = f"Bearer {fresh.access_token}"
+                continue
             ctx.mark_needs_reconnect("invalid_grant")
             return {}, _RECONNECT_MSG
         if r.status_code == 429 or r.status_code >= 500:

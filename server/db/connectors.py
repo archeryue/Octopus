@@ -29,7 +29,6 @@ class ConnectorsMixin(DatabaseBase):
         created_at: str,
         external_account_id: str | None = None,
         scopes: list[str] | None = None,
-        enable_by_default: bool = False,
         token_expires_at: str | None = None,
         user_id: str | None,
     ) -> None:
@@ -37,14 +36,12 @@ class ConnectorsMixin(DatabaseBase):
         await self.conn.execute(
             "INSERT INTO connector_installations "
             "(id, kind, label, auth_type, external_account_id, scopes, "
-            " enable_by_default, needs_reconnect, token_expires_at, created_at, "
-            " user_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+            " needs_reconnect, token_expires_at, created_at, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
             (
                 installation_id, kind, label, auth_type, external_account_id,
                 json.dumps(scopes) if scopes is not None else None,
-                int(bool(enable_by_default)), token_expires_at, created_at,
-                user_id,
+                token_expires_at, created_at, user_id,
             ),
         )
         await self.conn.execute(
@@ -130,7 +127,6 @@ class ConnectorsMixin(DatabaseBase):
             "label",
             "external_account_id",
             "scopes",
-            "enable_by_default",
             "needs_reconnect",
             "token_expires_at",
             "last_refresh_error_code",
@@ -151,7 +147,7 @@ class ConnectorsMixin(DatabaseBase):
         }
         if "scopes" in meta_updates and meta_updates["scopes"] is not None:
             meta_updates["scopes"] = json.dumps(meta_updates["scopes"])
-        for boolish in ("enable_by_default", "needs_reconnect"):
+        for boolish in ("needs_reconnect",):
             if boolish in meta_updates and meta_updates[boolish] is not None:
                 meta_updates[boolish] = int(bool(meta_updates[boolish]))
 
@@ -256,6 +252,7 @@ class ConnectorsMixin(DatabaseBase):
             "api_base": row[6],
             "created_at": row[7],
             "updated_at": row[8],
+            "revoke_url": row[9],
         }
 
     async def save_custom_connector(
@@ -269,21 +266,23 @@ class ConnectorsMixin(DatabaseBase):
         pkce: bool,
         api_base: str,
         now: str,
+        revoke_url: str | None = None,
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
             "INSERT INTO custom_connectors "
             "(kind, display_name, authorize_url, token_url, scopes, pkce, "
-            " api_base, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            " api_base, created_at, updated_at, revoke_url) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(kind) DO UPDATE SET "
             "display_name=excluded.display_name, "
             "authorize_url=excluded.authorize_url, token_url=excluded.token_url, "
             "scopes=excluded.scopes, pkce=excluded.pkce, "
-            "api_base=excluded.api_base, updated_at=excluded.updated_at",
+            "api_base=excluded.api_base, updated_at=excluded.updated_at, "
+            "revoke_url=excluded.revoke_url",
             (
                 kind, display_name, authorize_url, token_url,
-                json.dumps(scopes), int(bool(pkce)), api_base, now, now,
+                json.dumps(scopes), int(bool(pkce)), api_base, now, now, revoke_url,
             ),
         )
         await self.conn.commit()

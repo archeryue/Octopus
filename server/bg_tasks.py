@@ -39,6 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .aio import drain_cancelled, stopped_within
+from .child_env import agent_env
 from .database import Database
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,9 @@ class BgTaskManager:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=working_dir,
+                # The agent's shell, minus the server's own configuration
+                # (child_env): no OCTOPUS_AUTH_TOKEN, no master-key path.
+                env=agent_env(),
                 start_new_session=True,  # isolate process group so we can SIGTERM cleanly
             )
         except Exception as e:

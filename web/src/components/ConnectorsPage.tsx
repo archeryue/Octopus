@@ -67,6 +67,8 @@ export function ConnectorsPage({
   const [clientSecret, setClientSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Shown when a disconnect could not withdraw the grant at the provider.
+  const [revokeNotice, setRevokeNotice] = useState<string | null>(null);
 
   // Add-custom-connector form.
   const blankCustom = {
@@ -77,6 +79,7 @@ export function ConnectorsPage({
     scopes: "",
     pkce: false,
     api_base: "",
+    revoke_url: "",
     client_id: "",
     client_secret: "",
   };
@@ -195,6 +198,7 @@ export function ConnectorsPage({
         scopes: custom.scopes.split(/[\s,]+/).filter(Boolean),
         pkce: custom.pkce,
         api_base: custom.api_base.trim(),
+        revoke_url: custom.revoke_url.trim() || null,
         client_id: custom.client_id.trim(),
         client_secret: custom.client_secret.trim(),
       });
@@ -223,9 +227,17 @@ export function ConnectorsPage({
   };
 
   const disconnect = async (id: string) => {
+    const inst = installations.find((i) => i.id === id);
     try {
-      await deleteInstallation(token, id);
+      const revoked = await deleteInstallation(token, id);
       removeInstallation(id);
+      setRevokeNotice(
+        revoked === false
+          ? `${inst?.label ?? "The connector"} is disconnected here, but its provider ` +
+              "did not confirm the access was withdrawn. Remove Octopus's access in " +
+              "your account's security settings with the provider too."
+          : null
+      );
     } catch {
       /* leave the row; a refetch reconciles */
     }
@@ -282,6 +294,14 @@ export function ConnectorsPage({
       />
 
       <div className="page-body">
+        {revokeNotice && (
+          <p
+            className="connector-revoke-notice mb-4 rounded-md border border-warn-border bg-warn-bg/40 px-4 py-3 text-sm text-gray-900"
+            role="status"
+          >
+            {revokeNotice}
+          </p>
+        )}
         <div className="connector-list grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {installations.map((inst) => (
             <div
@@ -584,6 +604,18 @@ export function ConnectorsPage({
                     value={custom.api_base}
                     onChange={(e) => cu("api_base", e.target.value)}
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cc-revoke">Revoke URL (optional)</Label>
+                  <Input
+                    id="cc-revoke"
+                    placeholder="https://provider.com/oauth/revoke"
+                    value={custom.revoke_url}
+                    onChange={(e) => cu("revoke_url", e.target.value)}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    RFC 7009 endpoint. With it, disconnecting also withdraws access at the provider.
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="cc-scopes">Scopes (space/comma separated)</Label>

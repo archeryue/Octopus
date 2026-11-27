@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..child_env import agent_env
 from .events import HarnessCredential, HarnessEvent, SubagentUpdate
 from .harness import Harness
 from .login import LoginMethod
@@ -203,7 +204,7 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
     else:
         argv += ["--", ctx.prompt]
 
-    env = os.environ.copy()
+    env = agent_env()
     _apply_home_dir(env, ctx.credential)
     _apply_mcp_bearers(env, ctx)
     return argv, {"cwd": ctx.working_dir, "env": env}
@@ -550,7 +551,7 @@ def build_oneshot_argv(ctx: OneShotContext) -> tuple[list[str], dict[str, Any]]:
     if ctx.model:
         argv += ["-m", ctx.model]
     argv += ["--", ctx.prompt]
-    env = os.environ.copy()
+    env = agent_env()
     _apply_home_dir(env, ctx.credential)
     return argv, {"cwd": ctx.working_dir or os.getcwd(), "env": env}
 

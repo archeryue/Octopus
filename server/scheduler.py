@@ -44,7 +44,16 @@ class ScheduleRunner:
 
     async def initialize(self) -> None:
         now = datetime.now(UTC)
+        # An archived agent is out of use (multi-tenancy-gaps.md S7,
+        # sidebar-pins.md §1): its schedules are kept, not registered.
+        archived = {
+            a["id"]
+            for a in await self._db.load_agents(include_archived=True, user_id=UNSCOPED)  # unscoped: registers every account's schedules at startup
+            if a.get("archived")
+        }
         for row in await self._db.load_schedules(user_id=UNSCOPED):  # unscoped: registers every account's schedules at startup
+            if row["agent_id"] in archived:
+                continue
             if row.get("run_at"):
                 # One-time schedule: if the fire time is already past, it was
                 # missed while the server was down. Delete it rather than
@@ -142,6 +151,14 @@ class ScheduleRunner:
         from .deps import account_active
 
         agent = await self._db.get_agent(agent_id, UNSCOPED)  # unscoped: the runner reads the owner of whichever schedule fires
+        if agent is None or agent.get("archived"):
+            # Out of use (S7). Archiving removes the job, so this is a fire
+            # that raced it — or an agent deleted with its job left behind,
+            # which used to fail every tick until a restart. Either way the job
+            # goes; unarchiving registers it again.
+            await self.remove(schedule_id)
+            logger.info("Schedule %s skipped and unregistered: its agent is archived or gone", schedule_id)
+            return
         if not await account_active((agent or {}).get("user_id")):
             _mon_record(_MonEvent(kind="schedule_fire", agent_id=agent_id,
                                  ok=False, error_code="owner_disabled",
@@ -323,6 +340,25 @@ class ScheduleRunner:
             # No job registered — a disabled schedule never had one, and
             # removing twice is how delete-after-disable arrives here.
             pass
+
+    async def remove_for_agent(self, agent_id: str) -> int:
+        """Unregister an agent's jobs, keeping the rows — on archive or
+        delete (S7). Returns how many were registered."""
+        removed = 0
+        for row in await self._db.load_schedules(user_id=UNSCOPED):  # unscoped: rows of one agent, already resolved through its owner by the caller
+            if row["agent_id"] == agent_id and self._scheduler.get_job(row["id"]) is not None:
+                await self.remove(row["id"])
+                removed += 1
+        return removed
+
+    async def add_for_agent(self, agent_id: str) -> int:
+        """Register an agent's enabled schedules again — on unarchive."""
+        added = 0
+        for row in await self._db.load_schedules(user_id=UNSCOPED):  # unscoped: rows of one agent, already resolved through its owner by the caller
+            if row["agent_id"] == agent_id and row["enabled"]:
+                await self.reschedule(row)
+                added += 1
+        return added
 
     async def reschedule(self, row: dict) -> None:
         await self.remove(row["id"])

@@ -4,8 +4,6 @@ tool-name-length invariant."""
 
 from __future__ import annotations
 
-import sys
-
 import pytest
 
 from server.connectors.base import (
@@ -79,23 +77,12 @@ def test_mcp_key_and_tool_name():
     assert c.tool_name(inst, "search") == "mcp__dummy_abcdef__search"
 
 
-def test_mcp_entry_shape():
+def test_a_connector_has_no_stdio_spawn_spec():
+    """The stdio sidecar path is gone (multi-tenancy-gaps.md C8): a connector's
+    tools are served in-process and reached over HTTP with a session-scoped
+    bearer, so there is nothing to spawn."""
     c = DummyConnector()
-    inst = _install()
-    callback_env = {
-        "OCTOPUS_API_BASE": "http://127.0.0.1:8765",
-        "OCTOPUS_AUTH_TOKEN": "tok",
-        "OCTOPUS_SESSION_ID": "sess",
-        "PYTHONPATH": "/repo",
-    }
-    entry = c.mcp_entry(inst, callback_env)
-    assert entry["command"] == sys.executable
-    assert entry["args"] == ["-m", "server.mcp_servers.connectors.dummy"]
-    # Shared callback env is preserved and the installation id is injected.
-    assert entry["env"]["OCTOPUS_API_BASE"] == "http://127.0.0.1:8765"
-    assert entry["env"]["OCTOPUS_INSTALLATION_ID"] == inst.id
-    # We didn't mutate the caller's env dict.
-    assert "OCTOPUS_INSTALLATION_ID" not in callback_env
+    assert not hasattr(c, "mcp_entry") and not hasattr(c, "mcp_module")
 
 
 def test_system_prompt_blurb_lists_tools():

@@ -381,6 +381,19 @@ async def rotate_token(session_manager: SessionMgr, req: TokenRotateRequest, _: 
     """
     if _db is None:
         raise HTTPException(503, "database not available")
+    # The install token exists only before accounts do (token-rotation.md,
+    # multi-tenancy.md §11). Afterwards it opens nothing, secrets are keyed per
+    # account under the master key, and this route — reachable by any signed-in
+    # account or scope bearer — rewrote the operator's env files and then failed
+    # (multi-tenancy-gaps.md H8). The operator rotates the master key instead.
+    from .. import deps
+
+    if await deps.accounts_exist():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This install has accounts: the install token no longer exists to rotate. "
+            "Change your password on the account page instead.",
+        )
     try:
         result = await rotate_auth_token(
             _db, req.new_token, session_mgr=session_manager

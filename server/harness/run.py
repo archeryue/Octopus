@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import uuid as uuid_module
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..aio import drain_cancelled
+from ..child_env import agent_env
 from . import assembly
 from . import spawn as _spawn
 from .events import HarnessCredential, HarnessEvent
@@ -109,7 +111,7 @@ def prepare_spawn(
     cwd = kwargs.get("cwd")
     if cwd:
         os.makedirs(cwd, exist_ok=True)
-    env = kwargs.get("env") or os.environ.copy()
+    env = kwargs.get("env") or agent_env()
     cli_dir = os.path.dirname(argv[0]) if argv and os.path.isabs(argv[0]) else None
     env["PATH"] = augmented_path(env.get("PATH"), cli_dir)
     # Own process group (session leader) so the whole tree the CLI spawns —
@@ -118,6 +120,27 @@ def prepare_spawn(
     # (turn-safety.md §2). Shared by the streaming engine and run_oneshot.
     # bg_tasks / codex_login already do this.
     return argv, {**kwargs, "env": env, "start_new_session": True}
+
+
+_BEARER = re.compile(r"(Bearer\s+)[^\s\"']+")
+_MAX_LOGGED_ARG = 200
+
+
+def loggable_argv(argv: list[str]) -> list[str]:
+    """`argv` fit for a log line: every bearer redacted, long arguments cut.
+
+    The full command line used to be logged, and it carries the MCP scope
+    bearers in `--mcp-config` — the credential every tool call of the turn
+    presents. The system prompt rides there too, several kilobytes of it on
+    every spawn; the start of it is enough to tell turns apart.
+    """
+    out = []
+    for arg in argv:
+        arg = _BEARER.sub(r"\1[redacted]", arg)
+        if len(arg) > _MAX_LOGGED_ARG:
+            arg = f"{arg[:_MAX_LOGGED_ARG]}…[{len(arg) - _MAX_LOGGED_ARG} more chars]"
+        out.append(arg)
+    return out
 
 
 def _terminate_process_group(proc: asyncio.subprocess.Process, sig: int) -> bool:
@@ -301,7 +324,10 @@ class HarnessRun:
         argv, kwargs = self._profile.build_turn_argv(ctx)
         argv, kwargs = prepare_spawn(argv, kwargs)
 
-        logger.info("Spawning harness %s: %s (cwd=%s)", self._profile.backend, argv, kwargs.get("cwd"))
+        logger.info(
+            "Spawning harness %s: %s (cwd=%s)",
+            self._profile.backend, loggable_argv(argv), kwargs.get("cwd"),
+        )
         self._process = await _spawn.spawn_cli(
             *argv,
             stdin=asyncio.subprocess.PIPE,

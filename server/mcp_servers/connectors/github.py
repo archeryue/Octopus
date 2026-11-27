@@ -69,10 +69,11 @@ def _gh(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
     an empty result. It also lets the return type drop the `| None`, so a
     type checker stops reporting the 20-odd `data.get(...)` calls that are
     already guarded."""
-    token = ctx.access_token()
-    if token is None:
-        return {}, "Error: connector unavailable — reconnect GitHub in Octopus."
-    headers = {**_GH_HEADERS, "Authorization": f"Bearer {token}"}
+    grant, unavailable = ctx.fetch_grant()
+    if grant is None:
+        return {}, unavailable
+    headers = {**_GH_HEADERS, "Authorization": f"Bearer {grant.access_token}"}
+    refreshed = False
     try:
         url = resolve_url(_API, path)
     except ConnectorURLError as e:
@@ -83,6 +84,12 @@ def _gh(method: str, path: str, **kw: Any) -> tuple[Any, str | None]:
         except httpx.HTTPError as e:
             return {}, f"Error: GitHub request failed: {e}"
         if r.status_code == 401:
+            # Once, refresh and retry before concluding the grant is gone (C7).
+            fresh = None if refreshed else ctx.grant(force_refresh=True)
+            refreshed = True
+            if fresh is not None and fresh.access_token != headers["Authorization"][7:]:
+                headers["Authorization"] = f"Bearer {fresh.access_token}"
+                continue
             ctx.mark_needs_reconnect("invalid_grant")
             return {}, _RECONNECT_MSG
         if r.status_code == 429 or r.status_code >= 500:

@@ -91,12 +91,18 @@ export async function updateInstallation(
   );
 }
 
-export async function deleteInstallation(token: string, id: string): Promise<void> {
+/** Disconnect. Resolves to whether the provider withdrew the grant: `false`
+ * means the user should also remove the access in their provider account,
+ * `null` that this kind has no revocation endpoint (or it was already gone). */
+export async function deleteInstallation(token: string, id: string): Promise<boolean | null> {
   const res = await fetch(`${API}/api/connectors/${id}`, {
     method: "DELETE",
     headers: authHeaders(token),
   });
-  if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = (await res.json()) as { revoked: boolean | null };
+  return body.revoked;
 }
 
 export async function getOAuthClient(

@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS connector_installations (
     auth_type TEXT NOT NULL,               -- 'oauth' | 'api_key'
     external_account_id TEXT,              -- email / github "login:id" / workspace id
     scopes TEXT,                           -- JSON list of granted OAuth scopes
-    enable_by_default INTEGER NOT NULL DEFAULT 0,  -- auto-enable on newly-created agents
+    enable_by_default INTEGER NOT NULL DEFAULT 0,  -- unused: never applied, removed from the API (multi-tenancy-gaps.md C8)
     needs_reconnect INTEGER NOT NULL DEFAULT 0,
     token_expires_at TEXT,                 -- ISO8601, null = non-expiring
     last_refresh_error_code TEXT,          -- mirrors backend_credentials

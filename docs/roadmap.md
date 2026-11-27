@@ -34,6 +34,11 @@ class.
 - **C3–C7** — OAuth callback not bound to its browser; ownership checked on write
   but never on use (**C4 fixed**, step 4); disabled accounts keep their connectors; disconnect does not
   revoke; every refresh failure treated as revocation.
+  **Fixed** (C3, C6, C7 in step 7; C5 in step 5): the callback is bound to the
+  starting browser by an HttpOnly cookie; disconnect revokes at the provider
+  first and says when it could not; only a revoked grant marks a connector for
+  reconnect (a 503 or timeout is transient), and a provider 401 refreshes and
+  retries once.
 
 **Old interfaces that don't take or check the user** (class A, "one ownership
 rule, on write *and* on use", §7.1):
@@ -82,10 +87,12 @@ rule, on write *and* on use", §7.1):
   its parent is admitted over the cap); held processes and research capped
   per account.
 - **S6** — Codex agents' scheduled fires run on the Claude backend. *(Dropped with step 3.)*
-- **S7** — archived agents' schedules keep firing.
+- **S7** — archived agents' schedules keep firing. **Fixed** (step 7): archive/delete unregister the
+  jobs, unarchive restores them, and an archived agent starts no session.
 - **H6–H9** — per-account Codex sign-ins, re-auth that destroys a working
   sign-in, token rotation reachable by any account, refresh races. *(H6, H7,
-  H9 dropped with step 3; H8 is in step 7.)*
+  H9 dropped with step 3; H8 is in step 7.)* **H8 fixed** (step 7): rotation answers 409 once
+  accounts exist.
 
 **Found in operation since** (recorded by the nightly SRE check):
 

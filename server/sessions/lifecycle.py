@@ -84,6 +84,10 @@ class LifecycleMixin(SessionManagerBase):
         agent = await self.db.get_agent(agent_id, user_id=UNSCOPED) if self.db else None  # unscoped: the session's owner is derived from this agent; callers resolved it through their account
         if self.db and agent is None:
             raise ValueError(f"Agent {agent_id} not found")
+        if agent is not None and agent.get("archived"):
+            # Archived is out of use (multi-tenancy-gaps.md S7): no new
+            # conversation, from a route, a schedule or a delegation.
+            raise ValueError(f"Agent {agent_id} is archived")
 
         if not name:
             label = (agent or {}).get("name", "Agent")

@@ -85,6 +85,80 @@ class ConnectorOAuthProvider(Protocol):
         """Mint a fresh access token from a refresh token."""
         ...
 
+    # Optional: `async def revoke(*, client_id, client_secret, token_set)` —
+    # withdraw the grant at the provider when the user disconnects
+    # (multi-tenancy-gaps.md C6). Raises ConnectorRevokeError on failure. A
+    # provider without one has no revocation endpoint we can call.
+
+
+# --- refresh failures ------------------------------------------------------
+
+# OAuth error codes (RFC 6749 §5.2) that mean the grant itself is gone — the
+# user revoked access, or the client was reconfigured. Only these need the
+# user to reconnect; anything else is the provider or the network having a bad
+# moment (multi-tenancy-gaps.md C7).
+REVOKED_CODES = frozenset({"invalid_grant", "invalid_client", "unauthorized_client"})
+
+
+class ConnectorRefreshError(Exception):
+    """A refresh that failed, and whether the failure means the grant is gone
+    (`revoked`) or the attempt merely did not work this time."""
+
+    def __init__(self, message: str, *, code: str, revoked: bool) -> None:
+        super().__init__(message)
+        self.code = code
+        self.revoked = revoked
+
+
+async def post_refresh(
+    token_url: str, data: dict[str, str], *, timeout: float, headers: dict[str, str] | None = None
+) -> dict:
+    """POST a refresh grant and return the token response, or raise
+    ConnectorRefreshError classified as revoked or transient.
+
+    One implementation for every provider: each used to raise a bare
+    RuntimeError for any non-200, and the caller then marked the installation
+    for reconnect whatever had happened — a Google 503 or a timeout looked
+    exactly like `invalid_grant`.
+    """
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(token_url, data=data, headers=headers)
+    except httpx.HTTPError as e:
+        raise ConnectorRefreshError(f"refresh request failed: {e}", code="network_error", revoked=False) from e
+    if resp.status_code == 200:
+        return resp.json()
+    try:
+        body = resp.json() if resp.content else {}
+    except ValueError:
+        body = {}
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error if isinstance(error, str) and error else f"http_{resp.status_code}"
+    # A 4xx naming a revocation code is the grant being gone. 429 and 5xx are
+    # the provider, and so is a 4xx that names nothing we recognise.
+    revoked = code in REVOKED_CODES
+    raise ConnectorRefreshError(f"refresh failed: {code}", code=code, revoked=revoked)
+
+
+class ConnectorRevokeError(Exception):
+    """Revoking a grant at the provider failed; the local installation is
+    removed regardless and the caller reports `revoked: false`."""
+
+
+async def post_revoke(url: str, *, token: str, timeout: float, auth: tuple[str, str] | None = None) -> None:
+    """RFC 7009 token revocation: POST `token`, any 2xx is success."""
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(url, data={"token": token}, auth=auth)
+    except httpx.HTTPError as e:
+        raise ConnectorRevokeError(f"revoke request failed: {e}") from e
+    if not 200 <= resp.status_code < 300:
+        raise ConnectorRevokeError(f"revoke answered HTTP {resp.status_code}")
+
 
 # --- pending-login manager (CSRF state + TTL) ------------------------------
 
@@ -109,6 +183,9 @@ class PendingLogin:
     # of ours, so the account is remembered here, by the authenticated `start`
     # call, and read back when the callback persists the installation.
     user_id: str | None = None
+    # SHA-256 of the random value set as the starting browser's bind cookie
+    # (multi-tenancy-gaps.md C3). The callback must present the cookie.
+    bind_hash: str = ""
     status: ConnectorLoginState = ConnectorLoginState.pending
     installation_id: str | None = None
     message: str | None = None
@@ -145,7 +222,10 @@ class ConnectorLoginManager:
         redirect_uri: str,
         requested_label: str | None = None,
         user_id: str | None,
+        bind_secret: str = "",
     ) -> PendingLogin:
+        """`bind_secret` is the value the route sets as the starting browser's
+        bind cookie; only its hash is kept."""
         self._gc()
         login_id = _b64url(secrets.token_bytes(9))  # 12 url-safe chars
         raw_state = gen_state()
@@ -167,6 +247,7 @@ class ConnectorLoginManager:
             requested_label=requested_label,
             user_id=user_id,
             created_at=self._now(),
+            bind_hash=hashlib.sha256(bind_secret.encode()).hexdigest() if bind_secret else "",
         )
         self._pending[login_id] = pl
         return pl
@@ -174,10 +255,19 @@ class ConnectorLoginManager:
     def get(self, login_id: str) -> PendingLogin | None:
         return self._pending.get(login_id)
 
-    def resolve_callback(self, composite_state: str) -> PendingLogin:
-        """Validate the callback's `state` and return its pending login.
+    def resolve_callback(self, composite_state: str, bind_secret: str | None = None) -> PendingLogin:
+        """Validate the callback's `state` and the browser's bind cookie, and
+        return its pending login.
 
-        Raises ConnectorLoginError on unknown login_id or CSRF mismatch.
+        `state` alone proves the redirect belongs to *a* login, not that the
+        person consenting is the one who started it: anyone could start a login
+        in their own account and send the consent URL to someone else, whose
+        mailbox would then be installed into the sender's account (C3). The
+        bind cookie is set on the browser that called `start`, so the callback
+        must arrive in that same browser.
+
+        Raises ConnectorLoginError on unknown login_id, CSRF mismatch or a
+        missing or foreign bind cookie.
         """
         login_id, _, raw_state = (composite_state or "").partition(":")
         pl = self._pending.get(login_id)
@@ -185,6 +275,13 @@ class ConnectorLoginManager:
             raise ConnectorLoginError("unknown or expired login")
         if not raw_state or not secrets.compare_digest(raw_state, pl.state):
             raise ConnectorLoginError("state mismatch (possible CSRF)")
+        if pl.bind_hash and not secrets.compare_digest(
+            pl.bind_hash, hashlib.sha256((bind_secret or "").encode()).hexdigest()
+        ):
+            raise ConnectorLoginError(
+                "this sign-in was started in a different browser — start it "
+                "again from Octopus in this one"
+            )
         return pl
 
     def mark_success(self, login_id: str, installation_id: str) -> None:

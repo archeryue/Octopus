@@ -38,7 +38,6 @@ async def _make_installation(
     external_account_id: str | None = "octocat:1",
     secret: str = "tok-abc",
     scopes: list[str] | None = None,
-    enable_by_default: bool = False,
 ) -> None:
     await db.save_connector_installation(
         installation_id=installation_id,
@@ -49,7 +48,6 @@ async def _make_installation(
         created_at=_now(),
         external_account_id=external_account_id,
         scopes=scopes if scopes is not None else ["repo"],
-        enable_by_default=enable_by_default,
         token_expires_at=None, user_id=None,
     )
 
@@ -69,7 +67,6 @@ async def test_save_and_load_installation(db):
     assert r["auth_type"] == "oauth"
     assert r["external_account_id"] == "octocat:1"
     assert r["scopes"] == ["repo", "read:org"]
-    assert r["enable_by_default"] is False
     assert r["needs_reconnect"] is False
     # The metadata row carries no secret; the blob is split out and decryptable.
     assert "secret_encrypted" not in r
@@ -115,7 +112,6 @@ async def test_update_installation_metadata_and_secret(db):
         label="renamed",
         external_account_id="octocat:1",
         scopes=["repo", "gist"],
-        enable_by_default=True,
         needs_reconnect=True,
         last_refresh_error_code="invalid_grant",
         token_expires_at="2030-01-01T00:00:00+00:00",
@@ -124,7 +120,6 @@ async def test_update_installation_metadata_and_secret(db):
     r = await db.get_connector_installation("i-1", user_id=None)
     assert r["label"] == "renamed"
     assert r["scopes"] == ["repo", "gist"]
-    assert r["enable_by_default"] is True
     assert r["needs_reconnect"] is True
     assert r["last_refresh_error_code"] == "invalid_grant"
     assert r["token_expires_at"] == "2030-01-01T00:00:00+00:00"

@@ -30,6 +30,11 @@ from .. import _host
 
 logger = logging.getLogger(__name__)
 
+TEMPORARILY_UNAVAILABLE = (
+    "Error: the connector's provider is temporarily unavailable — try again "
+    "shortly. Nothing needs reconnecting."
+)
+
 # Hard cap per tool result. Above this the CLI may silently drop the
 # tool_result event; we truncate and tell the model to narrow/paginate.
 MAX_RESULT_BYTES = 32 * 1024
@@ -115,32 +120,45 @@ class ConnectorContext:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.auth_token}"}
 
-    def grant(self) -> Grant | None:
-        """This call's installation token (refreshed by the host if near
-        expiry), or None if it is unavailable. Fetched every call: there is no
-        cache to hand one installation's token to another."""
+    def fetch_grant(self, *, force_refresh: bool = False) -> tuple[Grant | None, str]:
+        """This call's installation token, or `(None, message)` with the
+        message the model should see.
+
+        The host refreshes the token if it is near expiry, or — with
+        `force_refresh` — regardless, which is what a tool does once when the
+        provider answers 401 (multi-tenancy-gaps.md C7). A 503 from the host is
+        the provider having a bad moment, not a revoked grant, and says so.
+        Fetched every call: there is no cache to hand one installation's token
+        to another.
+        """
         if not self.ready():
             logger.error("connector MCP misconfigured: missing callback env")
-            return None
+            return None, "Error: connector unavailable — reconnect it in Octopus."
         try:
             r = httpx.get(
                 f"{self.api_base}/api/connectors/{self.installation_id}/token",
+                params={"force_refresh": "true"} if force_refresh else None,
                 headers=self._headers(),
                 timeout=_HTTP_TIMEOUT,
             )
         except httpx.HTTPError as e:
             logger.warning("token fetch failed: %s", e)
-            return None
+            return None, TEMPORARILY_UNAVAILABLE
         if r.status_code != 200:
             logger.warning("token fetch HTTP %s", r.status_code)
             _record_connector(self.installation_id, ok=False,
                               error_code=f"token_http_{r.status_code}")
-            return None
+            if r.status_code == 503:
+                return None, TEMPORARILY_UNAVAILABLE
+            return None, "Error: connector unavailable — reconnect it in Octopus."
         body = r.json()
         return Grant(
             access_token=body["access_token"],
             api_base=body.get("api_base") or None,
-        )
+        ), ""
+
+    def grant(self, *, force_refresh: bool = False) -> Grant | None:
+        return self.fetch_grant(force_refresh=force_refresh)[0]
 
     def access_token(self) -> str | None:
         grant = self.grant()

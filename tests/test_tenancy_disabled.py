@@ -233,3 +233,24 @@ async def test_a_held_process_near_its_scope_expiry_is_not_reused(two_accounts):
 
     assert session_manager._reusable_run(session, session.working_dir, None, None, None) is None
     session._backend = None
+
+
+# ------------------------------------------- the install token (H8)
+
+
+@pytest.mark.asyncio
+async def test_rotating_the_install_token_is_refused_once_accounts_exist(two_accounts, monkeypatch):  # noqa: F811
+    """Any signed-in account could call it; it rewrote the operator's env
+    files and then failed."""
+    called: list[str] = []
+
+    async def must_not_run(*a, **k):
+        called.append("rotated")
+
+    monkeypatch.setattr("server.routers.auth.rotate_auth_token", must_not_run)
+    resp = await two_accounts["client"].post(
+        "/api/auth/rotate", json={"new_token": "a-brand-new-token-1234567890"},
+        headers=_as(two_accounts["vera"]["token"]),
+    )
+    assert resp.status_code == 409, resp.text
+    assert called == []

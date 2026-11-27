@@ -1,29 +1,33 @@
 """REST endpoints for connectors (connectors.md §5.5).
 
-Installations are global (one OAuth-authorized account each); enablement is
-AGENT-scoped via the agent_connectors join (revision 2026-05-20). Secrets are
-never returned over the wire — the only consumer of a token is the connector
-MCP subprocess, which fetches it from the internal `/token` route at call time.
+An installation belongs to one account (one OAuth-authorized provider account
+each); enablement is agent-scoped via the agent_connectors join. Secrets are
+never returned over the wire — the only consumer of a token is a connector
+tool call, which fetches it from the internal `/token` route for its own
+installation.
 
 The OAuth callback is the one UNauthenticated route here: the third party
-redirects the user's browser to it, so it can't carry our bearer; the `state`
-parameter (login_id + random half) is the trust anchor instead.
+redirects the user's browser to it, so it can't carry our bearer. `state`
+(login_id + random half) ties it to a login, and the bind cookie `oauth/start`
+set ties it to the browser that started it (multi-tenancy-gaps.md C3).
 """
 
 from __future__ import annotations
 
 import logging
+import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 
 from ..auth import verify_token
-from ..connector_manager import ConnectorError, ConnectorManager
+from ..connector_manager import ConnectorError, ConnectorManager, ConnectorUnavailable
 from ..connectors.oauth import ConnectorLoginError, ConnectorLoginManager
 from ..deps import OperatorUser, ScopeUser, SessionMgr
 from ..models import (
     AgentConnectorsResponse,
     ConnectorCatalogEntry,
+    ConnectorDisconnectResponse,
     ConnectorInstallationInfo,
     ConnectorOAuthCancelRequest,
     ConnectorOAuthClientInfo,
@@ -62,7 +66,12 @@ def _require_manager() -> ConnectorManager:
     return _manager
 
 
+_BIND_COOKIE = "octopus_oauth_bind"
+
+
 def _http_error(e: ConnectorError) -> HTTPException:
+    if isinstance(e, ConnectorUnavailable):
+        return HTTPException(status_code=503, detail=str(e))
     msg = str(e).lower()
     code = 404 if ("not found" in msg or "unknown" in msg) else 400
     return HTTPException(status_code=code, detail=str(e))
@@ -76,7 +85,6 @@ def _to_info(row: dict) -> ConnectorInstallationInfo:
         auth_type=row.get("auth_type") or "oauth",
         external_account_id=row.get("external_account_id"),
         scopes=row.get("scopes") or [],
-        enable_by_default=bool(row.get("enable_by_default", False)),
         needs_reconnect=bool(row.get("needs_reconnect", False)),
         token_expires_at=row.get("token_expires_at"),
         last_refresh_error_code=row.get("last_refresh_error_code"),
@@ -219,6 +227,7 @@ async def list_installations(
 async def oauth_start(
     req: ConnectorOAuthStartRequest,
     request: Request,
+    response: Response,
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ):
@@ -238,26 +247,38 @@ async def oauth_start(
     redirect_uri = f"{_public_base(request)}/api/connectors/oauth/callback"
     # The account is remembered on the pending login here, where the request is
     # authenticated — the provider's redirect below carries no bearer of ours.
+    # Bound to this browser (C3): the callback must come back with this cookie.
+    # SameSite=Lax is exactly right — the provider's redirect back is a
+    # top-level GET, which Lax sends, and nothing cross-site can read it.
+    bind = secrets.token_urlsafe(32)
     pl = _login_mgr.start(
         provider=connector.oauth,
         client_id=creds[0],
         redirect_uri=redirect_uri,
         requested_label=req.label,
         user_id=user_id,
+        bind_secret=bind,
+    )
+    response.set_cookie(
+        _BIND_COOKIE, bind, max_age=15 * 60, httponly=True,
+        secure=redirect_uri.startswith("https://"), samesite="lax",
+        path="/api/connectors/oauth",
     )
     return ConnectorOAuthStartResponse(login_id=pl.login_id, authorize_url=pl.authorize_url)
 
 
 @router.get("/oauth/callback")
 async def oauth_callback(
+    request: Request,
     code: str | None = Query(default=None),
     state: str = Query(default=""),
     error: str | None = Query(default=None),
 ):
-    """Third-party browser redirect lands here. No bearer — `state` is the
-    CSRF anchor. Returns a small self-closing HTML page either way."""
+    """Third-party browser redirect lands here. No bearer — `state` and the
+    bind cookie `oauth/start` set on this browser are the anchors. Returns a
+    small self-closing HTML page either way."""
     try:
-        pl = _login_mgr.resolve_callback(state)
+        pl = _login_mgr.resolve_callback(state, request.cookies.get(_BIND_COOKIE))
     except ConnectorLoginError as e:
         return _callback_page("Connection failed", str(e))
 
@@ -351,14 +372,18 @@ async def update_installation(
     return _to_info(row)
 
 
-@router.delete("/{installation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{installation_id}", response_model=ConnectorDisconnectResponse)
 async def delete_installation(
     installation_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
+    """Disconnect. `revoked` says whether the provider withdrew the grant
+    too: false means the user should also remove the access in their
+    provider account; null means this kind has nothing to call."""
     try:
-        await _require_manager().delete_installation(installation_id, user_id)
+        revoked = await _require_manager().delete_installation(installation_id, user_id)
     except ConnectorError as e:
         raise _http_error(e)
+    return ConnectorDisconnectResponse(revoked=revoked)
 
 
 # --- internal routes (only the connector MCP subprocess calls these) -------
@@ -366,13 +391,18 @@ async def delete_installation(
 
 @router.get("/{installation_id}/token", response_model=ConnectorTokenResponse)
 async def get_token(
-    installation_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
+    installation_id: str,
+    force_refresh: bool = Query(default=False),
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
 ):
     # Called from inside a turn, so the bearer is the MCP scope and `user_id` is
     # the session's owner: an installation id is not enough to read somebody
     # else's access token.
     try:
-        out = await _require_manager().get_access_token(installation_id, user_id)
+        out = await _require_manager().get_access_token(
+            installation_id, user_id, force_refresh=force_refresh
+        )
     except ConnectorError as e:
         raise _http_error(e)
     return ConnectorTokenResponse(**out)

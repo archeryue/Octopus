@@ -268,14 +268,16 @@ async def test_patch_and_delete_installation(client):
     iid = inst["id"]
     p = await client.patch(
         f"/api/connectors/{iid}",
-        json={"label": "Work", "enable_by_default": True},
+        json={"label": "Work"},
         headers=HEADERS,
     )
     assert p.status_code == 200
     assert p.json()["label"] == "Work"
-    assert p.json()["enable_by_default"] is True
+    assert "enable_by_default" not in p.json()
 
-    assert (await client.delete(f"/api/connectors/{iid}", headers=HEADERS)).status_code == 204
+    # The fake provider has no revoke endpoint: removed here, `revoked` null.
+    gone = await client.delete(f"/api/connectors/{iid}", headers=HEADERS)
+    assert gone.status_code == 200 and gone.json() == {"revoked": None}
     assert (await client.delete(f"/api/connectors/{iid}", headers=HEADERS)).status_code == 404
 
 
@@ -342,3 +344,51 @@ async def test_agent_enable_unknown_installation(client):
         headers=HEADERS,
     )
     assert t.status_code == 404
+
+
+# --- the callback is bound to the browser that started it (C3) ------------
+
+
+async def _started_in(client):
+    await _configure(client)
+    r = await _start(client)
+    assert r.status_code == 201, r.text
+    assert "octopus_oauth_bind" in r.headers.get("set-cookie", "")
+    login_id = r.json()["login_id"]
+    return login_id, connectors_mod._login_mgr.get(login_id).state
+
+
+@pytest.mark.asyncio
+async def test_a_callback_from_another_browser_installs_nothing(client):
+    """Someone starts a login in their own account and sends the consent URL
+    to you; you consent. Your mailbox used to land in their account."""
+    login_id, raw_state = await _started_in(client)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other:
+        cb = await other.get(
+            "/api/connectors/oauth/callback",
+            params={"code": "victims", "state": f"{login_id}:{raw_state}"},
+        )
+        assert cb.status_code == 200
+        assert "different browser" in cb.text
+        other.cookies.set("octopus_oauth_bind", "a-guess", path="/api/connectors/oauth")
+        cb = await other.get(
+            "/api/connectors/oauth/callback",
+            params={"code": "victims", "state": f"{login_id}:{raw_state}"},
+        )
+        assert "different browser" in cb.text
+    assert (await client.get("/api/connectors", headers=HEADERS)).json() == []
+
+
+@pytest.mark.asyncio
+async def test_the_starting_browser_completes_its_own_login(client):
+    inst, _ = await _install(client)
+    assert inst["kind"] == "fakekind"
+
+
+@pytest.mark.asyncio
+async def test_the_bind_cookie_is_httponly_lax_and_scoped(client):
+    await _configure(client)
+    r = await _start(client)
+    header = r.headers["set-cookie"].lower()
+    for part in ("octopus_oauth_bind=", "httponly", "samesite=lax", "path=/api/connectors/oauth"):
+        assert part in header, header

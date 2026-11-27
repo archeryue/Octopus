@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..child_env import agent_env
 from .events import (
     HarnessCredential,
     HarnessEvent,
@@ -325,7 +326,7 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
     else:
         argv += ["--", ctx.prompt]
 
-    env = os.environ.copy()
+    env = agent_env()
     _apply_env_credential(env, ctx.credential)
     # Per-agent memory (docs/plans/memory.md §3): point Claude's auto-memory
     # dir at the agent's canonical store via the dedicated override. We do NOT
@@ -599,7 +600,7 @@ def build_oneshot_argv(ctx: OneShotContext) -> tuple[list[str], dict[str, Any]]:
     if ctx.model:
         argv += ["--model", ctx.model]
     argv += ["--", ctx.prompt]
-    env = os.environ.copy()
+    env = agent_env()
     _apply_env_credential(env, ctx.credential)
     return argv, {"cwd": ctx.working_dir or os.getcwd(), "env": env}
 

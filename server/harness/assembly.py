@@ -116,19 +116,10 @@ def select_mcp_servers(
         for key, spec in selected.items()
     ]
 
-    # Agent-enabled connectors (connectors.md §5.6). Each contributes one
-    # per-installation entry keyed `<kind>_<id6>` so two accounts of one
-    # kind don't collide; the connector builds the {command,args,env} shape.
-    for connector, installation in connectors:
-        entry = connector.mcp_entry(installation, callback_env)
-        entries.append(
-            McpServerEntry(
-                key=connector.mcp_key(installation),
-                command=entry["command"],
-                args=entry["args"],
-                env=entry["env"],
-            )
-        )
+    # No connectors here. A connector's tools need the installation's token,
+    # which only a session-scoped bearer can fetch (`_http_entries`); the
+    # stdio sidecar that once read it from `OCTOPUS_INSTALLATION_ID` had no
+    # production caller and is gone (multi-tenancy-gaps.md C8).
     return entries
 
 

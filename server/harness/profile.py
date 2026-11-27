@@ -36,7 +36,8 @@ class McpServerEntry:
     Two transports, distinguished by whether `url` is set:
 
     - **stdio** (`command` + `args` + `env`): the CLI spawns the server as a
-      subprocess. This is the connector `mcp_entry` shape.
+      subprocess. Built-in namespaces only, for argv inspection without a
+      session; production always uses HTTP.
     - **streamable-HTTP** (`url` + `credential`): the CLI connects to a server
       the main app already hosts, so nothing is spawned. `credential` is the
       per-session bearer the server resolves an identity from — with stdio it

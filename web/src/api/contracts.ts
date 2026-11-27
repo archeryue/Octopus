@@ -1825,8 +1825,9 @@ export interface paths {
         };
         /**
          * Oauth Callback
-         * @description Third-party browser redirect lands here. No bearer — `state` is the
-         *     CSRF anchor. Returns a small self-closing HTML page either way.
+         * @description Third-party browser redirect lands here. No bearer — `state` and the
+         *     bind cookie `oauth/start` set on this browser are the anchors. Returns a
+         *     small self-closing HTML page either way.
          */
         get: operations["oauth_callback_api_connectors_oauth_callback_get"];
         put?: never;
@@ -1881,7 +1882,12 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete Installation */
+        /**
+         * Delete Installation
+         * @description Disconnect. `revoked` says whether the provider withdrew the grant
+         *     too: false means the user should also remove the access in their
+         *     provider account; null means this kind has nothing to call.
+         */
         delete: operations["delete_installation_api_connectors__installation_id__delete"];
         options?: never;
         head?: never;
@@ -2595,6 +2601,14 @@ export interface components {
              */
             setup_steps: string[];
         };
+        /**
+         * ConnectorDisconnectResponse
+         * @description Whether the provider withdrew the grant when it was disconnected (C6).
+         */
+        ConnectorDisconnectResponse: {
+            /** Revoked */
+            revoked: boolean | null;
+        };
         /** ConnectorInstallationInfo */
         ConnectorInstallationInfo: {
             /** Id */
@@ -2612,11 +2626,6 @@ export interface components {
              * @default []
              */
             scopes: string[];
-            /**
-             * Enable By Default
-             * @default false
-             */
-            enable_by_default: boolean;
             /**
              * Needs Reconnect
              * @default false
@@ -2808,6 +2817,8 @@ export interface components {
             pkce: boolean;
             /** Api Base */
             api_base: string;
+            /** Revoke Url */
+            revoke_url?: string | null;
             /** Client Id */
             client_id: string;
             /** Client Secret */
@@ -3548,8 +3559,6 @@ export interface components {
         UpdateConnectorRequest: {
             /** Label */
             label?: string | null;
-            /** Enable By Default */
-            enable_by_default?: boolean | null;
         };
         /** UpdateCredentialRequest */
         UpdateCredentialRequest: {
@@ -7512,11 +7521,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ConnectorDisconnectResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -7569,6 +7580,7 @@ export interface operations {
     get_token_api_connectors__installation_id__token_get: {
         parameters: {
             query?: {
+                force_refresh?: boolean;
                 token?: string | null;
             };
             header?: never;

@@ -209,6 +209,21 @@ def _hermetic_tests_start_no_cli(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _router_globals_do_not_outlive_a_test():
+    """Router modules hold their database and schedule runner in module
+    globals, wired at startup. Several fixtures assign them directly and never
+    put them back, so the next test found a runner already shut down over a
+    closed database — and only when run after them, which is the worst kind of
+    failure to chase. Whatever a test sets, it is undone here.
+    """
+    from server.routers import schedules
+
+    saved = (schedules._db, schedules._runner)
+    yield
+    schedules._db, schedules._runner = saved
+
+
+@pytest.fixture(autouse=True)
 def _accounts_start_empty():
     """Every test begins in the pre-accounts era.
 

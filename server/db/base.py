@@ -114,7 +114,8 @@ class DatabaseBase:
             "auth_type": row[3],
             "external_account_id": row[4],
             "scopes": scopes,
-            "enable_by_default": bool(row[6]),
+            # row[6] is `enable_by_default`, kept in the schema (SQLite cannot
+            # cheaply drop a column) and read by nothing (C8).
             "needs_reconnect": bool(row[7]),
             "token_expires_at": row[8],
             "last_refresh_error_code": row[9],
@@ -172,7 +173,7 @@ class DatabaseBase:
     )
     _CUSTOM_COLS = (
         "kind, display_name, authorize_url, token_url, scopes, pkce, "
-        "api_base, created_at, updated_at"
+        "api_base, created_at, updated_at, revoke_url"
     )
     _AGENT_COLS = (
         "id, name, description, avatar, system_prompt, model, credential_id, "
@@ -315,6 +316,10 @@ class DatabaseBase:
         ("connector_installations", "user_id",
          "ALTER TABLE connector_installations ADD COLUMN user_id TEXT"),
         ("notifiers", "user_id", "ALTER TABLE notifiers ADD COLUMN user_id TEXT"),
+        # RFC 7009 endpoint a custom kind may declare, so disconnecting can
+        # withdraw the grant at the provider (multi-tenancy-gaps.md C6).
+        ("custom_connectors", "revoke_url",
+         "ALTER TABLE custom_connectors ADD COLUMN revoke_url TEXT"),
     )
 
     # The tables above, for the backfill and for anything else that has to

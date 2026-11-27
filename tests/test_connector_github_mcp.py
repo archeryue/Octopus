@@ -43,7 +43,7 @@ def test_context_fetches_the_token_on_every_call(monkeypatch):
     monkeypatch.setenv("OCTOPUS_INSTALLATION_ID", "i-1")
     calls = {"n": 0}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None):
         calls["n"] += 1
         assert url.endswith("/api/connectors/i-1/token")
         return FakeResp(json_body={"access_token": "AT", "expires_at_epoch": 0,
@@ -92,7 +92,7 @@ def test_mark_needs_reconnect_posts(monkeypatch):
 @pytest.fixture
 def authed(monkeypatch):
     """ctx with a token; reconnect calls recorded."""
-    monkeypatch.setattr(gh.ctx, "access_token", lambda: "tok")
+    monkeypatch.setattr(gh.ctx, "fetch_grant", lambda force_refresh=False: (_shared.Grant("tok"), ""))
     recon: list[str] = []
     monkeypatch.setattr(
         gh.ctx, "mark_needs_reconnect", lambda code="invalid_grant": recon.append(code)
@@ -189,6 +189,6 @@ def test_create_issue_writes(monkeypatch, authed):
 
 
 def test_token_unavailable_returns_error(monkeypatch):
-    monkeypatch.setattr(gh.ctx, "access_token", lambda: None)
+    monkeypatch.setattr(gh.ctx, "fetch_grant", lambda force_refresh=False: (None, "Error: connector unavailable — reconnect it in Octopus."))
     out = gh.search_issues(query="x")
     assert "reconnect" in out.lower() or "unavailable" in out.lower()

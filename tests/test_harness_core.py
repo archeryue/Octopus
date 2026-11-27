@@ -176,7 +176,13 @@ async def test_engine_resolves_binary_from_fallback_dir(tmp_path, monkeypatch):
     fake_bin_dir = tmp_path / ".local" / "bin"
     fake_bin_dir.mkdir(parents=True)
     fake_binary = fake_bin_dir / "my-cli-xyzzy"
-    fake_binary.write_text("#!/bin/sh\nexit 0\n")
+    # Reads stdin until stopped. It used to `exit 0` at once, which raced the
+    # engine's first stdin write: on a busy box the process was gone before
+    # the frame went out, and the test failed on "CLI stdin is not open" —
+    # nothing to do with resolving the binary, which is all it is about.
+    # A shell builtin, not `cat`: the test empties PATH, so no external
+    # command can be found from inside the script.
+    fake_binary.write_text("#!/bin/sh\nwhile read -r _; do :; done\n")
     fake_binary.chmod(0o755)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -229,18 +235,22 @@ def test_select_mcp_servers_silently_drops_unknown_legacy_names():
     assert [e.key for e in entries] == ["bg"]
 
 
-def test_select_mcp_servers_merges_connectors():
+def test_connectors_need_a_session_scoped_bearer():
+    """Without a session there is no bearer to fetch an installation's token
+    with, so no connector entry — the stdio form that read it from the spawn
+    environment is gone (C8). With one, every connector is an HTTP entry."""
     class _FakeConnector:
+        kind = "github"
+
         def mcp_key(self, inst):
             return f"github_{inst}"
 
-        def mcp_entry(self, inst, callback_env):
-            return {"command": "py", "args": ["-m", "x"], "env": {**callback_env, "OCTOPUS_INSTALLATION_ID": inst}}
-
+    inst = type("I", (), {"id": "abc123"})()
     env = assembly.build_callback_env("s")
     entries = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), "abc123")], env, user_id=None)
-    assert [e.key for e in entries] == ["bg", "github_abc123"]
-    assert entries[1].env["OCTOPUS_INSTALLATION_ID"] == "abc123"
+    assert [e.key for e in entries] == ["bg"]
+    scoped = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), inst)], env, session_id="s", user_id=None)
+    assert all(e.url for e in scoped) and len(scoped) == 2
 
 
 def test_compose_system_prompt_orders_persona_then_tools():

@@ -15,6 +15,7 @@ import httpx
 
 from ..oauth_providers import OAuthTokenSet
 from .base import ConnectorBase
+from .oauth import post_refresh, post_revoke
 from .registry import register
 
 _GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
@@ -77,27 +78,28 @@ class GmailOAuthProvider:
         resp.raise_for_status()
         return self._parse(resp.json())
 
+    async def revoke(self, *, client_id: str, client_secret: str, token_set: OAuthTokenSet) -> None:
+        """Google: revoking the refresh token withdraws the whole grant."""
+        await post_revoke(
+            "https://oauth2.googleapis.com/revoke",
+            token=token_set.refresh_token or token_set.access_token,
+            timeout=_TIMEOUT,
+        )
+
     async def refresh(
         self, *, client_id: str, client_secret: str, refresh_token: str
     ) -> OAuthTokenSet:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.post(
-                self.token_url,
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "refresh_token": refresh_token,
-                    "grant_type": "refresh_token",
-                },
-            )
-        if resp.status_code != 200:
-            # invalid_grant = user revoked access; surface a stable code so the
-            # manager flips needs_reconnect with a meaningful reason.
-            body = resp.json() if resp.content else {}
-            err = RuntimeError(body.get("error") or f"HTTP {resp.status_code}")
-            err.code = body.get("error", "refresh_failed")  # type: ignore[attr-defined]
-            raise err
-        ts = self._parse(resp.json())
+        body = await post_refresh(
+            self.token_url,
+            {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            timeout=_TIMEOUT,
+        )
+        ts = self._parse(body)
         # Google omits refresh_token on refresh responses; keep the old one.
         if ts.refresh_token is None:
             ts.refresh_token = refresh_token

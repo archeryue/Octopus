@@ -59,9 +59,9 @@ def request(
     Only the connector's own API can be reached: a full URL, or a path that
     climbs out of the API base, is refused.
     """
-    grant = ctx.grant()
+    grant, unavailable = ctx.fetch_grant()
     if grant is None:
-        return "Error: connector unavailable — reconnect it in Octopus."
+        return unavailable
     if not grant.api_base:
         return "Error: connector misconfigured (no API base)."
     try:
@@ -69,6 +69,7 @@ def request(
     except ConnectorURLError as e:
         return f"Error: {e}."
     headers = {"Authorization": f"Bearer {grant.access_token}", "Accept": "application/json"}
+    refreshed = False
     for attempt in range(3):
         try:
             r = httpx.request(
@@ -82,6 +83,12 @@ def request(
         except httpx.HTTPError as e:
             return f"Error: request failed: {e}"
         if r.status_code == 401:
+            # Once, refresh and retry before concluding the grant is gone (C7).
+            fresh = None if refreshed else ctx.grant(force_refresh=True)
+            refreshed = True
+            if fresh is not None and fresh.access_token != headers["Authorization"][7:]:
+                headers["Authorization"] = f"Bearer {fresh.access_token}"
+                continue
             ctx.mark_needs_reconnect("invalid_grant")
             return _RECONNECT
         if r.status_code == 429 or r.status_code >= 500:

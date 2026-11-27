@@ -8,6 +8,7 @@ import base64
 
 import pytest
 
+from server.mcp_servers.connectors import _shared
 from server.mcp_servers.connectors import gmail as gm
 
 
@@ -25,7 +26,7 @@ class FakeResp:
 
 @pytest.fixture
 def authed(monkeypatch):
-    monkeypatch.setattr(gm.ctx, "access_token", lambda: "tok")
+    monkeypatch.setattr(gm.ctx, "fetch_grant", lambda force_refresh=False: (_shared.Grant("tok"), ""))
     recon: list[str] = []
     monkeypatch.setattr(
         gm.ctx, "mark_needs_reconnect", lambda code="invalid_grant": recon.append(code)
@@ -147,5 +148,5 @@ def test_401_marks_reconnect(monkeypatch, authed):
 
 
 def test_token_unavailable(monkeypatch):
-    monkeypatch.setattr(gm.ctx, "access_token", lambda: None)
+    monkeypatch.setattr(gm.ctx, "fetch_grant", lambda force_refresh=False: (None, "Error: connector unavailable — reconnect it in Octopus."))
     assert "reconnect" in gm.list_labels().lower() or "unavailable" in gm.list_labels().lower()

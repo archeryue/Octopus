@@ -835,3 +835,17 @@ def test_build_args_system_prompt_teaches_bg_usage(tmp_path):
     # prompt now lists categories like test suites / builds /
     # installs that must always use bg_run.
     assert "Use bg_run unconditionally" in sp
+
+
+async def test_a_bg_command_does_not_see_the_servers_configuration(manager, db, tmp_path, monkeypatch):
+    """An agent's shell command used to inherit the whole server environment —
+    `OCTOPUS_AUTH_TOKEN`, the master-key path, the database (child_env)."""
+    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "the-install-token")
+    monkeypatch.setenv("OCTOPUS_MASTER_KEY_FILE", "/srv/master.key")
+    monkeypatch.setenv("SOME_TOOL_HOME", "/opt/tool")
+    await _make_session_row(db, "s1", str(tmp_path))
+    rec = await manager.start_task(session_id="s1", command="env", working_dir=str(tmp_path))
+    await _wait_for(lambda: rec.id in [d.id for d in manager._delivered_])
+    out = next(d for d in manager._delivered_ if d.id == rec.id).stdout
+    assert "OCTOPUS_" not in out
+    assert "SOME_TOOL_HOME=/opt/tool" in out, "the operator's own environment was withheld too"

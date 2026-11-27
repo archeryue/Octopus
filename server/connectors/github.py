@@ -82,6 +82,26 @@ class GitHubOAuthProvider:
             token_type=body.get("token_type", "bearer"),
         )
 
+    async def revoke(self, *, client_id: str, client_secret: str, token_set: OAuthTokenSet) -> None:
+        """GitHub: delete the app's grant for this token (the OAuth app's own
+        credentials authenticate the call)."""
+        from .oauth import ConnectorRevokeError
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.request(
+                    "DELETE",
+                    f"https://api.github.com/applications/{client_id}/grant",
+                    auth=(client_id, client_secret),
+                    json={"access_token": token_set.access_token},
+                    headers={"Accept": "application/vnd.github+json"},
+                )
+        except httpx.HTTPError as e:
+            raise ConnectorRevokeError(f"revoke request failed: {e}") from e
+        # 404: the grant is already gone, which is what we wanted.
+        if resp.status_code not in (204, 404):
+            raise ConnectorRevokeError(f"revoke answered HTTP {resp.status_code}")
+
     async def refresh(
         self, *, client_id: str, client_secret: str, refresh_token: str
     ) -> OAuthTokenSet:

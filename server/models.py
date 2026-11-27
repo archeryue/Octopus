@@ -672,8 +672,9 @@ class UpdateCredentialRequest(BaseModel):
     secret: str | None = Field(default=None, min_length=1)
 
 
-# Connectors (connectors.md). Installations are global; enablement is
-# agent-scoped (the agent_connectors join). Secrets are never returned.
+# Connectors (connectors.md). An installation belongs to one account;
+# enablement is agent-scoped (the agent_connectors join). Secrets are never
+# returned.
 
 
 class ConnectorCatalogEntry(BaseModel):
@@ -699,6 +700,9 @@ class CustomConnectorCreateRequest(BaseModel):
     scopes: list[str] = []
     pkce: bool = False
     api_base: str = Field(min_length=1)
+    # RFC 7009 revocation endpoint, so disconnecting withdraws the grant at
+    # the provider (C6). Optional: without it, disconnect only forgets locally.
+    revoke_url: str | None = None
     client_id: str = Field(min_length=1)
     client_secret: str = Field(min_length=1)
 
@@ -725,7 +729,6 @@ class ConnectorInstallationInfo(BaseModel):
     auth_type: AuthType = AuthType.oauth
     external_account_id: str | None = None
     scopes: list[str] = []
-    enable_by_default: bool = False
     needs_reconnect: bool = False
     token_expires_at: str | None = None
     last_refresh_error_code: str | None = None
@@ -754,7 +757,12 @@ class ConnectorOAuthCancelRequest(BaseModel):
 
 class UpdateConnectorRequest(BaseModel):
     label: str | None = None
-    enable_by_default: bool | None = None
+
+
+class ConnectorDisconnectResponse(BaseModel):
+    """Whether the provider withdrew the grant when it was disconnected (C6)."""
+
+    revoked: bool | None
 
 
 class ConnectorTokenResponse(BaseModel):

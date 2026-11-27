@@ -270,7 +270,6 @@ describe("sessionStore", () => {
       auth_type: "oauth" as const,
       external_account_id: label,
       scopes: [],
-      enable_by_default: false,
       needs_reconnect: false,
       token_expires_at: null,
       last_refresh_error_code: null,

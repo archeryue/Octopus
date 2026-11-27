@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 import uuid
@@ -20,12 +21,15 @@ from typing import Any
 from .config import settings
 from .connectors.base import ConnectorInstallation
 from .connectors.custom import CustomConnector, resolve_connector
+from .connectors.oauth import ConnectorRefreshError
 from .connectors.registry import all_connectors, get_connector
 from .crypto import decrypt, encrypt, master_key
 from .database import Database
 from .monitor import Event as _MonEvent
 from .monitor import record as _mon_record
 from .oauth_providers import OAuthTokenSet
+
+logger = logging.getLogger(__name__)
 
 # Slugs reserved by routes / built-ins; a custom kind can't take these.
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
@@ -37,6 +41,12 @@ _REFRESH_SKEW_SECONDS = 300
 
 class ConnectorError(Exception):
     """Connector business-rule violation; routes map this to 400/404."""
+
+
+class ConnectorUnavailable(ConnectorError):
+    """The provider could not be reached or answered with a transient error
+    (network, timeout, 429, 5xx). The installation is still good; the caller
+    should try again (multi-tenancy-gaps.md C7). Routes answer 503."""
 
 
 def _serialize_token_set(ts: OAuthTokenSet) -> str:
@@ -100,6 +110,7 @@ class ConnectorManager:
         api_base: str,
         client_id: str,
         client_secret: str,
+        revoke_url: str | None = None,
     ) -> dict[str, Any]:
         kind = (kind or "").strip().lower()
         if not _KIND_RE.match(kind) or kind in _RESERVED_KINDS:
@@ -121,6 +132,7 @@ class ConnectorManager:
             pkce=bool(pkce),
             api_base=api_base.strip(),
             now=now,
+            revoke_url=(revoke_url or "").strip() or None,
         )
         # Client creds reuse the in-app config store (same as built-ins).
         await self.set_client_creds(kind, client_id, client_secret)
@@ -305,13 +317,49 @@ class ConnectorManager:
 
     async def delete_installation(
         self, installation_id: str, user_id: str | None
-    ) -> None:
+    ) -> bool | None:
+        """Disconnect: withdraw the grant at the provider, then forget it here.
+
+        Returns whether the provider revoked it — True, False (it failed; the
+        installation is removed regardless, and the user should remove the
+        access in their provider account), or None (this kind has no
+        revocation endpoint). Deleting locally only used to leave the refresh
+        token valid at Google indefinitely (multi-tenancy-gaps.md C6).
+        """
         # Resolved within the account first: a DELETE straight to the id would
         # remove anybody's, and report the same success either way.
-        if await self.db.get_connector_installation(installation_id, user_id) is None:
+        inst = await self.db.get_connector_installation(installation_id, user_id)
+        if inst is None:
             raise ConnectorError("connector installation not found")
+        revoked = await self._revoke(inst)
         if not await self.db.delete_connector_installation(installation_id):
             raise ConnectorError("connector installation not found")
+        return revoked
+
+    async def _revoke(self, inst: dict[str, Any]) -> bool | None:
+        connector = await resolve_connector(self.db, inst["kind"])
+        provider = getattr(connector, "oauth", None)
+        revoke = getattr(provider, "revoke", None)
+        if revoke is None:
+            return None
+        creds = await self.resolve_client_creds(inst["kind"])
+        from . import deps
+
+        try:
+            blob = await self.db.get_connector_secret(inst["id"])
+            if blob is None or creds is None:
+                return False
+            ts = _deserialize_token_set(decrypt(blob, await deps.data_key_for(inst.get("user_id"))))
+            await revoke(client_id=creds[0], client_secret=creds[1], token_set=ts)
+        except NotImplementedError:
+            return None
+        except Exception as e:
+            logger.warning("connector %s: revoke at the provider failed: %s", inst["id"], e)
+            _mon_record(_MonEvent(kind="connector_revoke", ok=False, error_code=type(e).__name__,
+                                  detail={"installation_id": inst["id"]}))
+            return False
+        _mon_record(_MonEvent(kind="connector_revoke", ok=True, detail={"installation_id": inst["id"]}))
+        return True
 
     async def mark_needs_reconnect(
         self,
@@ -343,7 +391,7 @@ class ConnectorManager:
         return lock
 
     async def get_access_token(
-        self, installation_id: str, user_id: str | None
+        self, installation_id: str, user_id: str | None, *, force_refresh: bool = False
     ) -> dict[str, Any]:
         """Return {access_token, expires_at_epoch, api_base}, refreshing
         server-side if near expiry. On refresh failure marks needs_reconnect
@@ -352,8 +400,8 @@ class ConnectorManager:
         from a process environment (multi-tenancy-gaps.md C2).
 
         The secret is keyed to the installation's *owner*, read off the row —
-        so the boot-time refresh sweep, which passes no scope, decrypts the same
-        blob a request does (multi-tenancy.md §4).
+        so a background caller decrypts the same blob a request does
+        (multi-tenancy.md §4).
         """
         inst = await self.db.get_connector_installation(installation_id, user_id)
         if inst is None:
@@ -378,7 +426,9 @@ class ConnectorManager:
                 ts.expires_at_epoch
                 and ts.expires_at_epoch - time.time() < _REFRESH_SKEW_SECONDS
             )
-            if near_expiry and ts.refresh_token:
+            # `force_refresh`: a tool's call was answered 401 with this token,
+            # so it is refreshed once before anyone concludes the grant is gone.
+            if (near_expiry or force_refresh) and ts.refresh_token:
                 provider = getattr(connector, "oauth", None)
                 if provider is None:
                     raise ConnectorError(f"no provider for kind {inst['kind']!r}")
@@ -393,13 +443,34 @@ class ConnectorManager:
                         client_secret=creds[1],
                         refresh_token=ts.refresh_token,
                     )
-                except Exception as e:  # provider/transport failure → reconnect
+                except ConnectorRefreshError as e:
+                    _mon_record(_MonEvent(
+                        kind="connector_refresh", ok=False, error_code=e.code,
+                        detail={"installation_id": installation_id, "revoked": e.revoked},
+                    ))
+                    if not e.revoked:
+                        # A Google 503 or a timeout is not the user revoking
+                        # access: leave the installation alone and let the
+                        # caller retry (C7). It used to flip needs_reconnect.
+                        raise ConnectorUnavailable(
+                            f"{inst['kind']} is temporarily unavailable ({e.code}); try again shortly"
+                        ) from e
                     await self.db.update_connector_installation(
                         installation_id,
                         needs_reconnect=True,
-                        last_refresh_error_code=getattr(e, "code", "refresh_failed"),
+                        last_refresh_error_code=e.code,
                     )
-                    raise ConnectorError(f"token refresh failed: {e}") from e
+                    raise ConnectorError(f"token refresh failed: {e.code}") from e
+                except Exception as e:
+                    # Anything a provider raises that is not a classified
+                    # failure is not evidence the grant is gone: transient.
+                    _mon_record(_MonEvent(
+                        kind="connector_refresh", ok=False, error_code=type(e).__name__,
+                        detail={"installation_id": installation_id, "revoked": False},
+                    ))
+                    raise ConnectorUnavailable(
+                        f"{inst['kind']} refresh failed unexpectedly; try again shortly"
+                    ) from e
                 # Providers may omit the refresh token when the old one stands.
                 if new_ts.refresh_token is None:
                     new_ts.refresh_token = ts.refresh_token
