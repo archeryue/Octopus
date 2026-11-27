@@ -570,6 +570,11 @@ own and is rehearsed against the snapshot where it touches live data.
 
 ## 10. What this defers
 
+* **Step 3 — no silent fallback to the operator's login (H1, with S6, H6, H7,
+  H9) — dropped by decision (2026-11-27).** The accounts on this install are
+  people the operator trusts with the box's own Claude / Codex login, so a
+  turn that falls back to it is acceptable. §7.4 remains the design if that
+  changes — for example, the hosted tier, where accounts are strangers.
 * **Google publishing** — leaving "Testing" (test users, 7-day refresh tokens,
   `gmail.modify` verification / CASA). Deferred by decision.
 * **The host-login policy default** needs the operator's decision (§7.4): which

@@ -65,7 +65,10 @@ rule, on write *and* on use", §7.1):
 **Schedules and the harness** (§4, §5):
 
 - **H1** 🔴 — a turn with no usable credential runs on the operator's own CLI
-  login. No silent fallback (§7.4).
+  login. No silent fallback (§7.4). **Not doing** (decided 2026-11-27): the
+  accounts on this install are people the operator trusts with the box's own
+  login, so the fallback is acceptable. Step 3 (H1 with S6, H6, H7, H9) is
+  dropped; recorded in the plan's §10.
 - **S3, H5** — disabled means off, everywhere (§7.3). **Fixed** (step 5): one
   `is_active` predicate behind every scope-bearer check (REST, socket, MCP
   mounts), the turn gate, the scheduler, connector tokens (C5) and credential
@@ -78,10 +81,11 @@ rule, on write *and* on use", §7.1):
   injections wait for a slot instead of being dropped (a child's question to
   its parent is admitted over the cap); held processes and research capped
   per account.
-- **S6** — Codex agents' scheduled fires run on the Claude backend.
+- **S6** — Codex agents' scheduled fires run on the Claude backend. *(Dropped with step 3.)*
 - **S7** — archived agents' schedules keep firing.
 - **H6–H9** — per-account Codex sign-ins, re-auth that destroys a working
-  sign-in, token rotation reachable by any account, refresh races.
+  sign-in, token rotation reachable by any account, refresh races. *(H6, H7,
+  H9 dropped with step 3; H8 is in step 7.)*
 
 **Found in operation since** (recorded by the nightly SRE check):
 
