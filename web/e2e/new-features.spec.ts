@@ -352,11 +352,15 @@ test.describe("Windowed transcript", () => {
     await wheelUntil(BOUNDARY);
     expect(await onScreen(BOUNDARY)).toBe(true);
     // With the oldest loaded message on screen, the top is at most a header
-    // away; the reader covers exactly that. Not a fixed step: the top may
-    // already be reached and the page already landing, and a step more scrolls
-    // up into the prepended messages — the reader moving the view, which is
-    // not what this asserts.
-    const remaining = await scroller.evaluate((el) => el.scrollTop);
+    // away; the reader covers that. Only while the page is still to come: it
+    // may already have landed (the top was reached on the way here), and then
+    // a step scrolls up into the prepended messages — the reader moving the
+    // view, which is not what this asserts. Capped, so the page landing
+    // between this look and the wheel moves the view by a header's height at
+    // most, and the message stays on screen.
+    const remaining = await scroller.evaluate((el) =>
+      document.querySelector(".chat-older-notice") ? Math.min(el.scrollTop, 100) : 0
+    );
     if (remaining > 0) await page.mouse.wheel(0, -remaining);
 
     // Reaching the top starts the fetch; the notice at the top of the list is

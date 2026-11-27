@@ -198,7 +198,7 @@ export function ChatView({
   // Anchored to the newest message while the reader is there
   // (docs/plans/chat-scroll.md): any height change — an image arriving, a
   // card filling in, streamed text — keeps the bottom on screen.
-  const stick = useStickToBottom(activeSessionId, messages[messages.length - 1]);
+  const stick = useStickToBottom(activeSessionId, messages[messages.length - 1], virtuosoRef);
 
   // Scroll-back over a windowed transcript (polish-2026-09.md §4 B2). An open
   // returns the most recent 200 messages; reaching the top asks for the page

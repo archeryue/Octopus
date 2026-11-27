@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import type { VirtuosoHandle } from "react-virtuoso";
 
 import {
   initialStick,
@@ -40,7 +41,11 @@ export interface StickToBottom {
  * (docs/plans/chat-scroll.md §3). The decision is `stickReduce`; this hook
  * feeds it the DOM's events and does what it says.
  */
-export function useStickToBottom(sessionId: string | null, newest: unknown): StickToBottom {
+export function useStickToBottom(
+  sessionId: string | null,
+  newest: unknown,
+  list: RefObject<VirtuosoHandle | null>
+): StickToBottom {
   const scroller = useRef<HTMLElement | null>(null);
   const state = useRef<StickState>(initialStick);
   const [view, setView] = useState({ stuck: true, settled: false, unseen: 0 });
@@ -56,21 +61,48 @@ export function useStickToBottom(sessionId: string | null, newest: unknown): Sti
     return el ? Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight) : 0;
   };
 
-  const toBottom = () => {
+  // To the bottom *through the list*, never by writing `scrollTop`: Virtuoso
+  // keeps its own account of the scroll position, and on iOS WebKit it holds
+  // the correction for measured-vs-estimated heights in an offset it applies
+  // itself. A `scrollTop` written underneath it disagrees with that account
+  // and is put back — on an iPhone a long session opened 15,000px short of
+  // its end, the two writers trading the position every frame
+  // (chat-scroll.md §3.5).
+  //
+  // Far from the end, to the last item: that makes Virtuoso render and
+  // measure it, and aligned to its end it includes the footer. Within a
+  // screen of the end the last item is rendered and the gap is a measured
+  // distance, so it is closed by exactly that: aiming at an item lands where
+  // Virtuoso's sum of item heights says, a few px off a fractional layout.
+  const toBottom = useCallback(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  };
+    if (!el) return;
+    const handle = list.current;
+    if (!handle) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (remaining > el.clientHeight) {
+      handle.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" });
+    } else {
+      handle.scrollBy({ top: remaining, behavior: "auto" });
+    }
+  }, [list]);
 
-  const dispatch = useCallback((event: StickEvent) => {
-    const r = stickReduce(state.current, event);
-    state.current = r.state;
-    if (r.scroll) toBottom();
-    setView((v) =>
-      v.stuck === r.state.stuck && v.settled === r.state.settled && v.unseen === r.state.unseen
-        ? v
-        : { stuck: r.state.stuck, settled: r.state.settled, unseen: r.state.unseen }
-    );
-  }, []);
+  const dispatch = useCallback(
+    (event: StickEvent) => {
+      const r = stickReduce(state.current, event);
+      state.current = r.state;
+      if (r.scroll) toBottom();
+      setView((v) =>
+        v.stuck === r.state.stuck && v.settled === r.state.settled && v.unseen === r.state.unseen
+          ? v
+          : { stuck: r.state.stuck, settled: r.state.settled, unseen: r.state.unseen }
+      );
+    },
+    [toBottom]
+  );
 
   const intent = () => pointerDown.current || touching.current || Date.now() < intentUntil.current;
 

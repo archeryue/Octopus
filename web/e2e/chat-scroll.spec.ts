@@ -112,6 +112,38 @@ function transcript(tag: string, pairs: number, last?: string): Record<string, u
   return out;
 }
 
+/** A finger going down on, or lifting off, the transcript. Chromium builds a
+ * real `Touch`; WebKit has no `Touch` constructor ("Illegal constructor"), so
+ * there it is a plain event of the same type. The anchor reads only the type
+ * — that a finger is down, not where — so both say the same thing to it. */
+const finger = (page: Page, type: "touchstart" | "touchend") =>
+  page.locator(".chat-messages").evaluate((el, type) => {
+    let event: Event;
+    try {
+      const t = new Touch({ identifier: 1, target: el, clientX: 100, clientY: 300 });
+      event = new TouchEvent(type, {
+        touches: type === "touchend" ? [] : [t],
+        changedTouches: [t],
+        bubbles: true,
+      });
+    } catch {
+      event = new Event(type, { bubbles: true });
+    }
+    el.dispatchEvent(event);
+  }, type);
+
+/** Whether a message with exactly this text is wholly on screen — not merely
+ * rendered: the list renders 400px past each edge (`increaseViewportBy`). */
+const onScreen = (page: Page, text: string) =>
+  page.locator(".chat-messages").evaluate((el, text) => {
+    const box = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll(".msg-content")).some((m) => {
+      if ((m.textContent || "").trim() !== text) return false;
+      const r = m.getBoundingClientRect();
+      return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom;
+    });
+  }, text);
+
 /** Scroll up as a reader does: the wheel, or a finger drag on a phone. */
 async function leaveBottom(page: Page, touch: boolean) {
   const scroller = page.locator(".chat-messages");
@@ -120,16 +152,10 @@ async function leaveBottom(page: Page, touch: boolean) {
     await page.mouse.wheel(0, -1500);
     return;
   }
-  await scroller.evaluate((el) => {
-    const t = new Touch({ identifier: 1, target: el, clientX: 100, clientY: 300 });
-    el.dispatchEvent(new TouchEvent("touchstart", { touches: [t], changedTouches: [t], bubbles: true }));
-    el.scrollTop -= 1500;
-  });
+  await finger(page, "touchstart");
+  await scroller.evaluate((el) => { el.scrollTop -= 1500; });
   await page.waitForTimeout(50);
-  await scroller.evaluate((el) => {
-    const t = new Touch({ identifier: 1, target: el, clientX: 100, clientY: 300 });
-    el.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [t], bubbles: true }));
-  });
+  await finger(page, "touchend");
 }
 
 /** Grow the newest message by `px`, as late content does (an image arriving,
@@ -301,11 +327,7 @@ test.describe("Chat scroll on a phone", () => {
     await open(page, "Scroll Touch");
     await expectAtBottom(page);
     const scroller = page.locator(".chat-messages");
-    const touch = (type: string) =>
-      scroller.evaluate((el, type) => {
-        const t = new Touch({ identifier: 1, target: el, clientX: 100, clientY: 300 });
-        el.dispatchEvent(new TouchEvent(type, { touches: type === "touchend" ? [] : [t], changedTouches: [t], bubbles: true }));
-      }, type);
+    const touch = (type: "touchstart" | "touchend") => finger(page, type);
 
     await touch("touchstart");
     await scroller.evaluate((el) => { el.scrollTop -= 1500; });
@@ -323,6 +345,91 @@ test.describe("Chat scroll on a phone", () => {
     await expectAtBottom(page);
     await growNewest(page, 400);
     await expectAtBottom(page);
+  });
+
+  test("@webkit dragging to the top pages back, and the view holds when the page lands", async ({ page, request }) => {
+    // On a phone each long assistant message is ~2,600px tall, so this is a
+    // long way to drag — and mobile Safari's engine is where §3.5 was found.
+    test.setTimeout(240_000);
+    // 160 messages: the open returns the newest 100 (`MESSAGE_WINDOW`) and 60
+    // wait behind them.
+    await importSession(request, "Scroll Paging", transcript("page", 80));
+
+    // The older page is held until the view it lands in has been recorded, so
+    // "before" and "after" are each a settled screen — not a race with the
+    // fetch.
+    let requested = false;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    await page.route("**/messages?before_seq=*", async (route) => {
+      requested = true;
+      await released;
+      await route.continue();
+    });
+
+    await login(page);
+    await open(page, "Scroll Paging");
+    await expectAtBottom(page);
+    const scroller = page.locator(".chat-messages");
+
+    // The message at the top of the screen, by the list's own index — which
+    // stays with a message when older ones are prepended (`firstItemIndex`)
+    // — and where it sits, once the list has come to rest. On iOS WebKit
+    // Virtuoso holds a height correction in an offset of its own while
+    // scrolling and applies it when scrolling stops (§3.5): mid-correction,
+    // positions read thousands of px off, and that is not what the reader is
+    // left looking at.
+    const look = (idx?: number) =>
+      scroller.evaluate((el, idx) => {
+        const box = el.getBoundingClientRect();
+        const items = Array.from(el.querySelectorAll<HTMLElement>("[data-item-index]"));
+        const f = idx === undefined
+          ? items.find((m) => m.getBoundingClientRect().bottom > box.top + 1 && m.getBoundingClientRect().top < box.bottom)
+          : items.find((m) => Number(m.dataset.itemIndex) === idx);
+        return f ? { idx: Number(f.dataset.itemIndex), top: Math.round(f.getBoundingClientRect().top - box.top) } : null;
+      }, idx);
+    const settled = async (idx?: number) => {
+      let last = await look(idx);
+      for (let k = 0; k < 50; k++) {
+        await page.waitForTimeout(50);
+        const now = await look(idx);
+        if (now && last && now.idx === last.idx && now.top === last.top) return now;
+        last = now;
+      }
+      return last;
+    };
+    const drag = async () => {
+      await finger(page, "touchstart");
+      await scroller.evaluate((el) => { el.scrollTop -= 600; }); // under a screen
+      await finger(page, "touchend");
+      await page.waitForTimeout(30);
+    };
+
+    // A thumb, drag after drag, until reaching the top asks for the page.
+    for (let i = 0; i < 400 && !requested; i++) await drag();
+    expect(requested).toBe(true);
+
+    // What the reader is looking at as the page arrives…
+    const before = await settled();
+    expect(before).not.toBeNull();
+    const landed = page.waitForResponse("**/messages?before_seq=*");
+    release();
+    await landed;
+    await expect(page.locator(".chat-older-notice")).toHaveCount(0);
+    // …is still there, where it was: prepending 60 messages above it must not
+    // move it (`firstItemIndex`). Measured at 0px in both engines; a page
+    // landing under the view moves it by the page — thousands of px here —
+    // so the allowance only absorbs layout rounding, not a jump.
+    const after = await settled(before!.idx);
+    expect(after, "the message being read is still rendered").not.toBeNull();
+    expect(Math.abs(after!.top - before!.top), "the view moved when the page landed").toBeLessThanOrEqual(200);
+
+    // The real beginning is reachable, and is there once.
+    for (let i = 0; i < 400 && !(await onScreen(page, "page-q0")); i++) await drag();
+    expect(await onScreen(page, "page-q0")).toBe(true);
+    expect(await page.getByText("page-q0", { exact: true }).count()).toBe(1);
+    // Paging back is the reader's doing: it did not re-anchor to the bottom.
+    await expect(page.locator(".btn-latest")).toBeVisible();
   });
 });
 

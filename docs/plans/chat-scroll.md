@@ -181,11 +181,16 @@ the footer, because streamed text and the running indicator live in the footer
 (`ChatView`'s `footer`), outside the item list. Both feed "content height
 changed".
 
-Scrolling to the bottom sets `scroller.scrollTop = scroller.scrollHeight`
-directly. The first scroll lands on estimated sizes; Virtuoso then renders and
-measures the last items, the height changes, the observer fires, and the next
-scroll lands on real sizes. That loop converges in a few frames and is what
-replaces the fixed three-frame park.
+Scrolling to the bottom goes through the list — `scrollToIndex({ index:
+"LAST", align: "end" })`, §3.5. The first scroll lands on estimated sizes;
+Virtuoso then renders and measures the last items, the height changes, the
+observer fires, and the next scroll lands on real sizes. That loop converges in
+a few frames and is what replaces the fixed three-frame park.
+
+Anchored, a scroll the reader did not make that leaves the view off the bottom
+— Virtuoso correcting an estimate moves `scrollTop` with no height change to
+report it — is answered the same way: back to the bottom. Without it a session
+could open a few px short of its end and stay there.
 
 ### 3.4 What it replaces in `ChatView`
 
@@ -204,6 +209,33 @@ replaces the fixed three-frame park.
   itself); `atTopStateChange` stays, for paging back.
 - `parked`, which arms paging back, becomes `settled`: paging is armed once the
   view has reached the bottom after opening, the same guarantee as today.
+
+### 3.5 One writer of the scroll position
+
+The anchor decides *when* to go to the bottom; the list does the going. It never
+writes `scrollTop` itself while it has the list's handle.
+
+Virtuoso keeps its own account of the scroll position, and on iOS WebKit (it
+detects iPhone/iPad from the user agent) it handles the difference between
+estimated and measured heights by holding it in an offset of its own and
+applying it with its own `scrollBy` once scrolling settles. A `scrollTop`
+written underneath disagrees with that account, and Virtuoso puts it back.
+Measured under mobile Safari's engine, on a 160-message session whose
+assistant messages are long: the anchor wrote 22,450, Virtuoso wrote 6,658,
+every ~50 ms, and the view stayed 15,792 px short of the end. The same session
+in Chromium opened at the bottom, which is why no Chromium test saw it.
+
+| To the bottom by | Mobile Safari | Chromium |
+|---|---|---|
+| `scrollTop = scrollHeight` | 15,792 px short | at the bottom |
+| `handle.scrollTo({ top })` | 15,792 px short | at the bottom |
+| `handle.scrollToIndex({ index: "LAST", align: "end" })` | at the bottom | at the bottom |
+
+`scrollToIndex` to the last item aligned to its end adds the footer's height
+(react-virtuoso 4.18, the `align === "end"` branch: `ut === gt && (St +=
+footerHeight)`), so streamed text in the footer is in view too. Before the
+list's handle exists there is nothing to scroll; the hook falls back to the
+scroller for that case only.
 
 ---
 
@@ -329,7 +361,11 @@ the window, and both import it.
   while not stuck or while selecting does nothing, that a scroll without intent
   never unsticks, that a small upward scroll unsticks and does not re-engage
   until the reader scrolls down within 70 px, and that re-engaging waits for
-  the gesture (and its momentum) to end.
+  the gesture (and its momentum) to end; and that, anchored, a scroll without
+  intent that leaves a gap goes back to the bottom.
+- `useStickToBottom`: going to the bottom calls the list's `scrollToIndex` and
+  writes `scrollTop` not once (§3.5); with no handle yet, it falls back to the
+  scroller.
 - `applyTranscript`: a snapshot keeps held messages older than its window and
   keeps the older-end cursor; with nothing older held it replaces as today.
 - Thumbnail box: computed size from dimensions, for landscape, portrait and
@@ -372,11 +408,36 @@ clientHeight`), not that the last message is "visible":
 9. Messages that arrive while the tab is away: with the first page's socket
    closed, a second page sends to the same session; after the first page
    reconnects, the new message and its reply are at its bottom.
+10. Touch paging: a phone viewport, a 160-message session with long assistant
+    messages (100 open, 60 behind). It opens at the bottom; finger drags reach
+    the top. The older page's response is held until the screen has settled,
+    then released: the message being read is at the same place after it
+    lands (measured 0 px in both engines). The first message is reachable and
+    there once, and "Latest" shows. Positions are read once the list is at
+    rest: on iOS WebKit, mid-correction (§3.5), they read thousands of px off
+    for a frame or two, and whether a device paints that is for the devices
+    below to show.
 
-Cases 1, 5 and 7 also run under **WebKit** in a mobile-Safari profile, since
-the iPhone and iPad are where this is read most. That means installing
-Playwright's WebKit on the box and adding the profile to
-`playwright.config.ts` for this spec.
+Cases 1, 5, 7 and 10 also run under **WebKit** in a mobile-Safari profile
+(`iPhone 13`), since the iPhone and iPad are where this is read most — and
+case 10 is how §3.5 was found. The profile is opt-in (`OCTOPUS_E2E_WEBKIT=1`)
+because WebKit needs system libraries: `npx playwright install webkit`, then
+`sudo npx playwright install-deps webkit`. Without root,
+`OCTOPUS_E2E_WEBKIT_EXECUTABLE` names a launcher that puts libraries unpacked
+from the same packages (`apt-get download`, `dpkg -x`) on the path; WebKit's
+own launcher overwrites `LD_LIBRARY_PATH`, so setting it outside does nothing.
+
+The end-to-end cases do not reliably reproduce §3.5's fight — it depends on
+timing, and with `scrollTop` written directly case 10 still passed on some
+runs — so the rule is pinned by the `useStickToBottom` unit test, which fails
+on every run without it.
+
+WebKit has no `Touch` constructor, so the spec's touches are plain events of
+the same type there; the anchor reads only that a finger is down. Playwright
+has no mouse wheel in mobile WebKit, so drags there are `scrollTop` writes
+inside a touch — the same scroll events a finger produces. Momentum after a
+real fling is what neither engine reproduces, and is left to the devices
+below.
 
 The two existing scroll tests (`new-features.spec.ts`: "opens at the newest…"
 and "renders long conversation…pins to bottom") change their "last message is

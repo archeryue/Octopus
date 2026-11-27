@@ -97,12 +97,20 @@ export default defineConfig({
     // scrolling (momentum, no `overflow-anchor`) is not Chromium's
     // (chat-scroll.md §9). Opt-in with OCTOPUS_E2E_WEBKIT=1, because WebKit
     // needs system libraries a box may not have: `npx playwright install
-    // webkit` then `sudo npx playwright install-deps webkit`.
+    // webkit` then `sudo npx playwright install-deps webkit`. Without root,
+    // OCTOPUS_E2E_WEBKIT_EXECUTABLE names a launcher that puts libraries
+    // unpacked elsewhere on the path — WebKit's own launcher overwrites
+    // LD_LIBRARY_PATH, so setting it outside does nothing.
     ...(process.env.OCTOPUS_E2E_WEBKIT === "1"
       ? [
           {
             name: "mobile-safari",
-            use: { ...devices["iPhone 13"] },
+            use: {
+              ...devices["iPhone 13"],
+              ...(process.env.OCTOPUS_E2E_WEBKIT_EXECUTABLE
+                ? { launchOptions: { executablePath: process.env.OCTOPUS_E2E_WEBKIT_EXECUTABLE } }
+                : {}),
+            },
             testMatch: /chat-scroll\.spec\.ts/,
             grep: /@webkit/,
           },
