@@ -1,6 +1,6 @@
 # Chat scroll: open at the newest message, and stay there
 
-> **Status:** planned (2026-11-16). Nothing here is built yet.
+> **Status:** in-progress — Plan (2026-11-16): a session opens at its newest message and stays there; nothing built yet.
 
 Opening a session often leaves the view somewhere in the middle of the
 conversation instead of at its newest message — most often in long sessions,
