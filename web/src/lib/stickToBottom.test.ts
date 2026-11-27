@@ -47,6 +47,15 @@ describe("stickToBottom (chat-scroll.md §3.1)", () => {
     expect(state.stuck).toBe(true);
   });
 
+  it("anchored, a scroll that is not the reader's is put back at the bottom", () => {
+    // Virtuoso correcting an estimate moved scrollTop 3px, with no height change.
+    const r = stickReduce({ ...initialStick, lastScrollTop: 8184 }, up(8181, 3, false));
+    expect(r.state.stuck).toBe(true);
+    expect(r.scroll).toBe(true);
+    // Released, the same scroll is left alone.
+    expect(stickReduce({ ...initialStick, stuck: false }, up(8181, 3, false)).scroll).toBe(false);
+  });
+
   it("the reader scrolling up releases it, however little", () => {
     const { state } = run([up(4990, 10)], { ...initialStick, lastScrollTop: 5000 });
     expect(state.stuck).toBe(false);

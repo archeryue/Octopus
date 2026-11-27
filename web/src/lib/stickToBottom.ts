@@ -86,8 +86,13 @@ export function stickReduce(state: StickState, event: StickEvent): StickResult {
       if (event.intent && event.scrollTop < state.lastScrollTop) {
         // However small: reading the line just above the bottom is not undone.
         next = { ...next, stuck: false };
+        return { state: next, scroll: false };
       }
-      return { state: settle(next, event.gap), scroll: false };
+      // Anchored, and moved off the bottom by something other than the
+      // reader — the list correcting an estimate moves scrollTop with no
+      // height change to report it: back to the bottom.
+      const scroll = !event.intent && next.stuck && !next.selecting && event.gap > AT_BOTTOM_PX;
+      return { state: settle(next, event.gap), scroll };
     }
 
     case "gestureEnded":

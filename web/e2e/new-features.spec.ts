@@ -310,25 +310,54 @@ test.describe("Windowed transcript", () => {
       )
       .toBeLessThanOrEqual(2);
 
+    // Anchored, a scroll that is not the reader's — the list correcting an
+    // estimate does exactly this, a few px at a time — is put back at the
+    // bottom (chat-scroll.md §3.1). Forced here, so it is not left to whether
+    // this run's measurements happen to produce one.
+    await page
+      .locator(".chat-messages")
+      .evaluate((el) => { el.scrollTop -= 40; });
+    await expect
+      .poll(() =>
+        page.locator(".chat-messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+      )
+      .toBeLessThanOrEqual(2);
+
     // Reaching the top is what asks for more, so go there — the way a reader
     // does. A bare `scrollTop = 0` is not the reader's scroll, and the view
     // stays anchored to the bottom through it (chat-scroll.md §3.2).
     const scroller = page.locator(".chat-messages");
+    // On screen, not merely rendered: the list renders 400px past each edge
+    // (`increaseViewportBy`), and Playwright's "visible" is true for any of it.
+    const onScreen = (target: string) =>
+      page.getByText(target, { exact: true }).evaluateAll((els) => {
+        const box = document.querySelector(".chat-messages")!.getBoundingClientRect();
+        return els.some((e) => {
+          const r = e.getBoundingClientRect();
+          return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom;
+        });
+      });
     // Wheel until `target` is on screen, then stop: once a page is prepended
     // the view holds still by moving `scrollTop` down, so "until scrollTop is
     // 0" would wheel straight past the message this is about.
     const wheelUntil = async (target: string) => {
       await scroller.hover();
-      const t = page.getByText(target, { exact: true });
       // Small steps: a large one jumps clean over the message once a page has
       // been prepended above it.
-      for (let i = 0; i < 200 && !(await t.isVisible()); i++) {
+      for (let i = 0; i < 200 && !(await onScreen(target)); i++) {
         await page.mouse.wheel(0, -300);
         await page.waitForTimeout(60);
       }
     };
     await wheelUntil(BOUNDARY);
-    await expect(page.getByText(BOUNDARY, { exact: true })).toBeVisible();
+    expect(await onScreen(BOUNDARY)).toBe(true);
+    // With the oldest loaded message on screen, the top is at most a header
+    // away; the reader covers exactly that. Not a fixed step: the top may
+    // already be reached and the page already landing, and a step more scrolls
+    // up into the prepended messages — the reader moving the view, which is
+    // not what this asserts.
+    const remaining = await scroller.evaluate((el) => el.scrollTop);
+    if (remaining > 0) await page.mouse.wheel(0, -remaining);
 
     // Reaching the top starts the fetch; the notice at the top of the list is
     // the only sign anything is missing, and it goes away when nothing is. Not
@@ -339,14 +368,15 @@ test.describe("Windowed transcript", () => {
     });
 
     // The message that was on screen is still on screen: prepending 60 items
-    // must not move the view (this is what `firstItemIndex` buys).
-    await expect(page.getByText(BOUNDARY, { exact: true })).toBeVisible();
+    // must not move the view (this is what `firstItemIndex` buys). Polled:
+    // the frame the notice goes in can precede the one the list lays out in.
+    await expect.poll(() => onScreen(BOUNDARY)).toBe(true);
     // And it is there exactly once — the seam is where a duplicate would land.
     expect(await page.getByText(BOUNDARY, { exact: true }).count()).toBe(1);
 
     // The real top is now reachable, and the first message is the first one.
     await wheelUntil("msg-0");
-    await expect(page.getByText("msg-0", { exact: true })).toBeVisible();
+    expect(await onScreen("msg-0")).toBe(true);
     expect(await page.getByText("msg-0", { exact: true }).count()).toBe(1);
   });
 });
