@@ -33,8 +33,23 @@ class CredentialsMixin(SessionManagerBase):
         session: Session, agent: dict[str, Any] | None
     ) -> str | None:
         """The credential a session runs under: its own if set, else its
-        agent's (agent-refactor.md §5.2 / decision #2)."""
-        return session.credential_id or (agent.get("credential_id") if agent else None)
+        agent's (agent-refactor.md §5.2 / decision #2) — but only when the
+        agent's backend is the session's.
+
+        A session keeps the backend it was created with; the agent's backend,
+        and the credential that goes with it, can change afterwards. Switch an
+        agent from Claude Code to Codex and its older sessions still run
+        Claude Code: inheriting the new Codex credential handed a Codex token
+        to the Claude CLI as its API key, and the 401 that followed marked a
+        good Codex credential as needing reconnection. Such a session runs on
+        its CLI's own sign-in instead."""
+        if session.credential_id:
+            return session.credential_id
+        if not agent or not agent.get("credential_id"):
+            return None
+        if (agent.get("backend") or "claude-code") != session.backend:
+            return None
+        return agent["credential_id"]
 
     async def resolve_session_credential(
         self,

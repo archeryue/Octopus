@@ -184,8 +184,10 @@ async def test_codex_home_credential_resolution():
     assert cred is not None and cred.home_dir == home and cred.backend == "codex"
 
     # Falls back to the agent's default credential when the session has none.
-    no_cred = SimpleNamespace(credential_id=None, id="s2", user_id=None)
-    cred2 = await mgr.resolve_session_credential(no_cred, {"credential_id": "credX"}, codex)
+    no_cred = SimpleNamespace(credential_id=None, id="s2", user_id=None, backend="codex")
+    cred2 = await mgr.resolve_session_credential(
+        no_cred, {"backend": "codex", "credential_id": "credX"}, codex
+    )
     assert cred2 is not None and cred2.home_dir == home
     # No credential anywhere → None.
     assert await mgr.resolve_session_credential(no_cred, None, codex) is None

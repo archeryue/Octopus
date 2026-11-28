@@ -195,3 +195,34 @@ async def test_delete_cascades_to_credential_secrets(db):
         "SELECT 1 FROM credential_secrets WHERE credential_id = ?", ("c-del",)
     )
     assert await cursor.fetchone() is None
+
+
+# ── which credential a session inherits from its agent ─────────────────
+
+
+def test_session_inherits_its_agents_credential_for_the_same_backend():
+    from server.sessions import SessionManager
+    from server.sessions.base import Session
+
+    s = Session(id="s1", name="n", working_dir="/tmp", backend="codex")
+    agent = {"backend": "codex", "credential_id": "cred-codex"}
+    assert SessionManager.effective_credential_id(s, agent) == "cred-codex"
+    # An agent with no backend recorded is a Claude Code agent.
+    s = Session(id="s2", name="n", working_dir="/tmp", backend="claude-code")
+    assert SessionManager.effective_credential_id(
+        s, {"backend": None, "credential_id": "cred-claude"}
+    ) == "cred-claude"
+
+
+def test_session_does_not_inherit_a_credential_for_another_backend():
+    """The agent was switched to Codex after this Claude Code session was
+    created: its Codex credential is not this session's to use."""
+    from server.sessions import SessionManager
+    from server.sessions.base import Session
+
+    s = Session(id="s1", name="n", working_dir="/tmp", backend="claude-code")
+    agent = {"backend": "codex", "credential_id": "cred-codex"}
+    assert SessionManager.effective_credential_id(s, agent) is None
+    # A credential set on the session itself is always the session's.
+    s.credential_id = "cred-own"
+    assert SessionManager.effective_credential_id(s, agent) == "cred-own"
