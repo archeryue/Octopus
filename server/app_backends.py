@@ -270,6 +270,12 @@ class BackendSupervisor:
         if backend_script(app_dir, "start.sh") is None:
             st.state = ABSENT
             return st
+        if settings.passive:
+            # A copy of the data (deploy-pipeline.md §7.2): an application's
+            # backend is arbitrary code that could act on the world with it.
+            st.state = FAILED
+            st.error = "application backends do not run on a read-only copy of Octopus"
+            return st
 
         async with st.lock:
             if st.state == RUNNING and st.process and st.process.returncode is None:

@@ -31,6 +31,7 @@ from ..harness import (
     RunConfig,
     get_harness,
 )
+from ..instance import instance
 from ..large_prompts import spill_if_large
 from ..models import AttachmentMetadata, MessageContent, MessageRole, SessionStatus
 from ..monitor import Event as _MonEvent
@@ -294,6 +295,33 @@ class TurnsMixin(SessionManagerBase):
             )
         return len(done)
 
+    def turn_in_flight(self, session_id: str) -> bool:
+        """Whether this session has a turn running or queued right now."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return False
+        task = session._active_task
+        return session._turn_running or (task is not None and not task.done())
+
+    def turns_in_flight(self) -> list[dict[str, Any]]:
+        """Every session with a turn running, for `/api/admin/activity`
+        (deploy-pipeline.md §7.3). A session counts once however long its
+        queue: the queue drains through the same turn."""
+        now = time.monotonic()
+        out = []
+        for s in self.sessions.values():
+            if not s._turn_running and (s._active_task is None or s._active_task.done()):
+                continue
+            started = s._turn_started_monotonic
+            out.append({
+                "session_id": s.id,
+                "agent_id": s.agent_id,
+                "origin": s.origin,
+                "queued": len(s._pending_queue),
+                "running_for_s": round(now - started) if started is not None else None,
+            })
+        return out
+
     def gated(self, harness: Any, owner: str | None) -> Any:
         """`harness` with its one-shots and runs counted against `owner`'s
         turns — for the callers that drive a harness directly rather than
@@ -334,6 +362,12 @@ class TurnsMixin(SessionManagerBase):
         Every other caller's message waits for a slot inside `send_message` —
         a cap delays an injection and never drops it (multi-tenancy-gaps.md
         H4). `unblocks` admits the turn over the caps; see `QueuedPrompt`.
+
+        A drain for a release refuses an `interactive` message — new work —
+        and lets every injection through, since those are the next steps of
+        work already in flight (`Instance.refuse_turn`). The other kinds of
+        new work, an application's build or its request to an agent, are
+        refused where they begin, before they write anything.
         """
         session = self.sessions.get(session_id)
         if session is None:
@@ -345,6 +379,7 @@ class TurnsMixin(SessionManagerBase):
             )
 
         await self._require_active_owner(session)
+        instance.refuse_turn(new_work=interactive)
         if interactive and not (session._active_task and not session._active_task.done()):
             # A message that would *start* a turn: one queued behind a running
             # turn is the same CLI process however long the queue gets.
@@ -396,6 +431,7 @@ class TurnsMixin(SessionManagerBase):
                     }
                 )
                 return
+            session._turn_started_monotonic = time.monotonic()
             session._active_task = asyncio.create_task(
                 self._drive_messages(session_id, queued)
             )
@@ -514,6 +550,10 @@ class TurnsMixin(SessionManagerBase):
         # runs through this, and the account may have been disabled while it
         # waited.
         await self._require_active_owner(session)
+        # Passive refuses every turn, queued ones included. A drain does not
+        # stop a message that was already accepted: it is part of the work the
+        # drain is waiting for.
+        instance.refuse_turn(new_work=False)
 
         try:
             await asyncio.wait_for(session._lock.acquire(), timeout=5.0)
@@ -521,6 +561,9 @@ class TurnsMixin(SessionManagerBase):
             raise ValueError(f"Session {session_id} is busy")
 
         slot = contextlib.AsyncExitStack()
+        session._turn_running = True
+        if session._active_task is None or session._active_task.done():
+            session._turn_started_monotonic = time.monotonic()
         try:
             # The turn slot (multi-tenancy-gaps.md §7.5): every turn passes
             # here, so this is the one place the per-account and global caps
@@ -665,6 +708,7 @@ class TurnsMixin(SessionManagerBase):
                     {"type": "status", "session_id": session_id, "status": "idle"}
                 )
         finally:
+            session._turn_running = False
             await slot.aclose()
             session._lock.release()
 

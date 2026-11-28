@@ -111,6 +111,17 @@ export function handleWsMessage(data: Record<string, unknown>) {
       void refreshSchedules();
       break;
 
+    // Sent on connect and whenever it changes: a passive copy, or a drain for
+    // a release (deploy-pipeline.md §7.2/§7.3). It names no session.
+    case "server_state":
+      getState().setServerState({
+        passive: data.passive === true,
+        draining: data.draining === true,
+        release: typeof data.release === "string" ? data.release : "",
+        data_as_of: typeof data.data_as_of === "string" ? data.data_as_of : null,
+      });
+      break;
+
     // The token was rotated from another tab (or this one). A new token means
     // this client carries on; none means the rotation revoked other clients,
     // so this one has to sign in again (token-rotation.md §3).

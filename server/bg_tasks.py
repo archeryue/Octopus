@@ -313,6 +313,19 @@ class BgTaskManager:
         await self._terminate_proc(rt)
         return True
 
+    def in_flight(self) -> list[dict[str, Any]]:
+        """The tasks running in this process, for `/api/admin/activity`
+        (deploy-pipeline.md §7.3)."""
+        return [
+            {
+                "id": rt.record.id,
+                "session_id": rt.record.session_id,
+                "description": rt.record.description,
+                "started_at": rt.record.started_at,
+            }
+            for rt in self._running.values()
+        ]
+
     async def list_tasks(self, session_id: str) -> list[BgTaskRecord]:
         assert self._db is not None
         rows = await self._db.list_bg_tasks_for_session(session_id)

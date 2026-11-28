@@ -12,6 +12,7 @@ import { HarnessPage } from "./components/HarnessPage";
 import { MonitorPage } from "./components/MonitorPage";
 import { OctopusLogo } from "./components/OctopusLogo";
 import { SchedulesPage } from "./components/SchedulesPage";
+import { ServerBanner } from "./components/ServerBanner";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SidebarAccount } from "./components/SidebarAccount";
 import { SidebarAgents } from "./components/SidebarAgents";
@@ -29,7 +30,13 @@ function App() {
   const token = useSessionStore((s) => s.token);
   const setToken = useSessionStore((s) => s.setToken);
 
-  if (!token) return <SignIn onSignedIn={setToken} />;
+  if (!token)
+    return (
+      <>
+        <ServerBanner />
+        <SignIn onSignedIn={setToken} />
+      </>
+    );
 
   return <AuthenticatedApp />;
 }
@@ -142,6 +149,7 @@ function AuthenticatedApp() {
        * draft, the scroll position and pending attachments, and unmounting it
        * on a trip to Schedules would throw all of that away. */}
       <div className="main-area">
+        <ServerBanner />
         <div
           className={`main-pane flex min-h-0 flex-1 flex-col ${
             mainView === "chat" ? "" : "hidden"

@@ -19,12 +19,17 @@ from ..harness import (
 )
 from ..models import (
     MessageContent,
+    MessageRole,
     SessionStatus,
 )
 from ..oauth_errors import RefreshErrorCode
 from ..scoping import UNSCOPED
 
 logger = logging.getLogger(__name__)
+
+# What a turn cut off by a restart ends with — the same shape as the
+# "(interrupted by user)" row an interrupt writes.
+INTERRUPTED_BY_RESTART = "(interrupted: Octopus restarted during this turn)"
 
 # How often streamed token deltas are flushed to the client as one WS frame
 # (inline-steering.md §4 S1). 50ms is ~20 updates/second: below the rate at
@@ -280,6 +285,13 @@ class Session:
     # start_message sets _active_task without holding _lock.
     _forking: bool = field(default=False, repr=False)
     _active_task: asyncio.Task | None = field(default=None, repr=False)
+    # When `_active_task` was started (time.monotonic()), for "running for"
+    # in the deploy pipeline's activity report.
+    _turn_started_monotonic: float | None = field(default=None, repr=False)
+    # True while `send_message` runs a turn for this session. Most turns also
+    # have `_active_task`, but a schedule's fire into a fresh session drives
+    # `send_message` directly, and the activity report must see it too.
+    _turn_running: bool = field(default=False, repr=False)
     # Per-prompt task that interrupt() targets; the outer _active_task is
     # the orchestrator loop and survives interrupts so it can drain the queue.
     _inner_task: asyncio.Task | None = field(default=None, repr=False)
@@ -554,6 +566,8 @@ class SessionManagerBase:
             session._message_count = await db.count_messages(session.id)
             self.sessions[session.id] = session
         logger.info("Loaded %d sessions from database", len(rows))
+        # Close out turns a restart cut off (deploy-pipeline.md §7.4).
+        await self._close_interrupted_turns()
         # Sweep forks left mid-saga by a crash (session-rewind.md §5.6.7).
         await self._recover_incomplete_forks()
         # Sweep delegation children orphaned by a restart (agent-collaboration.md §5.2).
@@ -638,6 +652,27 @@ class SessionManagerBase:
             except Exception:
                 logger.exception("Broadcast callback error")
 
+    async def broadcast_to_everyone(self, message: dict) -> None:
+        """Deliver to every subscriber, whichever account it belongs to.
+
+        The one deliberate exception to `_broadcast`'s owner routing, for
+        frames about the install rather than anybody's data — today only
+        `server_state` (deploy-pipeline.md §7.2/§7.3: "Octopus is updating"),
+        which every signed-in person needs to see. Nothing that names a
+        session, an agent or any content may go through here.
+        """
+        for cb, _subscriber in list(self._broadcast_callbacks.values()):
+            try:
+                await cb(message)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+                logger.error("Broadcast callback for %r raised CancelledError; skipped",
+                             message.get("type"))
+            except Exception:
+                logger.exception("Broadcast callback error")
+
     def list_sessions(self, user_id: str | None) -> list[Session]:
         """Every live session, or only one account's (multi-tenancy.md §5).
 
@@ -702,6 +737,37 @@ class SessionManagerBase:
         if user_id is not None and session.user_id != user_id:
             return None
         return session
+
+    async def _close_interrupted_turns(self) -> int:
+        """Give every turn the last process left unfinished an ending.
+
+        A drain lets a release wait for turns, but a crash, a watchdog restart
+        or an abandoned drain still stops a process mid-turn. Its session then
+        ends on a user message or a tool call with nothing after it, forever —
+        the conversation simply stops, with no word on why. This writes the same
+        kind of row an interrupt does, so the chat says what happened and the
+        next message starts cleanly.
+
+        A fork's copied prefix can end anywhere; a fork that has not run a turn
+        of its own yet is not unfinished, so it is left alone.
+        """
+        assert self.db is not None
+        closed = 0
+        for session_id, last_seq in await self.db.load_unfinished_turns():
+            session = self.sessions.get(session_id)
+            if session is None:
+                continue  # archived: nobody is looking at it
+            if session.fork_after_seq is not None and last_seq <= session.fork_after_seq:
+                continue
+            marker = MessageContent(
+                role=MessageRole.system, type="error", content=INTERRUPTED_BY_RESTART
+            )
+            await self._persist_message(session, marker)
+            closed += 1
+        if closed:
+            await self.db.flush()
+            logger.info("closed %d turn(s) a restart interrupted", closed)
+        return closed
 
     async def _recover_orphaned_delegations(self) -> None:
         """Archive delegation children left live by a restart

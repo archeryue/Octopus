@@ -9,6 +9,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
+from .instance import instance
 from .models import SessionStatus
 from .schedule_ai import cron_trigger
 
@@ -21,6 +22,10 @@ from .monitor import record as _mon_record
 from .scoping import UNSCOPED
 
 logger = logging.getLogger(__name__)
+
+# The APScheduler job id of a fire owed by a drain is the schedule's id plus
+# this, so it never replaces the schedule's own job.
+_OWED_SUFFIX = ":owed"
 
 
 
@@ -51,8 +56,13 @@ class ScheduleRunner:
             for a in await self._db.load_agents(include_archived=True, user_id=UNSCOPED)  # unscoped: registers every account's schedules at startup
             if a.get("archived")
         }
+        owed = set(await self._db.load_deferred_schedule_ids())
         for row in await self._db.load_schedules(user_id=UNSCOPED):  # unscoped: registers every account's schedules at startup
             if row["agent_id"] in archived:
+                continue
+            if row.get("run_at") and row["id"] in owed:
+                # Came due during the drain before the restart that ended it:
+                # owed a fire, not missed. `fire_deferred` below runs it.
                 continue
             if row.get("run_at"):
                 # One-time schedule: if the fire time is already past, it was
@@ -85,6 +95,52 @@ class ScheduleRunner:
             replace_existing=True,
         )
         self._scheduler.start()
+        await self.fire_deferred()
+
+    async def fire_deferred(self) -> int:
+        """Run, once each, the fires a release's drain held back
+        (deploy-pipeline.md §7.3) — at startup, or when a drain ends without
+        the restart it was for. Queued as jobs rather than awaited here, so a
+        long turn does not hold up the caller. Returns how many were queued."""
+        ids = await self._db.load_deferred_schedule_ids()
+        for schedule_id in ids:
+            self._scheduler.add_job(
+                self._fire_owed,
+                DateTrigger(run_date=datetime.now(UTC)),
+                id=f"{schedule_id}{_OWED_SUFFIX}",
+                args=[schedule_id],
+                replace_existing=True,
+                # At startup the loop can be busy for longer than APScheduler's
+                # default 1 s grace, which would drop an owed fire as missed.
+                misfire_grace_time=None,
+            )
+        if ids:
+            logger.info("Running %d schedule fire(s) deferred by a drain", len(ids))
+        return len(ids)
+
+    async def _fire_owed(self, schedule_id: str) -> None:
+        row = await self._schedule_row(schedule_id)
+        # Cleared before firing: a fire that crashes is not owed twice.
+        await self._db.update_schedule(schedule_id, deferred_fire_at=None)
+        if row is None or not row["enabled"]:
+            return
+        await self._fire(
+            row["id"], row["agent_id"], row["prompt"],
+            row.get("origin_session_id"), row.get("run_at"),
+        )
+
+    def due_within(self, seconds: float) -> list[dict[str, str]]:
+        """Schedules that will fire in the next `seconds`, soonest first — for
+        the activity report a deploy shows (deploy-pipeline.md §7.3)."""
+        now = datetime.now(UTC)
+        out = []
+        for job in self._scheduler.get_jobs():
+            when = getattr(job, "next_run_time", None)
+            if when is None or job.id.startswith("__") or job.id.endswith(_OWED_SUFFIX):
+                continue
+            if (when - now).total_seconds() <= seconds:
+                out.append({"schedule_id": job.id, "next_run_at": when.isoformat()})
+        return sorted(out, key=lambda d: d["next_run_at"])
 
     def _add_job(self, row: dict) -> None:
         # Recurrence priority: run_at (one-time) > cron > interval.
@@ -142,6 +198,17 @@ class ScheduleRunner:
         regardless of success — APScheduler already removed the DateTrigger job.
         """
         now = datetime.now(UTC).isoformat()
+        if instance.draining:
+            # A release is waiting for the work in flight to finish; a fire
+            # started now would either hold it up or be cut off. Owed instead,
+            # and run once by whichever process comes next (`fire_deferred`).
+            # Before the `try` below, so a one-time schedule is kept.
+            await self._db.update_schedule(schedule_id, deferred_fire_at=now)
+            _mon_record(_MonEvent(kind="schedule_fire", agent_id=agent_id,
+                                 ok=False, error_code="deferred_by_drain",
+                                 detail={"schedule_id": schedule_id}))
+            logger.info("Schedule %s deferred: draining for a release", schedule_id)
+            return
         row = await self._schedule_row(schedule_id)
         body = self._compose_prompt(row, prompt)
 

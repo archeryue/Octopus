@@ -224,6 +224,17 @@ def _router_globals_do_not_outlive_a_test():
 
 
 @pytest.fixture(autouse=True)
+def _instance_starts_undrained():
+    """The drain flag lives on a process-wide singleton (`server.instance`),
+    so a test that drains would leave every later test refusing new turns."""
+    from server.instance import instance
+
+    instance.reset()
+    yield
+    instance.reset()
+
+
+@pytest.fixture(autouse=True)
 def _accounts_start_empty():
     """Every test begins in the pre-accounts era.
 

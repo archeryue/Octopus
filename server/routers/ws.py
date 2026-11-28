@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from ..deps import SessionMgr, browser_user_for
+from ..instance import instance
 from ..sessions import SessionManager
 from ..sessions.turns import QuotaExceeded
 
@@ -65,6 +66,9 @@ async def websocket_endpoint(session_manager: SessionMgr, ws: WebSocket, token: 
     # Subscribed *as this account*: the bus then routes frames by owner, so a
     # session belonging to somebody else never reaches this socket (§7).
     session_manager.on_broadcast(conn_id, broadcast, user_id)
+    # Where the install stands — passive copy, draining for a release — so a
+    # page opened mid-drain shows the banner without waiting for a change.
+    await broadcast(instance.state())
 
     try:
         while True:

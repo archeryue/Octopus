@@ -2000,6 +2000,53 @@ export interface paths {
         patch: operations["update_notifier_api_notifiers__notifier_id__patch"];
         trace?: never;
     };
+    "/api/admin/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description What is running. `active` is the one number a deploy waits on: every
+         *     turn, bg task, research job and delegation in flight. `schedules_due` is
+         *     for the person watching — a drain defers those rather than waiting for
+         *     them, so they are not counted.
+         */
+        get: operations["activity_api_admin_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/drain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Drain
+         * @description Start or end a drain. Idempotent both ways.
+         *
+         *     Ending one without a restart means the release was abandoned, so the
+         *     schedules that came due meanwhile run now rather than after a restart that
+         *     is no longer coming.
+         */
+        post: operations["drain_api_admin_drain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/backends": {
         parameters: {
             query?: never;
@@ -2030,7 +2077,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health */
+        /**
+         * Health
+         * @description Whether this instance can serve, and which build it is
+         *     (deploy-pipeline.md §7.1).
+         *
+         *     200 only when the database answers and the startup has finished — a
+         *     release is verified against this, so "the process is up" is not enough.
+         *     `sha` is what tells EndlexAPI the new build is the one answering. No
+         *     authentication: it carries nothing about anybody's data.
+         */
         get: operations["health_health_get"];
         put?: never;
         post?: never;
@@ -2827,6 +2883,11 @@ export interface components {
             client_id: string;
             /** Client Secret */
             client_secret: string;
+        };
+        /** DrainRequest */
+        DrainRequest: {
+            /** On */
+            on: boolean;
         };
         /**
          * DuplicateSessionRequest
@@ -7874,6 +7935,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotifierInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_api_admin_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    drain_api_admin_drain_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DrainRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

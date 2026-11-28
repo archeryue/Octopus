@@ -20,12 +20,20 @@ async def client():
     await db.initialize()
     session_manager.sessions.clear()
     await session_manager.initialize(db)
+    # What the lifespan does once startup is done; ASGITransport runs no
+    # lifespan, and /health answers 200 only after it (test_health.py runs the
+    # real one).
+    app.state.db = db
+    app.state.ready = True
 
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
-
-    await db.close()
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            yield c
+    finally:
+        app.state.ready = False
+        app.state.db = None
+        await db.close()
 
 
 @pytest.mark.asyncio

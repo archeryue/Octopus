@@ -76,6 +76,17 @@ export interface QuestionItem {
   options: QuestionOption[];
 }
 
+/** What the server says about itself rather than about anybody's data. */
+export interface ServerState {
+  /** A copy of the data — the pre-release check or the bak mirror. */
+  passive: boolean;
+  /** A release is waiting for the work in flight; new messages are refused. */
+  draining: boolean;
+  release: string;
+  /** Passive only: when the copied data was last written. */
+  data_as_of: string | null;
+}
+
 export interface PendingQuestion {
   question_id: string;
   questions: QuestionItem[];
@@ -309,6 +320,12 @@ interface SessionStore {
 
   connected: boolean;
   setConnected: (c: boolean) => void;
+
+  // Where the install stands (deploy-pipeline.md §7.2/§7.3): a read-only copy,
+  // or draining for a release. From `/health` on load and the socket's
+  // `server_state` frame after; null until the first answer.
+  serverState: ServerState | null;
+  setServerState: (state: ServerState) => void;
 
   // FileViewerDialog is mounted at the App level and reads this slot.
   // null = closed; non-null = open and fetching the named file. Set
@@ -779,6 +796,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   connected: false,
   setConnected: (c) => set({ connected: c }),
+
+  serverState: null,
+  setServerState: (state) => set({ serverState: state }),
 
   viewer: null,
   openViewer: (sessionId, path) => set({ viewer: { sessionId, path } }),

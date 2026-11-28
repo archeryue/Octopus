@@ -28,6 +28,7 @@ from .config import settings
 from .connector_manager import ConnectorManager
 from .database import Database
 from .delegations import delegation_manager
+from .instance import TurnsRefused, instance
 from .mcp_http import lifespan as mcp_lifespan
 from .mcp_http import mount_all as mount_mcp
 from .monitor import Event as _MonEvent
@@ -36,6 +37,7 @@ from .monitor import record as _mon_record
 from .monitor import sampler as metrics_sampler
 from .notifiers import notifier_manager
 from .research import research_manager
+from .routers import admin as admin_router
 from .routers import (
     agents,
     attachments,
@@ -72,13 +74,27 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Passive (deploy-pipeline.md §7.2): a copy of the data — the pre-release
+    # check or the bak.endlex.ai mirror. Everything below that would act on the
+    # world is skipped; `tests/test_passive.py` pins each one.
+    passive = settings.passive
+    if passive:
+        logger.warning("passive: serving a copy of the data; nothing will run")
     db = Database(settings.db_path)
     await db.initialize()
+    if passive:
+        # Read before anything below writes: the startup sweeps add rows of
+        # their own (an interrupted turn's marker), and "data as of" means the
+        # newest row the copy came with.
+        instance.data_as_of = await db.newest_message_at()
     await session_manager.initialize(db)
+    app.state.db = db
 
-    # Initialize scheduler
+    # Initialize scheduler. Built either way, because the schedules routes ask
+    # it for next-run times; only started when not passive.
     schedule_runner = ScheduleRunner(session_manager, db)
-    await schedule_runner.initialize()
+    if not passive:
+        await schedule_runner.initialize()
     app.state.schedule_runner = schedule_runner
     session_manager.set_schedule_runner(schedule_runner)
     schedules._db = db
@@ -94,7 +110,8 @@ async def lifespan(app: FastAPI):
     notifiers.set_db(db)
     notifier_manager.set_db(db)
     session_manager.set_notifier_manager(notifier_manager)
-    await notifier_manager.load()
+    if not passive:
+        await notifier_manager.load()
 
     # Bg task worker — lives in this FastAPI process so spawned
     # subprocesses survive any per-turn `claude --print` lifetime. The
@@ -105,7 +122,8 @@ async def lifespan(app: FastAPI):
         deliver_cb=session_manager.deliver_bg_result,
         broadcast_cb=session_manager._broadcast,
     )
-    await bg_task_manager.start()
+    if not passive:
+        await bg_task_manager.start()
 
     # Agent-to-agent delegations (agent-collaboration.md). Subscribes to
     # the session-manager broadcast bus and routes child-session
@@ -122,7 +140,8 @@ async def lifespan(app: FastAPI):
     await application_manager.refresh_icons()
     # Applications with a backend (application-backends.md): stop the ones
     # nobody is using, and never leave one running past our own exit.
-    backend_supervisor.start_reaper()
+    if not passive:
+        backend_supervisor.start_reaper()
     # Applications talking to agents (app-agent-access.md). Also a bus
     # subscriber: it turns a conversation session's events into the small
     # vocabulary an app consumes.
@@ -133,7 +152,8 @@ async def lifespan(app: FastAPI):
     # Native deep research (native-deep-research.md). Tracks research jobs as
     # async tasks; injects the final report back into the session.
     research_manager.bind(session_mgr=session_manager, db=db)
-    await research_manager.recover_interrupted()
+    if not passive:
+        await research_manager.recover_interrupted()
 
     # Image attachments uploaded before their dimensions were recorded get
     # them now, so their thumbnails reserve the right box (chat-scroll.md §5.1).
@@ -148,7 +168,7 @@ async def lifespan(app: FastAPI):
 
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
-    if settings.enable_tunnel:
+    if settings.enable_tunnel and not passive:
         tunnel = CloudflareTunnel(port=settings.port)
         url = await tunnel.start()
         if url:
@@ -160,7 +180,8 @@ async def lifespan(app: FastAPI):
     # Idle-process reaper (inline-steering.md §7): a session keeps its CLI
     # process after a turn so the next one skips the ~1.5s spawn, and this
     # drops the ones that stop earning their ~255MB.
-    session_manager.start_reaper()
+    if not passive:
+        session_manager.start_reaper()
 
     # The MCP tool namespaces are served from this app rather than spawned per
     # session (polish-2026-09.md §4 B1). Each one's session manager has to be
@@ -171,20 +192,29 @@ async def lifespan(app: FastAPI):
     metrics.start()
     monitor_pkg.set_store(metrics)
     await metrics.prune()  # honour retention on every boot, not only on a timer
-    sampler_task = asyncio.create_task(
-        metrics_sampler.run(
-            settings.db_path,
-            held_process_count=lambda: len(getattr(session_manager, "_held", {}) or {}),
+    sampler_task = None
+    if not passive:
+        sampler_task = asyncio.create_task(
+            metrics_sampler.run(
+                settings.db_path,
+                held_process_count=lambda: len(getattr(session_manager, "_held", {}) or {}),
+            )
         )
-    )
 
     async with mcp_lifespan(app):
         logger.info("MCP namespaces served in-process: %s", ", ".join(_mcp_mounts))
-        yield
+        # /health answers 200 from here until shutdown begins: the database is
+        # open and migrated, and every manager is bound.
+        app.state.ready = True
+        try:
+            yield
+        finally:
+            app.state.ready = False
 
-    sampler_task.cancel()
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        await sampler_task
+    if sampler_task is not None:
+        sampler_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await sampler_task
     monitor_pkg.set_store(None)
     await metrics.stop()
 
@@ -205,7 +235,8 @@ async def lifespan(app: FastAPI):
     app_agent_manager.shutdown()
     application_manager.shutdown()
     delegation_manager.shutdown()
-    await schedule_runner.shutdown()
+    if not passive:
+        await schedule_runner.shutdown()
     # `db.close()` drains the turns still in flight first — they are registered
     # as a close hook when the manager is initialized — so nothing is left
     # awaiting a connection that has gone.
@@ -213,6 +244,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Octopus", version="0.1.0", lifespan=lifespan)
+app.state.ready = False
+
+
+@app.exception_handler(TurnsRefused)
+async def _turns_refused(_request: Request, exc: TurnsRefused) -> JSONResponse:
+    """Passive, or draining for a release: the request is fine, the instance
+    is not taking work. 503, so a client knows to try again rather than fix
+    anything."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
 @app.exception_handler(WorkspaceError)
 async def _workspace_error(_request: Request, exc: WorkspaceError) -> JSONResponse:
@@ -233,6 +273,28 @@ async def _workspace_error(_request: Request, exc: WorkspaceError) -> JSONRespon
 # import time because `lifespan` needs the same server instances (module import
 # is cached, so both see one object per namespace).
 _mcp_mounts = mount_mcp(app)
+
+
+# What a passive instance still accepts besides reads: signing in and out, so
+# that the copy can be looked at. Everything else that writes is refused —
+# the copy's database would take it, but a write is how a request reaches the
+# world (an OAuth flow, a CLI sign-in, a schedule, a tool call over /mcp).
+_PASSIVE_WRITES_ALLOWED = frozenset({"/api/auth/login", "/api/auth/logout"})
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+@app.middleware("http")
+async def _passive_is_read_only(request, call_next):
+    if (
+        settings.passive
+        and request.method not in _READ_METHODS
+        and request.url.path not in _PASSIVE_WRITES_ALLOWED
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "This is a read-only copy of Octopus."},
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -312,6 +374,7 @@ app.include_router(connectors.router)
 app.include_router(connectors.agent_router)
 app.include_router(notifiers.router)
 app.include_router(ws.router)
+app.include_router(admin_router.router)
 
 
 @app.get("/api/backends")
@@ -337,8 +400,37 @@ async def list_backends(_: str = Depends(verify_token)):
 
 
 @app.get("/health")
-async def health():
-    return {"status": "ok"}
+async def health(request: Request) -> JSONResponse:
+    """Whether this instance can serve, and which build it is
+    (deploy-pipeline.md §7.1).
+
+    200 only when the database answers and the startup has finished — a
+    release is verified against this, so "the process is up" is not enough.
+    `sha` is what tells EndlexAPI the new build is the one answering. No
+    authentication: it carries nothing about anybody's data.
+    """
+    body: dict[str, object] = {
+        "status": "ok",
+        "sha": instance.release.sha,
+        "release": instance.release.release,
+        "started_at": instance.started_at,
+        "passive": instance.passive,
+        "draining": instance.draining,
+    }
+    if instance.passive:
+        body["data_as_of"] = instance.data_as_of
+    db = getattr(request.app.state, "db", None)
+    if not getattr(request.app.state, "ready", False) or db is None:
+        body["status"] = "starting"
+        return JSONResponse(status_code=503, content=body)
+    try:
+        body["schema"] = await db.schema_fingerprint()
+    except Exception as e:
+        logger.exception("/health: the database did not answer")
+        body["status"] = "error"
+        body["error"] = f"database: {type(e).__name__}"
+        return JSONResponse(status_code=503, content=body)
+    return JSONResponse(content=body)
 
 
 # Serve built frontend as static files (SPA catch-all).

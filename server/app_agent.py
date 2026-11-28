@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .applications import data_dir_for
+from .instance import TurnsRefused, instance
 
 if TYPE_CHECKING:
     from .applications import ApplicationManager
@@ -268,6 +269,10 @@ class AppAgentManager:
         first event can land while that call is still awaiting."""
         mgr = self._require_session_mgr()
         app_id = app_row["id"]
+        try:
+            instance.refuse_turn(new_work=True)
+        except TurnsRefused as e:
+            raise AppAgentError(str(e), status_code=e.status_code) from None
 
         message = (message or "").strip()
         if not message:

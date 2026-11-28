@@ -98,6 +98,18 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ),
     ("POST", "/apps/{app_id}/agent/ask"): "scoped by `_viewer`",
     ("POST", "/apps/{app_id}/agent/chat"): "scoped by `_viewer`",
+    # The deploy pipeline's two (deploy-pipeline.md §7.3). They belong to the
+    # instance, not to an account, and answer only the deploy token — which
+    # `test_admin_routes_answer_only_the_deploy_token` below holds every
+    # `/api/admin/*` route to, present and future.
+    ("GET", "/api/admin/activity"): (
+        "what is running on the instance, as ids and counts, for the deploy "
+        "token alone"
+    ),
+    ("POST", "/api/admin/drain"): (
+        "stops the instance taking new work before a release; the deploy token "
+        "alone"
+    ),
 }
 
 
@@ -139,6 +151,23 @@ def test_the_exemption_list_has_no_stale_entries():
         "UNSCOPED_BY_DESIGN lists routes that are now scoped or gone:\n  "
         + "\n  ".join(stale)
     )
+
+
+def test_admin_routes_answer_only_the_deploy_token():
+    """`/api/admin/*` is exempt from account scoping only because each route
+    there requires the deploy token. Structural, so a route added under the
+    prefix without it fails here rather than being reachable by anybody."""
+    from server.routers.admin import deploy_caller
+
+    def calls(dependant):
+        for dep in dependant.dependencies:
+            yield dep.call
+            yield from calls(dep)
+
+    admin = [r for r in app.routes if isinstance(r, APIRoute) and r.path.startswith("/api/admin")]
+    assert admin, "no /api/admin routes are mounted"
+    unguarded = [r.path for r in admin if deploy_caller not in set(calls(r.dependant))]
+    assert not unguarded, f"/api/admin routes without the deploy token: {unguarded}"
 
 
 def _normalise(path: str) -> str:

@@ -1,4 +1,29 @@
+import os
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
+
+# Where each path setting lands under `OCTOPUS_DATA_DIR` (deploy-pipeline.md
+# §5.3). The names are the layout a deployed install already uses, so pointing
+# an existing install at its directory changes nothing; what it adds is that a
+# path nobody remembered to set — `fork_dir` was one — lands inside the data
+# directory instead of somewhere the container does not mount.
+# tests/test_config.py fails for a path setting that is missing from this map.
+DATA_DIR_LAYOUT: dict[str, str] = {
+    "db_path": "octopus.db",
+    "metrics_db_path": "octopus-metrics.db",
+    "master_key_file": "master.key",
+    "users_root": "users",
+    "attachments_dir": "attachments",
+    "large_prompts_dir": "large-prompts",
+    "codex_home_dir": "codex",
+    "research_dir": "research",
+    "agents_dir": "agents",
+    "applications_dir": "applications",
+    "fork_dir": "fork",
+    "default_working_dir": "workspace",
+    "deploy_token_file": "deploy-token",
+}
 
 
 class Settings(BaseSettings):
@@ -90,6 +115,24 @@ class Settings(BaseSettings):
     # `~` expanded at use time.
     fork_dir: str = "~/.octopus/fork"
 
+    # The one directory that holds all of this install's state. Unset, every
+    # path keeps its own default above. Set, each path setting that is not
+    # given explicitly defaults to its name under it (`DATA_DIR_LAYOUT`) — how
+    # the container is configured: one mount, and nothing outside it.
+    data_dir: str = ""
+
+    # Passive (deploy-pipeline.md §7.2): a process serving a *copy* of the
+    # data — the pre-release check and the bak.endlex.ai mirror. It answers
+    # HTTP and runs migrations, and starts nothing that acts on the world: no
+    # scheduler, notifiers, bg tasks, application backends, tunnel or turns.
+    passive: bool = False
+
+    # The deploy token (deploy-pipeline.md §7.3): a file holding the bearer
+    # that EndlexAPI sends to `/api/admin/*`. A file rather than a value so
+    # neither the env file nor the process listing carries it. Empty or missing
+    # file → the admin routes answer 503 and nothing can drain this install.
+    deploy_token_file: str = ""
+
     # Dev mode (enables uvicorn reload)
     debug: bool = False
 
@@ -137,6 +180,15 @@ class Settings(BaseSettings):
     github_oauth_client_secret: str | None = None
 
     model_config = {"env_prefix": "OCTOPUS_", "env_file": ".env"}
+
+    @model_validator(mode="after")
+    def _paths_under_data_dir(self) -> "Settings":
+        if self.data_dir:
+            root = os.path.expanduser(self.data_dir)
+            for field, name in DATA_DIR_LAYOUT.items():
+                if field not in self.model_fields_set:
+                    setattr(self, field, os.path.join(root, name))
+        return self
 
     @property
     def resolved_public_base_url(self) -> str:

@@ -510,6 +510,21 @@ class DelegationManager:
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[:limit]
 
+    def in_flight(self) -> list[dict[str, Any]]:
+        """Delegations still running, for `/api/admin/activity`
+        (deploy-pipeline.md §7.3): the child is working, or its answer has not
+        yet been handed back to the parent."""
+        return [
+            {
+                "delegation_id": r.delegation_id,
+                "parent_session_id": r.parent_session_id,
+                "target_agent_name": r.target_agent_name,
+                "created_at": r.created_at,
+            }
+            for r in self._records.values()
+            if r.state == "running"
+        ]
+
     def get_delegation(self, delegation_id: str) -> DelegationRunState | None:
         return self._records.get(delegation_id)
 

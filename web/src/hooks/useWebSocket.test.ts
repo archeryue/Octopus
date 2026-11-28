@@ -213,3 +213,21 @@ describe("agent and application events", () => {
     expect(useSessionStore.getState().unseenFailedApplications).toEqual([]);
   });
 });
+
+describe("server_state", () => {
+  it("records where the install stands, defaulting anything malformed", () => {
+    handleWsMessage({
+      type: "server_state",
+      passive: true,
+      draining: "yes",
+      release: 7,
+      data_as_of: "2026-11-27T10:00:00+00:00",
+    });
+    expect(useSessionStore.getState().serverState).toEqual({
+      passive: true,
+      draining: false,
+      release: "",
+      data_as_of: "2026-11-27T10:00:00+00:00",
+    });
+  });
+});

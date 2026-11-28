@@ -131,6 +131,17 @@ class SchedulesMixin(DatabaseBase):
         await self.conn.commit()
         return [r for r in await self.load_schedules(user_id=UNSCOPED) if r["id"] in affected]  # unscoped: the rows this method just repointed, selected by id above
 
+    async def load_deferred_schedule_ids(self) -> list[str]:
+        """Schedules owed a fire that a release's drain held back
+        (deploy-pipeline.md §7.3), oldest first. Every account's: the runner
+        fires them all."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT id FROM schedules WHERE deferred_fire_at IS NOT NULL "
+            "ORDER BY deferred_fire_at"
+        )
+        return [row[0] for row in await cursor.fetchall()]
+
     async def update_schedule(self, schedule_id: str, **fields: Any) -> None:
         await self._ensure_connected()
         allowed = {
@@ -144,6 +155,7 @@ class SchedulesMixin(DatabaseBase):
             "enabled",
             "last_run_at",
             "last_run_session_id",
+            "deferred_fire_at",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:

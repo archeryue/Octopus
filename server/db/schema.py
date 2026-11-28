@@ -176,7 +176,10 @@ CREATE TABLE IF NOT EXISTS schedules (
     -- run" to what actually happened, and the runner refuses to start a fire
     -- while the previous one is still going (scheduler.md — overlap guard).
     last_run_session_id TEXT,
-    run_at TEXT  -- nullable ISO datetime; when set, fires once at that time then auto-deletes
+    run_at TEXT,  -- nullable ISO datetime; when set, fires once at that time then auto-deletes
+    -- A fire that came due while the install was draining for a release
+    -- (deploy-pipeline.md §7.3); run once after the drain, then cleared.
+    deferred_fire_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS backend_credentials (

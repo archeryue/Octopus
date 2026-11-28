@@ -33,6 +33,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from .config import settings
+from .instance import TurnsRefused, instance
 from .scoping import UNSCOPED
 from .workspace import paths_for
 
@@ -387,6 +388,12 @@ class ApplicationManager:
         and fire the build brief. Returns the row immediately — the app is
         `building` until the agent's turn ends (applications.md §4)."""
         db = self._require_db()
+        # Before anything is written: a build refused after its row exists
+        # would leave an application marked failed for no fault of its own.
+        try:
+            instance.refuse_turn(new_work=True)
+        except TurnsRefused as e:
+            raise ApplicationError(str(e), status_code=e.status_code) from None
         if self.session_mgr is None:
             raise ApplicationError("ApplicationManager not bound", status_code=500)
 
@@ -481,6 +488,12 @@ class ApplicationManager:
         session is gone (deleted), a fresh one is opened under the same agent
         and given the full brief again."""
         db = self._require_db()
+        # Before anything is written: a build refused after its row exists
+        # would leave an application marked failed for no fault of its own.
+        try:
+            instance.refuse_turn(new_work=True)
+        except TurnsRefused as e:
+            raise ApplicationError(str(e), status_code=e.status_code) from None
         if self.session_mgr is None:
             raise ApplicationError("ApplicationManager not bound", status_code=500)
         row = await self.get_application(app_id, user_id)

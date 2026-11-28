@@ -68,9 +68,25 @@ class ResearchManager:
         self.session_mgr: SessionManager | None = None
         self.db: Database | None = None
         self._tasks: dict[str, asyncio.Task] = {}
+        # job id -> its session, for as long as the job's task is alive.
+        self._task_sessions: dict[str, str] = {}
         # Jobs at once, per account (multi-tenancy-gaps.md H4): one global
         # semaphore let one account's research queue everyone else's.
         self._job_sems: dict[str | None, asyncio.Semaphore] = {}
+
+    def _forget(self, job_id: str) -> None:
+        self._tasks.pop(job_id, None)
+        self._task_sessions.pop(job_id, None)
+
+    def in_flight(self) -> list[dict[str, Any]]:
+        """The jobs running in this process — including the report's injection
+        at the end, which is still the job's task — for `/api/admin/activity`
+        (deploy-pipeline.md §7.3)."""
+        return [
+            {"id": jid, "session_id": self._task_sessions.get(jid)}
+            for jid, task in self._tasks.items()
+            if not task.done()
+        ]
 
     def bind(self, session_mgr: SessionManager, db: Database) -> None:
         self.session_mgr = session_mgr
@@ -129,7 +145,8 @@ class ResearchManager:
             self._run_job(job_id, session_id, question, session.user_id)
         )
         self._tasks[job_id] = task
-        task.add_done_callback(lambda _t, jid=job_id: self._tasks.pop(jid, None))
+        self._task_sessions[job_id] = session_id
+        task.add_done_callback(lambda _t, jid=job_id: self._forget(jid))
         row = await self.db.get_research_job(job_id)
         assert row is not None  # written immediately above
         return row

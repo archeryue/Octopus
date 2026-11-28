@@ -210,6 +210,20 @@ class SessionsMixin(DatabaseBase):
             "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
         )
 
+    async def load_unfinished_turns(self) -> list[tuple[str, int]]:
+        """(session id, last seq) for every session whose newest message does
+        not end a turn. A turn always ends with a system `result` or `error`
+        row, so anything else last means the process stopped mid-turn
+        (deploy-pipeline.md §7.4)."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT m.session_id, m.seq FROM messages m "
+            "JOIN (SELECT session_id, MAX(seq) AS seq FROM messages GROUP BY session_id) t "
+            "ON t.session_id = m.session_id AND t.seq = m.seq "
+            "WHERE NOT (m.role = 'system' AND m.type IN ('result', 'error'))"
+        )
+        return [(row[0], row[1]) for row in await cursor.fetchall()]
+
     async def append_message(
         self,
         session_id: str,

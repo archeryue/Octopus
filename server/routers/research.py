@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..auth import verify_token
 from ..deps import ScopeUser, SessionMgr
+from ..instance import TurnsRefused, instance
 from ..research import ResearchError, research_manager
 from ..sessions import SessionManager
 
@@ -50,6 +51,13 @@ async def start_research(
     """Launch a deep-research job. Returns immediately with the job row; the
     final report is injected into the session as a turn when it finishes."""
     await _own_session(session_manager, session_id, user_id)
+    # An agent asks for research from inside its turn (the MCP shim); that is
+    # the next step of work already in flight, which a drain lets finish. A
+    # person's `/research` into an idle session is new work, which it refuses.
+    try:
+        instance.refuse_turn(new_work=not session_manager.turn_in_flight(session_id))
+    except TurnsRefused as e:
+        raise HTTPException(e.status_code, str(e)) from None
     try:
         return await research_manager.start(session_id, req.question, user_id=user_id)
     except ResearchError as e:

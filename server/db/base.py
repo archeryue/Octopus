@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import sqlite3
@@ -320,6 +321,12 @@ class DatabaseBase:
         # withdraw the grant at the provider (multi-tenancy-gaps.md C6).
         ("custom_connectors", "revoke_url",
          "ALTER TABLE custom_connectors ADD COLUMN revoke_url TEXT"),
+        # deploy-pipeline.md §7.3 — a fire that came due while the install was
+        # draining for a release. Set instead of running it; the next process
+        # (or the end of the drain) runs it once and clears it. NULL on every
+        # existing row: nothing is owed.
+        ("schedules", "deferred_fire_at",
+         "ALTER TABLE schedules ADD COLUMN deferred_fire_at TEXT"),
     )
 
     # The tables above, for the backfill and for anything else that has to
@@ -367,6 +374,23 @@ class DatabaseBase:
         await self.conn.executescript(_SCHEMA)
         await self._apply_migrations()
         await self.conn.commit()
+
+    async def schema_fingerprint(self) -> str:
+        """A short digest of the migrations ledger, for `/health`
+        (deploy-pipeline.md §7.1): two databases at the same schema report the
+        same value. Also the query that proves the database answers."""
+        cursor = await self.conn.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        )
+        versions = "\n".join(row[0] for row in await cursor.fetchall())
+        return hashlib.sha256(versions.encode()).hexdigest()[:12]
+
+    async def newest_message_at(self) -> str | None:
+        """When the newest message was written — what "data as of" means for a
+        passive copy (deploy-pipeline.md §6)."""
+        cursor = await self.conn.execute("SELECT MAX(created_at) FROM messages")
+        row = await cursor.fetchone()
+        return row[0] if row else None
 
     async def _stamp(self, version: str) -> None:
         """Record a migration as applied. The ledger exists so "what has run"
