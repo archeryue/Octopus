@@ -1,236 +1,205 @@
-# Deploy & release pipeline — `octo-deploy`
+# Deploy & release pipeline — 由 EndlexAPI 驱动
 
-> **Status:** in-progress — 设计已定、尚未实现：不可变 release + 脱离 cgroup 的部署 run、canary、drain、自动回滚，以及给 Octopus 自己用的 `octo-deploy` CLI。
->
-> **已定（2026-11-27）：** ① 去 sudo 用 user unit + `enable-linger`（§9）；② bak 跑最新正式版本 tag，octo 跑 main（§8）；③ 门禁默认 hermetic pytest + vitest + tsc；④ drain 默认 10 分钟，超时就放弃这次部署（不强制）；⑤ 只有实例 owner 能部署，agent 调 `deploy`/`rollback` 要先经人确认。
+> **Status:** in-progress — 部署改由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。
+
+> **已定（2026-11-27，第二版）：**
+> ① **部署器不在 Octopus 里。** 发布页面和执行部署的进程都是 [EndlexAPI](https://github.com/archeryue/EndlexAPI)（`docs/design.md`），一个独立的 Go 程序，管这台机器上所有站点。取代第一版的 `octo-deploy` CLI + Deploy Application。
+> ② **Octopus 跑在 Docker 里。** 一个 image tag 就是一个 release。第一版的 user unit + `enable-linger` 不再需要。
+> ③ 门禁不变：hermetic pytest + vitest + tsc，在构建镜像时跑。
+> ④ drain 不变：默认 10 分钟，超时就放弃这次部署（不强制）。
+> ⑤ 只有实例 owner 能部署：EndlexAPI 在 Cloudflare Access 后面，只放行 owner。agent 触发部署推迟（§10）。
+> ⑥ **bak.endlex.ai 改为被动镜像：** 跑上一个稳定版本，数据是线上数据的副本，只看不跑（§6）。取代第一版的"bak 跑最新正式 tag、用自己的数据"。
+> ⑦ 每次发布约 3 秒停机可以接受。
 
 ## 1. 现状和真正的问题
 
 | 实例 | 域名 | 端口 | 代码从哪跑 | 数据 |
 |---|---|---|---|---|
 | `octopus-next.service` | octo.endlex.ai（日常） | 8090 | `~/octopus-user-1.0`（**就是开发 worktree，main 分支**） | `~/.octopus-dev/`（serve.env 里全是绝对路径） |
-| `octopus.service` | bak.endlex.ai（退路） | 8080 | `~/Octopus`（detached 在 `app-1.2`） | `~/octopus.db` + `~/.octopus/`（相对路径，CWD=`~`） |
+| `octopus.service` | bak.endlex.ai（退路） | 8080 | `~/Octopus`（detached HEAD） | `~/octopus.db` + `~/.octopus/`（相对路径，CWD=`~`） |
 
 部署今天 = 在机器上 `git pull && bun run build && sudo systemctl restart`。具体的毛病：
 
 1. **生产跑在开发目录里。** 在 `~/octopus-user-1.0` 里改一行 Python，下次重启就上线了；`bun run build` 一跑，`web/dist/` 当场就换了（SPA 是直接从磁盘读的）。没有"版本"这个概念，也就没法回滚。
 2. **重启要 sudo**，而且必须有人在终端里输密码，所以不可能从网页上触发。
 3. **重启会杀掉正在跑的 turn。** `session_manager` 不会恢复被打断的 turn（只有 research 有 `recover_interrupted`）。今天唯一的保护就是"别在 agent 干活时重启"。
-4. **它在自己身上动刀。** 一个 Octopus Application 的 backend 是 `octopus serve` 的子进程；如果它直接跑 `systemctl restart`，执行部署的那个进程也会被一起杀掉，跑到一半停住。
+4. **它在自己身上动刀。** 从 Octopus 内部触发部署，执行部署的进程会被它重启的东西一起杀掉。
 5. **构建不可复现。** 没有 `uv.lock`，每次 `pip install` 可能装出不一样的依赖树。
-6. **没有发布纪律。** 现在的 tag（`agent-0.x`、`app-1.x`、`session-1.0`、`user-1.0`）都是手打的，没有 release notes，也看不出哪个 tag 测过、哪个上过线。
+6. **没有发布纪律。** 现在的 tag（`agent-0.x`、`app-1.x`、`session-1.0`、`user-1.0`）都是手打的，看不出哪个测过、哪个上过线。
+
+另外两处陈旧信息，迁移时顺手改掉：`octopus-next.service` 的 `Description` 和 `~/.octopus-dev/serve.env` 的注释都还写着 `bak.endlex.ai`，它实际服务的是 `octo.endlex.ai`。
 
 ## 2. 目标
 
-- 从网页（一个 Octopus Application）对任意一个实例执行一次部署，能实时看到每一步、每一行日志，**看着自己的服务器重启也不断线**。
-- 每次部署都是一个**不可变的 release**，可以一条命令回滚（数据库也能回滚）。
+- 从**一个不是 Octopus 的页面**发布 Octopus。Octopus 坏了也能发布、能回滚。
+- 每次部署都是一个**不可变的 release**（一个 image tag），可以一键回滚。
 - 测试没过、新版本起不来、上线后健康检查失败——这些都**不会**让实例停在坏掉的状态。
-- 提供 CLI，第一使用方是 Octopus 本身（app backend，也包括 agent），所以输出以 JSON 为主，人读是第二位。
+- 发布时不打断正在跑的 turn（drain）。
 - 不需要手输 sudo。
 
-非目标见 §10。
+## 3. 分工：EndlexAPI 做什么，Octopus 做什么
 
-## 3. 总体结构
+第一版 §3.1 的原则是"部署器绝不能被它正在部署的东西搞坏"，所以把 CLI 装在独立 venv、把干活的进程放进独立 cgroup。这一版把这条原则贯彻到底：部署器干脆不在 Octopus 里，而是这台机器上一个独立的、管所有站点的程序。问题 4（在自己身上动刀）因此不存在了。
 
-```
-  Octopus Application "Deploy"  ──(app backend 调用)──►  octo-deploy CLI  ──►  runs/<id>/  (状态 + 日志)
-        ▲  轮询 / SSE 读取 runs/                               │
-        │                                                     │ systemd-run --user（脱离 octopus 的 cgroup）
-        │                                                     ▼
-        │                                         octo-deploy _exec <run-id>   ← 真正干活的进程
-        │                                                     │
-        └──────────── 重启后重新连上，从 runs/ 接着读 ◄────────┘ restart octopus-next / octopus
-```
+| EndlexAPI（仓库外） | Octopus（本仓库） |
+|---|---|
+| 页面、状态机、日志、锁 | §5 的镜像：`Dockerfile`、`uv.lock`、门禁 |
+| `git fetch`、`docker build`、image tag | §7.1 `/health` 报告版本、真的检查数据库 |
+| 数据库快照（SQLite backup API） | §7.2 passive 模式 `OCTOPUS_PASSIVE=1` |
+| passive 预检、drain、停旧启新、verify、回滚 | §7.3 drain：`/api/admin/activity` + `/api/admin/drain` |
+| Caddy 路由、bak 镜像的数据同步 | §7.4 被打断的 turn 在重启后给个交代 |
+| watchdog、经公网的外部探测 | §7.5 在 `docker stop` 里正确退出 |
 
-关键：**CLI 只负责"发起 + 查询"，干活的进程是一个 transient systemd unit**，和 octopus 不在同一个 cgroup，所以 octopus 重启时它还活着，自己做完验证，必要时自己回滚。UI 只是 `runs/` 目录的一个视图——页面断开、服务重启、浏览器关掉，都不影响 run 本身。
+EndlexAPI 自己没有数据库：当前版本 = 运行中容器的 image tag，可回滚列表 = `docker images octopus:*`。
 
-### 3.1 CLI 住在哪
-
-放在 Octopus 仓库里，单独做成一个包 `tools/octo-deploy/`（自己的 `pyproject.toml`，**零依赖 `server/`**，只用标准库）。但它**装在自己的稳定 venv 里**（`~/.octopus-deploy/venv`），不从正在被部署的那个 release 里运行。
-
-原因：部署器绝不能被它正在部署的东西搞坏。一个坏 release 可以把 server 弄崩，但不能顺手把回滚它的工具也弄崩。部署器升级是显式操作（`octo-deploy self-update --ref <sha>`），本身也有回滚。
-
-## 4. 磁盘布局
+## 4. 一次发布：状态机
 
 ```
-~/.octopus-deploy/
-  config.toml                 # 实例定义（§4.1）
-  venv/                       # 部署器自己
-  repo.git/                   # GitHub 的 bare mirror，fetch 只动这里
-  releases/
-    20261127T1530-6d6ba0b/    # release id = 时间 + 短 sha；建好之后只读
-      src/                    #   git archive 导出的源码（不是 worktree，没有 .git）
-      .venv/                  #   这个 release 自己的 venv（uv，按 uv.lock）
-      web/dist/               #   构建产物（构建完删掉 node_modules）
-      release.json            #   sha、ref、构建时间、门禁结果、schema 指纹
-  instances/
-    octo/current -> ../../releases/20261127T1530-6d6ba0b
-    octo/history.ndjson       # 每次切换一行：from、to、run_id、时间
-    bak/current  -> ...
-  snapshots/octo/<run-id>/    # 切换前的数据库快照
-  runs/<run-id>/
-    run.json                  # 状态机当前状态（原子写：先写 tmp 再 rename）
-    events.ndjson             # 只追加的事件流
-    steps/<step>.log          # 每一步的完整 stdout/stderr
-  lock                        # flock：同一时间每个实例只允许一个 run
+queued → fetch → build(含门禁) → preflight → drain → snapshot → stop → start → verify → mirror → done
+           │          │               │          │                              │
+           └──────────┴──── 失败 ──────┴──────────┘                              └─ 失败 → rollback → rolled_back
+                  （此前线上一点没动：直接 failed）                          （线上已经切了：自动回滚）
 ```
 
-systemd unit 改成指向 `current`：
-
-```ini
-WorkingDirectory=/home/start-up/.octopus-dev        # 数据目录，不再是代码目录
-ExecStart=/home/start-up/.octopus-deploy/instances/octo/current/.venv/bin/octopus serve
-```
-
-切换 = 原子地换一下 symlink（`ln -sfn` 到临时名，再 `rename`）+ 重启。回滚 = 把 symlink 换回去 + 重启。release 是共享的：同一个 sha 只构建一次，两个实例都能用。
-
-磁盘占用：每个 release 约 200 MB（venv 185 MB + dist）。默认保留每个实例最近 5 个、外加当前和上一个指向的 release；`gc` 负责清理。磁盘剩 789 GB，不是约束。
-
-### 4.1 `config.toml`
-
-```toml
-[instances.octo]
-unit        = "octopus-next.service"
-port        = 8090
-env_file    = "/home/start-up/.octopus-dev/serve.env"
-data_dir    = "/home/start-up/.octopus-dev"
-databases   = ["octopus.db", "octopus-metrics.db"]   # 相对 data_dir
-track       = "main"                                  # 默认部署的 ref
-gates       = ["pytest-hermetic", "vitest", "tsc"]    # 必须过的测试门禁
-public_url  = "https://octo.endlex.ai"
-
-[instances.bak]
-unit        = "octopus.service"
-port        = 8080
-...
-track       = "app-1.2"
-```
-
-## 5. 一次部署 run：状态机
-
-```
-queued → fetch → build → test → snapshot → canary → drain → switch → verify → done
-                   │       │                  │        │               │
-                   └───────┴──── 失败 ─────────┴────────┘              └─ 失败 → rollback → rolled_back
-                        （此前线上一点没动：直接 failed）            （线上已经切了：自动回滚）
-```
-
-**关键不变量：`switch` 之前的任何失败，线上实例一个字节都没动过。** 只有 `switch` 和 `verify` 会碰线上，而这两步失败都会自动回滚。
+**关键不变量：`stop` 之前的任何失败，线上实例一个字节都没动过。** 只有 `stop`/`start`/`verify` 会碰线上，而它们失败都会自动回滚。
 
 | 步骤 | 做什么 | 失败时 |
 |---|---|---|
-| `fetch` | `git fetch` 到 `repo.git`，把 ref 解析成 sha；sha 已经有 release 就跳过 build/test（门禁结果复用 `release.json`） | failed |
-| `build` | `git archive` 导出 → `uv sync --frozen`（需要先在仓库里加 `uv.lock`）→ `bun install --frozen-lockfile && bun run build` → 删 `node_modules` → 写 `release.json` | failed，删掉半成品目录 |
-| `test` | 跑实例配置的门禁：`pytest -m "not real"`（~34 s）、`bun run test`、`tsc --noEmit`；可选 `e2e:fast`。real-LLM 那一层不作为门禁（要登录态、慢、花钱） | failed |
-| `snapshot` | 用 SQLite **online backup API** 备份 `databases` 里的每个库（WAL 模式下运行中也安全，不是 `cp`）；记下 schema 指纹（`sqlite_master` 的哈希） | failed |
-| `canary` | 新 release 在临时端口上启动，**连的是快照的副本**，开 `OCTOPUS_CANARY=1`（§7.2）：验证它能起来、迁移能在真实数据上跑通、`/health` 返回新 sha、首页和几个只读 API 正常。然后关掉、删副本 | failed |
-| `drain` | 轮询 `GET /api/admin/activity`，等正在跑的 turn / bg task / research / delegation 归零。期间服务进入 drain 模式：新 turn 返回 503 "正在更新，约 30 秒"，UI 显示横幅。超时（默认 10 分钟）就 failed 并退出 drain，**除非** 传了 `--force` | failed（退出 drain） |
-| `switch` | 换 symlink，`systemctl --user restart <unit>` | rollback |
-| `verify` | 60 秒内 `/health` 必须返回 200，且 `sha` 等于目标 sha；之后连续 30 秒保持健康；`journalctl` 里这段时间没有 traceback；`public_url` 经隧道可达 | rollback |
-| `rollback` | symlink 换回去 + 重启 + 再 verify 一遍旧版本。**数据库默认不回滚**（见下） | 极端情况：rollback 之后也不健康 → `broken`，最高级别通知 |
+| `fetch` | 把 ref 解析成 sha；`octopus:<日期>-<短sha>` 已存在就跳过 build | failed |
+| `build` | `docker build`，门禁在构建阶段里跑（§5.1）。门禁不过，镜像就不会产生 | failed |
+| `preflight` | 用 backup API 把线上库复制到临时目录，**在容器里挂载成 `/home/start-up/.octopus-dev`**（库里存的绝对路径照样有效，又碰不到线上文件），新镜像以 `OCTOPUS_PASSIVE=1` 在备用端口启动：迁移在真实数据上跑通、`/health` 返回新 sha、首页和几个只读 API 正常。然后删容器、删副本 | failed |
+| `drain` | 轮询 `GET /api/admin/activity`，等正在跑的 turn / bg task / research / delegation 归零。期间服务处于 drain 模式（§7.3）。超时（默认 10 分钟）就 failed 并退出 drain | failed（退出 drain） |
+| `snapshot` | 再做一次快照，存到 EndlexAPI 的快照目录。放在 drain 之后，离切换最近，丢的数据最少 | failed（退出 drain） |
+| `stop` | `docker stop`（§7.5），等容器确实退出。**同一时间绝不允许两个 Octopus 连同一个库** | rollback |
+| `start` | 用新镜像启动容器，挂载线上数据 | rollback |
+| `verify` | 60 秒内 `/health` 返回 200 且 `sha` 等于目标 sha；之后连续 30 秒保持健康；`public_url` 经隧道可达 | rollback |
+| `mirror` | 用刚被替下的镜像和 `snapshot` 那份快照刷新 bak 镜像（§6）。失败只告警，不影响线上 | 告警 |
+| `rollback` | 停掉新容器，用上一个镜像启动，再 verify 一遍 | 回滚之后也不健康 → `broken`，最高级别通知 |
 
-**数据库回滚策略。** 迁移都是只加不减的（`ADD COLUMN`），所以旧代码通常能直接跑在新 schema 上，回滚代码就够了，而且不会丢掉切换之后写入的数据。只有当 schema 指纹变了**并且**旧版本在 verify 中起不来时，自动回滚才会恢复快照——这时快照只有几分钟前的，代价可以接受。手动的 `rollback --restore-db` 一律要求显式确认，并且在 `plan` 里明确告诉你会丢掉哪个时间点之后的数据。
+**数据库回滚策略（沿用第一版）。** 迁移都是只加不减的（`ADD COLUMN`），旧代码通常能直接跑在新 schema 上，所以回滚代码就够了，也不会丢掉切换之后写入的数据。只有当 schema 指纹变了**并且**旧版本在 verify 中起不来时，自动回滚才恢复快照——这时快照只有一两分钟前的。verify 通过之后的手动回滚要恢复数据库，一律要求显式确认，并且明确告诉你会丢掉哪个时间点之后的数据。
 
-**取消。** `cancel` 在 `switch` 之前都能立即生效（杀掉当前步骤，清理现场）。到了 `switch` 之后就不接受取消了——想撤就等它完成，再 `rollback`。
+**停机时间。** `stop` 到 `verify` 的 `/health` 第一次通过，约 3 秒（2026-11-27 开机时，systemd 启动到 "Application startup complete" 是 10:33:07 → 10:33:10）。drain 之后没有 turn 在跑，所以这 3 秒不打断任何东西。
 
-## 6. CLI
+## 5. 镜像
 
-所有命令都支持 `--json`；app 只用 `--json`，人用默认的表格输出。JSON 带 `"schema": 1`，以后改格式要升版本号。
+### 5.1 `Dockerfile`（多阶段）
 
-```
-octo-deploy instances                          # 每个实例：current release、sha、健康状态、uptime、正在跑的 run
-octo-deploy status <instance>
+- **构建阶段：** `uv sync --frozen`（需要先在仓库里加 `uv.lock`）；`bun install --frozen-lockfile && bun run build`；然后跑门禁 `pytest -m "not real"`、`bun run test`、`bun run typecheck`。real-LLM 那一层不作为门禁（要登录态、慢、花钱）。
+- **运行阶段：** 只带 `.venv`、`server/`、`web/dist/`，不带 `node_modules` 和测试。构建参数 `GIT_SHA` 写进镜像里的 `release.json`，`/health` 读它（§7.1）。
+- **以 UID 1000 运行，`HOME=/home/start-up`**，所以容器里写出的文件在宿主机上仍然属于 `start-up`。
 
-octo-deploy plan <instance> [--ref <ref>]      # 演练：要上线哪些 commit、改了哪些文件、schema 有没有变、
-                                               #   要跑哪些门禁、当前有多少活跃 turn。不动任何东西
-octo-deploy deploy <instance> [--ref <ref>] [--gates a,b] [--skip-tests] [--no-canary]
-                              [--drain-timeout 10m] [--force]
-                                               # 立即返回 {"run_id": ...}；真正的 run 在 transient unit 里跑
-octo-deploy rollback <instance> [--to <release-id>] [--restore-db]
-                                               # 本身也是一个 run，走 snapshot→switch→verify
+### 5.2 agent 工具链
 
-octo-deploy runs [--instance x] [--limit n]
-octo-deploy run <run-id>                       # run.json：状态、每一步的起止时间和结果
-octo-deploy events <run-id> [--follow] [--since <seq>]   # NDJSON 事件流，app 用它做实时视图
-octo-deploy logs <run-id> [--step build] [--follow]
-octo-deploy cancel <run-id>
+容器里的 agent 只能用镜像里装了的东西。这是容器化最大的成本，也带来一个好处：agent 不再直接作用在宿主机上。
 
-octo-deploy releases [--instance x]            # 已构建的 release、各自的门禁结果、在哪些实例上跑过
-octo-deploy release cut <version> [--ref <sha>] [--notes-file f]   # 发布，见 §8
-octo-deploy release list
+镜像要装的东西，按 `bg_tasks` 里 1,116 条历史命令统计（这只是下限——agent 在 CLI 内部直接执行的命令不经过 bg task，不在表里）：
 
-octo-deploy adopt <instance> --from <dir>      # 一次性：把现在手动部署的目录收编成第一个 release（§11）
-octo-deploy gc [--keep 5]
-octo-deploy doctor                             # 检查 linger、unit、权限、磁盘、uv/bun 在不在、配置是否合法
-octo-deploy self-update [--ref <ref>]
-```
+- **两个 CLI：** `claude`（宿主机上是原生安装的 `~/.local/share/claude/versions/2.1.332`）和 `codex`（npm 包）。版本在 Dockerfile 里固定；升级 CLI 就是发一个新版本。
+- **语言和包管理：** Python 3.12 + `uv`、`pytest`；Node 22 + `npm`/`npx`、`bun`。
+- **开发工具：** `git`、`gh`、`curl`、`ripgrep`，以及常规 coreutils。
+- **`gcloud`**：103 条 bg task 用过，最近一次是 2026-11-27。登录态在 `~/.config/gcloud`，要挂载（§5.3）。
+- **Playwright 浏览器**：139 条 bg task 跑过 Playwright（agent 在 sandbox 里跑 Octopus 自己的 e2e）。浏览器和系统依赖约 500 MB；装进镜像，或者明确决定 agent 不再在 Octopus 里跑 e2e。
 
-**事件格式**（`events.ndjson`，每行一个，`seq` 单调递增，方便断线续读）：
+清单写在 Dockerfile 里，加工具就是改 Dockerfile 发版本。
 
-```json
-{"seq": 41, "ts": "2026-11-27T15:31:02Z", "run_id": "r_…", "type": "step_started", "step": "test"}
-{"seq": 42, "ts": "…", "type": "log", "step": "test", "stream": "stdout", "line": "1194 passed in 33.8s"}
-{"seq": 43, "ts": "…", "type": "step_finished", "step": "test", "ok": true, "duration_ms": 35120}
-{"seq": 57, "ts": "…", "type": "state", "state": "drain", "detail": {"active_turns": 2}}
+### 5.3 数据和挂载
+
+**镜像里不放任何持久数据。** 镜像只读，容器的可写层在删容器时一起删掉——而每次发布和回滚都会删容器。
+
+```yaml
+volumes:
+  - /home/start-up/.octopus-dev:/home/start-up/.octopus-dev   # 全部状态，按原路径
+  - /home/start-up/.claude:/home/start-up/.claude              # claude 登录态
+  - /home/start-up/.claude.json:/home/start-up/.claude.json
+  - /home/start-up/.config/gcloud:/home/start-up/.config/gcloud
+ports:
+  - "127.0.0.1:8090:8090"
+init: true
+stop_grace_period: 30s
 ```
 
-**退出码**：0 成功；1 run 失败（线上没变）；2 已回滚；3 broken；4 用法错误；5 被锁住（同实例已有 run）。
+- **按原路径挂载。** 库里存的是绝对路径：`sessions.working_dir`、`bg_tasks.working_dir`、`applications.app_dir`、`users.extra_roots`，`serve.env` 里也是。2026-11-27 检查过，所有活跃的路径都在 `/home/start-up/.octopus-dev/` 下（`bg_tasks` 里 653 条指向别处的记录都是 2026-09-29 之前的历史）。按原路径挂载，一个字都不用改。
+- **整个目录挂载，不单独挂 `.db` 文件。** SQLite 的 `-wal`、`-shm` 必须和主文件在一起。
+- **`master.key` 留在数据目录里，**绝不进镜像、绝不进 git。
+- **Codex 登录态**是 `~/.octopus-dev/codex-serve`，已经在数据目录里。
+- **绝不把 Docker socket 挂进 Octopus 容器。** 挂了就等于让 agent 拿到宿主机 root。
+
+要有一条测试钉住：`settings` 里每一个 `*_dir` / `*_path` 都来自环境变量，没有一个默认值落在数据目录之外。这样"所有状态都在挂载里"是被检查过的事实，而不是一个约定。
+
+## 6. bak.endlex.ai：被动镜像
+
+bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧版本的行为和数据。它不是第二个线上站点：线上要回滚，就在 octo 上执行回滚，而不是切到 bak。
+
+- **数据是副本：** EndlexAPI 每次发布后用 §4 `snapshot` 那份快照刷新——那是旧版本最后写入的数据，schema 也是旧版本认识的。其他目录用 `rsync --delete` 同步。副本在宿主机的另一个目录里，在容器里挂载成 `/home/start-up/.octopus-dev`，路径全部有效，又碰不到线上文件。
+- **可选的每晚刷新**，只在线上快照的 `schema_migrations` 和镜像里的完全一致时才做。
+- **以 `OCTOPUS_PASSIVE=1` 运行**（§7.2），并显示横幅："这是 `<tag>` 的镜像，数据截至 `<时间>`，改动会被丢弃"。
+- **不挂载任何 CLI 登录态。** `serve.env` 里那条注释说的就是这个坑：另一个安装刷新 token，会让 provider 轮换掉线上正在用的那个。没有登录态，turn 会干净地失败。
+
+两个容器不可能连同一个库：bak 永远用自己的副本。
 
 ## 7. 需要 Octopus 服务端配合的改动
 
-### 7.1 `/health` 报告版本
+### 7.1 `/health` 报告版本，并真的检查
+
+今天的 `/health` 不检查任何东西，直接返回 `{"status": "ok"}`。改成：
 
 ```json
-{"status": "ok", "sha": "6d6ba0b…", "release": "20261127T1530-6d6ba0b", "schema": "a91f…", "started_at": "…"}
+{"status": "ok", "sha": "6d6ba0b…", "release": "2026-11-28-6d6ba0b", "schema": "a91f…",
+ "started_at": "…", "passive": false}
 ```
 
-sha 由 build 步骤写进 release 目录，server 启动时读取。`verify` 靠这个确认"真的是新版本在响应"，而不是旧进程还没死。
+- 只有在数据库能应答、迁移已经跑完时才返回 200。
+- `sha` 和 `release` 读自镜像里的 `release.json`；不在镜像里运行（开发时）就报 `"dev"`。
+- `schema` 是 `schema_migrations` 的指纹，EndlexAPI 用它决定 bak 能不能每晚刷新、回滚要不要恢复快照。
+- `verify` 靠 `sha` 确认"真的是新版本在响应"。
 
-### 7.2 Canary 模式：`OCTOPUS_CANARY=1`
+### 7.2 Passive 模式：`OCTOPUS_PASSIVE=1`
 
-一个连着真实数据副本启动的进程，绝对不能产生对外的副作用。canary 模式下 lifespan 跳过：scheduler（不然会按时发 Gmail 摘要）、notifiers、connector token 刷新（会轮换真实的 refresh token——`serve.env` 里 codex home 那条注释说的就是这种坑）、app backend supervisor、bg tasks、research 恢复、tunnel、metrics sampler；并且拒绝启动任何 turn。只保留：迁移、HTTP、静态文件。必须有测试钉住"canary 模式下以上每一项都没启动"。
+（第一版叫 `OCTOPUS_CANARY`。现在 preflight 和 bak 镜像都用它，所以改名。）
+
+一个连着真实数据副本的进程，绝对不能产生对外的副作用——`master.key` 能解密所有已存的连接器 token，副本里有 7 个启用的 schedule。passive 模式下 lifespan 跳过：scheduler、notifiers、connector token 刷新、app backend supervisor、bg tasks、research 恢复、tunnel、metrics sampler；拒绝启动任何 turn；拒绝任何调用连接器的工具。只保留：迁移、HTTP、静态文件、只读 API。
+
+前端显示一条常驻横幅，内容来自 `/health`（`passive`、`release`）和副本的时间。必须有测试钉住"passive 模式下以上每一项都没启动"。
 
 ### 7.3 Drain：`GET /api/admin/activity` + `POST /api/admin/drain`
 
 - `activity`：正在跑的 turn（session id、agent、已经跑了多久）、bg task、research job、进行中的 delegation，以及接下来 15 分钟内要触发的 schedule。
-- `drain {on: true}`：新 turn 返回 503 + 一个 WS 广播，UI 显示"Octopus 正在更新"的横幅；已经在跑的不受影响。`drain` 状态只存在内存里，重启后自然清除。
-- 两个接口都只对**部署者身份**开放（§9）。
+- `drain {on: true}`：新 turn 返回 503 + 一个 WS 广播，UI 显示"Octopus 正在更新"的横幅；已经在跑的不受影响；drain 期间到点的 schedule 推迟到重启之后。`drain` 状态只存在内存里，重启后自然清除。
+- **认证：一个专门的部署 token**（`OCTOPUS_DEPLOY_TOKEN_FILE` 指向的文件），只对 `/api/admin/*` 有效。EndlexAPI 是机器调用方，不应该持有 owner 的密码或会话。这两个接口是实例级别、不属于任何账户的——tenant-isolation 的结构性测试（"no route may go unscoped"）要为 `/api/admin/*` 显式开一个例外，并且测试这个例外只认部署 token。
+- 容器里的请求来自 Docker 网桥，不是 127.0.0.1，所以不能靠来源地址做认证。
 
-### 7.4 打断的 turn 在重启后给个交代
+### 7.4 被打断的 turn 在重启后给个交代
 
-即使有 drain，`--force` 或者崩溃还是会打断 turn。重启后把还处于 running 状态的 turn 标记为 `interrupted`，在对话里留一条系统消息（"这个 turn 被一次部署打断了"），而不是让它永远转圈。这本身就是一个独立的 bug，不只是为了部署。
+即使有 drain，崩溃或 watchdog 重启还是会打断 turn。重启后把还处于 running 状态的 turn 标记为 `interrupted`，在对话里留一条系统消息（"这个 turn 被一次重启打断了"），而不是让它永远转圈。这本身就是一个独立的 bug，不只是为了部署。
+
+### 7.5 在 `docker stop` 里正确退出
+
+- `docker stop` 先发 SIGTERM，宽限期过了才 SIGKILL。uvicorn 收到 SIGTERM 会走 lifespan 的关闭流程（`stop_all_held_processes`、`backend_supervisor.shutdown()`、`db.close()` 等）。宽限期设 30 秒；drain 之后这一步应该很快。
+- **`init: true`。** Octopus 会起大量子进程（CLI、bg task、app backend），容器里的 PID 1 必须能回收僵尸进程。
+- 测试：发 SIGTERM 之后，所有子进程都退出、数据库正常关闭（WAL 已 checkpoint）。
 
 ## 8. 发布（release）
 
-**部署**是"把某个 sha 放到某个实例上"。**发布**是"宣布某个 sha 是一个版本"。两件事分开。
-
-`release cut user-1.1 --ref <sha>`：
-
-1. 前置条件：这个 sha **在某个实例上 verify 成功过**（查 `history.ndjson`）。没上过线的东西不能叫版本；`--allow-undeployed` 可以绕过，但会写进 release notes。
-2. 生成 release notes：上一个同系列 tag 到这个 sha 之间的 commit，按 conventional-commit 前缀分组（`feat` / `fix` / `docs`…）。app 可以再让 agent 把它润色成人话（通过已有的 app→agent 接口），CLI 本身不调模型。
-3. 打 annotated tag，push 到 origin，`gh release create`。
-4. 记录到 `release.json`，于是 `releases` 能显示"这个 release 就是 user-1.1"。
-
-这样之后 `deploy bak --ref user-1.1` 就有意义了：bak 永远跑"最后一个正式版本"，octo 跑 main。
+**部署**是"把某个 sha 放到某个实例上"。**发布**是"宣布某个 sha 是一个版本"。image tag（`octopus:<日期>-<短sha>`）解决了"部署单位"的问题；正式版本号和 release notes 推迟（§10）。
 
 ## 9. 权限和安全
 
-- **去掉 sudo：把两个 Octopus 服务迁成 user unit**（`~/.config/systemd/user/`），一次性 `sudo loginctl enable-linger start-up`，让 user manager 开机就起，不用等登录。之后 `systemctl --user restart` 不需要任何特权，transient unit 也是 `systemd-run --user`。cloudflared 保持系统服务不动。（备选：sudoers 里给精确的几条 `systemctl restart <unit>` 开 NOPASSWD。能用但更脆，不推荐。）
-- **谁能部署。** 能部署 = 能在这台机器上以 `start-up` 身份执行任意代码。Octopus 现在是多租户的，所以 Deploy app 的 backend 必须校验调用者是**实例 owner**（`users` 表里第一个 / admin 账户），不能只看"能打开这个 app"。`/api/admin/*` 同理。
-- **agent 也能调。** Octo 可以用这个 CLI，这很有用（"部署一下 main"）。但 `deploy` / `rollback` 碰的是线上，所以 agent 调用时走 AskUserQuestion 让人确认；`plan` / `status` / `runs` 这些只读命令随便用。
-- CLI 不开任何网络端口。它唯一的入口就是本机进程调用。
+- **没有 sudo。** EndlexAPI 通过 Docker socket 管理容器，Octopus 自己不需要任何特权。
+- **谁能部署：** 只有能打开 EndlexAPI 页面的人，也就是 Cloudflare Access 里的 owner。
+- **agent 碰不到部署。** EndlexAPI 只监听宿主机的 127.0.0.1，容器里够不到；Docker socket 也不挂进来。
 
-## 10. 这份设计不做的事
+## 10. 这份设计不做 / 推迟的事
 
-- **零停机（蓝绿）。** SQLite 只能有一个写者，两个版本不能同时连同一个库服务流量。重启的停机时间约 5–10 秒，drain 保证这段时间里没有 turn 被打断。这是数据库选型决定的，不是偷懒；真要零停机，前提是先换掉 SQLite。
-- **多机器 / 容器化。** 就一台 WSL 机器。
-- **定时自动部署 / push 即部署。** 有了 CLI，以后挂个 Octopus schedule 就是一行的事；但"什么时候允许自动上线"需要用户做决定，现在不定。
+- **零停机（蓝绿）。** 两个 Octopus 进程不能连同一个库：第二个进程启动时会把第一个正在跑的 bg task 和 research 标记为中断（`bg_task_manager.start()`、`research_manager.recover_interrupted()`），每个 schedule 会触发两次（两份 APScheduler），还会在第一个进程还在用的库上跑迁移；会话和 CLI 进程只存在于单个进程的内存里，交接不了。这是单进程架构决定的，不只是 SQLite 的单写者限制。每次发布约 3 秒停机，已接受。
+- **agent 触发部署**（第一版 ⑤ 的"agent 调用前要人确认"）。EndlexAPI 故意让容器里够不到它；要给 agent 一个入口，需要先决定入口长什么样、确认怎么做。推迟到用户决定。
+- **正式版本号 + release notes**（第一版的 `release cut`）。它的前置条件是"这个 sha 在某个实例上 verify 成功过"，而 EndlexAPI 不存部署历史。等有了真正的需求再定历史放在哪里（比如 git tag 本身）。
+- **push 即部署 / 定时自动部署。** "什么时候允许自动上线"需要用户做决定。
 
-## 11. 迁移步骤（一次性）
+## 11. 迁移步骤（Octopus 这边）
 
-1. 仓库：加 `uv.lock`；`tools/octo-deploy/` 包和测试；服务端 §7 的四处改动和测试。
-2. 机器：`enable-linger`；装部署器 venv；写 `config.toml`。
-3. 把**当前正在跑的东西**原样导入成 release（`octo-deploy adopt octo --from ~/octopus-user-1.0`），作为第一个回滚目标。
-4. 把两个 system unit 换成指向 `current` 的 user unit（这一步会有一次重启）。
-5. `~/octopus-user-1.0` 从此只是开发 worktree，不再和线上有任何关系。
-6. 建 Deploy Application（你来做，§6 的 `--json` 和 `events` 就是它的全部数据源）。
+1. 加 `uv.lock`；§7 的五处改动和各自的测试；`Dockerfile` 和 `.dockerignore`。
+2. 本地构建镜像，用 `OCTOPUS_PASSIVE=1` 在 `~/.octopus-dev` 的副本上跑一遍，确认 §5.2 的工具链够用（拿一个真实 session 的常见操作走一遍）。
+3. 生成部署 token 文件，交给 EndlexAPI。
+4. 由 EndlexAPI 接管：停掉 `octopus-next.service`（并 `disable`），以 `exclusive` 模式用新镜像启动 octo。这一步会有一次重启。
+5. 旧的 bak 安装（`octopus.service`、`~/Octopus`、`~/octopus.db`、`~/.octopus/`）归档后停用；之后的第一次发布会创建新的 bak 镜像。
+6. `~/octopus-user-1.0` 从此只是开发 worktree，不再和线上有任何关系。

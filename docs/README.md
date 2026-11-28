@@ -35,7 +35,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 |---|---|---|
 | [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Design: a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
 | [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | in-progress | Design: an Agent becomes one continuous entity — a Ledger of all its work, an Agent Chat and Channels behind a Router, and hand-made sessions left direct and free. |
-| [Deploy & release pipeline — `octo-deploy`](plans/deploy-pipeline.md) | in-progress | 设计已定、尚未实现：不可变 release + 脱离 cgroup 的部署 run、canary、drain、自动回滚，以及给 Octopus 自己用的 `octo-deploy` CLI。 |
+| [Deploy & release pipeline — 由 EndlexAPI 驱动](plans/deploy-pipeline.md) | in-progress | 部署改由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。 |
 | [Devices](plans/devices.md) | in-progress | Design: machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octo device …` and a small outbound-connecting daemon, `octod`. |
 | [Multi-tenancy, second pass: Connectors, Schedules, Harness](plans/multi-tenancy-gaps.md) | in-progress | Proposal: close the gaps a read-only review found where accounts can reach each other's work through the Manage surfaces, and make each class of gap structurally impossible. |
 | [/fork — duplicate a session onto a copied working directory](plans/session-fork.md) | shipped | Duplicate a session onto an independent full copy of its working directory. |
