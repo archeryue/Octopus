@@ -75,7 +75,7 @@ Concretely, three rules hold for every version of the protocol:
   that only a remote provider implements is a feature the single-box install
   silently lacks.
 * **The conformance suite has two tiers.** *Functional* cases — exec shapes,
-  signalling, ports, callbacks, the complete-environment rule, confinement,
+  signalling, ports, callbacks, the base-environment rule, confinement,
   state surviving `release` — bind every provider, `LocalRuntime` included.
   *Isolation* cases — one tenant cannot read another's files, processes or
   network — bind only a provider that claims isolation. `LocalRuntime` claims
@@ -198,7 +198,8 @@ class Runtime(Protocol):
 class ExecSpec:
     tenant: TenantId               # an account id, or None for the install itself
     argv: Sequence[str]
-    env: Mapping[str, str]         # the COMPLETE environment — see below
+    env: Mapping[str, str]         # what this execution adds — see below
+    base: Literal["agent", "minimal"] = "agent"  # the runtime's base env under it
     cwd: str | None = None
     stdin: Literal["devnull", "pipe", "inherit"] = "devnull"
     stderr: Literal["pipe", "stdout"] = "pipe"   # "stdout" = one merged log stream
@@ -233,21 +234,43 @@ every `exec`, and `release` once every execution it handed out has been awaited
 to the end and `runtime_release_grace_seconds` has passed with nothing new. The
 provider is chosen by `runtime_provider`: `local`, or `package.module:Class`.
 
-**`env` is the complete environment.** The provider adds nothing from the
-server's own environment, because for any provider but `LocalRuntime` the
-server's environment is the operator's: `OCTOPUS_AUTH_TOKEN`, the master-key
-path, every secret the service was started with. Today three call sites build
-the child's environment as `os.environ.copy()` plus overrides
-(`harness/claude_code.py:328`, `harness/codex.py:205`, `harness/run.py:111`) —
-on one box that is isolation level A, accepted by `multi-tenancy.md` §2; handed
-to another tenant's VM it is the operator's keys shipped to a customer.
-Inheritance is therefore the **caller's** explicit act, never the runtime's
-implicit one. §10 keeps step 2 a pure refactor by having those callers pass
-`os.environ` themselves, and makes the allowlist its own, later step.
+**The base environment is the runtime's; `env` is what Octopus adds.** A
+child's environment is a base the runtime supplies, with `ExecSpec.env` laid
+over it (`env` wins). The server's own environment is never sent: for any
+provider but `LocalRuntime` it is the operator's — `OCTOPUS_AUTH_TOKEN`, the
+master-key path, `GH_TOKEN`, an `ANTHROPIC_API_KEY`, every secret the service
+was started with — and on another tenant's VM that would be the operator's keys
+shipped to a customer. A remote provider's base comes from the machine the work
+runs on, which is where `PATH`, `HOME` and the toolchain actually are.
 
-The same rule bounds what a caller may put in `env`: the tenant's own
-credential (its Claude token, its `CODEX_HOME`), its own MCP bearer, its own
-paths. Nothing that belongs to the install or to another tenant.
+Two bases, chosen per execution with `base`:
+
+| `base` | For | `LocalRuntime` gives |
+|---|---|---|
+| `agent` (default) | a model CLI and everything it runs; `bg_run`; `git`; `codex login` | `child_env.agent_env(os.environ)`: the operator's shell minus `OCTOPUS_*` |
+| `minimal` | code the operator did not write: an Application's `install.sh` / `start.sh` | `PATH`, `HOME`, `LANG` from the server's environment, with fallbacks |
+
+`agent` passes the operator's shell through on purpose: an agent works in it,
+and its tools need the operator's `PATH`, proxies, locale, toolchains and the
+CLIs' own variables (`ANTHROPIC_*`, `CLAUDE_*`, `CODEX_*`). An allowlist would
+have to guess every one of those and break the first agent whose tool needed a
+variable nobody listed — so on one box nothing changes, and `OCTOPUS_*` (the
+server's configuration, by `env_prefix`) is what is withheld. `minimal` is
+today's `app_backends.script_env` allowlist, with its values now taken from the
+runtime's base instead of read off the server's process.
+
+Either way, **no `OCTOPUS_*` variable from the server's environment is in any
+base**. Octopus's own variables reach a child only through `env`, named by the
+caller: the tenant's credential (its Claude token, its `CODEX_HOME`), its MCP
+bearer, its paths, an Application's scoped `OCTOPUS_APP_TOKEN` and the
+`callback_base()` URL. Nothing in `env` belongs to the install or to another
+tenant.
+
+This replaces an earlier rule — "`env` is the complete environment, and
+inheritance is the caller's explicit act" — that would have had every caller
+pass `{**os.environ, ...}` and later swap it for an allowlist. That holds for a
+remote provider and breaks the single box; this holds for both. It is decided
+before `runtime-1.0` is published, so it is not a protocol revision.
 
 Two deliberate omissions.
 
@@ -437,10 +460,11 @@ model can reach it, or the prompt silently points at nothing.
    criterion, not a nice-to-have.
 2. **Route the seven call sites through `exec()`.** One at a time, each with
    its existing tests. `tunnel.py` is explicitly untouched. Each caller passes
-   its environment **explicitly**: the three that use `os.environ.copy()` today
-   pass `{**os.environ, **overrides}` themselves (§4), so the inheritance is
-   still there — byte-for-byte — but now visible at the call site instead of
-   hidden in the runtime.
+   only what it adds, and its `base` (§4): the sites that built
+   `os.environ.copy()` plus overrides pass the overrides with `base="agent"`,
+   and the Application scripts pass theirs with `base="minimal"`. What reaches
+   the child on one box is unchanged — `agent_env(os.environ)` is what those
+   sites already passed on `main`.
 3. **`expose()` for Application backends** (§6), replacing `_free_port()` at
    its one call site.
 4. **`callback_base()` at the three sites that hand the server's address to
@@ -462,8 +486,11 @@ model can reach it, or the prompt silently points at nothing.
      `expose().dial`;
    * **callback round-trip**: a child in the runtime reaches
      `callback_base()` and gets the server's answer;
-   * **environment isolation**: a variable set in the server process and not
-     passed in `ExecSpec.env` is absent in the child;
+   * **environment**: `ExecSpec.env` reaches the child and wins over the base;
+     an `OCTOPUS_*` variable set in the server process is absent under both
+     bases; under `minimal`, nothing beyond the minimal set and `env`;
+     *(isolation tier only)* any other variable set in the server process is
+     absent too — the base is the runtime's machine's, not the server's;
    * state persistence: a file written under `paths(tenant)` survives
      `release()` then `ensure()` (§5 — the logged-out-on-idle bug).
 
@@ -480,25 +507,28 @@ site routed through `exec()` with its owning tenant, `expose()` and
 and the lifecycle tested against a recording provider (`tests/test_runtime.py`).
 The conformance suite is `server/runtime/conformance.py`, framework-free so an
 out-of-tree provider runs it under its own runner; `LocalRuntime` passes it
-both bare and wrapped. Steps 8 and 9 remain.
+both bare and wrapped. Step 9 remains; step 8 is superseded (below).
+§4's base-environment rule (decided 2026-11-28) is not in the code yet: the
+branch still passes `{**os.environ, ...}` and has no `ExecSpec.base`. It lands
+with the rebase onto `main`, where `child_env.agent_env()` already exists.
 
-Two steps **do** change behaviour, and are listed separately because they are
+Two steps were planned to change behaviour, and are listed separately because they are
 fixes rather than refactors — each ships on its own, with its own tests, after
 the refactor has landed:
 
-8. **The environment allowlist.** Replace the explicit `os.environ` of step 2
-   with an allowlist (`PATH`, `HOME`, `LANG`, `TERM` and the like) plus the
-   call's own overrides — the shape `app_backends.py:102` already uses for
-   Application backends. This is what makes §4's rule hold locally too: the
-   operator's `OCTOPUS_AUTH_TOKEN` and master-key path stop reaching agents on
-   the single box. It is `multi-tenancy-gaps.md` §7.6's hardening item, and it
-   is required before any provider hosts another person.
+8. ~~The environment allowlist.~~ **Superseded (2026-11-28)** by §4's base
+   environment. Its goal — the operator's `OCTOPUS_AUTH_TOKEN` and master-key
+   path stop reaching agents on the single box, `multi-tenancy-gaps.md` §7.6's
+   hardening item — was met on `main` by `child_env.agent_env()`, which is now
+   `LocalRuntime`'s `agent` base; for a remote provider the server's
+   environment never leaves the server at all. An allowlist would have broken
+   agent tooling on the single box for no gain.
 9. **Fork as a runtime step.** Move the full-copy fork's transcript copy
    (§9) from server-side `Path` calls to an `exec` inside the tenant's runtime,
    so a remote provider can fork. `LocalRuntime` runs the same copy in a child
    process; the result on disk is identical.
 
-Neither changes the protocol, so neither needs a version.
+Step 9 does not change the protocol, so it needs no version.
 
 A note on the protocol's status once step 5 lands: it is published surface. The
 in-tree freedom to rename a method because it reads better ends there, and a
