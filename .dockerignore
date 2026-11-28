@@ -1,0 +1,30 @@
+# What a local `docker build .` must not send (deploy-pipeline.md §5).
+# EndlexAPI builds from `git archive`, which carries none of this anyway; this
+# keeps a local build the same as that one — and keeps secrets and data out of
+# the build context.
+
+.git
+.venv
+**/__pycache__
+**/*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
+web/.openapi.json
+test-results/
+
+# Configuration, credentials and data: never in an image.
+.env
+.env.*
+.claude/
+*.db
+*.db-wal
+*.db-shm
+*.key
+release.json
