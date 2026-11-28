@@ -124,6 +124,18 @@ every session's context to try.
   `agents.subagents` → `--agents` so an Octopus agent brings its own helpers.
 - `server/app_agent.py` — The conversations a *running* application holds with an agent (`docs/plans/app-agent-access.md`): `/apps/{id}/agent/{agents,conversations,ask,chat}`, mounted under the app's own path so its page reaches them at `agent/…` relative to itself and its backend reaches them with the scoped `OCTOPUS_APP_TOKEN`. A conversation is a real session (`origin='app'`, `sessions.app_id`), so it resumes across turns and can be read in the chat view; the manager registers a turn on the broadcast bus *before* starting it and converts session events into the vocabulary an app consumes (`delta`, `message`, `tool`, `question`, `done`, `error`), streamed as SSE by `chat` or awaited whole by `ask`.
 - `server/app_backends.py` — Supervised backend processes for Applications (`docs/plans/application-backends.md`): an app declares a backend with an executable `start.sh` at its root (optionally `install.sh`), Octopus allocates a port, runs them with a minimal environment, waits for the port to accept, proxies `/apps/{id}/api/*` to it, and stops it when idle. Three directories with three owners: `<slug>/` code (rewritten by a rebuild), `<slug>.data/` the app's own state (never touched), `<slug>.runtime/` installed dependencies (deletable to force a clean reinstall).
+- `docs/plans/deploy-pipeline.md` — Octopus as EndlexAPI deploys it, in
+  Docker. `Dockerfile` (toolchain → deps → web → **gates** → runtime: the
+  hermetic tier, vitest and tsc run inside the build, so no image exists for a
+  commit that fails them) and `uv.lock`. `server/instance.py` is the process's
+  own state — build (`release.json`), **passive** (`OCTOPUS_PASSIVE`: a copy of
+  the data, starts nothing, refuses writes and turns) and **draining** (a
+  release is waiting; new work is refused, work in flight finishes, schedule
+  fires are owed in `schedules.deferred_fire_at`). `server/routers/admin.py`
+  is `/api/admin/{activity,drain}`, deploy token only. `OCTOPUS_DATA_DIR` puts
+  every path setting not given explicitly under one directory
+  (`DATA_DIR_LAYOUT`); `tests/test_config.py` fails for a path setting
+  missing from it.
 ### Applications
 
 - `server/applications.py` — Applications (`docs/plans/applications.md`): agent-built static web apps. Owns the app directory under `~/.octopus/applications`, the *build session* (a normal session with `origin='application'` whose working dir is the app dir), and a `building|ready|failed` status **derived** from whether the entrypoint exists when a build turn ends — the manager subscribes to the SessionManager broadcast bus (the DelegationManager pattern), so a change typed straight into the build session updates the badge too. `POST /{id}/build` runs another turn in that same session. Archiving

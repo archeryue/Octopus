@@ -11,6 +11,8 @@
 > ⑥ **bak.endlex.ai 改为被动镜像：** 跑上一个稳定版本，数据是线上数据的副本，只看不跑（§6）。取代第一版的"bak 跑最新正式 tag、用自己的数据"。
 > ⑦ 每次发布约 3 秒停机可以接受。
 
+> **实现（2026-11-28，分支 `endlexapi-deploy`）：** §5、§7 全部做完，测试见各节。镜像在本机构建通过（门禁在镜像里跑，1556 + 324 个测试 + tsc），并用 `OCTOPUS_PASSIVE=1` 在 `~/.octopus-dev` 的副本上跑通（§11 第 2 步）。线上（`octopus-next.service`）没有动；第 3 步起等用户决定切换时间。
+
 ## 1. 现状和真正的问题
 
 | 实例 | 域名 | 端口 | 代码从哪跑 | 数据 |
@@ -84,8 +86,9 @@ queued → fetch → build(含门禁) → preflight → drain → snapshot → s
 
 ### 5.1 `Dockerfile`（多阶段）
 
-- **构建阶段：** `uv sync --frozen`（需要先在仓库里加 `uv.lock`）；`bun install --frozen-lockfile && bun run build`；然后跑门禁 `pytest -m "not real"`、`bun run test`、`bun run typecheck`。real-LLM 那一层不作为门禁（要登录态、慢、花钱）。
-- **运行阶段：** 只带 `.venv`、`server/`、`web/dist/`，不带 `node_modules` 和测试。构建参数 `GIT_SHA` 写进镜像里的 `release.json`，`/health` 读它（§7.1）。
+- **构建阶段：** `uv sync --frozen`（`uv.lock`）；`bun install --frozen-lockfile && bun run build`；然后跑门禁 `pytest -m "not real"`、`bun run test`、`bun run typecheck`。real-LLM 那一层不作为门禁（要登录态、慢、花钱）。门禁是单独的 `gates` 阶段，`runtime` 从它拷一个标记文件——BuildKit 会跳过没人引用的阶段，不这样做门禁就根本不跑。门禁以 UID 1000 跑：以 root 跑，检查文件权限的测试会白白通过。
+- **`uv.lock` 锁的是线上正在跑的版本**（2026-11-28 从线上 venv 取的）。不锁的话，一次全新安装会拿到 starlette 1.x，`test_route_scoping` 当场失败——这正是要 lock 的原因。`pyproject.toml` 加了 `[build-system]`：没有它 `uv sync` 把项目当成 virtual，只装依赖、不装 `octopus` 入口。
+- **运行阶段：** 只带 `.venv`、`server/`、`web/dist/`，不带 `node_modules` 和测试。构建参数 `GIT_SHA` 和 `RELEASE`（tag，`<日期>-<短sha>`，EndlexAPI 都会传）写进镜像里的 `release.json`，`/health` 读它（§7.1）。
 - **以 UID 1000 运行，`HOME=/home/start-up`**，所以容器里写出的文件在宿主机上仍然属于 `start-up`。
 
 ### 5.2 agent 工具链
@@ -100,7 +103,14 @@ queued → fetch → build(含门禁) → preflight → drain → snapshot → s
 - **`gcloud`**：103 条 bg task 用过，最近一次是 2026-11-27。登录态在 `~/.config/gcloud`，要挂载（§5.3）。
 - **Playwright 浏览器**：139 条 bg task 跑过 Playwright（agent 在 sandbox 里跑 Octopus 自己的 e2e）。浏览器和系统依赖约 500 MB；装进镜像，或者明确决定 agent 不再在 Octopus 里跑 e2e。
 
-清单写在 Dockerfile 里，加工具就是改 Dockerfile 发版本。
+清单写在 Dockerfile 里，加工具就是改 Dockerfile 发版本。实际做法：
+
+- **版本全部固定，和宿主机一致：** Node 22.16.0（官方包，按 SHASUMS256 校验）、bun 1.3.5、uv 0.11.12、gh 2.83.1、gcloud 545.0.0、`claude` 2.1.332、`codex` 0.164.0、Playwright 1.58.2 的 chromium。
+- **gh 和 gcloud 用发布包加写死的 sha256，不用 apt 源：** 两个 apt 源只留最近的版本（GitHub 的只有最新一个），固定版本号的话下一次发布就构建不了。
+- **两个 CLI 用 npm 包装，**不用 `claude` 的原生安装器：原生版会自己更新到 `~/.local/share/claude`，在容器里那是可写层，重启就丢。自动更新也关掉了（`DISABLE_AUTOUPDATER`）。
+- **Playwright 浏览器放在 `/opt/ms-playwright`**（`PLAYWRIGHT_BROWSERS_PATH`），不放 `$HOME`——`$HOME` 有一部分是挂载。
+- **`bash -l` 也能找到工具：** Debian 的 `/etc/profile` 会重置 PATH，所以另写了 `/etc/profile.d/octopus-toolchain.sh`。
+- git 2.39、ripgrep 13 是 Debian bookworm 自带的版本（宿主机是 2.43、14），没有单独固定。
 
 ### 5.3 数据和挂载
 
@@ -124,7 +134,9 @@ stop_grace_period: 30s
 - **Codex 登录态**是 `~/.octopus-dev/codex-serve`，已经在数据目录里。
 - **绝不把 Docker socket 挂进 Octopus 容器。** 挂了就等于让 agent 拿到宿主机 root。
 
-要有一条测试钉住：`settings` 里每一个 `*_dir` / `*_path` 都来自环境变量，没有一个默认值落在数据目录之外。这样"所有状态都在挂载里"是被检查过的事实，而不是一个约定。
+**`OCTOPUS_DATA_DIR`：** 设了它，每一个没有单独设置的路径都落在它下面（`server/config.py` 的 `DATA_DIR_LAYOUT`，名字和线上 `serve.env` 现在用的完全一样，所以对线上是零变化）。线上 `serve.env` 漏掉的 `fork_dir`（默认 `~/.octopus/fork`，不在挂载里）就是这样被发现并兜住的。`tests/test_config.py` 按字段名后缀（`_dir`、`_path`、`_file`、`_root`）找出所有路径设置，任何一个不在 `DATA_DIR_LAYOUT` 里就失败——"所有状态都在挂载里"是被检查过的事实，以后新加的路径也一样。
+
+**部署 token** 是数据目录里的 `deploy-token`（`OCTOPUS_DEPLOY_TOKEN_FILE` 的默认位置），EndlexAPI 读同一个文件；bak 镜像同步数据时排除它。
 
 ## 6. bak.endlex.ai：被动镜像
 
@@ -145,8 +157,10 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 
 ```json
 {"status": "ok", "sha": "6d6ba0b…", "release": "2026-11-28-6d6ba0b", "schema": "a91f…",
- "started_at": "…", "passive": false}
+ "started_at": "…", "passive": false, "draining": false}
 ```
+
+passive 时多一个 `data_as_of`（§7.2）。启动没完成或者已经开始关闭时返回 503 `"status": "starting"`；数据库不应答时返回 503 `"status": "error"`。测试：`tests/test_health.py`，跑真实的 lifespan。
 
 - 只有在数据库能应答、迁移已经跑完时才返回 200。
 - `sha` 和 `release` 读自镜像里的 `release.json`；不在镜像里运行（开发时）就报 `"dev"`。
@@ -162,6 +176,13 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 
 前端显示一条常驻横幅，内容来自 `/health`（`passive`、`release`）和副本的时间。必须有测试钉住"passive 模式下以上每一项都没启动"。
 
+实现上：
+
+- **"只读 API"：** 除了登录、登出，所有非 GET 请求都回 503。副本的数据库其实接得住写入，但写请求正是够到外界的路（OAuth 流程、CLI 登录、schedule、经 `/mcp` 的工具调用）。
+- **turn：** `start_message` 和 `send_message` 都拒绝，所以人发的消息、注入、schedule 的直接 fire 一个都跑不起来。application 的后端进程也不启动（`ensure_running` 直接返回失败）。
+- **"数据截至"：** 副本里最新一条消息的时间，在任何启动清理写入之前读出来。
+- **测试** `tests/test_passive.py`：把 lifespan 要启动的每个组件都换成记录器，非 passive 和 passive 各跑一次真实的 lifespan。前一次证明每个记录器都能看到组件启动，所以后一次什么都没看到才有意义。
+
 ### 7.3 Drain：`GET /api/admin/activity` + `POST /api/admin/drain`
 
 - `activity`：正在跑的 turn（session id、agent、已经跑了多久）、bg task、research job、进行中的 delegation，以及接下来 15 分钟内要触发的 schedule。**EndlexAPI 只读顶层的 `active` 字段**（整数，= 以上正在跑的东西的总数，不含将要触发的 schedule），为 0 才继续；其余字段给人看：
@@ -173,15 +194,25 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 - **认证：一个专门的部署 token**（`OCTOPUS_DEPLOY_TOKEN_FILE` 指向的文件），只对 `/api/admin/*` 有效。EndlexAPI 是机器调用方，不应该持有 owner 的密码或会话。这两个接口是实例级别、不属于任何账户的——tenant-isolation 的结构性测试（"no route may go unscoped"）要为 `/api/admin/*` 显式开一个例外，并且测试这个例外只认部署 token。
 - 容器里的请求来自 Docker 网桥，不是 127.0.0.1，所以不能靠来源地址做认证。
 
+实现上：
+
+- **"新 turn" 指新工作：** 人发的消息、application 的 build、application 向 agent 提问、在空闲 session 里发起的 `/research`。drain 期间这些返回 503，WS 上回一条错误。**正在进行的工作的下一步照常放行：** bg 结果、delegation 回复、research 报告，以及 agent 在自己 turn 里发起的 research。drain 等的就是这些工作跑完，拒绝它们等于把它们丢掉。
+- **推迟的 schedule：** 记在 `schedules.deferred_fire_at`（新增的可空列，对回滚兼容）。下一个进程启动时，或者 drain 被解除（部署放弃）时，各补跑一次，跑之前先清标记。一次性 schedule 也保留下来——普通重启会把已过期的一次性 schedule 当作错过而删掉，被 drain 推迟的不算错过。
+- **`active`** 计数正在跑的 turn（包括 schedule 直接驱动 `send_message`、不经过 `_active_task` 的那种）、bg task、research job、还在运行的 delegation。响应里另有 `draining`。
+- **横幅：** 广播一条 `server_state` 帧。它不属于任何 session，按账户路由的话谁都收不到，所以走专门的 `broadcast_to_everyone`，发给所有连接；WS 连上时也会先发一条当前状态。
+- **测试** `tests/test_drain.py`；`test_route_scoping.py` 给 `/api/admin/*` 开了例外，并在结构上检查这个前缀下每条路由都依赖部署 token。
+
 ### 7.4 被打断的 turn 在重启后给个交代
 
 即使有 drain，崩溃或 watchdog 重启还是会打断 turn。重启后把还处于 running 状态的 turn 标记为 `interrupted`，在对话里留一条系统消息（"这个 turn 被一次重启打断了"），而不是让它永远转圈。这本身就是一个独立的 bug，不只是为了部署。
+
+实现上：session 的状态不落库，但一个 turn 一定以 `system` 的 `result` 或 `error` 结束。所以启动时，最后一条消息不是这两种的 session，就补一条和用户中断同形的 `system/error` 行：`(interrupted: Octopus restarted during this turn)`。还没跑过自己 turn 的 fork 跳过。2026-11-28 线上库里有 3 个 session 是这种状态。测试：`tests/test_interrupted_turns.py`。
 
 ### 7.5 在 `docker stop` 里正确退出
 
 - `docker stop` 先发 SIGTERM，宽限期过了才 SIGKILL。uvicorn 收到 SIGTERM 会走 lifespan 的关闭流程（`stop_all_held_processes`、`backend_supervisor.shutdown()`、`db.close()` 等）。宽限期设 30 秒；drain 之后这一步应该很快。
 - **`init: true`。** Octopus 会起大量子进程（CLI、bg task、app backend），容器里的 PID 1 必须能回收僵尸进程。
-- 测试：发 SIGTERM 之后，所有子进程都退出、数据库正常关闭（WAL 已 checkpoint）。
+- 测试：发 SIGTERM 之后，所有子进程都退出、数据库正常关闭（WAL 已 checkpoint）。`tests/test_sigterm.py` 用一个真实的 `octopus serve` 子进程和一个 application 后端子进程来测。uvicorn（0.29 起）在优雅关闭之后会重新抛出 SIGTERM，所以正常停止的退出码是 143，不是 0。实测 `docker stop` 约 1 秒。
 
 ## 8. 发布（release）
 
@@ -202,8 +233,8 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 
 ## 11. 迁移步骤（Octopus 这边）
 
-1. 加 `uv.lock`；§7 的五处改动和各自的测试；`Dockerfile` 和 `.dockerignore`。
-2. 本地构建镜像，用 `OCTOPUS_PASSIVE=1` 在 `~/.octopus-dev` 的副本上跑一遍，确认 §5.2 的工具链够用（拿一个真实 session 的常见操作走一遍）。
+1. ✅ 加 `uv.lock`；§7 的五处改动和各自的测试；`Dockerfile` 和 `.dockerignore`。
+2. ✅ 本地构建镜像，用 `OCTOPUS_PASSIVE=1` 在 `~/.octopus-dev` 的副本上跑一遍（数据库用 `VACUUM INTO` 复制，不带 Codex 登录态）：`/health` 200，sha 和 passive 都正确，页面正常，写请求 503，`docker stop` 1 秒。工具链在容器里逐个跑过：两个 CLI、node/npm/bun、uv 加 pytest、gh、gcloud、git、Playwright 起 chromium。passive 模式不跑 turn，所以"真实 session 的常见操作"要等第 4 步之后，在线上实例上验证。
 3. 生成部署 token 文件，交给 EndlexAPI。
 4. 由 EndlexAPI 接管：停掉 `octopus-next.service`（并 `disable`），以 `exclusive` 模式用新镜像启动 octo。这一步会有一次重启。
 5. 旧的 bak 安装（`octopus.service`、`~/Octopus`、`~/octopus.db`、`~/.octopus/`）归档后停用；之后的第一次发布会创建新的 bak 镜像。
