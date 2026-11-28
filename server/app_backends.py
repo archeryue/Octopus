@@ -452,8 +452,19 @@ class BackendSupervisor:
         self._reaper = None
         if task and not task.done():
             task.cancel()
-            with contextlib.suppress(Exception):
+            try:
                 await task
+            except asyncio.CancelledError:
+                # The reaper re-raises its cancellation — the one just asked
+                # for — and CancelledError is a BaseException, so a
+                # `suppress(Exception)` let it out and aborted lifespan's
+                # teardown here. But a cancel of shutdown() itself is the
+                # caller's, and still has to reach it.
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise
+            except Exception:
+                logger.exception("backend reaper failed while stopping")
         await self.stop_all()
 
 
