@@ -235,7 +235,7 @@ passive 时多一个 `data_as_of`（§7.2）。启动没完成或者已经开始
 
 1. ✅ 加 `uv.lock`；§7 的五处改动和各自的测试；`Dockerfile` 和 `.dockerignore`。
 2. ✅ 本地构建镜像，用 `OCTOPUS_PASSIVE=1` 在 `~/.octopus-dev` 的副本上跑一遍（数据库用 `VACUUM INTO` 复制，不带 Codex 登录态）：`/health` 200，sha 和 passive 都正确，页面正常，写请求 503，`docker stop` 1 秒。工具链在容器里逐个跑过：两个 CLI、node/npm/bun、uv 加 pytest、gh、gcloud、git、Playwright 起 chromium。passive 模式不跑 turn，所以"真实 session 的常见操作"要等第 4 步之后，在线上实例上验证。
-3. 生成部署 token 文件，交给 EndlexAPI。
-4. 由 EndlexAPI 接管：停掉 `octopus-next.service`（并 `disable`），以 `exclusive` 模式用新镜像启动 octo。这一步会有一次重启。
+3. ✅ 生成部署 token 文件（`~/.octopus-dev/deploy-token`，600），交给 EndlexAPI。
+4. ✅ 由 EndlexAPI 接管（2026-11-27 23:38）：`octopus-next.service` 已停用并 `disable`，octo 改由 `exclusive` 模式的 `octopus` 容器运行，镜像来自 `endlexapi-deploy` 分支。容器挂载了 `~/.claude`、`~/.claude.json`、`~/.gitconfig`、`~/.ssh`、`~/.config/gh` 和 `~/.config/gcloud`。切换前先在 staging（`staging.endlex.ai`）完整演练过：预检拦截坏版本、drain 等待进行中的 bg 任务、回滚、崩溃后由 Docker 拉起、卡死后由 watchdog 重启。中断约 25 秒，比预期长，原因是停服务和 switch 两条命令没能衔接上。在容器里实际跑过 Claude 和 Codex 的 turn。回退办法和日常运维见 EndlexAPI 仓库的 `docs/operations.md`。演练中修掉的 Octopus bug：agent 换了后端之后，旧 session 会继承不匹配的凭证（`e235e7b`）。
 5. 旧的 bak 安装（`octopus.service`、`~/Octopus`、`~/octopus.db`、`~/.octopus/`）归档后停用；之后的第一次发布会创建新的 bak 镜像。
 6. `~/octopus-user-1.0` 从此只是开发 worktree，不再和线上有任何关系。
