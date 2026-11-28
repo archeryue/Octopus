@@ -149,15 +149,20 @@ on the `runtime-provider` branch; the platform side is
   - the conformance suite.
 - **Remaining:**
   - Rebase `runtime-provider` onto `main` and merge, keeping all suites green.
-  - **Step 8** — the environment allowlist (the operator's `OCTOPUS_AUTH_TOKEN`
-    stops reaching agents).
+  - **The base environment** (decided 2026-11-28, replacing step 8's
+    allowlist): the runtime supplies a child's base environment and callers
+    pass only what Octopus adds. `LocalRuntime`'s base is `main`'s
+    `child_env.agent_env()`, so nothing changes on one box; a remote provider
+    uses its own machine's, and the server's environment never leaves the
+    server. Implemented with the rebase.
   - **Step 9** — fork as a runtime step.
   - **`runtime-1.1` file operations**, implemented in `LocalRuntime` first: the
     largest gap for any remote provider.
   - The standard as a **wire protocol**, so a provider written in any language
     can conform; the conformance suite runnable over the network.
   - An `ensure` that can report "runtime offline", and every caller surfacing it.
-  - Held-process policy per tenant (today `_MAX_HELD_PROCESSES = 4` box-wide).
+  - ~~Held-process policy per tenant~~ — done on `main` by multi-tenancy step 6
+    (`max_held_processes_per_user`, under the box-wide `_MAX_HELD_PROCESSES`).
 - **Session history in the tenant's Runtime storage.** The writer stays the
   same: the Octopus server parses the CLI stream as it does today. Only *where*
   it writes moves behind the Runtime interface: append and read history as
