@@ -150,8 +150,9 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 
 - 只有在数据库能应答、迁移已经跑完时才返回 200。
 - `sha` 和 `release` 读自镜像里的 `release.json`；不在镜像里运行（开发时）就报 `"dev"`。
-- `schema` 是 `schema_migrations` 的指纹，EndlexAPI 用它决定 bak 能不能每晚刷新、回滚要不要恢复快照。
-- `verify` 靠 `sha` 确认"真的是新版本在响应"。
+- `schema` 是 `schema_migrations` 的指纹，方便人看。EndlexAPI 决定 bak 能不能每晚刷新、回滚要不要恢复快照时，直接对数据库文件的 `sqlite_master` 算指纹，不依赖这个字段。
+- `verify` 靠 `sha` 确认"真的是新版本在响应"（长短 sha 都行，按前缀比较）。
+- `passive` 必须如实报告：EndlexAPI 在 preflight 和 bak 里看到 `passive` 不是 `true` 会告警。
 
 ### 7.2 Passive 模式：`OCTOPUS_PASSIVE=1`
 
@@ -163,8 +164,12 @@ bak 跑**上一个稳定版本**（刚被替下的那个镜像），用来看旧
 
 ### 7.3 Drain：`GET /api/admin/activity` + `POST /api/admin/drain`
 
-- `activity`：正在跑的 turn（session id、agent、已经跑了多久）、bg task、research job、进行中的 delegation，以及接下来 15 分钟内要触发的 schedule。
-- `drain {on: true}`：新 turn 返回 503 + 一个 WS 广播，UI 显示"Octopus 正在更新"的横幅；已经在跑的不受影响；drain 期间到点的 schedule 推迟到重启之后。`drain` 状态只存在内存里，重启后自然清除。
+- `activity`：正在跑的 turn（session id、agent、已经跑了多久）、bg task、research job、进行中的 delegation，以及接下来 15 分钟内要触发的 schedule。**EndlexAPI 只读顶层的 `active` 字段**（整数，= 以上正在跑的东西的总数，不含将要触发的 schedule），为 0 才继续；其余字段给人看：
+
+  ```json
+  {"active": 2, "turns": [{"session_id": "…", "agent": "…", "running_for_s": 41}], "bg_tasks": [], "research": [], "delegations": [], "schedules_due": []}
+  ```
+- `drain {"on": true}`（`{"on": false}` 解除，返回 2xx）：新 turn 返回 503 + 一个 WS 广播，UI 显示"Octopus 正在更新"的横幅；已经在跑的不受影响；drain 期间到点的 schedule 推迟到重启之后。`drain` 状态只存在内存里，重启后自然清除。
 - **认证：一个专门的部署 token**（`OCTOPUS_DEPLOY_TOKEN_FILE` 指向的文件），只对 `/api/admin/*` 有效。EndlexAPI 是机器调用方，不应该持有 owner 的密码或会话。这两个接口是实例级别、不属于任何账户的——tenant-isolation 的结构性测试（"no route may go unscoped"）要为 `/api/admin/*` 显式开一个例外，并且测试这个例外只认部署 token。
 - 容器里的请求来自 Docker 网桥，不是 127.0.0.1，所以不能靠来源地址做认证。
 
