@@ -78,6 +78,28 @@ export function BgTaskChipPlaceholder({ label }: { label: string }) {
   );
 }
 
+/** A `mcp__bg__run` call that started nothing — the model's arguments were
+ * rejected, or the tool refused — and so has no task to wait for. Same two
+ * rows as every other chip state (chat-scroll.md §5.3). */
+export function BgTaskChipNotStarted({ reason }: { reason: string }) {
+  return (
+    <div className="octo-bgtask-chip octo-bgtask-not-started mt-2 rounded-md border border-border bg-muted/40 overflow-hidden">
+      <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+        <span className="-mx-1 flex flex-1 min-w-0 items-center gap-2 px-1 py-0.5">
+          <IconExclamationCircle size={14} className="text-destructive shrink-0" />
+          <span className="truncate font-medium">bg · not started</span>
+        </span>
+      </div>
+      <div
+        className="border-t border-border/60 px-3 py-1 font-mono text-[11px] text-muted-foreground truncate"
+        title={reason}
+      >
+        {reason}
+      </div>
+    </div>
+  );
+}
+
 export function BgTaskChip({ sessionId, taskId }: Props) {
   const token = useSessionStore((s) => s.token);
   const upsertBgTask = useSessionStore((s) => s.upsertBgTask);

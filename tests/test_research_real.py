@@ -50,16 +50,17 @@ def _codex_works_in(exe: str, home: str) -> bool:
 def _usable_codex_home() -> str | None:
     """A CODEX_HOME holding a WORKING sign-in (probed for real), or None.
 
-    The box's own `~/.codex` — the login the CLI uses. Not a deployed install's
-    per-credential directories: this suite used to find one by scanning the
-    default `~/.octopus/codex`, which is a running install's state, and a test
+    The login the CLI itself uses: `$CODEX_HOME` if set, else `~/.codex`. Not
+    a deployed install's per-credential directories: this suite used to find
+    one by scanning the default `~/.octopus/codex`, which is a running
+    install's state, and a test
     has no business signing in as somebody's live credential (or refreshing its
     token out from under them).
     """
     exe = _resolve_cli("codex")
     if exe is None:
         return None
-    home = os.path.expanduser("~/.codex")
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
     return home if _codex_works_in(exe, home) else None
 
 

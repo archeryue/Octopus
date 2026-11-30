@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { startedBgChip } from "./bgChip";
 
 const TOKEN = "changeme";
 const SERVER_URL = "http://localhost:8765";
@@ -2276,7 +2277,7 @@ test.describe("Cross-turn bg tasks @llm", () => {
 
       // 1. Chip renders in the running state. The chip lives inside
       //    the tool_use block; .octo-bgtask-chip is on the wrapping div.
-      const chip = page.locator(".octo-bgtask-chip").first();
+      const chip = startedBgChip(page);
       await expect(chip).toBeVisible({ timeout: 90_000 });
       await expect(chip).toContainText(/bg · (running|completed)/i, {
         timeout: 30_000,
@@ -2356,7 +2357,7 @@ test.describe("Cross-turn bg tasks @llm", () => {
       // Chip lands in `running`. The Cancel button is visible only
       // while running — title attribute is the most stable selector
       // (text 'Cancel' is also used inside several dialogs).
-      const chip = page.locator(".octo-bgtask-chip").first();
+      const chip = startedBgChip(page);
       await expect(chip).toBeVisible({ timeout: 90_000 });
       await expect(chip).toContainText(/bg · running/i, { timeout: 30_000 });
 
@@ -2454,7 +2455,7 @@ test.describe("Bg-task pipeline hardening @llm", () => {
 
       // Chip eventually flips to completed — proves no E2BIG at spawn
       // (the pre-spill argv path would have crashed execve here).
-      const chip = page.locator(".octo-bgtask-chip").first();
+      const chip = startedBgChip(page);
       await expect(chip).toBeVisible({ timeout: 90_000 });
       await expect(chip).toContainText(/bg · completed/i, { timeout: 60_000 });
 

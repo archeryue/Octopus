@@ -18,7 +18,8 @@ import {
   type AttachmentMetadata,
   type Message,
 } from "../stores/sessionStore";
-import { BgTaskChip, BgTaskChipPlaceholder } from "./BgTaskChip";
+import { BgTaskChip, BgTaskChipNotStarted, BgTaskChipPlaceholder } from "./BgTaskChip";
+import { bgRunOutcome } from "../lib/bgRunOutcome";
 import { MARKDOWN_IMAGE_HEIGHT, thumbnailBox } from "../lib/thumbnailBox";
 import {
   AgentDelegationEventCard,
@@ -346,18 +347,9 @@ function ToolUseBlock({
     return null;
   })();
 
-  // The bg MCP tool returns a task_id in its tool_result, but the
-  // tool_use itself doesn't carry it (the model generated the
-  // tool_use_id before knowing the bg task_id). We find the matching
-  // bg task by `bg_started` events stamped with the SAME tool's
-  // command text + most-recent-first. Simpler approach: the next
-  // tool_result message that follows this tool_use carries the
-  // started-at-task_id text. For now: render the chip whenever the
-  // tool is bg_run, and the chip itself fetches by id once we have
-  // it (via the followup tool_result text). We grab the task id from
-  // tool_input.__task_id if the backend injected it OR fall back to
-  // matching by command — the bg MCP server returns text like
-  // "Started bg task `<id>`" which the tool_result will contain.
+  // A bg run's chip follows the task the call started; which task that is,
+  // or that it started none, is read from the call's own tool_result
+  // (`BgChipForToolUse`).
   const isBgRun = message.tool_name === "mcp__bg__run";
   // Agent-to-agent delegation kick-off (agent-collaboration.md §6).
   // The MCP tool's full name is `mcp__<config-key>__<tool-name>`; the
@@ -436,13 +428,16 @@ function ToolUseBlock({
 /**
  * Bridges a `mcp__bg__run` tool_use → the live BgTaskChip.
  *
- * The model's tool_use doesn't carry the task_id (we mint it
- * server-side). We pull the matching task out of the store by
- * looking for the most recent task whose `command` matches the
- * tool_use's input.command. The bg_started WS event populates the
- * store before this component mounts in normal flow; on snapshot
- * rehydration we still get a match because list_bg_tasks is fetched
- * on session load.
+ * The task id is the server's, so the tool_use cannot carry it; the call's
+ * own tool_result (same `tool_use_id`) does — "Started bg task `<id>`" — or
+ * says no task was started, for a call the model got wrong or the tool
+ * refused (`bgRunOutcome`). That is what this follows, so a rejected call
+ * says so instead of waiting for a task that will never register, and two
+ * runs of the same command each find their own task.
+ *
+ * Before the result arrives — the moment between the call and its answer —
+ * the newest `bg_started` task with this command stands in, so the chip is
+ * live as soon as the task is.
  */
 function BgChipForToolUse({
   sessionId,
@@ -455,17 +450,30 @@ function BgChipForToolUse({
     message.tool_input && typeof message.tool_input.command === "string"
       ? (message.tool_input.command as string)
       : "";
-  const matchedId = useSessionStore((s) => {
+  const toolUseId = message.tool_use_id;
+  // The message object itself: a stable store reference, so the selector
+  // returns the same value until the result actually changes.
+  const result = useSessionStore((s) =>
+    toolUseId
+      ? (s.messages[sessionId] || []).find(
+          (m) => m.type === "tool_result" && m.tool_use_id === toolUseId
+        )
+      : undefined
+  );
+  const outcome = bgRunOutcome(result);
+  const startedByCommand = useSessionStore((s) => {
+    if (outcome.kind !== "pending" || !command) return null;
     const tasks = s.bgTasks[sessionId] || [];
-    const match = [...tasks]
-      .reverse()
-      .find((t) => t.command === command);
-    return match?.id ?? null;
+    return [...tasks].reverse().find((t) => t.command === command)?.id ?? null;
   });
-  if (!matchedId) {
+  if (outcome.kind === "not_started") {
+    return <BgTaskChipNotStarted reason={outcome.reason} />;
+  }
+  const taskId = outcome.kind === "started" ? outcome.taskId : startedByCommand;
+  if (!taskId) {
     return <BgTaskChipPlaceholder label="Waiting for bg task to register…" />;
   }
-  return <BgTaskChip sessionId={sessionId} taskId={matchedId} />;
+  return <BgTaskChip sessionId={sessionId} taskId={taskId} />;
 }
 
 function BgTaskResultMessage({

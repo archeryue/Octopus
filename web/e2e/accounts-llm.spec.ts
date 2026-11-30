@@ -8,6 +8,7 @@ import {
   E2E_ACCOUNTS_STATE_DIR,
   E2E_ACCOUNTS_WEB_PORT,
 } from "../playwright.config";
+import { startedBgChip } from "./bgChip";
 
 /**
  * A real turn, in an install that has accounts (multi-tenancy.md §5–§7).
@@ -117,7 +118,7 @@ test.describe("A real turn under an account @llm", () => {
 
     // The chip appearing at all means the tool call reached the REST route
     // with a bearer it accepted — i.e. the MCP scope works as a credential.
-    const chip = page.locator(".octo-bgtask-chip").first();
+    const chip = startedBgChip(page);
     await expect(chip).toBeVisible({ timeout: 90_000 });
     await expect(chip).toContainText(/bg · completed/i, { timeout: 60_000 });
 
