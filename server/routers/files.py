@@ -18,19 +18,18 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 
 from ..deps import SessionMgr, ViewerUser
+from ..file_kinds import describe, disposition_for
 from ..file_viewer import (
     FileNotFound,
-    FileTooLarge,
     PathRejected,
     ResolvedFile,
-    UnsupportedType,
     resolve_safe_path,
 )
 from ..harness import get_harness
-from ..models import ShowMeResolveRequest, ShowMeResolveResponse
+from ..models import FileMeta, ShowMeResolveRequest, ShowMeResolveResponse
 from ..sessions import SessionManager
 from ..showme_ai import resolve_showme_reference
 from .responses import runtime_file_response
@@ -71,10 +70,6 @@ async def _resolve_or_raise(
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e))
     except FileNotFound as e:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(e))
-    except FileTooLarge as e:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, str(e))
-    except UnsupportedType as e:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(e))
 
 
 @router.post("/{session_id}/showme/resolve", response_model=ShowMeResolveResponse)
@@ -127,29 +122,21 @@ async def resolve_showme(
     return ShowMeResolveResponse(path=result.path, message=result.message)
 
 
-@router.get("/{session_id}/files/meta")
+@router.get("/{session_id}/files/meta", response_model=FileMeta)
 async def file_meta(
     session_manager: SessionMgr,
     session_id: str,
     path: str = Query(...),
     user_id: ViewerUser = None,
-) -> JSONResponse:
+) -> FileMeta:
     """Metadata-only sibling of /files.
 
-    The dialog hits this first to decide which renderer to mount and
-    whether to skip the bytes fetch entirely (e.g. for an oversized
-    file, we show the error inline rather than streaming kilobytes
-    that will never render). Same security path as /files.
+    The dialog hits this first to decide which renderer to mount — or that it
+    has none, and the file is a download card (`renderable`). Same security
+    path as /files.
     """
     resolved = await _resolve_or_raise(session_manager, session_id, user_id, path)
-    return JSONResponse(
-        {
-            "path": resolved.relative_path,
-            "kind": resolved.kind,
-            "mime_type": resolved.mime_type,
-            "size": resolved.size,
-        }
-    )
+    return describe(resolved.relative_path, resolved.abs_path.name, resolved.size)
 
 
 @router.get("/{session_id}/files")
@@ -158,15 +145,17 @@ async def get_file(
     session_manager: SessionMgr,
     session_id: str,
     path: str = Query(...),
+    download: bool = Query(False),
     user_id: ViewerUser = None,
 ) -> Response:
+    """The file's bytes. Shown inline only where that is safe on this origin
+    (`file_kinds.disposition_for`); `?download=1` always asks for a download."""
     resolved = await _resolve_or_raise(session_manager, session_id, user_id, path)
-    # media_type overridden so e.g. .md is delivered as text/markdown rather
-    # than the default application/octet-stream.
     return await runtime_file_response(
         request,
         await session_manager.session_tenant(session_id, user_id),
         str(resolved.abs_path),
         media_type=resolved.mime_type,
         filename=resolved.abs_path.name,
+        disposition=disposition_for(resolved.mime_type, download=download),
     )

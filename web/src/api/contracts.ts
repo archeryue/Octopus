@@ -758,6 +758,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/attachments/{attachment_id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Attachment Meta
+         * @description What the viewer needs to open an upload (apps-in-the-conversation.md
+         *     §3.2) — the same shape `/files/meta` answers for a working-directory file.
+         */
+        get: operations["attachment_meta_api_sessions__session_id__attachments__attachment_id__meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/attachments/{attachment_id}": {
         parameters: {
             query?: never;
@@ -767,9 +788,15 @@ export interface paths {
         };
         /**
          * Download Attachment
-         * @description `ViewerUser` rather than `verify_token`, because an `<img src>` cannot
-         *     carry an Authorization header — it admits the request from the header, the
-         *     query or the cookie, and says whose sessions it may read.
+         * @description The upload's bytes. `ViewerUser` rather than `verify_token`, because an
+         *     `<img src>` cannot carry an Authorization header — it admits the request
+         *     from the header, the query or the cookie, and says whose sessions it may
+         *     read.
+         *
+         *     Served as what its *name* says (`file_kinds`), never as what the uploader's
+         *     browser declared: an uploaded `.html` is `text/plain` and an `.svg` is never
+         *     inline, so nothing a user sends can run on this origin. `?download=1` is the
+         *     download button; without it, a raster image or PDF is shown.
          */
         get: operations["download_attachment_api_sessions__session_id__attachments__attachment_id__get"];
         put?: never;
@@ -811,10 +838,9 @@ export interface paths {
          * File Meta
          * @description Metadata-only sibling of /files.
          *
-         *     The dialog hits this first to decide which renderer to mount and
-         *     whether to skip the bytes fetch entirely (e.g. for an oversized
-         *     file, we show the error inline rather than streaming kilobytes
-         *     that will never render). Same security path as /files.
+         *     The dialog hits this first to decide which renderer to mount — or that it
+         *     has none, and the file is a download card (`renderable`). Same security
+         *     path as /files.
          */
         get: operations["file_meta_api_sessions__session_id__files_meta_get"];
         put?: never;
@@ -832,7 +858,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get File */
+        /**
+         * Get File
+         * @description The file's bytes. Shown inline only where that is safe on this origin
+         *     (`file_kinds.disposition_for`); `?download=1` always asks for a download.
+         */
         get: operations["get_file_api_sessions__session_id__files_get"];
         put?: never;
         post?: never;
@@ -2933,6 +2963,31 @@ export interface components {
         ExtraRootsRequest: {
             /** Extra Roots */
             extra_roots: string[];
+        };
+        /**
+         * FileMeta
+         * @description What the viewer needs before it fetches a file's bytes — one shape for a
+         *     working-directory file, an upload and an artifact
+         *     (apps-in-the-conversation.md §3.2).
+         */
+        FileMeta: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "markdown" | "code" | "text" | "image" | "pdf" | "file";
+            /** Mime Type */
+            mime_type: string;
+            /** Size */
+            size: number;
+            /** Renderable */
+            renderable: boolean;
+            /** Inline */
+            inline: boolean;
         };
         /**
          * FollowUpDelegationRequest
@@ -5415,9 +5470,44 @@ export interface operations {
             };
         };
     };
+    attachment_meta_api_sessions__session_id__attachments__attachment_id__meta_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileMeta"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_attachment_api_sessions__session_id__attachments__attachment_id__get: {
         parameters: {
             query?: {
+                download?: boolean;
                 token?: string | null;
             };
             header?: never;
@@ -5506,7 +5596,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FileMeta"];
                 };
             };
             /** @description Validation Error */
@@ -5524,6 +5614,7 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
+                download?: boolean;
                 token?: string | null;
             };
             header?: never;

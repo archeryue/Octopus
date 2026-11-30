@@ -25,6 +25,11 @@ CHUNK_BYTES = 1024 * 1024
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
+# For an image answered inline: nothing may load or run, the image itself
+# aside (a browser's image document styles itself inline).
+IMAGE_CSP = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+
+
 def content_disposition(name: str, disposition: str = "attachment") -> str:
     """`attachment; filename=…` as Starlette's `FileResponse` writes it: the
     plain name when it is plain ASCII, RFC 5987 `filename*` otherwise."""
@@ -78,10 +83,19 @@ async def runtime_file_response(
     media_type: str,
     stat: FileStat | None = None,
     filename: str | None = None,
+    disposition: str = "attachment",
     headers: dict[str, str] | None = None,
 ) -> Response:
     """The file at `path` in `tenant`'s runtime, as `FileResponse` would have
-    sent it from this disk. 404 when it is not a file."""
+    sent it from this disk. 404 when it is not a file.
+
+    With a `filename` it is served *as a file* — a user's upload, a
+    working-directory file — rather than as a page of an app: it carries
+    `Content-Disposition` (`disposition`, which the caller decides with
+    `file_kinds.disposition_for`) and `nosniff`, so the browser treats it as
+    exactly the type it was given. An image shown inline also gets a sandbox
+    CSP, so even navigated to directly it is an inert document. (Not a PDF:
+    a `sandbox` policy stops Chrome's viewer from drawing it at all.)"""
     st = stat if stat is not None else await get_runtime().stat(tenant, path)
     if st is None or st.kind != "file":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
@@ -91,7 +105,10 @@ async def runtime_file_response(
         **(headers or {}),
     }
     if filename is not None:
-        out["Content-Disposition"] = content_disposition(filename)
+        out["Content-Disposition"] = content_disposition(filename, disposition)
+        out["X-Content-Type-Options"] = "nosniff"
+        if disposition == "inline" and media_type.startswith("image/"):
+            out["Content-Security-Policy"] = IMAGE_CSP
     rng = _byte_range(request.headers.get("range"), st.size)
     start, end = rng if rng is not None else (0, st.size - 1)
     length = max(end - start + 1, 0)

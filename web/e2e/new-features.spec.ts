@@ -38,6 +38,7 @@ const OWNED_NAMES = new Set([
   "Archive Probe Two",
   "Attachment Picker Test",
   "Attachment History Test",
+  "Attachment Preview Test",
   "Viewer Showme Test",
   "Q Re-render A",
   "Q Re-render B",
@@ -2106,12 +2107,13 @@ test.describe("File attachments", () => {
     });
     await expect(chip).toBeVisible({ timeout: 10_000 });
 
-    // The chip's href is a download URL with ?token=… so <img>/<a download>
+    // The chip's download button is a URL with ?token=… so <img>/<a download>
     // can authenticate without a custom header. The `meta.id` we got from
     // the API upload also exists in the chat history's chip — confirms
     // the round-trip carries the right attachment id end-to-end.
-    const href = await chip.getAttribute("href");
+    const href = await chip.locator(".attachment-download").getAttribute("href");
     expect(href).toContain(`/api/sessions/${sid}/attachments/`);
+    expect(href).toContain("download=1");
     expect(href).toContain("token=");
 
     // Fetch the download URL to confirm the file is actually retrievable.
@@ -2124,7 +2126,79 @@ test.describe("File attachments", () => {
     // attachment id assigned by the upload endpoint.
     expect(meta.id.length).toBeGreaterThan(0);
   });
+  test("a message's files open in the viewer, step with the arrows, and download from a button", async ({
+    page,
+    request,
+  }) => {
+    // apps-in-the-conversation.md §3.1: a click opens the file, never saves it.
+    await createSessionApi(request, "Attachment Preview Test");
+    await login(page);
+    await page
+      .locator(".session-item .session-name", { hasText: "Attachment Preview Test" })
+      .click();
+
+    // A real 2×2 PNG: an image to draw, and one small enough that its
+    // thumbnail needs the minimum frame to be clickable at all.
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    await page.getByTestId("attachment-file-input").setInputFiles([
+      { name: "shot.png", mimeType: "image/png", buffer: png },
+      { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("# Preview heading\n\nbody") },
+      { name: "data.zip", mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04 not really") },
+    ]);
+    await expect(page.locator(".attachment-pending")).toHaveCount(3);
+    await expect(
+      page.locator(".attachment-pending", { hasText: "uploading" })
+    ).toHaveCount(0, { timeout: 10_000 });
+    await page.locator(".chat-input-bar textarea").fill("three files");
+    await page.locator("button.btn-send").click();
+    const message = page.locator(".msg-user", { hasText: "three files" });
+    await expect(message.locator(".attachment-chip")).toHaveCount(2, { timeout: 10_000 });
+    await page.keyboard.press("Escape");
+
+    // The markdown file opens rendered, placed among the message's files.
+    await message.getByRole("button", { name: "Open notes.md" }).click();
+    const viewer = page.getByRole("dialog");
+    await expect(viewer.getByRole("heading", { name: "Preview heading" })).toBeVisible();
+    await expect(viewer.getByTestId("viewer-position")).toHaveText("2 of 3");
+
+    // → the zip, which the viewer cannot draw: a card that downloads it.
+    await page.keyboard.press("ArrowRight");
+    await expect(viewer.getByTestId("viewer-file-card")).toContainText("data.zip");
+    await expect(viewer.getByTestId("viewer-position")).toHaveText("3 of 3");
+    const [zip] = await Promise.all([
+      page.waitForEvent("download"),
+      viewer.getByTestId("viewer-file-card").getByRole("link", { name: "Download" }).click(),
+    ]);
+    expect(zip.suggestedFilename()).toBe("data.zip");
+
+    // ← ← to the image, which is drawn, not downloaded.
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(viewer.getByTestId("viewer-position")).toHaveText("1 of 3");
+    const img = viewer.locator("img");
+    await expect(img).toBeVisible();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(2);
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+
+    // The thumbnail's own download button appears on hover and saves it.
+    const thumb = message.locator(".attachment-thumb");
+    const frame = await thumb.boundingBox();
+    expect(frame!.width).toBeGreaterThanOrEqual(48);
+    expect(frame!.height).toBeGreaterThanOrEqual(48);
+    const save = thumb.locator(".attachment-download");
+    await expect(save).toHaveCSS("opacity", "0");
+    await thumb.hover();
+    await expect(save).toHaveCSS("opacity", "1");
+    const [shot] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    expect(shot.suggestedFilename()).toBe("shot.png");
+    await expect(viewer).toHaveCount(0);
+  });
 });
+
 
 // ---------------------------------------------------------------------------
 // In-app file viewer (/showme — client-resolved, no MCP tool)

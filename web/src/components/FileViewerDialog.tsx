@@ -1,21 +1,27 @@
 /**
- * Modal lightbox that renders a file from a session's working_dir.
+ * Modal lightbox that renders a file from a conversation.
  *
- * Mounted once at the App level; opens when sessionStore.viewer is
- * non-null. Triggered either by the `/showme` resolver returning a
- * concrete path or by the model deciding on its own that showing a
- * file would be clearer than quoting it.
+ * Mounted once at the App level; opens when sessionStore.viewer is non-null,
+ * on a *source* (lib/viewerSource.ts, apps-in-the-conversation.md §3.2): a
+ * working-directory file (`/showme`, or the model deciding showing beats
+ * quoting) or a file the user sent with a message. Every source answers the
+ * same meta + bytes questions, so the renderers below never learn which one
+ * they are drawing.
  *
- * Renderer dispatch (kind from /files/meta):
+ * Renderer dispatch (kind from the source's meta):
  *   markdown → react-markdown + remark-gfm + rehype-highlight
  *   code     → <pre><code class="language-x"> through highlight.js
  *   text     → <pre> plain
  *   image    → <img> with click-to-zoom
  *   pdf      → sandboxed <iframe>
+ *   file, or text too large to render (`renderable: false`) → a card with the
+ *            name, type, size and Download — a click is never a surprise
+ *            download, and nothing is unopenable.
  *
- * Bytes fetched from GET /api/sessions/{id}/files?path=... with the
- * auth token in the query string (matches the attachments pattern,
- * required for <img src> and <iframe src>).
+ * A file among siblings (a message's attachments) steps with ← / → and a
+ * horizontal swipe, and says where it is ("2 of 5"). Download is always in the
+ * header; "open in a new tab" only where the bytes would be *shown* there
+ * (`meta.inline`), since anywhere else the tab would just download.
  *
  * Visual reference: VM0's AttachmentLightbox
  * (vm0/turbo/apps/platform/src/views/zero-page/zero-attachment-chips.tsx)
@@ -24,9 +30,11 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode, HTMLAttributes } from "react";
+import type { KeyboardEvent, ReactNode, HTMLAttributes, TouchEvent } from "react";
 import {
   IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
   IconCopy,
   IconDownload,
   IconExternalLink,
@@ -47,17 +55,19 @@ import "highlight.js/styles/github.css";
 import "katex/dist/katex.min.css";
 import "./FileViewerDialog.css";
 
+import type { FileMeta } from "../api";
 import { useSessionStore } from "../stores/sessionStore";
 import { cn } from "../lib/utils";
-
-type FileKind = "markdown" | "code" | "text" | "image" | "pdf";
-
-interface FileMeta {
-  path: string;
-  kind: FileKind;
-  mime_type: string;
-  size: number;
-}
+import { Button } from "./ui/button";
+import {
+  position,
+  provisionalName,
+  sourceKey,
+  step,
+  viewerUrls,
+  type ViewerSource,
+  type ViewerUrls,
+} from "../lib/viewerSource";
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -115,40 +125,56 @@ function languageHint(filename: string): string | null {
   return table[ext] ?? null;
 }
 
+// A swipe is a mostly-horizontal drag at least this long; anything shorter
+// or steeper is a tap or a scroll.
+const SWIPE_MIN_PX = 50;
+
 export function FileViewerDialog() {
   const viewer = useSessionStore((s) => s.viewer);
   const closeViewer = useSessionStore((s) => s.closeViewer);
+  const showInViewer = useSessionStore((s) => s.showInViewer);
   const token = useSessionStore((s) => s.token);
 
-  // Build URLs from the open request. memoized so the effect below
-  // doesn't refetch on every keystroke elsewhere in the store.
-  const urls = useMemo(() => {
-    if (!viewer) return null;
-    const base = `${window.location.origin}/api/sessions/${encodeURIComponent(
-      viewer.sessionId
-    )}/files`;
-    const qs = `?path=${encodeURIComponent(viewer.path)}&token=${encodeURIComponent(
-      token
-    )}`;
-    return {
-      meta: `${base}/meta${qs}`,
-      bytes: `${base}${qs}`,
-    };
-  }, [viewer, token]);
+  // memoized so the meta effect below doesn't refetch on every unrelated
+  // store change.
+  const urls = useMemo(
+    () => (viewer ? viewerUrls(viewer.source, token) : null),
+    [viewer, token]
+  );
 
-  const open = viewer !== null;
-  const onOpenChange = (next: boolean) => {
-    if (!next) closeViewer();
+  const go = (delta: number) => {
+    if (!viewer) return;
+    const next = step(viewer.siblings, viewer.source, delta);
+    if (next) showInViewer(next);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input, textarea, [contenteditable='true']")) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      go(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      go(1);
+    }
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogPrimitive.Root
+      open={viewer !== null}
+      onOpenChange={(next) => {
+        if (!next) closeViewer();
+      }}
+    >
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm data-[state=open]:animate-in data-[state=open]:fade-in-0"
         />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          onKeyDown={onKeyDown}
           className={cn(
             "fixed left-[50%] top-[50%] z-[100] flex flex-col",
             "translate-x-[-50%] translate-y-[-50%]",
@@ -159,12 +185,12 @@ export function FileViewerDialog() {
         >
           {viewer && urls ? (
             <FileViewerInner
-              key={`${viewer.sessionId}::${viewer.path}`}
-              sessionId={viewer.sessionId}
-              path={viewer.path}
-              metaUrl={urls.meta}
-              bytesUrl={urls.bytes}
+              key={sourceKey(viewer.source)}
+              source={viewer.source}
+              siblings={viewer.siblings}
+              urls={urls}
               token={token}
+              onStep={go}
               onClose={closeViewer}
             />
           ) : null}
@@ -175,24 +201,22 @@ export function FileViewerDialog() {
 }
 
 interface InnerProps {
-  sessionId: string;
-  path: string;
-  metaUrl: string;
-  bytesUrl: string;
+  source: ViewerSource;
+  siblings: ViewerSource[];
+  urls: ViewerUrls;
   token: string;
+  onStep: (delta: number) => void;
   onClose: () => void;
 }
 
-function FileViewerInner({
-  path,
-  metaUrl,
-  bytesUrl,
-  token,
-  onClose,
-}: InnerProps) {
+const HEADER_BUTTON =
+  "flex items-center justify-center size-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-40 disabled:pointer-events-none";
+
+function FileViewerInner({ source, siblings, urls, token, onStep, onClose }: InnerProps) {
   const [meta, setMeta] = useState<FileMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const swipeFrom = useRef<{ x: number; y: number } | null>(null);
 
   // 1) Fetch metadata first. The frontend dispatches its renderer
   //    off `kind`, and we want a clear error before we'd otherwise
@@ -203,7 +227,7 @@ function FileViewerInner({
     setError(null);
     (async () => {
       try {
-        const res = await fetch(metaUrl, {
+        const res = await fetch(urls.meta, {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!res.ok) {
@@ -225,9 +249,30 @@ function FileViewerInner({
     return () => {
       cancelled = true;
     };
-  }, [metaUrl, token, reloadKey]);
+  }, [urls.meta, token, reloadKey]);
 
-  const filename = path.split("/").pop() || path;
+  const filename = meta?.name || provisionalName(source);
+  const at = position(siblings, source);
+  const counted = siblings.length > 1 && at >= 0;
+
+  const onTouchStart = (e: TouchEvent) => {
+    const t = e.touches[0];
+    swipeFrom.current = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    const from = swipeFrom.current;
+    swipeFrom.current = null;
+    if (!from || !counted) return;
+    // A zoomed image or a wide code line scrolls sideways under the finger;
+    // that drag is the content's, not a request for the next file.
+    const pane = e.currentTarget as HTMLElement;
+    if (pane.scrollWidth > pane.clientWidth) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - from.x;
+    const dy = t.clientY - from.y;
+    if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 2) return;
+    onStep(dx < 0 ? 1 : -1);
+  };
 
   return (
     <>
@@ -235,11 +280,11 @@ function FileViewerInner({
         <IconFile size={18} className="text-muted-foreground shrink-0" />
         <div className="min-w-0 flex-1">
           <DialogPrimitive.Title className="text-sm font-semibold text-foreground truncate">
-            {filename}
+            {filename || "\u00a0"}
           </DialogPrimitive.Title>
-          {path !== filename && (
+          {source.kind === "workspace" && source.path !== filename && (
             <div className="text-xs text-muted-foreground truncate font-mono">
-              {path}
+              {source.path}
             </div>
           )}
         </div>
@@ -248,29 +293,61 @@ function FileViewerInner({
             {formatBytes(meta.size)}
           </span>
         )}
+        {counted && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => onStep(-1)}
+              disabled={at === 0}
+              className={HEADER_BUTTON}
+              title="Previous file (←)"
+              aria-label="Previous file"
+            >
+              <IconChevronLeft size={16} />
+            </button>
+            <span
+              className="text-xs tabular-nums text-muted-foreground"
+              data-testid="viewer-position"
+            >
+              {at + 1} of {siblings.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => onStep(1)}
+              disabled={at === siblings.length - 1}
+              className={HEADER_BUTTON}
+              title="Next file (→)"
+              aria-label="Next file"
+            >
+              <IconChevronRight size={16} />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setReloadKey((k) => k + 1)}
-          className="flex items-center justify-center size-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+          className={HEADER_BUTTON}
           title="Reload"
           aria-label="Reload file"
         >
           <IconRefresh size={16} />
         </button>
+        {meta?.inline && (
+          <a
+            href={urls.bytes}
+            target="_blank"
+            rel="noreferrer"
+            className={HEADER_BUTTON}
+            title="Open in new tab"
+            aria-label="Open in new tab"
+          >
+            <IconExternalLink size={16} />
+          </a>
+        )}
         <a
-          href={bytesUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center justify-center size-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          title="Open in new tab"
-          aria-label="Open in new tab"
-        >
-          <IconExternalLink size={16} />
-        </a>
-        <a
-          href={bytesUrl}
-          download={filename}
-          className="flex items-center justify-center size-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+          href={urls.download}
+          download={filename || undefined}
+          className={HEADER_BUTTON}
           title="Download"
           aria-label="Download file"
         >
@@ -279,7 +356,7 @@ function FileViewerInner({
         <button
           type="button"
           onClick={onClose}
-          className="flex items-center justify-center size-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+          className={HEADER_BUTTON}
           title="Close"
           aria-label="Close"
         >
@@ -287,7 +364,11 @@ function FileViewerInner({
         </button>
       </header>
 
-      <div className="flex-1 min-h-0 overflow-auto bg-background">
+      <div
+        className="flex-1 min-h-0 overflow-auto bg-background"
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
         {error ? (
           <FileError message={error} />
         ) : !meta ? (
@@ -295,7 +376,7 @@ function FileViewerInner({
         ) : (
           <FileBody
             meta={meta}
-            bytesUrl={bytesUrl}
+            urls={urls}
             token={token}
             reloadKey={reloadKey}
           />
@@ -326,21 +407,52 @@ function FileError({ message }: { message: string }) {
 
 interface BodyProps {
   meta: FileMeta;
-  bytesUrl: string;
+  urls: ViewerUrls;
   token: string;
   reloadKey: number;
 }
 
-function FileBody({ meta, bytesUrl, token, reloadKey }: BodyProps) {
-  if (meta.kind === "image") return <ImageBody bytesUrl={bytesUrl} alt={meta.path} />;
-  if (meta.kind === "pdf") return <PdfBody bytesUrl={bytesUrl} />;
+function FileBody({ meta, urls, token, reloadKey }: BodyProps) {
+  if (!meta.renderable) return <FileCard meta={meta} downloadUrl={urls.download} />;
+  if (meta.kind === "image") return <ImageBody bytesUrl={urls.bytes} alt={meta.name} />;
+  if (meta.kind === "pdf") return <PdfBody bytesUrl={urls.bytes} />;
   return (
     <TextBody
       meta={meta}
-      bytesUrl={bytesUrl}
+      bytesUrl={urls.bytes}
       token={token}
       reloadKey={reloadKey}
     />
+  );
+}
+
+/** A file the viewer does not draw — a kind it has no renderer for, or text
+ * too large to put in the page — is still *opened*: what it is, and a way to
+ * save it. */
+function FileCard({ meta, downloadUrl }: { meta: FileMeta; downloadUrl: string }) {
+  const why =
+    meta.kind === "file"
+      ? "This kind of file can't be previewed here."
+      : "This file is too large to preview here.";
+  return (
+    <div className="flex h-full items-center justify-center px-6" data-testid="viewer-file-card">
+      <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-lg border border-border bg-card px-6 py-8 text-center">
+        <IconFile size={40} className="text-muted-foreground" stroke={1.25} />
+        <div className="min-w-0 max-w-full">
+          <div className="truncate text-sm font-semibold text-foreground">{meta.name}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground font-mono">
+            {meta.mime_type.split(";")[0]} · {formatBytes(meta.size)}
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">{why}</p>
+        <Button asChild size="sm">
+          <a href={downloadUrl} download={meta.name}>
+            <IconDownload />
+            Download
+          </a>
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -421,7 +533,7 @@ function TextBody({ meta, bytesUrl, token, reloadKey }: TextBodyProps) {
   if (error) return <FileError message={error} />;
   if (text === null) return <FileLoading />;
   if (meta.kind === "markdown") return <MarkdownBody text={text} />;
-  if (meta.kind === "code") return <CodeBody text={text} path={meta.path} />;
+  if (meta.kind === "code") return <CodeBody text={text} path={meta.name} />;
   return <PlainTextBody text={text} />;
 }
 

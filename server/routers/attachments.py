@@ -1,9 +1,10 @@
 """Attachment upload/download for sessions.
 
-Two endpoints, both auth-gated by the session-level bearer token:
+Three endpoints, all auth-gated by the session-level bearer token:
 
-  POST   /api/sessions/{session_id}/attachments   multipart upload
-  GET    /api/sessions/{session_id}/attachments/{attachment_id}
+  POST   /api/sessions/{session_id}/attachments                     multipart upload
+  GET    /api/sessions/{session_id}/attachments/{attachment_id}/meta   what the viewer needs
+  GET    /api/sessions/{session_id}/attachments/{attachment_id}        the bytes (?download=1)
 
 Upload returns AttachmentMetadata so the frontend can render a chip
 immediately and remember the id to include in the next send_message
@@ -16,13 +17,13 @@ Attachment storage layout + lifecycle live in `server/attachments.py`.
 from __future__ import annotations
 
 import logging
-import mimetypes
 import posixpath
 
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Query,
     Request,
     UploadFile,
     status,
@@ -39,8 +40,10 @@ from ..attachments import (
 )
 from ..auth import verify_token
 from ..deps import ScopeUser, SessionMgr, ViewerUser
+from ..file_kinds import describe, disposition_for, kind_of, mime_for
 from ..image_size import HEADER_BYTES
-from ..models import AttachmentMetadata
+from ..models import AttachmentMetadata, FileMeta
+from ..runtime import get_runtime
 from ..sessions import SessionManager
 from .responses import runtime_file_response
 
@@ -107,28 +110,20 @@ async def upload_attachment(
     )
 
 
-@router.get("/{session_id}/attachments/{attachment_id}")
-async def download_attachment(
-    request: Request,
-    session_manager: SessionMgr,
-    session_id: str,
-    attachment_id: str,
-    user_id: ViewerUser = None,
-) -> Response:
-    """`ViewerUser` rather than `verify_token`, because an `<img src>` cannot
-    carry an Authorization header — it admits the request from the header, the
-    query or the cookie, and says whose sessions it may read."""
+async def _stored_attachment(
+    session_manager: SessionManager, session_id: str, attachment_id: str, user_id: str | None
+) -> tuple[str | None, str, str]:
+    """`(owner, path, display name)` of an attachment this account may read;
+    404 otherwise.
+
+    The session need not still be in memory — once a message references an
+    attachment, the history should render it even after the session is
+    archived; a hard delete wipes the files, so a missing file 404s here.
+    Fork fallback (session-rewind.md §5.1 step 5.2): a fork copies only
+    attachment metadata, so resolve from the fork's own dir first, then walk
+    its `forked_from_session_id` ancestors."""
     if not await session_manager.session_belongs_to(session_id, user_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")
-
-    # Don't require the session to still exist in memory — once a message
-    # references an attachment, the chat history should be able to render
-    # the chip / thumbnail even if the session was just archived. Hard
-    # delete wipes the files, so a missing file naturally 404s below.
-    #
-    # Fork fallback (session-rewind.md §5.1 step 5.2): a fork copies only
-    # attachment metadata, so resolve from the fork's own dir first, then walk
-    # its `forked_from_session_id` ancestors.
     owner = await session_manager.session_tenant(session_id, user_id)
     path = await get_path(owner, session_id, attachment_id)
     if path is None:
@@ -136,14 +131,59 @@ async def download_attachment(
         path = await get_path_with_fork_fallback(owner, ancestors, attachment_id)
     if path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")
-    # Filename in the response: strip the `<id>__` prefix we use on disk
-    # so the browser's "Save As" suggests the user's original name.
+    # On disk it is `<id>__<name>`; the user's own name is what they see.
     base = posixpath.basename(path)
     display_name = base.split("__", 1)[1] if "__" in base else base
+    return owner, path, display_name
+
+
+@router.get(
+    "/{session_id}/attachments/{attachment_id}/meta", response_model=FileMeta
+)
+async def attachment_meta(
+    session_manager: SessionMgr,
+    session_id: str,
+    attachment_id: str,
+    user_id: ViewerUser = None,
+) -> FileMeta:
+    """What the viewer needs to open an upload (apps-in-the-conversation.md
+    §3.2) — the same shape `/files/meta` answers for a working-directory file."""
+    owner, path, name = await _stored_attachment(
+        session_manager, session_id, attachment_id, user_id
+    )
+    st = await get_runtime().stat(owner, path)
+    if st is None or st.kind != "file":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attachment not found")
+    return describe(name, name, st.size)
+
+
+@router.get("/{session_id}/attachments/{attachment_id}")
+async def download_attachment(
+    request: Request,
+    session_manager: SessionMgr,
+    session_id: str,
+    attachment_id: str,
+    download: bool = Query(False),
+    user_id: ViewerUser = None,
+) -> Response:
+    """The upload's bytes. `ViewerUser` rather than `verify_token`, because an
+    `<img src>` cannot carry an Authorization header — it admits the request
+    from the header, the query or the cookie, and says whose sessions it may
+    read.
+
+    Served as what its *name* says (`file_kinds`), never as what the uploader's
+    browser declared: an uploaded `.html` is `text/plain` and an `.svg` is never
+    inline, so nothing a user sends can run on this origin. `?download=1` is the
+    download button; without it, a raster image or PDF is shown."""
+    owner, path, name = await _stored_attachment(
+        session_manager, session_id, attachment_id, user_id
+    )
+    mime = mime_for(name, kind_of(name))
     return await runtime_file_response(
         request,
         owner,
         path,
-        media_type=mimetypes.guess_type(display_name)[0] or "application/octet-stream",
-        filename=display_name,
+        media_type=mime,
+        filename=name,
+        disposition=disposition_for(mime, download=download),
     )

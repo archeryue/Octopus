@@ -561,6 +561,19 @@ summary {
     opacity: 1;
   }
 
+  /* An attachment's download button is the one hover action with nowhere to
+     go on a row: a tap on the file opens the viewer, and its header has
+     Download (apps-in-the-conversation.md §3.1). Gone rather than revealed —
+     a button on every thumbnail would cover the images it is meant to keep
+     out of the way of — and the chip gives back the space it held. */
+  .attachment-download {
+    display: none;
+  }
+
+  .attachment-chip > button {
+    padding-right: 0.625rem;
+  }
+
   /* A timestamp is information, not an action. Hiding it where there is no
      hover would make the feature desktop-only, and one dim mono label per
      message is not the clutter a delete button under every thumb was. */

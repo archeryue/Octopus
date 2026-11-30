@@ -10,26 +10,31 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { FileViewerDialog } from "./FileViewerDialog";
 import { useSessionStore } from "../stores/sessionStore";
 
 interface MetaPayload {
-  kind: "markdown" | "code" | "text" | "image" | "pdf";
+  kind: "markdown" | "code" | "text" | "image" | "pdf" | "file";
   mime_type: string;
   size: number;
+  renderable?: boolean;
+  inline?: boolean;
 }
 
 function mockFetch(meta: MetaPayload, body: string) {
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === "string" ? input : input.toString();
     // Keep the requested path in the response so CodeBody can infer
-    // the language hint from the extension (e.g. main.py → python).
-    const match = url.match(/[?&]path=([^&]+)/);
+    // the language hint from the extension (e.g. main.py → python). An
+    // upload is named by its id here.
+    const match = url.match(/[?&]path=([^&]+)/) ?? url.match(/attachments\/([^/?]+)/);
     const reqPath = match ? decodeURIComponent(match[1]) : "test";
-    if (url.includes("/files/meta")) {
-      return new Response(JSON.stringify({ path: reqPath, ...meta }), {
+    if (url.includes("/meta?")) {
+      const name = reqPath.split("/").pop();
+      const payload = { path: reqPath, name, renderable: true, inline: false, ...meta };
+      return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -78,7 +83,7 @@ describe("FileViewerDialog", () => {
     vi.stubGlobal(
       "fetch",
       mockFetch(
-        { kind: "image", mime_type: "image/png", size: 1024 },
+        { kind: "image", mime_type: "image/png", size: 1024, inline: true },
         "ignored-binary"
       )
     );
@@ -97,7 +102,7 @@ describe("FileViewerDialog", () => {
     vi.stubGlobal(
       "fetch",
       mockFetch(
-        { kind: "pdf", mime_type: "application/pdf", size: 8000 },
+        { kind: "pdf", mime_type: "application/pdf", size: 8000, inline: true },
         "ignored"
       )
     );
@@ -186,5 +191,134 @@ describe("FileViewerDialog", () => {
     const closeBtn = screen.getByRole("button", { name: /close/i });
     act(() => closeBtn.click());
     expect(useSessionStore.getState().viewer).toBeNull();
+  });
+
+  it("opens a file it cannot draw to a card that downloads it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        { kind: "file", mime_type: "application/zip", size: 2048, renderable: false },
+        "ignored"
+      )
+    );
+    render(<FileViewerDialog />);
+    act(() => useSessionStore.getState().openViewer("s1", "out/data.zip"));
+
+    const card = await screen.findByTestId("viewer-file-card");
+    expect(card).toHaveTextContent("data.zip");
+    expect(card).toHaveTextContent("application/zip · 2.0 KB");
+    expect(card).toHaveTextContent(/can't be previewed/);
+    const link = screen.getByRole("link", { name: "Download" });
+    expect(link.getAttribute("href")).toContain("/files?path=out%2Fdata.zip&download=1");
+    expect(link.getAttribute("download")).toBe("data.zip");
+    // Its bytes were never fetched to be drawn.
+    const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls).toHaveLength(1);
+  });
+
+  it("says a renderable kind that is too large is too large", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch(
+        { kind: "markdown", mime_type: "text/markdown; charset=utf-8", size: 3e6, renderable: false },
+        "ignored"
+      )
+    );
+    render(<FileViewerDialog />);
+    act(() => useSessionStore.getState().openViewer("s1", "big.md"));
+    expect(await screen.findByTestId("viewer-file-card")).toHaveTextContent(/too large/);
+  });
+
+  it("downloads from the header, and opens a new tab only where the file would be shown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({ kind: "text", mime_type: "text/plain; charset=utf-8", size: 1 }, "x")
+    );
+    render(<FileViewerDialog />);
+    act(() => useSessionStore.getState().openViewer("s1", "x.txt"));
+    await waitFor(() => expect(document.querySelector("pre")).not.toBeNull());
+    const download = screen.getByRole("link", { name: "Download file" });
+    expect(download.getAttribute("href")).toContain("download=1");
+    expect(download.getAttribute("download")).toBe("x.txt");
+    // A text file in its own tab would only download — so there is no such button.
+    expect(screen.queryByRole("link", { name: "Open in new tab" })).toBeNull();
+  });
+
+  it("offers a new tab for an image, without the download flag", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({ kind: "image", mime_type: "image/png", size: 1, inline: true }, "")
+    );
+    render(<FileViewerDialog />);
+    act(() => useSessionStore.getState().openViewer("s1", "a.png"));
+    const tab = await screen.findByRole("link", { name: "Open in new tab" });
+    expect(tab.getAttribute("href")).not.toContain("download=1");
+  });
+
+  describe("among a message's files", () => {
+    const att = (id: string) => ({ kind: "attachment" as const, sessionId: "s1", attachmentId: id });
+    const files = [att("one.txt"), att("two.txt"), att("three.txt")];
+
+    beforeEach(() => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch({ kind: "text", mime_type: "text/plain; charset=utf-8", size: 1 }, "x")
+      );
+    });
+
+    const title = () => screen.getByRole("heading").textContent;
+
+    it("names an upload by its meta and says where it is", async () => {
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewerAt(files[1], files));
+      await waitFor(() => expect(title()).toBe("two.txt"));
+      expect(screen.getByTestId("viewer-position")).toHaveTextContent("2 of 3");
+    });
+
+    it("steps with the arrow keys and stops at the ends", async () => {
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewerAt(files[0], files));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.keyDown(dialog, { key: "ArrowLeft" });
+      expect(useSessionStore.getState().viewer?.source).toEqual(files[0]);
+      fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      fireEvent.keyDown(dialog, { key: "ArrowRight" });
+      await waitFor(() => expect(title()).toBe("three.txt"));
+      expect(screen.getByTestId("viewer-position")).toHaveTextContent("3 of 3");
+      expect(screen.getByRole("button", { name: "Next file" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+      expect(useSessionStore.getState().viewer?.source).toEqual(files[1]);
+    });
+
+    it("steps with a horizontal swipe, and ignores a vertical one", async () => {
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewerAt(files[1], files));
+      await screen.findByRole("dialog");
+      // Each file mounts its own pane, so find the current one per swipe.
+      const pane = () => screen.getByRole("dialog").querySelector("header + div")!;
+      // A real touch event carries both lists (Radix's scroll lock reads
+      // `changedTouches` on touchstart); a lifted finger is no longer in
+      // `touches`.
+      const swipe = (dx: number, dy: number) => {
+        const down = [{ clientX: 200, clientY: 200 }];
+        fireEvent.touchStart(pane(), { touches: down, changedTouches: down });
+        const up = [{ clientX: 200 + dx, clientY: 200 + dy }];
+        fireEvent.touchEnd(pane(), { touches: [], changedTouches: up });
+      };
+      swipe(10, 300);
+      expect(useSessionStore.getState().viewer?.source).toEqual(files[1]);
+      swipe(-120, 10);
+      expect(useSessionStore.getState().viewer?.source).toEqual(files[2]);
+      swipe(120, 0);
+      expect(useSessionStore.getState().viewer?.source).toEqual(files[1]);
+    });
+
+    it("has no counter or arrows for a lone file", async () => {
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewerAt(files[0]));
+      await waitFor(() => expect(title()).toBe("one.txt"));
+      expect(screen.queryByTestId("viewer-position")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Next file" })).toBeNull();
+    });
   });
 });

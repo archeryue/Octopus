@@ -10,113 +10,23 @@ Threats addressed:
     runtime keeps them, so a check against this process's disk is decoration.
   - Symlink escape: a symlink under working_dir pointing outside is
     rejected after resolution.
-  - Oversized files: 2 MiB cap returns FileTooLarge so the caller can
-    surface a clear error instead of streaming a 1 GB log into the
-    browser modal.
-  - Unsupported / hostile types: extension allowlist of the formats
-    the modal can actually render (markdown, plain text, code, images,
-    pdf). Anything else is rejected before bytes leave the disk.
+  - Hostile types: what a file *is* comes from `file_kinds`, which serves
+    every text-like format as `text/plain` and decides which answers may be
+    inline (apps-in-the-conversation.md §3.3) — an `.html` or `.svg` in the
+    working directory never runs on Octopus's origin.
+
+A file the viewer cannot render, or a text file too large to render, is
+still *resolved*: the viewer shows it as a download card rather than refusing
+it, so opening a file is never an error just because of its type or size.
 """
 
 from __future__ import annotations
 
-import mimetypes
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from .file_kinds import kind_of, mime_for, renderable
 from .runtime import TenantId, get_runtime
-
-# Hard cap. PDFs and screenshots are the realistic ceiling; 2 MiB
-# comfortably covers both without letting the model surface multi-MB
-# log files that would freeze the browser.
-MAX_FILE_BYTES = 2 * 1024 * 1024
-
-
-# Extension → semantic kind the frontend renderer dispatches on.
-# Keys are lowercase, with the leading dot.
-EXT_KINDS: dict[str, str] = {
-    # Markdown
-    ".md": "markdown",
-    ".markdown": "markdown",
-    ".mdx": "markdown",
-    # Images
-    ".png": "image",
-    ".jpg": "image",
-    ".jpeg": "image",
-    ".gif": "image",
-    ".webp": "image",
-    ".svg": "image",
-    ".bmp": "image",
-    ".avif": "image",
-    # PDF
-    ".pdf": "pdf",
-    # Code (rendered with syntax highlighting)
-    ".py": "code",
-    ".pyi": "code",
-    ".js": "code",
-    ".jsx": "code",
-    ".ts": "code",
-    ".tsx": "code",
-    ".mjs": "code",
-    ".cjs": "code",
-    ".rs": "code",
-    ".go": "code",
-    ".java": "code",
-    ".kt": "code",
-    ".c": "code",
-    ".h": "code",
-    ".cpp": "code",
-    ".hpp": "code",
-    ".cs": "code",
-    ".rb": "code",
-    ".php": "code",
-    ".swift": "code",
-    ".scala": "code",
-    ".sh": "code",
-    ".bash": "code",
-    ".zsh": "code",
-    ".sql": "code",
-    ".html": "code",
-    ".css": "code",
-    ".scss": "code",
-    ".less": "code",
-    ".vue": "code",
-    ".lua": "code",
-    ".r": "code",
-    ".dart": "code",
-    ".toml": "code",
-    ".yaml": "code",
-    ".yml": "code",
-    ".json": "code",
-    ".xml": "code",
-    ".ini": "code",
-    ".env": "code",
-    ".dockerfile": "code",
-    ".tf": "code",
-    # Plain text
-    ".txt": "text",
-    ".log": "text",
-    ".csv": "text",
-    ".tsv": "text",
-}
-
-
-# Files whose *name* (case-insensitive, no extension) we also want
-# to render. Treated as code-with-no-language.
-ALLOWLISTED_BARE_NAMES = {
-    "dockerfile",
-    "makefile",
-    "readme",
-    "license",
-    "notice",
-    "changelog",
-    "authors",
-    ".gitignore",
-    ".dockerignore",
-    ".editorconfig",
-    ".prettierrc",
-    ".eslintrc",
-}
 
 
 class FileViewerError(Exception):
@@ -131,21 +41,14 @@ class FileNotFound(FileViewerError):
     """Resolved path does not point at a regular file."""
 
 
-class FileTooLarge(FileViewerError):
-    """File exceeds MAX_FILE_BYTES."""
-
-
-class UnsupportedType(FileViewerError):
-    """Extension is not in the allowlist."""
-
-
 @dataclass(frozen=True)
 class ResolvedFile:
     """Validated, ready-to-serve descriptor.
 
     `kind` is the renderer hint the frontend uses to pick its
-    component (markdown / image / pdf / code / text). `mime_type`
-    is the Content-Type for the HTTP response.
+    component (markdown / image / pdf / code / text, or `file` for one it
+    cannot render); `renderable` is False for `file` and for text too large to
+    put in the page. `mime_type` is the Content-Type for the HTTP response.
     """
 
     abs_path: PurePosixPath  # in the owner's runtime
@@ -153,40 +56,7 @@ class ResolvedFile:
     kind: str
     mime_type: str
     size: int
-
-
-def _classify(path: PurePosixPath) -> str:
-    suffix = path.suffix.lower()
-    if suffix in EXT_KINDS:
-        return EXT_KINDS[suffix]
-    if path.name.lower() in ALLOWLISTED_BARE_NAMES:
-        return "code"
-    raise UnsupportedType(
-        f"Unsupported file type: {path.name!r}. "
-        "The viewer renders markdown, code, images, PDFs, and plain text."
-    )
-
-
-def _mime_for(path: PurePosixPath, kind: str) -> str:
-    # mimetypes covers the common ones; we override only where its
-    # default is wrong for what the browser wants.
-    if kind == "markdown":
-        return "text/markdown; charset=utf-8"
-    if kind == "pdf":
-        return "application/pdf"
-    if kind == "image":
-        guessed, _ = mimetypes.guess_type(path.name)
-        if guessed:
-            return guessed
-        # SVG is sometimes missed depending on the platform mimetypes DB.
-        if path.suffix.lower() == ".svg":
-            return "image/svg+xml"
-        return "application/octet-stream"
-    if kind == "code" or kind == "text":
-        # Always text/plain so the browser never tries to execute or
-        # download. Charset matters — files are read as UTF-8.
-        return "text/plain; charset=utf-8"
-    return "application/octet-stream"
+    renderable: bool
 
 
 async def resolve_safe_path(
@@ -238,19 +108,14 @@ async def resolve_safe_path(
     if st.kind != "file":
         raise FileNotFound(f"Not a regular file: {requested!r}")
 
-    if st.size > MAX_FILE_BYTES:
-        raise FileTooLarge(
-            f"File is {st.size} bytes; viewer limit is {MAX_FILE_BYTES} bytes"
-        )
-
-    kind = _classify(resolved)
-    mime = _mime_for(resolved, kind)
+    kind = kind_of(resolved.name)
     rel = str(resolved.relative_to(root))
 
     return ResolvedFile(
         abs_path=resolved,
         relative_path=rel,
         kind=kind,
-        mime_type=mime,
+        mime_type=mime_for(resolved.name, kind),
         size=st.size,
+        renderable=renderable(kind, st.size),
     )

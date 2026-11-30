@@ -13,6 +13,7 @@ import type {
   SubagentRun as ApiSubagentRun,
   SessionStatus as ApiSessionStatus,
 } from "../api";
+import type { ViewerSource } from "../lib/viewerSource";
 
 // Re-export contract types under the names the rest of the frontend
 // already uses. Source of truth is `web/src/api/contracts.ts`, regenerated
@@ -29,6 +30,11 @@ export type ConnectorCatalogEntry = ApiConnectorCatalogEntry;
 export type ConnectorInstallationInfo = ApiConnectorInstallationInfo;
 export type Schedule = ScheduleInfo;
 export type AttachmentMetadata = ApiAttachmentMetadata;
+
+export interface ViewerState {
+  source: ViewerSource;
+  siblings: ViewerSource[];
+}
 
 // `Message` is a UI-only shape: it's how WS events are normalized for
 // rendering, not 1-to-1 with `MessageContent` from the contract (which has
@@ -328,10 +334,15 @@ interface SessionStore {
   setServerState: (state: ServerState) => void;
 
   // FileViewerDialog is mounted at the App level and reads this slot.
-  // null = closed; non-null = open and fetching the named file. Set
-  // by ChatView when the `/showme` resolver returns a concrete path.
-  viewer: { sessionId: string; path: string } | null;
+  // null = closed; non-null = open on `source` (lib/viewerSource.ts).
+  // `siblings` are the files it sits among — a message's attachments — that
+  // the arrows and a swipe move through; empty for a lone file.
+  viewer: ViewerState | null;
+  /** The `/showme` shorthand: a working-directory file, on its own. */
   openViewer: (sessionId: string, path: string) => void;
+  openViewerAt: (source: ViewerSource, siblings?: ViewerSource[]) => void;
+  /** Move to another of the open viewer's siblings. */
+  showInViewer: (source: ViewerSource) => void;
   closeViewer: () => void;
 
   // Cross-turn background tasks. Keyed by sessionId → list of tasks
@@ -801,7 +812,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   setServerState: (state) => set({ serverState: state }),
 
   viewer: null,
-  openViewer: (sessionId, path) => set({ viewer: { sessionId, path } }),
+  openViewer: (sessionId, path) =>
+    set({ viewer: { source: { kind: "workspace", sessionId, path }, siblings: [] } }),
+  openViewerAt: (source, siblings = []) => set({ viewer: { source, siblings } }),
+  showInViewer: (source) =>
+    set((s) => (s.viewer ? { viewer: { ...s.viewer, source } } : {})),
   closeViewer: () => set({ viewer: null }),
 
   bgTasks: {},

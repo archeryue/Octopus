@@ -168,15 +168,28 @@ describe("sessionStore", () => {
     expect(useSessionStore.getState().viewer).toBeNull();
     openViewer("s1", "docs/plan.md");
     expect(useSessionStore.getState().viewer).toEqual({
-      sessionId: "s1",
-      path: "docs/plan.md",
+      source: { kind: "workspace", sessionId: "s1", path: "docs/plan.md" },
+      siblings: [],
     });
     openViewer("s2", "README.md");
-    expect(useSessionStore.getState().viewer).toEqual({
+    expect(useSessionStore.getState().viewer?.source).toEqual({
+      kind: "workspace",
       sessionId: "s2",
       path: "README.md",
     });
     closeViewer();
+    expect(useSessionStore.getState().viewer).toBeNull();
+  });
+
+  it("moves within the open viewer's siblings, and not when it is closed", () => {
+    const a = { kind: "attachment" as const, sessionId: "s1", attachmentId: "a" };
+    const b = { kind: "attachment" as const, sessionId: "s1", attachmentId: "b" };
+    const { openViewerAt, showInViewer, closeViewer } = useSessionStore.getState();
+    openViewerAt(a, [a, b]);
+    showInViewer(b);
+    expect(useSessionStore.getState().viewer).toEqual({ source: b, siblings: [a, b] });
+    closeViewer();
+    showInViewer(a);
     expect(useSessionStore.getState().viewer).toBeNull();
   });
 

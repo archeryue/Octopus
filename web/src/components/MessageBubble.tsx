@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   IconChevronDown,
   IconChevronRight,
   IconTool,
   IconFile,
+  IconDownload,
   IconArrowBarToRight,
   IconGitFork,
   IconRobot,
@@ -20,7 +21,9 @@ import {
 } from "../stores/sessionStore";
 import { BgTaskChip, BgTaskChipNotStarted, BgTaskChipPlaceholder } from "./BgTaskChip";
 import { bgRunOutcome } from "../lib/bgRunOutcome";
-import { MARKDOWN_IMAGE_HEIGHT, thumbnailBox } from "../lib/thumbnailBox";
+import { viewerUrls, type ViewerSource } from "../lib/viewerSource";
+import { cn } from "../lib/utils";
+import { MARKDOWN_IMAGE_HEIGHT, THUMB_MIN_FRAME, thumbnailBox } from "../lib/thumbnailBox";
 import {
   AgentDelegationEventCard,
   parseDelegationEvent,
@@ -85,6 +88,12 @@ const MARKDOWN_COMPONENTS = {
   ),
 };
 
+/** The files a user sent with a message. A click opens the viewer on it
+ * (apps-in-the-conversation.md §3.1) with the message's other files as its
+ * siblings; saving is the small download button revealed on hover or focus
+ * — never the click. On touch there is no hover: the tap opens the viewer,
+ * whose header has Download (`.attachment-download` is hidden there,
+ * index.css). */
 function AttachmentList({
   attachments,
   sessionId,
@@ -93,54 +102,81 @@ function AttachmentList({
   sessionId: string;
 }) {
   const token = useSessionStore((s) => s.token);
+  const sources = useMemo<ViewerSource[]>(
+    () =>
+      attachments.map((a) => ({ kind: "attachment", sessionId, attachmentId: a.id })),
+    [attachments, sessionId]
+  );
   return (
     <div className="msg-attachments mt-2 flex flex-wrap gap-2">
-      {attachments.map((a) => {
-        // Token is appended as a query param because <img src> and
-        // <a download> can't carry custom headers. Same auth value as the
-        // bearer header — the server accepts either.
-        const url = `${window.location.origin}/api/sessions/${encodeURIComponent(
-          sessionId
-        )}/attachments/${encodeURIComponent(a.id)}?token=${encodeURIComponent(token)}`;
-        const isImage = a.mime_type.startsWith("image/");
-        if (isImage) {
+      {attachments.map((a, i) => {
+        const source = sources[i];
+        const urls = viewerUrls(source, token);
+        const open = () => useSessionStore.getState().openViewerAt(source, sources);
+        const label = `${a.filename} (${formatBytes(a.size)})`;
+        const download = (placement: string) => (
+          <a
+            href={urls.download}
+            download={a.filename}
+            className={cn(
+              "attachment-download flex items-center justify-center size-6 rounded-md opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100",
+              placement
+            )}
+            title={`Download ${a.filename}`}
+            aria-label={`Download ${a.filename}`}
+          >
+            <IconDownload size={14} />
+          </a>
+        );
+        if (a.mime_type.startsWith("image/")) {
           const box = thumbnailBox(a.width, a.height);
           return (
-            <a
+            <div
               key={a.id}
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className="attachment-thumb block rounded-md border border-border overflow-hidden bg-muted/40 hover:border-primary/60 transition-colors"
-              title={`${a.filename} (${formatBytes(a.size)})`}
+              className="attachment-thumb group relative rounded-md border border-border overflow-hidden bg-muted/40 hover:border-primary/60 focus-within:border-primary/60 transition-colors"
             >
-              {/* Sized before it loads (chat-scroll.md §5.1): a thumbnail
-                  that grows when it arrives pushes the newest message off
-                  screen. */}
-              <img
-                src={url}
-                alt={a.filename}
-                width={box.width}
-                height={box.height}
-                style={{ width: box.width, height: box.height }}
-                className="block object-contain"
-              />
-            </a>
+              <button
+                type="button"
+                onClick={open}
+                className="flex items-center justify-center focus:outline-none"
+                style={{ minWidth: THUMB_MIN_FRAME, minHeight: THUMB_MIN_FRAME }}
+                title={label}
+                aria-label={`Open ${a.filename}`}
+              >
+                {/* Sized before it loads (chat-scroll.md §5.1): a thumbnail
+                    that grows when it arrives pushes the newest message off
+                    screen. */}
+                <img
+                  src={urls.bytes}
+                  alt={a.filename}
+                  width={box.width}
+                  height={box.height}
+                  style={{ width: box.width, height: box.height }}
+                  className="block object-contain"
+                />
+              </button>
+              {download("absolute right-1 top-1 bg-black/55 text-white hover:bg-black/70")}
+            </div>
           );
         }
         return (
-          <a
+          <div
             key={a.id}
-            href={url}
-            download={a.filename}
-            target="_blank"
-            rel="noreferrer"
-            className="attachment-chip inline-flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground hover:border-primary/60 transition-colors"
+            className="attachment-chip group inline-flex items-center rounded-md border border-border bg-muted/40 text-xs text-foreground hover:border-primary/60 focus-within:border-primary/60 transition-colors"
           >
-            <IconFile size={14} className="text-muted-foreground shrink-0" />
-            <span className="font-medium truncate max-w-[12rem]">{a.filename}</span>
-            <span className="text-muted-foreground">{formatBytes(a.size)}</span>
-          </a>
+            <button
+              type="button"
+              onClick={open}
+              className="inline-flex min-w-0 items-center gap-2 py-1.5 pl-2.5 pr-1 focus:outline-none"
+              title={label}
+              aria-label={`Open ${a.filename}`}
+            >
+              <IconFile size={14} className="text-muted-foreground shrink-0" />
+              <span className="font-medium truncate max-w-[12rem]">{a.filename}</span>
+              <span className="text-muted-foreground">{formatBytes(a.size)}</span>
+            </button>
+            {download("mr-1 text-muted-foreground hover:text-foreground hover:bg-accent")}
+          </div>
         );
       })}
     </div>

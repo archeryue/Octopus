@@ -3,10 +3,11 @@
 Covers:
   * `server.file_viewer.resolve_safe_path` — the single security gate
     every viewer entry point funnels through. The most important tests
-    are the negative ones (escape, symlink escape, missing, oversize).
+    are the negative ones (escape, symlink escape, missing).
   * `GET /api/sessions/{id}/files{,/meta}` — wired endpoint, including
-    auth (header + query-token both accepted) and proper status codes
-    for each FileViewerError subclass.
+    auth (header + query-token both accepted), the status code for each
+    FileViewerError subclass, and how each kind of file is served
+    (inline only where safe; apps-in-the-conversation.md §3.3).
 """
 
 from __future__ import annotations
@@ -18,12 +19,10 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from server.database import Database
+from server.file_kinds import RENDER_LIMIT_BYTES
 from server.file_viewer import (
-    MAX_FILE_BYTES,
     FileNotFound,
-    FileTooLarge,
     PathRejected,
-    UnsupportedType,
     resolve_safe_path,
 )
 from server.main import app
@@ -123,18 +122,29 @@ async def test_directory_path_raises_filenotfound(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_oversized_file_raises_filetoolarge(tmp_path):
+async def test_text_too_large_to_render_resolves_as_not_renderable(tmp_path):
+    """A huge file is still openable — as a download card — not an error."""
     big = tmp_path / "huge.md"
-    big.write_bytes(b"x" * (MAX_FILE_BYTES + 1))
-    with pytest.raises(FileTooLarge):
-        await resolve_safe_path(None, str(tmp_path), "huge.md")
+    big.write_bytes(b"x" * (RENDER_LIMIT_BYTES + 1))
+    resolved = await resolve_safe_path(None, str(tmp_path), "huge.md")
+    assert resolved.kind == "markdown"
+    assert resolved.renderable is False
 
 
 @pytest.mark.asyncio
-async def test_unsupported_extension_raises(tmp_path):
+async def test_a_large_image_is_still_renderable(tmp_path):
+    """The size cap is for text put into the page; the browser draws images."""
+    (tmp_path / "big.png").write_bytes(b"\x89PNG" + b"\x00" * (RENDER_LIMIT_BYTES + 1))
+    resolved = await resolve_safe_path(None, str(tmp_path), "big.png")
+    assert (resolved.kind, resolved.renderable) == ("image", True)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_type_resolves_as_a_file(tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02")
-    with pytest.raises(UnsupportedType):
-        await resolve_safe_path(None, str(tmp_path), "blob.bin")
+    resolved = await resolve_safe_path(None, str(tmp_path), "blob.bin")
+    assert resolved.kind == "file"
+    assert resolved.renderable is False
 
 
 @pytest.mark.asyncio
@@ -211,7 +221,9 @@ async def session_with_files(client, tmp_path):
     (root / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
     (root / "doc.pdf").write_bytes(b"%PDF-1.4\nfake")
     (root / "blob.bin").write_bytes(b"\x00\x01")
-    (root / "huge.md").write_bytes(b"x" * (MAX_FILE_BYTES + 1))
+    (root / "huge.md").write_bytes(b"x" * (RENDER_LIMIT_BYTES + 1))
+    (root / "page.html").write_text("<script>alert(1)</script>")
+    (root / "art.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>")
     sub = root / "sub"
     sub.mkdir()
     (sub / "note.txt").write_text("nested")
@@ -305,24 +317,73 @@ async def test_get_file_missing_returns_404(client, session_with_files):
     assert r.status_code == 404
 
 
-async def test_get_file_oversize_returns_413(client, session_with_files):
+async def test_a_file_too_large_to_render_is_still_downloadable(client, session_with_files):
     sid, _ = session_with_files
-    r = await client.get(
-        f"/api/sessions/{sid}/files",
-        params={"path": "huge.md"},
-        headers=HEADERS,
+    meta = await client.get(
+        f"/api/sessions/{sid}/files/meta", params={"path": "huge.md"}, headers=HEADERS
     )
-    assert r.status_code == 413
+    assert meta.status_code == 200
+    assert meta.json()["renderable"] is False
+    r = await client.get(
+        f"/api/sessions/{sid}/files", params={"path": "huge.md", "download": 1}, headers=HEADERS
+    )
+    assert r.status_code == 200
+    assert len(r.content) == RENDER_LIMIT_BYTES + 1
+    assert r.headers["content-disposition"].startswith("attachment")
 
 
-async def test_get_file_unsupported_type_returns_415(client, session_with_files):
+async def test_an_unknown_type_is_a_download(client, session_with_files):
+    sid, _ = session_with_files
+    meta = (
+        await client.get(
+            f"/api/sessions/{sid}/files/meta", params={"path": "blob.bin"}, headers=HEADERS
+        )
+    ).json()
+    assert (meta["kind"], meta["renderable"], meta["name"]) == ("file", False, "blob.bin")
+    r = await client.get(
+        f"/api/sessions/{sid}/files", params={"path": "blob.bin"}, headers=HEADERS
+    )
+    assert r.status_code == 200
+    assert r.headers["content-disposition"].startswith("attachment")
+
+
+async def test_a_raster_image_and_a_pdf_are_shown_inline(client, session_with_files):
+    sid, _ = session_with_files
+    for name in ("logo.png", "doc.pdf"):
+        r = await client.get(
+            f"/api/sessions/{sid}/files", params={"path": name}, headers=HEADERS
+        )
+        assert r.headers["content-disposition"].startswith("inline"), name
+        assert r.headers["x-content-type-options"] == "nosniff"
+    png = await client.get(
+        f"/api/sessions/{sid}/files", params={"path": "logo.png"}, headers=HEADERS
+    )
+    assert "sandbox" in png.headers["content-security-policy"]
+
+
+async def test_download_asks_for_a_download_even_for_an_image(client, session_with_files):
     sid, _ = session_with_files
     r = await client.get(
-        f"/api/sessions/{sid}/files",
-        params={"path": "blob.bin"},
-        headers=HEADERS,
+        f"/api/sessions/{sid}/files", params={"path": "logo.png", "download": 1}, headers=HEADERS
     )
-    assert r.status_code == 415
+    assert r.headers["content-disposition"].startswith("attachment")
+
+
+async def test_html_and_svg_never_run_on_the_origin(client, session_with_files):
+    """An agent-written page is shown as source, and an SVG (a document with
+    script when navigated to) is never answered inline."""
+    sid, _ = session_with_files
+    html = await client.get(
+        f"/api/sessions/{sid}/files", params={"path": "page.html"}, headers=HEADERS
+    )
+    assert html.headers["content-type"].startswith("text/plain")
+    assert html.headers["content-disposition"].startswith("attachment")
+    assert html.headers["x-content-type-options"] == "nosniff"
+    svg = await client.get(
+        f"/api/sessions/{sid}/files", params={"path": "art.svg"}, headers=HEADERS
+    )
+    assert svg.headers["content-type"] == "image/svg+xml"
+    assert svg.headers["content-disposition"].startswith("attachment")
 
 
 async def test_get_file_token_query_param_works(client, session_with_files):

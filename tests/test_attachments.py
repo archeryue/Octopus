@@ -254,6 +254,78 @@ async def test_download_missing_404(client):
     assert resp.status_code == 404
 
 
+async def _upload(client, name: str, content: bytes, mime: str) -> tuple[str, str]:
+    sid = (await client.post("/api/sessions", headers=HEADERS, json={"name": name})).json()["id"]
+    up = await client.post(
+        f"/api/sessions/{sid}/attachments", headers=HEADERS, files={"file": (name, content, mime)}
+    )
+    assert up.status_code == 201, up.text
+    return sid, up.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_has_viewer_meta_by_its_own_name(client):
+    """The viewer opens an upload the way it opens a working-dir file
+    (apps-in-the-conversation.md §3.2) — named as the user named it, not as
+    it is stored on disk."""
+    sid, aid = await _upload(client, "notes.md", b"# hi", "text/markdown")
+    meta = await client.get(f"/api/sessions/{sid}/attachments/{aid}/meta", headers=HEADERS)
+    assert meta.status_code == 200
+    assert meta.json() == {
+        "path": "notes.md",
+        "name": "notes.md",
+        "kind": "markdown",
+        "mime_type": "text/markdown; charset=utf-8",
+        "size": 4,
+        "renderable": True,
+        "inline": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_unrenderable_upload_is_a_file_card(client):
+    sid, aid = await _upload(client, "data.zip", b"PK\x03\x04", "application/zip")
+    meta = (await client.get(f"/api/sessions/{sid}/attachments/{aid}/meta", headers=HEADERS)).json()
+    assert (meta["kind"], meta["renderable"]) == ("file", False)
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_image_is_shown_and_its_download_button_downloads(client):
+    sid, aid = await _upload(client, "shot.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "image/png")
+    meta = (await client.get(f"/api/sessions/{sid}/attachments/{aid}/meta", headers=HEADERS)).json()
+    assert (meta["kind"], meta["inline"]) == ("image", True)
+    shown = await client.get(f"/api/sessions/{sid}/attachments/{aid}", headers=HEADERS)
+    assert shown.headers["content-type"] == "image/png"
+    assert shown.headers["content-disposition"] == 'inline; filename="shot.png"'
+    saved = await client.get(
+        f"/api/sessions/{sid}/attachments/{aid}", params={"download": 1}, headers=HEADERS
+    )
+    assert saved.headers["content-disposition"] == 'attachment; filename="shot.png"'
+
+
+@pytest.mark.asyncio
+async def test_an_uploaded_page_can_never_run_on_the_origin(client):
+    """Served as what its name says, never as the uploader declared: an
+    `.html` is inert text, an `.svg` is never inline."""
+    sid, aid = await _upload(client, "evil.html", b"<script>1</script>", "text/html")
+    r = await client.get(f"/api/sessions/{sid}/attachments/{aid}", headers=HEADERS)
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.headers["content-disposition"].startswith("attachment")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    sid, aid = await _upload(client, "evil.svg", b"<svg><script>1</script></svg>", "image/svg+xml")
+    r = await client.get(f"/api/sessions/{sid}/attachments/{aid}", headers=HEADERS)
+    assert r.headers["content-disposition"].startswith("attachment")
+
+
+@pytest.mark.asyncio
+async def test_attachment_meta_is_the_owners_only(client):
+    sid, aid = await _upload(client, "a.txt", b"x", "text/plain")
+    r = await client.get(f"/api/sessions/{sid}/attachments/nope/meta", headers=HEADERS)
+    assert r.status_code == 404
+    r = await client.get(f"/api/sessions/other/attachments/{aid}/meta", headers=HEADERS)
+    assert r.status_code == 404
+
+
 @pytest.mark.asyncio
 async def test_download_wrong_token_401(client):
     create = await client.post(

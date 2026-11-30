@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -363,6 +363,27 @@ class ShowMeResolveResponse(BaseModel):
     # `message` explains why the model couldn't resolve it cleanly.
     path: str | None = None
     message: str | None = None
+
+
+class FileMeta(BaseModel):
+    """What the viewer needs before it fetches a file's bytes — one shape for a
+    working-directory file, an upload and an artifact
+    (apps-in-the-conversation.md §3.2)."""
+
+    # The path the viewer was asked for (working-dir relative for /showme),
+    # or the display name for an upload.
+    path: str
+    name: str
+    kind: Literal["markdown", "code", "text", "image", "pdf", "file"]
+    mime_type: str
+    size: int
+    # False for a kind the viewer cannot draw, and for text too large to put
+    # in the page: it is shown as a download card instead.
+    renderable: bool
+    # Whether the bytes URL shows the file when opened on its own (a raster
+    # image or a PDF) rather than downloading it — what "open in a new tab"
+    # needs to know, decided once, here (`file_kinds.disposition_for`).
+    inline: bool
 
 
 class AgentScheduleRequest(BaseModel):

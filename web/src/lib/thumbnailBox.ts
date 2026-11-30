@@ -7,6 +7,10 @@
  */
 export const THUMB_MAX_W = 256; // 16rem
 export const THUMB_MAX_H = 160;
+/** The smallest frame a thumbnail sits in. An icon-sized image is drawn at its
+ * own size, never blown up, but its frame is at least this — a 2×2 px target
+ * cannot be clicked, and its download button would be clipped away. */
+export const THUMB_MIN_FRAME = 48;
 
 export function thumbnailBox(
   width: number | null | undefined,

@@ -21,6 +21,9 @@ export type ApplicationStatus = components["schemas"]["ApplicationStatus"];
 export type AgentCreate = components["schemas"]["AgentCreate"];
 export type AgentUpdate = components["schemas"]["AgentUpdate"];
 export type AttachmentMetadata = components["schemas"]["AttachmentMetadata"];
+// What the file viewer needs before it fetches bytes — one shape for every
+// source (apps-in-the-conversation.md §3.2).
+export type FileMeta = components["schemas"]["FileMeta"];
 export type AuthType = components["schemas"]["AuthType"];
 export type BackendKind = components["schemas"]["BackendKind"];
 export type CredentialInfo = components["schemas"]["CredentialInfo"];
