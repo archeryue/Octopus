@@ -100,23 +100,35 @@ class OutcomesMixin(SessionManagerBase):
         return event
 
     async def _surface_auth_expiry(
-        self, session: Session, *, cred_id: str | None, backend: str
+        self, session: Session, *, cred_id: str | None, backend: str, words: str
     ) -> dict[str, Any]:
         """Flag the bound credential needs_reconnect (if any) and build the
         re-authorize chat event for a mid-turn 401 (harness-credential-reauth.md
         §4). Persists a human-readable system error so it survives reload; the
         returned WS event additionally carries `code`/`credential_id`/`backend`
         so the client can refresh the sidebar and light up the re-auth badge.
+
+        A credential for a *different* backend is not flagged: the CLI that
+        rejected it was never going to accept it, and marking it dead took a
+        working Codex sign-in out of use because a Claude turn had been handed
+        it (harness-errors.md §4).
         """
         label: str | None = None
+        row = None
+        if cred_id is not None and self.db:
+            row = await self.db.get_credential(cred_id, user_id=session.user_id)
+        if row is not None and row.get("backend") not in (None, backend):
+            logger.warning(
+                "Session %s: %s rejected credential %s, which is for %s; "
+                "not flagging it", session.id, backend, cred_id, row.get("backend"),
+            )
+            cred_id = None
         if cred_id is not None:
             await self._mark_needs_reconnect(
                 cred_id, RefreshErrorCode.invalid_credentials
             )
-            if self.db:
-                row = await self.db.get_credential(cred_id, user_id=session.user_id)
-                if row:
-                    label = row.get("label")
+            if row:
+                label = row.get("label")
         display = self._BACKEND_DISPLAY.get(backend, backend)
         if cred_id is not None:
             quoted = f" “{label}”" if label else ""
@@ -132,6 +144,7 @@ class OutcomesMixin(SessionManagerBase):
                 "sign-in has expired — re-authorize the backend, then resend "
                 "your message."
             )
+        human += _in_their_words(words)
         seq = await self._persist_message(
             session,
             MessageContent(
@@ -210,7 +223,7 @@ class OutcomesMixin(SessionManagerBase):
         return event
 
     async def _surface_transient_exhausted(
-        self, session: Session, *, backend: str, attempts: int
+        self, session: Session, *, backend: str, attempts: int, words: str
     ) -> dict[str, Any]:
         """Persist + return a clear error once transient retries are exhausted,
         so a provider-side blip doesn't read as a silent failure of the user's
@@ -226,7 +239,7 @@ class OutcomesMixin(SessionManagerBase):
         human = (
             f"The {display} backend {tail}. This is a provider-side issue, not "
             "your request — please try again in a moment."
-        )
+        ) + _in_their_words(words)
         seq = await self._persist_message(
             session,
             MessageContent(
@@ -242,3 +255,44 @@ class OutcomesMixin(SessionManagerBase):
         if seq is not None:
             event["seq"] = seq
         return event
+
+    async def _surface_turn_failed(
+        self, session: Session, *, backend: str, words: str, code: str
+    ) -> dict[str, Any]:
+        """Persist + return the error for a turn that failed and is not being
+        retried, in the provider's own words (harness-errors.md §3).
+
+        Before this a failed `result` was recorded and nothing was said: the
+        user saw a turn that stopped, six times in a row on one evening, with
+        no reply and no error. `code` is `provider_rejected` when the provider
+        refused the request itself (a 400, an unknown model), `turn_failed`
+        otherwise."""
+        display = self._BACKEND_DISPLAY.get(backend, backend)
+        if code == "provider_rejected":
+            lead = f"{display} rejected this request, so it was not retried."
+        else:
+            lead = f"{display} failed this turn."
+        human = lead + _in_their_words(words)
+        seq = await self._persist_message(
+            session,
+            MessageContent(
+                role=MessageRole.system, type="error", content=human, is_error=True
+            ),
+        )
+        event: dict[str, Any] = {
+            "type": "error",
+            "session_id": session.id,
+            "message": human,
+            "code": code,
+            "backend": backend,
+        }
+        if seq is not None:
+            event["seq"] = seq
+        return event
+
+
+def _in_their_words(words: str) -> str:
+    """The provider's message, appended to ours so the user — and whoever
+    debugs it later — sees what actually went wrong."""
+    words = (words or "").strip()
+    return f"\n\nWhat it said: {words}" if words else ""

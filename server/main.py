@@ -201,6 +201,15 @@ async def lifespan(app: FastAPI):
             )
         )
 
+    # Whether each harness CLI is installed, runs and is current
+    # (harness-errors.md §5). Read-only — `<cli> --version` and one registry
+    # request — so a passive copy runs it too: a pre-release check is exactly
+    # where a broken CLI in the new image should show.
+    from .harness.health import cli_health
+
+    if settings.harness_health_interval_seconds > 0:
+        cli_health.start(settings.harness_health_interval_seconds)
+
     async with mcp_lifespan(app):
         logger.info("MCP namespaces served in-process: %s", ", ".join(_mcp_mounts))
         # /health answers 200 from here until shutdown begins: the database is
@@ -211,6 +220,7 @@ async def lifespan(app: FastAPI):
         finally:
             app.state.ready = False
 
+    await cli_health.stop()
     if sampler_task is not None:
         sampler_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -386,7 +396,8 @@ async def list_backends(_: str = Depends(verify_token)):
     """Which AI backends are usable on this host (codex-backend.md §6.1).
     A harness kind appears only when its CLI resolves on PATH. `claude-code`
     is always listed (the default) even if not yet installed, matching the
-    historical contract."""
+    historical contract. `health` is the last CLI check per registered kind
+    (harness-errors.md §5) — empty until the first one finishes."""
     from .harness import available_backends, get_harness
 
     available = available_backends()
@@ -400,7 +411,23 @@ async def list_backends(_: str = Depends(verify_token)):
             models[kind] = list(get_harness(kind).profile.models)
         except Exception:
             models[kind] = []
-    return {"available": available, "models": models}
+    from .harness.health import cli_health
+
+    return {"available": available, "models": models, "health": cli_health.snapshot()}
+
+
+@app.post("/api/backends/health")
+async def recheck_backends(
+    _: str = Depends(verify_token), *, _operator: deps.OperatorUser
+):
+    """Ask every harness CLI for its version again, now (harness-errors.md §5)
+    — the Harness page's "Check again", for after an install or upgrade.
+    Concurrent callers share one check. The operator's: it spawns processes
+    on the host and reports on the install, not on anybody's account."""
+    from .harness.health import cli_health
+
+    await cli_health.refresh()
+    return {"health": cli_health.snapshot()}
 
 
 @app.get("/health")

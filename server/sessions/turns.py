@@ -74,9 +74,13 @@ class _Attempt:
     # Whether any assistant text streamed — gates the transient retry (don't
     # re-run a turn that already produced output).
     saw_text: bool = False
-    # Terminal-error signal for post-turn auth-expiry classification.
-    saw_error_event: bool = False
-    error_text: str = ""
+    # The turn's own words when it fails (harness-errors.md §2): the `result`
+    # event if it reported an error, and the last `error` event — which is the
+    # failure only when no `result` followed it. A Codex `error` mid-turn is
+    # often a reconnect notice ("stream disconnected … retrying"), and the
+    # turn completing afterwards means it was not the failure.
+    result_error: HarnessEvent | None = None
+    last_error: HarnessEvent | None = None
     # Streaming-text coalescing (inline-steering.md §4 S1). The CLI emits one
     # delta per token; forwarding each as its own WS frame would be a frame
     # per token and a React render per token. We batch them into at most one
@@ -103,8 +107,18 @@ class _Attempt:
 
     @property
     def failed(self) -> bool:
-        """A turn that errored, or ended without ever saying it was done."""
-        return self.saw_error_event or not self.saw_result
+        """A turn whose `result` reported an error, or that ended without ever
+        saying it was done. Judged by the terminal event, not by whether an
+        `error` went past on the way (harness-errors.md §2)."""
+        return self.result_error is not None or not self.saw_result
+
+    @property
+    def final_failure(self) -> HarnessEvent | None:
+        """The event that ended a failed turn: its failing `result`, else the
+        last `error` when the stream stopped without a `result`."""
+        if self.result_error is not None:
+            return self.result_error
+        return None if self.saw_result else self.last_error
 
     @property
     def produced_output(self) -> bool:
@@ -169,6 +183,57 @@ class _Decision:
         cls, prompt: str, *events: dict[str, Any], delay: float = 0.0
     ) -> _Decision:
         return cls(retry=True, events=list(events), prompt=prompt, delay=delay)
+
+
+@dataclass(frozen=True)
+class _Failure:
+    """A failed attempt's own words, kept apart by source (harness-errors.md §2).
+
+    The classifiers used to scan one blob — every `error` event of the turn,
+    their raw JSON and the CLI's whole stderr — so a reconnect notice or a log
+    line anywhere in the output decided what the failure was: a Codex 400
+    `model_not_found` was retried as "transient" because a models-refresh log
+    line said "stream disconnected". Now each classifier reads the source that
+    can carry its signal.
+    """
+
+    # Whether the turn ended on an event at all (else the CLI just stopped).
+    has_event: bool
+    # The terminal failure event: its content and raw JSON.
+    event_text: str
+    # The CLI's stderr — the only place some signals appear (Claude's
+    # "No conversation found with session ID", some auth rejections).
+    stderr: str
+    # What the provider said, for a person to read.
+    words: str
+
+    @property
+    def everything(self) -> str:
+        return f"{self.event_text}\n{self.stderr}"
+
+    @property
+    def terminal(self) -> str:
+        """The failure itself: the terminal event, or — when the CLI stopped
+        without one — its stderr, which is then all there is."""
+        return self.event_text if self.has_event else self.stderr
+
+
+# How much of the provider's own message a person is shown.
+_WORDS_LIMIT = 600
+
+
+def _provider_words(final: HarnessEvent | None, stderr: str) -> str:
+    """The provider's message, for the chat: the terminal event's text, else
+    the last lines of stderr, else a plain statement that there was none."""
+    text = (final.content or "").strip() if final is not None else ""
+    if not text:
+        lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+        text = "\n".join(lines[-5:])
+    if not text:
+        return "the CLI exited without saying why"
+    if len(text) > _WORDS_LIMIT:
+        text = text[:_WORDS_LIMIT].rstrip() + " …"
+    return text
 
 
 class QuotaExceeded(Exception):
@@ -928,8 +993,10 @@ class TurnsMixin(SessionManagerBase):
         return (
             attempt.backend.reusable
             and attempt.backend.is_alive()
-            and attempt.saw_result
-            and not attempt.saw_error_event
+            and not attempt.failed
+            # An `error` on the way, even one the turn survived, is a CLI we
+            # would rather not inherit.
+            and attempt.last_error is None
             and attempt.timeout is None
         )
 
@@ -1019,18 +1086,14 @@ class TurnsMixin(SessionManagerBase):
         await self._clear_fork_first_turn_state(session)
 
     @staticmethod
-    def _capture_error_text(attempt: _Attempt, event: HarnessEvent) -> None:
-        """Keep a failed turn's own words for the classifiers that run after it
-        (harness-credential-reauth.md §4). `tool_result` errors never get here
-        — a tool failing isn't the turn failing."""
-        attempt.saw_error_event = True
-        if event.content:
-            attempt.error_text += event.content + "\n"
-        if event.raw:
-            try:
-                attempt.error_text += json.dumps(event.raw) + "\n"
-            except (TypeError, ValueError):
-                pass
+    def _capture_failure(attempt: _Attempt, event: HarnessEvent) -> None:
+        """Keep the event a failed turn may end on, for the classifiers that run
+        after it (harness-errors.md §2). `tool_result` errors never get here —
+        a tool failing isn't the turn failing."""
+        if event.type == "result":
+            attempt.result_error = event
+        else:
+            attempt.last_error = event
 
     async def _handle_stream_event(
         self, session: Session, attempt: _Attempt, event: HarnessEvent
@@ -1091,7 +1154,7 @@ class TurnsMixin(SessionManagerBase):
         # A failed `result` or an `error` event is the turn failing; a
         # `tool_result` error is not.
         if event.type in ("result", "error") and event.is_error:
-            self._capture_error_text(attempt, event)
+            self._capture_failure(attempt, event)
 
         # Translate into the WS message shape the front-end expects.
         ws_event = self._event_to_ws_message(session.id, event)
@@ -1106,15 +1169,29 @@ class TurnsMixin(SessionManagerBase):
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def _failure_blob(attempt: _Attempt) -> str:
-        """Everything a failed attempt said, for the pattern matchers: the
-        terminal event's content/raw plus the CLI's stderr, capped.
+    def _read_failure(attempt: _Attempt) -> _Failure:
+        """What a failed attempt said, split by where it said it
+        (harness-errors.md §2).
 
         getattr: a real HarnessRun exposes stderr_text; lightweight test and
         backend stand-ins may not.
         """
-        stderr_text = getattr(attempt.backend, "stderr_text", "") or ""
-        return (attempt.error_text + "\n" + stderr_text)[:8000]
+        stderr = (getattr(attempt.backend, "stderr_text", "") or "")[-8000:]
+        final = attempt.final_failure
+        event_text = ""
+        if final is not None:
+            event_text = final.content or ""
+            if final.raw:
+                try:
+                    event_text += "\n" + json.dumps(final.raw)
+                except (TypeError, ValueError):
+                    pass
+        return _Failure(
+            has_event=final is not None,
+            event_text=event_text[:8000],
+            stderr=stderr,
+            words=_provider_words(final, stderr),
+        )
 
     async def _timeout_decision(
         self, session: Session, turn: _Turn, attempt: _Attempt
@@ -1132,8 +1209,26 @@ class TurnsMixin(SessionManagerBase):
             )
         )
 
+    async def _permanent_decision(
+        self, session: Session, turn: _Turn, failure: _Failure
+    ) -> _Decision | None:
+        """A failure the provider says is the request's, not its own — a 400,
+        an unknown model, a malformed request. Retrying sends the same request
+        and gets the same answer, so it stops at once and shows the provider's
+        words (harness-errors.md §3). Read from the terminal event only: an
+        earlier notice, or a log line on stderr, is not what the turn died of.
+        """
+        if not turn.harness.is_permanent_error(failure.terminal):
+            return None
+        return _Decision.stop(
+            await self._surface_turn_failed(
+                session, backend=turn.harness.backend, words=failure.words,
+                code="provider_rejected",
+            )
+        )
+
     async def _auth_decision(
-        self, session: Session, turn: _Turn, blob: str
+        self, session: Session, turn: _Turn, failure: _Failure
     ) -> _Decision | None:
         """Reactive auth-expiry: a failed turn whose error text matches this
         backend's auth-rejection patterns means the bound credential is dead
@@ -1141,16 +1236,18 @@ class TurnsMixin(SessionManagerBase):
         Flag it needs_reconnect and surface a re-authorize prompt, then STOP —
         re-auth won't fix itself, and a retry just burns the budget
         (harness-credential-reauth.md §4)."""
-        if not turn.harness.is_auth_error(blob):
+        # The event and stderr both: some rejections are only on stderr.
+        if not turn.harness.is_auth_error(failure.everything):
             return None
         return _Decision.stop(
             await self._surface_auth_expiry(
-                session, cred_id=turn.cred_id, backend=turn.harness.backend
+                session, cred_id=turn.cred_id, backend=turn.harness.backend,
+                words=failure.words,
             )
         )
 
     async def _stale_session_decision(
-        self, session: Session, turn: _Turn, blob: str
+        self, session: Session, turn: _Turn, failure: _Failure
     ) -> _Decision | None:
         """Dangling resume id: the engine no longer holds the conversation this
         session is pinned to (its local transcript was rotated or cleaned; ours
@@ -1165,7 +1262,8 @@ class TurnsMixin(SessionManagerBase):
         if not (
             session.claude_session_id
             and turn.stale_session_retries < 1
-            and turn.harness.is_stale_session_error(blob)
+            # Claude says so only on stderr.
+            and turn.harness.is_stale_session_error(failure.everything)
         ):
             return None
         turn.stale_session_retries += 1
@@ -1211,7 +1309,7 @@ class TurnsMixin(SessionManagerBase):
         )
 
     async def _transient_decision(
-        self, session: Session, turn: _Turn, attempt: _Attempt, blob: str
+        self, session: Session, turn: _Turn, attempt: _Attempt, failure: _Failure
     ) -> _Decision | None:
         """Transient provider-reliability failure (5xx / overloaded / dropped
         connection / server-side throttle) → bounded retry.
@@ -1230,7 +1328,9 @@ class TurnsMixin(SessionManagerBase):
         Quota/credit errors match no pattern here → they surface as-is
         (harness-transient-retry.md §4).
         """
-        if not turn.harness.is_transient_error(blob):
+        # The terminal failure only. A reconnect notice the turn went past, or
+        # a log line on stderr, is not what it died of (harness-errors.md §2).
+        if not turn.harness.is_transient_error(failure.terminal):
             return None
         can_retry = turn.transient_attempts < self._MAX_TRANSIENT_RETRIES and (
             not attempt.produced_output or bool(session.claude_session_id)
@@ -1244,6 +1344,7 @@ class TurnsMixin(SessionManagerBase):
                     session,
                     backend=turn.harness.backend,
                     attempts=turn.transient_attempts,
+                    words=failure.words,
                 )
             )
 
@@ -1251,12 +1352,13 @@ class TurnsMixin(SessionManagerBase):
         delay = self._TRANSIENT_RETRY_BASE_DELAY * (2 ** (turn.transient_attempts - 1))
         logger.warning(
             "Session %s: transient backend error; retrying in "
-            "%.1fs (attempt %d/%d, resume=%s)",
+            "%.1fs (attempt %d/%d, resume=%s): %s",
             session.id,
             delay,
             turn.transient_attempts,
             self._MAX_TRANSIENT_RETRIES,
             attempt.produced_output,
+            failure.words[:300],
         )
         if attempt.produced_output:
             # Continue the in-progress conversation from its captured resume
@@ -1349,19 +1451,66 @@ class TurnsMixin(SessionManagerBase):
         if decision is not None:
             return decision
 
-        if attempt.failed:
-            blob = self._failure_blob(attempt)
-            decision = await self._auth_decision(session, turn, blob)
-            if decision is not None:
-                return decision
-            decision = await self._stale_session_decision(session, turn, blob)
-            if decision is not None:
-                return decision
-            decision = await self._transient_decision(session, turn, attempt, blob)
-            if decision is not None:
-                return decision
+        if not attempt.failed:
+            if turn.cred_id is not None:
+                # It just worked, whatever the flag says (harness-errors.md §4).
+                await self._credential_worked(turn.cred_id, session.user_id)
+            return await self._premature_exit_decision(session, turn, attempt)
 
-        return await self._premature_exit_decision(session, turn, attempt)
+        failure = self._read_failure(attempt)
+        # Auth first: re-authorizing is the one thing the user can do about it.
+        # Then the request's own fault, which no retry fixes; then a dangling
+        # resume id, which looks transient and is not; then transient.
+        for classify in (
+            self._auth_decision,
+            self._permanent_decision,
+            self._stale_session_decision,
+        ):
+            decision = await classify(session, turn, failure)
+            if decision is not None:
+                return self._noted(session, turn, decision, failure)
+        decision = await self._transient_decision(session, turn, attempt, failure)
+        if decision is not None:
+            return self._noted(session, turn, decision, failure)
+
+        decision = await self._premature_exit_decision(session, turn, attempt)
+        if not decision.retry and not decision.events:
+            # Nothing claimed it and nothing is retrying it: the turn failed,
+            # and the user is told so in the provider's words rather than left
+            # looking at a turn that simply stopped (harness-errors.md §3).
+            decision = _Decision.stop(
+                await self._surface_turn_failed(
+                    session, backend=turn.harness.backend, words=failure.words,
+                    code="turn_failed",
+                )
+            )
+        return self._noted(session, turn, decision, failure)
+
+    @staticmethod
+    def _noted(
+        session: Session, turn: _Turn, decision: _Decision, failure: _Failure
+    ) -> _Decision:
+        """Record a failed attempt's verdict and the provider's words, so the
+        Monitor can say what failed and why — the generic message alone left
+        a week of Codex failures undiagnosable (harness-errors.md §3)."""
+        code = next(
+            (str(e.get("code")) for e in decision.events if e.get("code")),
+            "retry" if decision.retry else "turn_failed",
+        )
+        _monitor.record(_MonEvent(
+            kind="turn_failure",
+            session_id=session.id,
+            agent_id=session.agent_id,
+            backend=turn.harness.backend,
+            ok=False,
+            error_code=code,
+            detail={"provider": failure.words[:300], "retry": decision.retry},
+        ))
+        logger.info(
+            "Session %s: %s turn failure (%s): %s",
+            session.id, turn.harness.backend, code, failure.words[:300],
+        )
+        return decision
 
     async def _run_backend(
         self, session: Session, prompt: str

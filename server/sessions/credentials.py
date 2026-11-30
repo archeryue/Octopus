@@ -293,6 +293,38 @@ class CredentialsMixin(SessionManagerBase):
         )
         return new_ts.access_token
 
+    async def _credential_worked(self, cred_id: str, owner: str | None) -> None:
+        """A turn on `cred_id` just succeeded: if it is flagged
+        needs_reconnect, the flag is wrong now, so clear it
+        (harness-errors.md §4).
+
+        Re-authorizing through Octopus already clears it, but a credential
+        also recovers without that — the user signs the same account in again
+        another way, a directory-backed Codex login is renewed in place — and
+        then the flag stayed up over a credential that worked, prompting a
+        re-login nobody needed. A directory-backed credential is still used
+        while flagged, so its next good turn is what clears it; a
+        secret-backed one is not, and recovers through re-authorization or a
+        successful refresh as before.
+        """
+        if self.db is None:
+            return
+        row = await self.db.get_credential(cred_id, owner)
+        if row is None or not row.get("needs_reconnect"):
+            return
+        await self.db.update_credential(
+            cred_id,
+            status=CredentialStatus.active.value,
+            needs_reconnect=False,
+            last_refresh_error_code=None,
+        )
+        logger.info("Credential %s worked again; cleared needs_reconnect", cred_id)
+        # So an open Harness page drops its "Re-authorize" badge now.
+        await self._broadcast(
+            {"type": "credential_updated", "credential_id": cred_id},
+            user_id=row.get("user_id"),
+        )
+
     async def _mark_needs_reconnect(
         self, credential_id: str, code: RefreshErrorCode
     ) -> None:

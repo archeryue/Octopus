@@ -345,6 +345,12 @@ body {
   border-color: hsl(var(--warn-border));
 }
 
+.pill-danger {
+  color: hsl(var(--destructive));
+  background: hsl(var(--danger-bg));
+  border-color: hsl(var(--danger-border));
+}
+
 .pill .dot {
   width: 6px;
   height: 6px;

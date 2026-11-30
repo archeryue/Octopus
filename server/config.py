@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     # Cloudflare Tunnel (opt-in)
     enable_tunnel: bool = False
 
+    # How often each harness CLI is asked for its version and compared with
+    # its package's latest release (harness-errors.md §5). 0 disables the
+    # check — the test suite does, so it never spawns a CLI or asks npm.
+    harness_health_interval_seconds: int = 6 * 3600
+
 
     # If an AskUserQuestion goes unanswered for this long, the server
     # synthesizes an "act autonomously" reply so the session doesn't

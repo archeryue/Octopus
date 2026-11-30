@@ -580,15 +580,33 @@ class ClaudeEventParser(EventParser):
 
     def _result(self, obj: dict[str, Any]) -> HarnessEvent:
         sid = obj.get("session_id") or self._captured_session_id
+        is_error = bool(obj.get("is_error"))
         return HarnessEvent(
             type="result",
             session_id=sid,
             cost=obj.get("total_cost_usd"),
             duration_ms=obj.get("duration_ms"),
             num_turns=obj.get("num_turns"),
-            is_error=bool(obj.get("is_error")),
+            is_error=is_error,
+            # On failure, what the CLI said the failure was — "API Error: 400
+            # …" in `result`, or the `errors` list an `error_during_execution`
+            # carries — so the user can be shown it (harness-errors.md §3).
+            content=_result_error_text(obj) if is_error else None,
             raw=obj,
         )
+
+
+def _result_error_text(obj: dict[str, Any]) -> str | None:
+    """A failing `result`'s own account of the failure, or None."""
+    text = obj.get("result")
+    if isinstance(text, str) and text.strip():
+        return text.strip()
+    errors = obj.get("errors")
+    if isinstance(errors, list):
+        joined = "; ".join(str(e) for e in errors if e)
+        if joined:
+            return joined
+    return None
 
 
 # ------------------------------------------------------------------ one-shot
@@ -877,6 +895,21 @@ _CLAUDE_TRANSIENT_ERROR_PATTERNS = (
 )
 
 
+# The request itself rejected (harness-errors.md §3): retrying sends the same
+# request and gets the same answer. The CLI writes the API's status into the
+# result text ("API Error: 400 {...}"); the error types are Anthropic's.
+_CLAUDE_PERMANENT_ERROR_PATTERNS = (
+    "api error: 400",
+    "api error: 404",
+    "api error: 413",
+    "api error: 422",
+    "invalid_request_error",
+    "not_found_error",
+    "request_too_large",
+    "model_not_found",
+)
+
+
 CLAUDE_CODE = RuntimeProfile(
     # The aliases `claude --model` documents. Aliases rather than pinned ids on
     # purpose: they keep meaning the newest model of each tier, so this list
@@ -884,12 +917,14 @@ CLAUDE_CODE = RuntimeProfile(
     models=("opus", "sonnet", "haiku"),
     backend="claude-code",
     binary="claude",
+    npm_package="@anthropic-ai/claude-code",
     tools_prompt=_OCTOPUS_SYSTEM_PROMPT,
     credential_style="env_secret",
     premature_exit_recovery=True,
     auth_error_patterns=_CLAUDE_AUTH_ERROR_PATTERNS,
     stale_session_patterns=_CLAUDE_STALE_SESSION_PATTERNS,
     transient_error_patterns=_CLAUDE_TRANSIENT_ERROR_PATTERNS,
+    permanent_error_patterns=_CLAUDE_PERMANENT_ERROR_PATTERNS,
     web=WebCapability(tool_names=("WebSearch", "WebFetch"), combined=False),
     # The prompt is a JSON frame on stdin, which therefore stays open for the
     # life of the process — that open pipe is what lets one process serve

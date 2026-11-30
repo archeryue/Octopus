@@ -2059,11 +2059,35 @@ export interface paths {
          * @description Which AI backends are usable on this host (codex-backend.md §6.1).
          *     A harness kind appears only when its CLI resolves on PATH. `claude-code`
          *     is always listed (the default) even if not yet installed, matching the
-         *     historical contract.
+         *     historical contract. `health` is the last CLI check per registered kind
+         *     (harness-errors.md §5) — empty until the first one finishes.
          */
         get: operations["list_backends_api_backends_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backends/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Backends
+         * @description Ask every harness CLI for its version again, now (harness-errors.md §5)
+         *     — the Harness page's "Check again", for after an install or upgrade.
+         *     Concurrent callers share one check. The operator's: it spawns processes
+         *     on the host and reports on the install, not on anybody's account.
+         */
+        post: operations["recheck_backends_api_backends_health_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8021,6 +8045,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    recheck_backends_api_backends_health_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

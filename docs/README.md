@@ -66,6 +66,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [The schedule an agent sets for itself](plans/schedule-tool.md) | shipped | `mcp__schedule__*` over session-scoped routes: an agent sets, lists, re-times and pauses its own schedules. |
 | [Three small affordances: message time, composer history, `/model`](plans/composer-and-time.md) | shipped | hover a message for its time, ArrowUp for what you sent, `/model` to switch model for one session. |
 | [Turn safety (Layer 1): timeout + process-group reaping](plans/turn-safety.md) | shipped | The per-turn watchdog (idle + overall) and process-group reaping, so a wedged tool cannot hang a session forever. |
+| [What a failed turn is, and what the user is told](plans/harness-errors.md) | shipped | A turn is judged by its terminal event, every failure carries the provider's words, a credential that works again is unflagged, and each harness CLI's install is checked. |
 
 <!-- END plans-index -->
 

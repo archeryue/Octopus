@@ -1173,10 +1173,12 @@ async def test_run_backend_bounds_recovery_to_single_retry(manager):
 
     # Events from both invocations are surfaced, with the recovery
     # marker between them. No final `result` event since the recovery
-    # also failed — the turn just ends.
+    # also failed — and the turn says so rather than just stopping
+    # (harness-errors.md §3).
     types = [m["type"] for m in ws_msgs]
-    assert types == ["tool_use", "tool_result", "error", "tool_use", "tool_result"]
+    assert types == ["tool_use", "tool_result", "error", "tool_use", "tool_result", "error"]
     assert ws_msgs[2]["message"] == "(auto-resumed after CLI exited mid-turn)"
+    assert ws_msgs[-1]["code"] == "turn_failed"
 
 
 @pytest.mark.asyncio

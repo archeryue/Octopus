@@ -208,6 +208,13 @@ class RuntimeProfile:
     # turn matching these is retried with backoff. Must stay free of auth
     # phrases (handled separately) and quota/credit phrases (never retried).
     transient_error_patterns: tuple[str, ...] = ()
+    # Lowercased substrings that identify a PERMANENT rejection of the request
+    # itself — a 400, an unknown model, a malformed request — in this
+    # backend's terminal error (harness-errors.md §3). Never retried, checked
+    # before the stale-session and transient classifiers, and matched against the terminal event
+    # only, so a log line can't make a retryable failure look permanent or the
+    # other way round.
+    permanent_error_patterns: tuple[str, ...] = ()
 
     # Phrases meaning "the resume id this session is pinned to no longer
     # exists on this engine" — its local transcript was rotated, cleaned or
@@ -234,6 +241,10 @@ class RuntimeProfile:
     # fine — `/model <name>` still works, and the picker also offers whatever
     # models the user's own agents and sessions already use.
     models: tuple[str, ...] = ()
+    # The npm package this harness's CLI is published as, so the health check
+    # (harness-errors.md §5) can say whether the installed one is current.
+    # None = no registry to ask; the check still reports missing/broken.
+    npm_package: str | None = None
     # Collaborators (optional features):
     login: LoginDriver | None = None
     transcript_codec: TranscriptCodec | None = None

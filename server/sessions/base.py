@@ -465,8 +465,16 @@ class SessionManagerBase:
         raise NotImplementedError  # provided by a mixin
 
     async def _surface_auth_expiry(
-        self, session: Session, *, cred_id: str | None, backend: str
+        self, session: Session, *, cred_id: str | None, backend: str, words: str
     ) -> dict[str, Any]:
+        raise NotImplementedError  # provided by a mixin
+
+    async def _surface_turn_failed(
+        self, session: Session, *, backend: str, words: str, code: str
+    ) -> dict[str, Any]:
+        raise NotImplementedError  # provided by a mixin
+
+    async def _credential_worked(self, cred_id: str, owner: str | None) -> None:
         raise NotImplementedError  # provided by a mixin
 
     async def _surface_stale_session(
@@ -475,7 +483,7 @@ class SessionManagerBase:
         raise NotImplementedError  # provided by a mixin
 
     async def _surface_transient_exhausted(
-        self, session: Session, *, backend: str, attempts: int
+        self, session: Session, *, backend: str, attempts: int, words: str
     ) -> dict[str, Any]:
         raise NotImplementedError  # provided by a mixin
 

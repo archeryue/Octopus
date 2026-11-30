@@ -1,0 +1,135 @@
+# What a failed turn is, and what the user is told
+
+> **Status:** shipped — A turn is judged by its terminal event, every failure carries the provider's words, a credential that works again is unflagged, and each harness CLI's install is checked.
+
+## 1. Problem
+
+Four failures on the live install, each handled wrongly by the same piece of
+code — the classifier that decides what a failed turn was:
+
+- **A permanent error retried as transient.** On 2026-10-18 Codex answered
+  every turn with `400 Bad Request: The 'gpt-5.5' model is not supported`.
+  The classifier scanned *all* the turn's output — every event and the whole
+  of stderr — for keywords, found "stream disconnected" in a models-refresh
+  log line, retried each turn twice and told the user the provider was having
+  trouble. The real reason was on screen nowhere.
+- **A failure with nothing to show.** On 2026-11-15 six messages in a row
+  ended with only a result row: no reply, no error. The turn had failed with a
+  reason the classifier did not recognise, and an unrecognised failure fell
+  through to "the turn is over".
+- **A flag that never cleared.** A credential flagged `needs_reconnect` by a
+  401 stayed flagged after the user signed in again and turns ran on it fine.
+  Only the re-authorize dialog cleared it, and a sign-in done any other way
+  (on the host, by the CLI's own refresh) never went through that dialog.
+- **The wrong credential marked dead.** A Claude turn handed an agent's Codex
+  credential failed with "Invalid API key"; the Codex sign-in, which was fine,
+  was flagged and taken out of use.
+
+And beneath all four: nobody looked at the CLIs themselves. A missing or
+damaged `codex`, or one far behind the API it talks to, surfaced only as turns
+failing in ways that read like the provider's fault.
+
+## 2. A turn is judged by how it ended
+
+`_Attempt` keeps two things apart (`server/sessions/turns.py`):
+
+- `result_error` — the terminal `result` event, when it reports an error;
+- `last_error` — the last non-terminal `error` event.
+
+A turn **failed** when its result reports an error, or when there was no
+result at all. An `error` event followed by a successful result is not a
+failure: Codex emits one for a dropped stream it then recovers from, and
+treating it as a failure used to trigger a needless "continue" retry. The
+turn's **final failure** is the failing result, or — only when there was no
+result — the last error event.
+
+What the classifiers read is split by source (`_Failure`):
+
+- `terminal` — the final failure's text, or stderr when there is no event.
+  The **permanent** and **transient** classifiers read this, so a log line
+  cannot make a retryable failure look permanent or the other way round.
+- `everything` — the final failure plus stderr. The **auth** and
+  **stale-session** classifiers read this, because those signals are printed
+  only on stderr by one CLI or the other.
+
+Order: watchdog timeout (handled before any of this) → auth → permanent →
+stale session → transient → premature exit (Claude's mid-turn exit bug) →
+otherwise the failure is surfaced as `turn_failed`. An interrupt cancels the
+task and never reaches classification, so a user's own stop is never reported
+as a failure.
+
+## 3. Permanent errors, and the provider's words
+
+`RuntimeProfile.permanent_error_patterns` names, per harness, the rejections
+of the *request itself*: a 400, an unknown model, a malformed or oversized
+request. Retrying sends the same request and gets the same answer, so a match
+stops the turn at once with `code="provider_rejected"`. `Harness.is_permanent_error`
+matches them; `tests/test_harness_errors.py` pins that none of them also reads
+as transient.
+
+Every failure the user is shown ends with what the provider said — the final
+failure's text, else the last five lines of stderr, else "the CLI exited
+without saying why", at most 600 characters. That holds for
+`provider_rejected`, `turn_failed`, `transient_exhausted` and `auth_expired`
+alike. Claude's failing `result` puts its text (or its `errors` list) on the
+event's `content`, which is where the words come from; a successful result's
+text is the reply and stays out of it.
+
+Every failure is also recorded on the monitor as `kind="turn_failure"` with
+its `error_code` and the provider's words in `detail.provider` — a week of
+Codex failures used to be undiagnosable because only the generic message was
+kept.
+
+## 4. Credentials: unflagged when they work, flagged only when they're theirs
+
+- **A successful turn unflags its credential.** After a turn that did not
+  fail, `_credential_worked` clears `needs_reconnect` and
+  `last_refresh_error_code` on the credential it ran on, if they were set, and
+  broadcasts `credential_updated` to the owner. The client refetches its
+  credentials on that frame, so the Harness page's "token expired" badge goes
+  out the way it came in — on the `auth_expired` error frame.
+- **Auth expiry flags only a credential of the harness that rejected it.**
+  A credential whose `backend` is not the harness's is left alone and the
+  mismatch logged; the user still gets the auth prompt for the turn.
+
+## 5. Harness CLI health
+
+`server/harness/health.py` checks each registered harness's CLI:
+`<binary> --version`, run through the runtime under no tenant (it is a fact
+about the host) with a 15 s bound, compared with the `latest` dist-tag of the
+profile's `npm_package` (`@anthropic-ai/claude-code`, `@openai/codex`) from the
+npm registry with a 5 s bound. Four states:
+
+| status | meaning | what to do |
+|---|---|---|
+| `missing` | the binary does not resolve | install it |
+| `broken` | it resolves, but `--version` fails, hangs or prints no version — with what it said | reinstall it |
+| `outdated` | it runs, and its package has published a newer release | upgrade it |
+| `ok` | it runs, and is current or the registry could not be asked | — |
+
+An unreachable registry is not evidence of anything, so it reads as `ok` with
+`latest: null`. Versions compare numerically part by part (`0.9.0 <
+0.10.0`).
+
+`CliHealthMonitor` checks at startup and every
+`harness_health_interval_seconds` (6 h; 0 disables it, as the test suite
+does). A change of state is logged once: WARNING into a bad state, INFO back
+out. It runs on a passive copy too — it reads, it does not act, and a
+pre-release check is exactly where a broken CLI in a new image should show.
+
+`GET /api/backends` carries `health` — the last answer per kind, empty until
+the first check finishes. `POST /api/backends/health` checks again now, for
+the operator only (it spawns processes on the host); concurrent callers share
+one check. The Harness page shows each CLI's version, state and — when it is
+not working — its own words, with "Check again" for the operator.
+
+## 6. Tests
+
+- `tests/test_harness_errors.py` — each incident in §1 replayed through
+  `_run_backend`, the per-backend permanent patterns, Claude's result text.
+- `tests/test_cli_health.py` — the four states against real shell-script CLIs
+  through the real spawn path, the registry lookup, the monitor's logging,
+  sharing and timer, and the two routes.
+- `web/src/components/HarnessCliStatus.test.tsx`,
+  `web/src/hooks/useWebSocket.test.ts` — the section and the
+  `credential_updated` refetch.

@@ -10,6 +10,7 @@ import {
   useSessionStore,
   type CredentialInfo,
 } from "../stores/sessionStore";
+import { HarnessCliStatus } from "./HarnessCliStatus";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
 import {
@@ -490,6 +491,8 @@ export function HarnessPage({
             </button>
           )}
         </div>
+
+        <HarnessCliStatus />
 
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-primary-100 bg-primary-50/60 px-5 py-4">
           <span className="tile tile-lg bg-primary text-white">

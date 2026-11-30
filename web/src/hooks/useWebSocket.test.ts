@@ -231,3 +231,48 @@ describe("server_state", () => {
     });
   });
 });
+
+/** A credential's state changed on the server — flagged by a rejected turn,
+ * or unflagged by one that worked (harness-errors.md §4). Either way the
+ * Harness page's copy is stale, so the list is fetched again. */
+describe("credential state", () => {
+  const fresh = [{ id: "c1", label: "Codex", backend: "codex", needs_reconnect: false }];
+
+  function stubCredentials() {
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(String(url)).toBe(`${window.location.origin}/api/credentials`);
+      return { ok: true, json: async () => fresh };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  beforeEach(() => {
+    useSessionStore.setState({
+      token: "t",
+      credentials: [{ ...fresh[0], needs_reconnect: true }] as never,
+    });
+  });
+
+  it("refetches when a credential starts working again", async () => {
+    const fetchMock = stubCredentials();
+    handleWsMessage({ type: "credential_updated", credential_id: "c1" });
+    await vi.waitFor(() =>
+      expect(useSessionStore.getState().credentials[0].needs_reconnect).toBe(false)
+    );
+    expect(fetchMock).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it("refetches when a turn finds a credential expired", async () => {
+    const fetchMock = stubCredentials();
+    handleWsMessage({
+      type: "error",
+      session_id: "s-none",
+      code: "auth_expired",
+      message: "Codex sign-in expired",
+    });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    vi.unstubAllGlobals();
+  });
+});

@@ -15,6 +15,9 @@ import pytest
 # Override env vars before any module imports Settings, so tests
 # don't pick up values from the user's .env file.
 os.environ["OCTOPUS_AUTH_TOKEN"] = "changeme"
+# No CLI version probe or npm request from a lifespan the suite starts
+# (harness-errors.md §5); tests/test_cli_health.py drives the check directly.
+os.environ["OCTOPUS_HARNESS_HEALTH_INTERVAL_SECONDS"] = "0"
 
 _PROC = Path("/proc")
 

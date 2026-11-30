@@ -856,6 +856,24 @@ _CODEX_TRANSIENT_ERROR_PATTERNS = (
 )
 
 
+# The request itself rejected (harness-errors.md §3). What a stale CLI got for
+# a model the ChatGPT backend no longer serves, verbatim in `turn.failed`:
+# "unexpected status 400 Bad Request: {"detail":"The 'gpt-5.5' model is not
+# supported when using Codex with a ChatGPT account."}" — retried twice as
+# "transient" because a models-refresh log line said "stream disconnected".
+_CODEX_PERMANENT_ERROR_PATTERNS = (
+    "status 400",
+    "400 bad request",
+    "status 404",
+    "404 not found",
+    "status 422",
+    "model_not_found",
+    "invalid_request_error",
+    "model is not supported",
+    "unsupported model",
+)
+
+
 CODEX = RuntimeProfile(
     # Left empty deliberately: nothing in this repo establishes which names
     # `codex -m` accepts, and a guessed shortlist that silently fails is worse
@@ -864,11 +882,13 @@ CODEX = RuntimeProfile(
     models=(),
     backend="codex",
     binary="codex",
+    npm_package="@openai/codex",
     tools_prompt=_OCTOPUS_SYSTEM_PROMPT_CODEX,
     credential_style="home_dir",
     premature_exit_recovery=False,
     auth_error_patterns=_CODEX_AUTH_ERROR_PATTERNS,
     transient_error_patterns=_CODEX_TRANSIENT_ERROR_PATTERNS,
+    permanent_error_patterns=_CODEX_PERMANENT_ERROR_PATTERNS,
     # Single combined search-and-read tool, enabled per-leaf via the
     # web_research render path (-c tools.web_search=true). native-deep-research.md §4.
     web=WebCapability(tool_names=("web_search",), combined=True),

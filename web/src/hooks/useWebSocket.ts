@@ -25,6 +25,18 @@ const WS_URL = `${WS_PROTOCOL}//${window.location.host}/ws`;
 // Access store actions directly (stable references, no re-renders)
 const getState = () => useSessionStore.getState();
 
+/** Reload the credential list — the source of every "Re-authorize" badge. */
+function refetchCredentials(): void {
+  const t = getState().token;
+  if (!t) return;
+  fetch(`${window.location.origin}/api/credentials`, {
+    headers: { Authorization: `Bearer ${t}` },
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((creds) => creds && getState().setCredentials(creds))
+    .catch(() => {});
+}
+
 /** Snapshot-baseline dedup for WS message events.
  *
  * Events that correspond to a DB message row carry `seq`
@@ -275,17 +287,13 @@ export function handleWsMessage(data: Record<string, unknown>) {
       // A mid-turn 401 flagged the bound credential needs_reconnect server-side
       // (harness-credential-reauth.md §6). Refetch credentials so the Harness
       // sidebar lights up its "Re-authorize" badge without a manual reload.
-      if (data.code === "auth_expired") {
-        const t = getState().token;
-        if (t) {
-          fetch(`${window.location.origin}/api/credentials`, {
-            headers: { Authorization: `Bearer ${t}` },
-          })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((creds) => creds && getState().setCredentials(creds))
-            .catch(() => {});
-        }
-      }
+      if (data.code === "auth_expired") refetchCredentials();
+      break;
+
+    // A flagged credential just worked again and the server cleared its flag
+    // (harness-errors.md §4): the badge has to go out the same way it came in.
+    case "credential_updated":
+      refetchCredentials();
       break;
 
     // Applications (applications.md §4/§7). Global events — no session_id,

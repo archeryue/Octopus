@@ -72,6 +72,16 @@ class Harness:
         low = text.lower()
         return any(p in low for p in self.profile.stale_session_patterns)
 
+    def is_permanent_error(self, text: str) -> bool:
+        """Whether `text` (a failed turn's terminal error) is the provider
+        rejecting the request itself — a 400, an unknown model — which a retry
+        would only repeat (harness-errors.md §3). Same case-insensitive
+        substring match as the other predicates; pure."""
+        if not text or not self.profile.permanent_error_patterns:
+            return False
+        low = text.lower()
+        return any(p in low for p in self.profile.permanent_error_patterns)
+
     def is_transient_error(self, text: str) -> bool:
         """Whether `text` (a failed turn's combined error output + stderr) looks
         like a TRANSIENT provider-reliability failure — a 5xx / overloaded /
