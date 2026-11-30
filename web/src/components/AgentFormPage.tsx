@@ -20,7 +20,7 @@ import { Label } from "./ui/label";
 const API = `${window.location.origin}/api/agents`;
 
 /** Built-in MCP servers every agent gets unless told otherwise. */
-const BUILTIN_MCP = ["ask", "bg", "ask_agent", "research", "schedule", "apps"] as const;
+const BUILTIN_MCP = ["ask", "bg", "ask_agent", "research", "schedule", "apps", "artifacts"] as const;
 
 /** The Agents page — "Agents › All", "Agents › New Agent", "Agents › <name>".
  *

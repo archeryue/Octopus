@@ -18,7 +18,8 @@ import {
   forkApplication,
   primeAppCookie,
 } from "../api/applications";
-import { selectSession } from "../lib/selectSession";
+import { MSG, readAppMessage } from "../lib/appLink";
+import { openSessionFromApp, selectSession } from "../lib/selectSession";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
 import { PageHeader } from "./PageHeader";
@@ -91,6 +92,7 @@ export function ApplicationView({
   // swaps in without the user reaching for reload.
   const [nonce, setNonce] = useState(0);
   const lastBuiltRef = useRef<string | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
 
   const status = app?.status;
   const lastBuiltAt = app?.last_built_at ?? null;
@@ -112,6 +114,38 @@ export function ApplicationView({
   useMemo(() => {
     if (token) primeAppCookie(token);
   }, [token]);
+
+  // What the app asks of Octopus (apps-in-the-conversation.md §4.3) — only
+  // from this frame, on this origin. Full width there is no conversation
+  // beside it to report a location to, so `location` is not needed here; an
+  // `open` goes beside the active conversation (or replaces this view), and a
+  // `session` opens that conversation.
+  const appId = app?.id;
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
+      const msg = readAppMessage(event.data);
+      if (!msg || msg.type === MSG.location) return;
+      if (msg.type === MSG.session) {
+        void openSessionFromApp(msg.session_id);
+        return;
+      }
+      const store = useSessionStore.getState();
+      const wanted = store.applications.find((a) => a.id === (msg.app ?? appId) && !a.archived);
+      if (!wanted) return;
+      if (msg.mode === "panel" && store.activeSessionId) {
+        usePanelStore
+          .getState()
+          .open(store.activeSessionId, { app: wanted.id, target: msg.target, title: wanted.name });
+        store.showChat();
+        return;
+      }
+      store.openApplication(wanted.id, msg.target);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [appId]);
 
   // A pending request is cleared once its turn actually starts.
   useEffect(() => {
@@ -473,6 +507,7 @@ export function ApplicationView({
         {app.status === "ready" ? (
           <iframe
             key={src}
+            ref={frameRef}
             className="application-frame w-full h-full border-0 bg-white"
             src={src}
             title={app.name}

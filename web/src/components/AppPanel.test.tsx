@@ -198,6 +198,31 @@ describe("what the app says", () => {
     });
   });
 
+  it("opens a conversation the app names — only one the server shows this account", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        seen.push(url);
+        if (url.endsWith("/api/sessions/theirs")) return new Response("{}", { status: 404 });
+        if (url.includes("/manifest")) return new Response(JSON.stringify({ links: [], navigate: null }));
+        if (url.endsWith("/bg-tasks")) return new Response("[]");
+        return new Response(JSON.stringify({ id: "s2", name: "Q3", messages: [] }));
+      })
+    );
+    useSessionStore.setState({ sessions: [] });
+    usePanelStore.getState().open("s1", A);
+    renderSplit();
+
+    post({ type: MSG.session, session_id: "theirs" });
+    await waitFor(() => expect(seen.some((u) => u.endsWith("/api/sessions/theirs"))).toBe(true));
+    expect(useSessionStore.getState().activeSessionId).toBe("s1");
+
+    post({ type: MSG.session, session_id: "s2" });
+    await waitFor(() => expect(useSessionStore.getState().activeSessionId).toBe("s2"));
+  });
+
   it("is ignored from anywhere but its frame, and for apps that are not live", () => {
     usePanelStore.getState().open("s1", A);
     renderSplit();

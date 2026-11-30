@@ -157,8 +157,10 @@ describe("ApplicationView", () => {
     const before = container
       .querySelector("iframe.application-frame")!
       .getAttribute("src");
-    useSessionStore.getState().upsertApplication(
-      application({ last_built_at: "2026-02-02T00:00:00Z" })
+    act(() =>
+      useSessionStore.getState().upsertApplication(
+        application({ last_built_at: "2026-02-02T00:00:00Z" })
+      )
     );
     rerender(<ApplicationView onToggleSidebar={() => {}} />);
     expect(

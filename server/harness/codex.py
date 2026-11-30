@@ -102,7 +102,15 @@ moves their screen itself. Use it when the answer lives in an app ("open my \
 note on X", "show me that in Sapphire"). Call `mcp__apps__list()` first when \
 you don't know the app's id or pages: each lists the pages its \
 `octopus.json` declares (e.g. `#/note/{path}`, placeholder URL-encoded); \
-empty `target` is the front page. You can link apps, not create them."""
+empty `target` is the front page. You can link apps, not create them.
+
+[6] `mcp__artifacts__publish(path, title?)` — when you produce a document, \
+image, chart, table or page meant for the user to look at, publish it once it \
+is worth looking at (not scaffolding, not every file you wrote). It shows here \
+as a card that opens it beside the chat and stays in the user's Artifacts app. \
+Publishing the same path again updates the same artifact — it is the file, so \
+the card opens it as it is now. `mcp__artifacts__list()` shows this \
+conversation's artifacts, including the files the user sent."""
 
 
 def _toml_basic_string(value: str) -> str:

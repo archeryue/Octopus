@@ -40,6 +40,9 @@ _BUILTIN_MODULES = {
     # The user's Applications, from a conversation (apps-in-the-conversation.md
     # §9): list them, and hand the user a link card into one.
     "apps": "server.mcp_servers.apps",
+    # Artifacts (apps-in-the-conversation.md §6.3): publish a file the user is
+    # meant to look at; it shows as a card and stays in the Artifacts app.
+    "artifacts": "server.mcp_servers.artifacts",
 }
 
 
@@ -113,6 +116,11 @@ def select_mcp_servers(
         "apps": {
             "command": sys.executable,
             "args": ["-m", _BUILTIN_MODULES["apps"]],
+            "env": dict(callback_env),
+        },
+        "artifacts": {
+            "command": sys.executable,
+            "args": ["-m", _BUILTIN_MODULES["artifacts"]],
             "env": dict(callback_env),
         },
     }

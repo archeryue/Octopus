@@ -16,6 +16,7 @@ import functools
 import os
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -27,6 +28,13 @@ from server.research.orchestrator import ResearchLimits
 from server.research.orchestrator import run_research as _real_run
 from server.session_manager import SessionManager
 from tests.cli_gate import _resolve_cli
+
+
+def _host(url: str) -> str:
+    """A source's site: the report may cite another page of it than the one
+    the finding came from (the finding's release page, the report's
+    downloads page) — that is still the source."""
+    return urlsplit(url).netloc.removeprefix("www.")
 
 
 def _codex_works_in(exe: str, home: str) -> bool:
@@ -121,12 +129,15 @@ async def test_real_codex_deep_research_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(mgr, "start_message", fake_start_message)
 
     # Shrink limits hard for speed — still REAL web searches.
+    produced: list = []
+
     async def small_run(question, **kw):
         kw["limits"] = ResearchLimits(
             max_angles=1, max_findings_per_angle=3, max_claims=2,
             votes_per_claim=1, concurrency=2, leaf_timeout=180, reason_timeout=120,
         )
-        return await _real_run(question, **kw)
+        produced.append(await _real_run(question, **kw))
+        return produced[-1]
 
     monkeypatch.setattr(rm_mod, "run_research", small_run)
 
@@ -149,12 +160,21 @@ async def test_real_codex_deep_research_end_to_end(tmp_path, monkeypatch):
     assert final["injection_status"] == "delivered"
     assert final["report_path"], "no report file written"
 
-    # Prove REAL research happened (not a degraded empty run): a substantial,
-    # source-citing report read from the FILE (not the question-bearing
-    # injection prefix, which would hollow-pass on the echoed question).
+    # Prove REAL research happened, not a degraded run. A degraded run is one
+    # whose searches verified nothing (the synthesis then has nothing to
+    # stand on) or whose synthesis produced no text — not a short answer: a
+    # one-line, correctly cited answer to a one-fact question is the job
+    # done. So: findings survived verification, and the report — read from
+    # the FILE, not the injection prefix that echoes the question — cites at
+    # least one of the sources they came from.
+    (result,) = produced
+    assert result.findings, f"no finding survived verification: {result}"
+    assert result.sources, f"the verified findings carry no source: {result}"
     with open(final["report_path"], encoding="utf-8") as fh:
         report = fh.read()
-    assert len(report) > 120, f"report too short — degraded run?\n{report}"
-    assert "http" in report.lower(), f"report cites no source:\n{report}"
+    assert report.strip() and report != "(the model produced no report)", report
+    assert any(_host(u) in report for u in result.sources), (
+        f"the report cites none of its verified sources {result.sources}:\n{report}"
+    )
 
     await db.close()

@@ -106,8 +106,8 @@ untouched. `viewer` in the store becomes `{ source, siblings? }`;
   the user's bearer). Text-like files reach the viewer through `fetch`, which
   is unaffected by disposition.
 - Every inline answer carries `X-Content-Type-Options: nosniff` and
-  `Content-Security-Policy: sandbox` — the same two headers the artifact route
-  uses (§6.4).
+  `Content-Security-Policy: sandbox` — and the artifact route (§6.4) answers by
+  these same rules, so there is one policy for a file of the user's, not two.
 
 ## 4. App links
 
@@ -165,6 +165,7 @@ one file per app, not two.
 | Octopus → app | `navigate {target}` | Go to this page (when `navigate: "message"`) |
 | app → Octopus | `location {target, title}` | "I am now at …" — the panel's title and the link "copy" / "open full" use it |
 | app → Octopus | `open {app?, target, mode?}` | Open a link — another app, or this one full width (`mode: "panel" \| "full"`) |
+| app → Octopus | `session {session_id}` | Go to this conversation (Artifacts' "Open the conversation"). The SPA fetches the session first and selects it only if this account can read it — an app naming someone else's session id gets a 404 and nothing moves |
 
 The SPA accepts messages only from the iframe it mounted (`event.source`
 check) and only of these shapes. Apps are same-origin today (§8), so they
@@ -280,18 +281,30 @@ writes are scaffolding, and a feed of everything is a feed nobody reads.
 `GET /api/artifacts/{id}/content` streams the file through
 `runtime_file_response`, with the §3.3 disposition rules, after confining the
 stored path again — a reference is re-checked on every read, so a symlink
-swapped in after publishing cannot point it outside the session's roots.
-**HTML artifacts** render in the viewer in an iframe *without*
-`allow-same-origin`, served with `Content-Security-Policy: sandbox
-allow-scripts` — an agent's HTML page may run its own script, but never as
-Octopus's origin.
+swapped in after publishing cannot point it outside the session's roots
+(an upload is re-resolved through the attachment store, a published file
+through the file viewer's `resolve_safe_path`). Served `no-store`: the file is
+the truth, and a cached copy would be the second version §6.1 refuses.
+
+**HTML artifacts** never render from this route — like any other HTML it is
+answered as an attachment (§3.3). The Artifacts app fetches the text with the
+bearer and renders it in `<iframe sandbox="allow-scripts" srcdoc=…>`: an
+opaque origin, so an agent's page may run its own script but cannot read
+Octopus's cookie, call its API as the user, or reach into the app around it.
+This replaces the plan's first answer (`Content-Security-Policy: sandbox
+allow-scripts` on an inline response): that needed the frame's URL to carry
+the token, since a frame cannot send an `Authorization` header, and a `srcdoc`
+frame needs no URL at all. The app fetches every artifact this way — images
+and PDFs become `blob:` URLs — so no token appears in any URL it makes.
 
 ### 6.5 In the conversation
 
 A `mcp__artifacts__publish` tool call renders as an `AppLinkCard` to
 `{app: <Artifacts>, target: "#/a/<id>"}`, read from the call's own
 tool_result (the pattern `lib/bgRunOutcome.ts` established): published → the
-card; refused (no such file, outside the workspace) → the card says so.
+card; refused (no such file, outside the workspace) → the card says so;
+published while the account's Artifacts app is archived → the artifact is
+named, with no link to open.
 Clicking opens the Artifacts app in the side panel at that artifact. An
 upload's thumbnail stays as it is (§3) — it already is the card.
 
@@ -300,8 +313,9 @@ upload's thumbnail stays as it is (§3) — it already is the card.
 A bundled Application (§7) — `apps/artifacts/` in the repository:
 
 - **List** — every artifact in the account, newest first; filter by agent, by
-  session, by kind, and by origin (made by an agent / sent by you); search by
-  title.
+  session, by kind, and by origin (made by an agent / sent or saved by you);
+  search by title and by the path as shown (relative to the working
+  directory — never the absolute path, whose every segment would match).
 - **Artifact page** (`#/a/<id>`) — the rendered artifact (the same renderers
   as the viewer, plus a table view for CSV and a sandboxed frame for HTML), its
   path, size and modification time, download, "open the session it came from",

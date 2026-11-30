@@ -41,6 +41,7 @@ from .research import research_manager
 from .routers import admin as admin_router
 from .routers import (
     agents,
+    artifacts,
     attachments,
     connectors,
     credentials,
@@ -195,6 +196,24 @@ async def lifespan(app: FastAPI):
             )
         except Exception:
             logger.exception("image dimensions backfill failed; thumbnails fall back to a fixed box")
+
+    # Every file the user ever sent is an artifact (apps-in-the-conversation.md
+    # §6.2). Uploads since record theirs in the request that saves them; the
+    # ones an install already had are made once, from each transcript's
+    # attachment metadata — like the dimensions above, once, because it walks
+    # every transcript in every runtime.
+    from .artifacts import backfill_uploads
+
+    if not passive and await db.history_state("upload_artifacts_backfilled_at") is None:
+        try:
+            made = await backfill_uploads(db)
+            if made:
+                logger.info("made artifacts of %d earlier uploads", made)
+            await db.set_history_state(
+                "upload_artifacts_backfilled_at", datetime.now(UTC).isoformat()
+            )
+        except Exception:
+            logger.exception("upload artifacts backfill failed; retried next start")
 
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
@@ -421,6 +440,8 @@ app.include_router(applications_router.static_router)
 app.include_router(applications_router.session_router)
 app.include_router(sessions.router)
 app.include_router(attachments.router)
+app.include_router(artifacts.router)
+app.include_router(artifacts.session_router)
 app.include_router(files.router)
 app.include_router(bg_tasks_router.router)
 app.include_router(delegations_router.router)

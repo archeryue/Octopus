@@ -55,7 +55,17 @@ class BundledApp:
 
 
 #: Every application this version of Octopus ships, in sidebar order.
-BUNDLED_APPS: tuple[BundledApp, ...] = ()
+BUNDLED_APPS: tuple[BundledApp, ...] = (
+    BundledApp(
+        slug="artifacts",
+        name="Artifacts",
+        description=(
+            "Every file your agents published for you to look at, and every "
+            "file you sent them — by conversation, agent and kind."
+        ),
+        pinned=True,
+    ),
+)
 
 #: Where their source is: the repository's (and the image's) `apps/`. Read at
 #: call time by `bundled_dir`, so a test can point it at a directory of its own.

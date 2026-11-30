@@ -28,6 +28,8 @@ export type FileMeta = components["schemas"]["FileMeta"];
 // (apps-in-the-conversation.md §4).
 export type AppLink = components["schemas"]["AppLink"];
 export type AppManifest = components["schemas"]["AppManifest"];
+export type ArtifactRead = components["schemas"]["ArtifactRead"];
+export type ArtifactPublished = components["schemas"]["ArtifactPublished"];
 export type AuthType = components["schemas"]["AuthType"];
 export type BackendKind = components["schemas"]["BackendKind"];
 export type CredentialInfo = components["schemas"]["CredentialInfo"];

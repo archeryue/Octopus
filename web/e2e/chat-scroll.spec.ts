@@ -67,6 +67,24 @@ const gap = (page: Page) =>
     .locator(".chat-messages")
     .evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
 
+/** The gap as the next frame paints it. Streamed text grows the footer in a
+ * task of its own, and the chat closes the gap in its ResizeObserver callback
+ * — after layout, before paint — so between the two a plain read (`gap`)
+ * can see a line the reader never does. An observer made here gets its first
+ * callback in the next frame, after the chat's own (callbacks run in the
+ * order the observers were made), so what it reads is what is on screen. */
+const gapAsPainted = (page: Page) =>
+  page.locator(".chat-messages").evaluate(
+    (el) =>
+      new Promise<number>((resolve) => {
+        const ro = new ResizeObserver(() => {
+          ro.disconnect();
+          resolve(Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+        });
+        ro.observe(el);
+      })
+  );
+
 /** At the bottom *of a loaded transcript*: an empty list is at its bottom
  * too, and under load a check made before the messages arrive passes for the
  * wrong reason. */
@@ -445,7 +463,7 @@ test.describe("Chat scroll with a real turn @llm", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator('[data-testid="streaming-text"]')).toBeVisible({ timeout: 90_000 });
     for (let i = 0; i < 5; i++) {
-      expect(await gap(page)).toBeLessThanOrEqual(AT_BOTTOM + 4);
+      expect(await gapAsPainted(page)).toBeLessThanOrEqual(AT_BOTTOM + 4);
       await page.waitForTimeout(300);
     }
     await expect(page.locator(".msg-loading, [data-testid=\"streaming-text\"]")).toHaveCount(0, { timeout: 120_000 });

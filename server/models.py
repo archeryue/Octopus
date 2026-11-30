@@ -997,6 +997,59 @@ class ApplicationUpdate(BaseModel):
     entrypoint: str | None = None
 
 
+class ArtifactRead(BaseModel):
+    """One artifact (apps-in-the-conversation.md §6): the reference, and what
+    its file says about itself *now* — read on every request, never stored."""
+
+    id: str
+    session_id: str
+    session_name: str | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
+    #: agent | upload | user
+    origin: str
+    title: str
+    #: The file's own name (an upload's, without its storage prefix).
+    name: str
+    #: Where it is, as the conversation knows it: relative to the session's
+    #: working directory, or the upload's name.
+    path: str
+    #: markdown | code | text | image | pdf | html | table | file
+    kind: str
+    mime_type: str
+    created_at: str
+    updated_at: str
+    #: False once the file is gone — or no longer where its session may show it.
+    exists: bool
+    size: int | None = None
+    modified_at: str | None = None
+    #: Whether the Artifacts app shows it rather than offering a download.
+    renderable: bool = False
+
+
+class ArtifactPublish(BaseModel):
+    """"Save as artifact" on a file the viewer opened (`origin=user`)."""
+
+    session_id: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    title: str | None = None
+
+
+class SessionArtifactPublish(BaseModel):
+    """`mcp__artifacts__publish` — a file in the session's working directory."""
+
+    path: str = Field(min_length=1)
+    title: str | None = None
+
+
+class ArtifactPublished(BaseModel):
+    """The artifact, and the card it is shown as: a link to it in the
+    account's Artifacts app — None when that app is archived."""
+
+    artifact: ArtifactRead
+    link: AppLink | None = None
+
+
 class ApplicationFork(BaseModel):
     """Copy a bundled application into one of the account's own (§7): what
     to call the copy, and which agent changes it from here."""

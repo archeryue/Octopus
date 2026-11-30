@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 import { SidebarAccount } from "./SidebarAccount";
 import { useSessionStore } from "../stores/sessionStore";
@@ -50,9 +50,12 @@ describe("SidebarAccount", () => {
   it("never renders the token, before or after the label arrives", () => {
     const { container } = mount();
     expect(container.textContent).not.toContain(TOKEN);
-    useSessionStore
-      .getState()
-      .setIdentity({ label: "archeryue", user_id: "u1", is_admin: false });
+    act(() =>
+      useSessionStore
+        .getState()
+        .setIdentity({ label: "archeryue", user_id: "u1", is_admin: false })
+    );
+    expect(container.textContent).toContain("archeryue");
     expect(container.textContent).not.toContain(TOKEN);
   });
 

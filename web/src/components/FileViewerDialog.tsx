@@ -36,6 +36,8 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconCopy,
+  IconBookmark,
+  IconBookmarkFilled,
   IconDownload,
   IconExternalLink,
   IconFile,
@@ -55,7 +57,9 @@ import "highlight.js/styles/github.css";
 import "katex/dist/katex.min.css";
 import "./FileViewerDialog.css";
 
-import type { FileMeta } from "../api";
+import type { AppLink, FileMeta } from "../api";
+import { saveArtifact } from "../api/artifacts";
+import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -323,6 +327,14 @@ function FileViewerInner({ source, siblings, urls, token, onStep, onClose }: Inn
             </button>
           </div>
         )}
+        {source.kind === "workspace" && meta && (
+          <SaveArtifactButton
+            sessionId={source.sessionId}
+            path={source.path}
+            token={token}
+            onOpened={onClose}
+          />
+        )}
         <button
           type="button"
           onClick={() => setReloadKey((k) => k + 1)}
@@ -429,6 +441,68 @@ function FileBody({ meta, urls, token, reloadKey }: BodyProps) {
 /** A file the viewer does not draw — a kind it has no renderer for, or text
  * too large to put in the page — is still *opened*: what it is, and a way to
  * save it. */
+/** "Save as artifact" (apps-in-the-conversation.md §6.3): keep a file the
+ * viewer opened in the Artifacts app (`origin=user`). Once saved, the same
+ * button opens it there, beside the conversation. Uploads have none — every
+ * upload already is one (§6.2). */
+function SaveArtifactButton({
+  sessionId,
+  path,
+  token,
+  onOpened,
+}: {
+  sessionId: string;
+  path: string;
+  token: string;
+  onOpened: () => void;
+}) {
+  const [state, setState] = useState<
+    | { kind: "idle" }
+    | { kind: "saving" }
+    | { kind: "saved"; link: AppLink | null }
+    | { kind: "failed"; reason: string }
+  >({ kind: "idle" });
+
+  const onClick = async () => {
+    if (state.kind === "saving") return;
+    if (state.kind === "saved") {
+      if (!state.link) return;
+      usePanelStore.getState().open(sessionId, { ...state.link, target: state.link.target ?? "" });
+      onOpened();
+      return;
+    }
+    setState({ kind: "saving" });
+    try {
+      const saved = await saveArtifact(token, sessionId, path);
+      setState({ kind: "saved", link: saved.link ?? null });
+    } catch (e) {
+      setState({ kind: "failed", reason: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const saved = state.kind === "saved";
+  const label = saved
+    ? state.link
+      ? "Saved — open it in Artifacts"
+      : "Saved to Artifacts"
+    : state.kind === "failed"
+      ? `Couldn't save: ${state.reason}`
+      : "Save as artifact";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={state.kind === "saving" || (saved && !state.link)}
+      className={cn(HEADER_BUTTON, saved && "text-primary hover:text-primary", state.kind === "failed" && "text-destructive")}
+      title={label}
+      aria-label={label}
+      data-testid="save-artifact"
+    >
+      {saved ? <IconBookmarkFilled size={16} /> : <IconBookmark size={16} />}
+    </button>
+  );
+}
+
 function FileCard({ meta, downloadUrl }: { meta: FileMeta; downloadUrl: string }) {
   const why =
     meta.kind === "file"

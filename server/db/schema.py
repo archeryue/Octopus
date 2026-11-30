@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "research", "schedule", "apps"]
+_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "research", "schedule", "apps", "artifacts"]
 _DEFAULT_MCP_SERVERS_JSON = json.dumps(_DEFAULT_MCP_SERVERS)
 
 _SCHEMA = """
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT,                             -- e.g. "claude-opus-4-7"; null = backend default
     credential_id TEXT REFERENCES backend_credentials(id) ON DELETE SET NULL,
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
-    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","research","schedule","apps"]',
+    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","research","schedule","apps","artifacts"]',
                                             -- JSON array of built-in Octopus MCP server ids.
     tool_allow TEXT NOT NULL DEFAULT '',    -- newline-separated tool/MCP names; empty = allow all
     tool_deny  TEXT NOT NULL DEFAULT '',    -- newline-separated; deny takes precedence over allow
@@ -417,6 +417,30 @@ CREATE TABLE IF NOT EXISTS applications (
     -- it has no build session. NULL for an ordinary, agent-built app.
     bundled TEXT
 );
+
+-- Artifacts (apps-in-the-conversation.md §6): a named reference to a file a
+-- conversation produced or received — not a copy of it. Size, modification
+-- time and existence are read from the file whenever one is shown, so none of
+-- them is a column. One per file per session: publishing a path again
+-- retitles the artifact rather than adding a second. A session's artifacts go
+-- with it; an agent's outlive it (it published them, the user keeps them).
+CREATE TABLE IF NOT EXISTS artifacts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,                          -- the owner; NULL before accounts
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    origin TEXT NOT NULL,                  -- agent | upload | user
+    title TEXT NOT NULL,
+    path TEXT NOT NULL,                    -- absolute, on the owner's runtime
+    kind TEXT NOT NULL,                    -- markdown|code|text|image|pdf|html|table|file
+    mime_type TEXT NOT NULL,
+    attachment_id TEXT,                    -- for origin = 'upload'
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_user ON artifacts(user_id, updated_at);
 
 -- Created in its pre-accounts form here and rebuilt per account by
 -- `_apply_migrations` on the same boot. It cannot name `user_id` at this

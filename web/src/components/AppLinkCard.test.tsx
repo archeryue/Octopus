@@ -99,3 +99,61 @@ describe("an app link in the conversation", () => {
     expect(screen.queryByRole("button", { name: /Open Note X/ })).toBeNull();
   });
 });
+
+describe("an artifact in the conversation", () => {
+  const ARTIFACTS = { ...APP, id: "art", name: "Artifacts", icon: null } as unknown as Application;
+  const publish: Message = {
+    role: "assistant",
+    type: "tool_use",
+    tool_name: "mcp__artifacts__publish",
+    tool_use_id: "toolu_7",
+    tool_input: { path: "out/q3.md", title: "Q3 memo" },
+  };
+  const reply = (content: string, is_error = false): Message => ({
+    role: "tool",
+    type: "tool_result",
+    tool_use_id: "toolu_7",
+    content,
+    is_error,
+  });
+  const artifact = { id: "x1", title: "Q3 memo", path: "out/q3.md" };
+  const link = { app: "art", target: "#/a/x1", title: "Q3 memo", subtitle: "Artifacts" };
+
+  function publishThen(result?: Message) {
+    useSessionStore.setState({
+      applications: [ARTIFACTS],
+      messages: { s1: result ? [publish, result] : [publish] },
+    });
+    return render(<MessageBubble message={publish} sessionId="s1" />);
+  }
+
+  it("holds its place while publishing", () => {
+    publishThen();
+    expect(screen.getByTestId("artifact-pending")).toHaveClass("h-16");
+  });
+
+  it("is a card captioned with the file, opening Artifacts beside the chat", () => {
+    publishThen(reply(JSON.stringify({ artifact, link })));
+    const card = screen.getByTestId("app-link-card");
+    expect(card).toHaveTextContent("Q3 memo");
+    expect(card).toHaveTextContent("Artifacts · out/q3.md");
+    expect(card).not.toHaveTextContent("#/a/x1");
+    fireEvent.click(screen.getByLabelText("Open Q3 memo beside the conversation"));
+    expect(usePanelStore.getState().panels.s1?.at(-1)).toMatchObject({
+      app: "art",
+      target: "#/a/x1",
+    });
+  });
+
+  it("says it was published when there is no Artifacts to open it in", () => {
+    publishThen(reply(JSON.stringify({ artifact, link: null })));
+    const card = screen.getByTestId("artifact-unlinked");
+    expect(card).toHaveTextContent("Q3 memo");
+    expect(card).toHaveTextContent("restore Artifacts");
+  });
+
+  it("says why it was not published", () => {
+    publishThen(reply("Error: couldn't publish 'x': File not found: 'x'"));
+    expect(screen.getByTestId("artifact-refused")).toHaveTextContent("File not found");
+  });
+});

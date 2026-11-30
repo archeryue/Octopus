@@ -28,6 +28,7 @@ import {
 import type { AppManifest } from "../api";
 import { appTargetUrl, fetchApplicationManifest, primeAppCookie } from "../api/applications";
 import { MSG, readAppMessage } from "../lib/appLink";
+import { openSessionFromApp } from "../lib/selectSession";
 import { cn } from "../lib/utils";
 import { PANEL_MIN_PX, usePanelStore, type PanelEntry } from "../stores/panelStore";
 import { useSessionStore, type Application } from "../stores/sessionStore";
@@ -305,6 +306,10 @@ function AppFrame({ sessionId, app, entry }: { sessionId: string; app: Applicati
       if (!msg) return;
       if (msg.type === MSG.location) {
         usePanelStore.getState().located(sessionId, msg.target, msg.title);
+        return;
+      }
+      if (msg.type === MSG.session) {
+        void openSessionFromApp(msg.session_id);
         return;
       }
       const target = useSessionStore

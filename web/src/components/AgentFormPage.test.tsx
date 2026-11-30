@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { AgentFormPage } from "./AgentFormPage";
 import { useSessionStore, type Agent, type SessionInfo } from "../stores/sessionStore";
@@ -193,14 +193,16 @@ describe("AgentFormPage", () => {
   it("Chat opens the agent's latest session", async () => {
     const vera = agent({ id: "ag2", name: "Vera", is_system: false, pinned: false });
     mount(null, [agent(), vera], "all");
-    useSessionStore.setState({
-      sessions: [
-        session({ id: "old", agent_id: "ag2", created_at: "2026-01-01T00:00:00Z" }),
-        session({ id: "new", agent_id: "ag2", created_at: "2026-02-01T00:00:00Z" }),
-        // An application's conversation is not the user's chat.
-        session({ id: "app", agent_id: "ag2", origin: "app", created_at: "2026-03-01T00:00:00Z" }),
-      ],
-    });
+    act(() =>
+      useSessionStore.setState({
+        sessions: [
+          session({ id: "old", agent_id: "ag2", created_at: "2026-01-01T00:00:00Z" }),
+          session({ id: "new", agent_id: "ag2", created_at: "2026-02-01T00:00:00Z" }),
+          // An application's conversation is not the user's chat.
+          session({ id: "app", agent_id: "ag2", origin: "app", created_at: "2026-03-01T00:00:00Z" }),
+        ],
+      })
+    );
     fireEvent.click(
       screen.getAllByRole("button", { name: "Chat" })[1]
     );

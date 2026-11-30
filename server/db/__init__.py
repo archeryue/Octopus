@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from .agents import AgentsMixin
 from .applications import ApplicationsMixin
+from .artifacts import ArtifactsMixin
 from .base import DatabaseBase
 from .bg_tasks import BgTasksMixin
 from .connectors import ConnectorsMixin
@@ -41,6 +42,7 @@ class Database(
     BgTasksMixin,
     ResearchMixin,
     ApplicationsMixin,
+    ArtifactsMixin,
     NotifiersMixin,
     UsersMixin,
     DatabaseBase,

@@ -339,6 +339,7 @@ class DatabaseBase:
         "agents",
         "sessions",
         "applications",
+        "artifacts",
         "backend_credentials",
         "connector_installations",
         "notifiers",
@@ -563,14 +564,14 @@ class DatabaseBase:
         # Backfill default built-in MCP servers into every existing agent as new
         # ones land (`ask_agent` — agent-collaboration.md §5.1; `research` —
         # native-deep-research.md §7; `schedule` — schedule-tool.md §4; `apps`
-        # — apps-in-the-conversation.md §9). The
+        # — apps-in-the-conversation.md §9; `artifacts` — §6.3). The
         # CREATE TABLE default only reaches brand-new rows on fresh databases;
         # pre-existing rows already hold a value and need this catch-up.
         # Set-membership makes re-running a no-op.
         await self._backfill_builtin_mcp_servers(
-            ("ask_agent", "research", "schedule", "apps")
+            ("ask_agent", "research", "schedule", "apps", "artifacts")
         )
-        await self._stamp("backfill:builtin_mcp_servers_v4")
+        await self._stamp("backfill:builtin_mcp_servers_v5")
 
         # The Telegram bridge was removed (2026-09-25). Octopus is usable from a
         # phone browser directly, which is what the bridge existed to provide;

@@ -229,7 +229,9 @@ async def test_a_drain_refuses_an_application_build_before_writing_anything(
         )
         rows = await app.state.db.load_applications(user_id=None)
     assert resp.status_code == 503
-    assert rows == []
+    # What the install ships (bundled apps, made at startup) is there; what
+    # the refused request asked for is not.
+    assert [r["name"] for r in rows if not r.get("bundled")] == []
 
 
 async def test_a_drain_refuses_an_application_asking_an_agent(tmp_path, monkeypatch, token_file):

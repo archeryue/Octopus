@@ -30,6 +30,7 @@ from fastapi import (
 )
 from fastapi.responses import Response
 
+from ..artifacts import record_upload
 from ..attachments import (
     MAX_FILE_BYTES,
     AttachmentError,
@@ -98,6 +99,19 @@ async def upload_attachment(
         )
     except AttachmentError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+
+    # Every upload is an artifact (apps-in-the-conversation.md §6.2), made in
+    # the request that saves the file so the two cannot disagree.
+    session = session_manager.get_session(session_id, user_id)
+    await record_upload(
+        session_manager.db,
+        owner=owner,
+        session_id=session_id,
+        agent_id=session.agent_id if session else None,
+        attachment_id=record.id,
+        filename=record.filename,
+        path=record.path,
+    )
 
     width, height = dimensions_of(content[:HEADER_BYTES], record.mime_type)
     return AttachmentMetadata(

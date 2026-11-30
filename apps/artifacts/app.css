@@ -1,0 +1,531 @@
+/* Artifacts — Octopus's own palette and type (web/src/styles/tokens.css), so
+ * the app reads as part of the product beside the conversation. */
+
+:root {
+  --bg: #ffffff;
+  --ground: #f7f9fc;
+  --hover: #f1f5fa;
+  --fill: #e9eef6;
+  --hairline: #e4eaf4;
+  --border: #dde4ee;
+  --meta: #7f8ba0;
+  --secondary: #5e6a80;
+  --text: #2b3138;
+  --heading: #24262b;
+  --blue: #2563b8;
+  --blue-press: #1d4a9e;
+  --blue-50: #eaf1fb;
+  --blue-100: #d6e3f7;
+  --warn: #9a5b00;
+  --warn-bg: #fff6e5;
+  --danger: #c0392b;
+  --sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  min-height: 100%;
+}
+
+.page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 14px 18px 40px;
+}
+
+.loading,
+.muted {
+  color: var(--meta);
+  font-size: 13px;
+}
+
+.loading {
+  padding: 28px 18px;
+}
+
+/* ---------------------------------------------------------------- bar */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+h1 {
+  margin: 0;
+  color: var(--heading);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.count {
+  font: 11px var(--mono);
+  color: var(--meta);
+}
+
+.search {
+  flex: 1 1 220px;
+  max-width: 340px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0.7px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.search:focus,
+.filter:focus {
+  border-color: rgba(37, 99, 184, 0.7);
+  box-shadow: 0 0 0 3px rgba(37, 99, 184, 0.1);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+}
+
+.filter {
+  height: 30px;
+  max-width: 220px;
+  padding: 0 8px;
+  border: 0.7px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--secondary);
+  font: 13px var(--sans);
+  outline: none;
+}
+
+/* --------------------------------------------------------------- list */
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.list.empty p {
+  margin: 36px 0;
+  text-align: center;
+  color: var(--meta);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.item:hover,
+.item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.item.gone .item-title {
+  color: var(--meta);
+}
+
+.glyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--blue-50);
+  color: var(--blue);
+  font: 600 10px var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.glyph.kind-image,
+.glyph.kind-pdf {
+  background: #eef7f0;
+  color: #2f7a46;
+}
+
+.glyph.kind-html {
+  background: #f3effb;
+  color: #6741b0;
+}
+
+.glyph.kind-table {
+  background: #fdf3e6;
+  color: #9a5b00;
+}
+
+.glyph.kind-file {
+  background: var(--fill);
+  color: var(--secondary);
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.item-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--heading);
+  font-weight: 550;
+}
+
+.item-meta {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--meta);
+  font-size: 12.5px;
+}
+
+.item-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: var(--meta);
+  font: 11.5px var(--mono);
+}
+
+.badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font: 600 10.5px var(--sans);
+}
+
+.badge.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* ------------------------------------------------------- one artifact */
+
+.back {
+  color: var(--secondary);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--blue);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 0.7px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: 500 13px var(--sans);
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn.primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.btn.primary:hover {
+  background: var(--blue-press);
+}
+
+.btn.danger:hover {
+  border-color: rgba(192, 57, 43, 0.4);
+  background: #fdf0ee;
+  color: var(--danger);
+}
+
+.btn.small {
+  height: 26px;
+  font-size: 12px;
+}
+
+.heading {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px 0 14px;
+}
+
+.heading > div {
+  min-width: 0;
+}
+
+.heading .item-meta {
+  white-space: normal;
+}
+
+.viewer {
+  border-top: 1px solid var(--hairline);
+  padding-top: 16px;
+}
+
+.notice {
+  margin: 24px 0;
+  padding: 18px 20px;
+  border: 0.7px solid var(--border);
+  border-radius: 12px;
+  background: var(--ground);
+}
+
+.notice p {
+  margin: 0 0 6px;
+  color: var(--secondary);
+}
+
+.notice .notice-title {
+  color: var(--heading);
+  font-weight: 600;
+}
+
+.notice .btn {
+  margin-top: 8px;
+}
+
+.image {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--ground);
+}
+
+.image img {
+  max-width: 100%;
+  height: auto;
+}
+
+.pdf,
+.html-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 190px);
+  min-height: 420px;
+  border: 0.7px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.html {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.code {
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--ground);
+  border: 0.7px solid var(--hairline);
+  font: 12.5px/1.6 var(--mono);
+  white-space: pre;
+  align-self: stretch;
+}
+
+.grid-scroll {
+  overflow: auto;
+  max-height: calc(100vh - 200px);
+  border: 0.7px solid var(--border);
+  border-radius: 10px;
+}
+
+.grid table,
+.md table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.grid th,
+.grid td,
+.md th,
+.md td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.grid th,
+.md th {
+  position: sticky;
+  top: 0;
+  background: var(--ground);
+  color: var(--heading);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ markdown */
+
+.md {
+  max-width: 760px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 1.4em 0 0.5em;
+  color: var(--heading);
+  line-height: 1.3;
+}
+
+.md h1 {
+  font-size: 1.6em;
+}
+
+.md h2 {
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 1.3em;
+}
+
+.md h3 {
+  font-size: 1.1em;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md a {
+  color: var(--blue);
+}
+
+.md code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--fill);
+  font: 0.88em var(--mono);
+}
+
+.md pre {
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--ground);
+  border: 0.7px solid var(--hairline);
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12.5px;
+}
+
+.md blockquote {
+  margin: 1em 0;
+  padding: 0 1em;
+  border-left: 3px solid var(--blue-100);
+  color: var(--secondary);
+}
+
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: 1.6em 0;
+}
+
+.md img {
+  max-width: 100%;
+}
+
+.md .md-table {
+  overflow-x: auto;
+  margin: 1em 0;
+}
+
+.md li.task {
+  list-style: none;
+}
+
+.md li.task input {
+  margin: 0 6px 0 -1.3em;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 10px 12px 32px;
+  }
+
+  .search {
+    max-width: none;
+  }
+
+  .filter {
+    flex: 1 1 45%;
+    max-width: none;
+  }
+
+  .item-side .item-size {
+    display: none;
+  }
+
+  .pdf,
+  .html-frame {
+    height: calc(100vh - 230px);
+  }
+}

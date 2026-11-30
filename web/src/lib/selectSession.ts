@@ -49,3 +49,26 @@ export async function selectSession(
     // reconnect path refetches it.
   }
 }
+
+/** Open a conversation an application asked for (`octopus:v1:session`,
+ * apps-in-the-conversation.md §4.3) — the Artifacts app's "open the
+ * conversation it came from". An app names the id, so it is checked before
+ * anything changes on screen: one the sidebar doesn't know must be one the
+ * server will show this account (it answers 404 for anyone else's).
+ * Returns whether it opened. */
+export async function openSessionFromApp(sessionId: string): Promise<boolean> {
+  const { token, sessions } = useSessionStore.getState();
+  const known = sessions.find((s) => s.id === sessionId);
+  if (!known) {
+    try {
+      const res = await fetch(`${API}/api/sessions/${encodeURIComponent(sessionId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return false;
+    } catch {
+      return false;
+    }
+  }
+  await selectSession(sessionId, known?.agent_id ?? null);
+  return true;
+}

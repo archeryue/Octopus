@@ -892,6 +892,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Artifacts
+         * @description Every artifact of the account's, newest first; any filter narrows it.
+         */
+        get: operations["list_artifacts_api_artifacts_get"];
+        put?: never;
+        /**
+         * Save Artifact
+         * @description "Save as artifact" on a file the viewer opened (`origin=user`).
+         */
+        post: operations["save_artifact_api_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Artifact */
+        delete: operations["delete_artifact_api_artifacts__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Content
+         * @description The file's bytes, re-confined on this read (§6.4) and served by the
+         *     viewer's rules (§3.3): as what its *name* says, inline only for a raster
+         *     image or a PDF, so nothing an agent wrote runs as Octopus. An HTML
+         *     artifact comes back as text; the Artifacts app is what runs it, in a frame
+         *     with no origin of its own.
+         */
+        get: operations["artifact_content_api_artifacts__artifact_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Session Artifacts
+         * @description `mcp__artifacts__list` — this conversation's artifacts, or with
+         *     `session_only=false` every one of the account's.
+         */
+        get: operations["list_session_artifacts_api_sessions__session_id__artifacts_get"];
+        put?: never;
+        /**
+         * Publish Session Artifact
+         * @description `mcp__artifacts__publish` — a file from this session's working
+         *     directory, published by its agent. The answer carries the link the
+         *     conversation draws as a card (§6.5).
+         */
+        post: operations["publish_session_artifact_api_sessions__session_id__artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/showme/resolve": {
         parameters: {
             query?: never;
@@ -2757,6 +2850,71 @@ export interface components {
             entrypoint?: string | null;
         };
         /**
+         * ArtifactPublish
+         * @description "Save as artifact" on a file the viewer opened (`origin=user`).
+         */
+        ArtifactPublish: {
+            /** Session Id */
+            session_id: string;
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * ArtifactPublished
+         * @description The artifact, and the card it is shown as: a link to it in the
+         *     account's Artifacts app — None when that app is archived.
+         */
+        ArtifactPublished: {
+            artifact: components["schemas"]["ArtifactRead"];
+            link?: components["schemas"]["AppLink"] | null;
+        };
+        /**
+         * ArtifactRead
+         * @description One artifact (apps-in-the-conversation.md §6): the reference, and what
+         *     its file says about itself *now* — read on every request, never stored.
+         */
+        ArtifactRead: {
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id: string;
+            /** Session Name */
+            session_name?: string | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Origin */
+            origin: string;
+            /** Title */
+            title: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Kind */
+            kind: string;
+            /** Mime Type */
+            mime_type: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Exists */
+            exists: boolean;
+            /** Size */
+            size?: number | null;
+            /** Modified At */
+            modified_at?: string | null;
+            /**
+             * Renderable
+             * @default false
+             */
+            renderable: boolean;
+        };
+        /**
          * AttachmentMetadata
          * @description Metadata for a user-uploaded file attached to a message.
          *
@@ -3530,6 +3688,16 @@ export interface components {
             last_run_session_id?: string | null;
             /** Next Run At */
             next_run_at?: string | null;
+        };
+        /**
+         * SessionArtifactPublish
+         * @description `mcp__artifacts__publish` — a file in the session's working directory.
+         */
+        SessionArtifactPublish: {
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
         };
         /** SessionDetail */
         SessionDetail: {
@@ -5844,6 +6012,246 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifacts_api_artifacts_get: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+                agent_id?: string | null;
+                kind?: string | null;
+                origin?: string | null;
+                q?: string | null;
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_artifact_api_artifacts_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactPublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPublished"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_api_artifacts__artifact_id__get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_artifact_api_artifacts__artifact_id__delete: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_content_api_artifacts__artifact_id__content_get: {
+        parameters: {
+            query?: {
+                download?: boolean;
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_artifacts_api_sessions__session_id__artifacts_get: {
+        parameters: {
+            query?: {
+                session_only?: boolean;
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_session_artifact_api_sessions__session_id__artifacts_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionArtifactPublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPublished"];
                 };
             };
             /** @description Validation Error */

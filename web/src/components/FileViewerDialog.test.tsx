@@ -14,6 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 import { FileViewerDialog } from "./FileViewerDialog";
 import { useSessionStore } from "../stores/sessionStore";
+import { usePanelStore } from "../stores/panelStore";
 
 interface MetaPayload {
   kind: "markdown" | "code" | "text" | "image" | "pdf" | "file";
@@ -253,6 +254,78 @@ describe("FileViewerDialog", () => {
     act(() => useSessionStore.getState().openViewer("s1", "a.png"));
     const tab = await screen.findByRole("link", { name: "Open in new tab" });
     expect(tab.getAttribute("href")).not.toContain("download=1");
+  });
+
+  describe("Save as artifact", () => {
+    const LINK = { app: "art", target: "#/a/x1", title: "doc.md", subtitle: "Artifacts" };
+
+    function withSave(answer: () => Response) {
+      const files = mockFetch({ kind: "text", mime_type: "text/plain; charset=utf-8", size: 1 }, "x");
+      const calls: { url: string; init?: RequestInit }[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          calls.push({ url, init });
+          if (url.endsWith("/api/artifacts") && init?.method === "POST") return answer();
+          return files(input);
+        })
+      );
+      return calls;
+    }
+
+    it("saves a working-directory file, then opens it in Artifacts beside the chat", async () => {
+      const calls = withSave(
+        () =>
+          new Response(JSON.stringify({ artifact: { id: "x1" }, link: LINK }), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          })
+      );
+      usePanelStore.setState({ panels: {} });
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewer("s1", "out/doc.md"));
+      const save = await screen.findByLabelText("Save as artifact");
+      fireEvent.click(save);
+      const open = await screen.findByLabelText("Saved — open it in Artifacts");
+      const post = calls.find((c) => c.init?.method === "POST")!;
+      expect(JSON.parse(String(post.init!.body))).toEqual({ session_id: "s1", path: "out/doc.md" });
+
+      fireEvent.click(open);
+      expect(usePanelStore.getState().panels.s1?.at(-1)).toMatchObject({ app: "art", target: "#/a/x1" });
+      await waitFor(() => expect(useSessionStore.getState().viewer).toBeNull());
+    });
+
+    it("says why it could not save", async () => {
+      withSave(
+        () =>
+          new Response(JSON.stringify({ detail: "File not found: 'out/doc.md'" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          })
+      );
+      render(<FileViewerDialog />);
+      act(() => useSessionStore.getState().openViewer("s1", "out/doc.md"));
+      fireEvent.click(await screen.findByLabelText("Save as artifact"));
+      expect(
+        await screen.findByLabelText("Couldn't save: File not found: 'out/doc.md'")
+      ).toBeInTheDocument();
+    });
+
+    it("is not offered for an upload, which already is one", async () => {
+      vi.stubGlobal(
+        "fetch",
+        mockFetch({ kind: "text", mime_type: "text/plain; charset=utf-8", size: 1 }, "x")
+      );
+      render(<FileViewerDialog />);
+      act(() =>
+        useSessionStore
+          .getState()
+          .openViewerAt({ kind: "attachment", sessionId: "s1", attachmentId: "a.txt" })
+      );
+      await screen.findByText("x");
+      expect(screen.queryByTestId("save-artifact")).toBeNull();
+    });
   });
 
   describe("among a message's files", () => {

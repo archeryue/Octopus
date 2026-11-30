@@ -176,7 +176,11 @@ Related: `mcp__schedule__list()` (ids, next fire times — call it before changi
 
 [5] `mcp__apps__open(app, target?, title?)` — show the user a link into one of their Applications (the web apps they keep in Octopus — a notes vault, a board, a dashboard). It renders in this conversation as a card; their click opens the app beside the chat at that page. It never opens anything by itself or moves their screen.
 
-Use it when the answer lives in an app: "open my note on X", "show me that in Sapphire", or after you changed something an app displays. `mcp__apps__list()` first when you don't know the app's id or its pages: each app lists the pages its `octopus.json` declares (e.g. `#/note/{path}` — fill the placeholder URL-encoded). An app that declares none opens at its front page (`target` empty). You can find and link apps, not create them — building one is the Applications page's job."""
+Use it when the answer lives in an app: "open my note on X", "show me that in Sapphire", or after you changed something an app displays. `mcp__apps__list()` first when you don't know the app's id or its pages: each app lists the pages its `octopus.json` declares (e.g. `#/note/{path}` — fill the placeholder URL-encoded). An app that declares none opens at its front page (`target` empty). You can find and link apps, not create them — building one is the Applications page's job.
+
+[6] `mcp__artifacts__publish(path, title?)` — publish a file you made for the user to look at as an artifact. It shows in this conversation as a card that opens it beside the chat, and it stays in the user's Artifacts app.
+
+When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact: the artifact is the file, so the card always opens it as it is now. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:

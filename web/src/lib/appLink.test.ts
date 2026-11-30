@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { appTargetUrl } from "../api/applications";
-import { MSG, appLinkOutcome, linkKey, readAppMessage } from "./appLink";
+import { MSG, appLinkOutcome, artifactOutcome, linkKey, readAppMessage } from "./appLink";
 import type { Message } from "../stores/sessionStore";
 
 const result = (content: string, is_error = false): Message => ({
@@ -55,7 +55,58 @@ describe("appLinkOutcome", () => {
   });
 });
 
+describe("artifactOutcome", () => {
+  const ARTIFACT = { id: "x1", title: "Q3 memo", path: "out/q3.md", kind: "markdown" };
+  const ALINK = { app: "art", target: "#/a/x1", title: "Q3 memo", subtitle: "Artifacts" };
+
+  it("is pending until the call has a result", () => {
+    expect(artifactOutcome(undefined)).toEqual({ kind: "pending" });
+  });
+
+  it("reads the artifact and its link, through a CLI's envelope too", () => {
+    const body = JSON.stringify({ artifact: ARTIFACT, link: ALINK, note: "…" });
+    const want = { kind: "published", title: "Q3 memo", path: "out/q3.md", link: ALINK };
+    expect(artifactOutcome(result(body))).toEqual(want);
+    expect(artifactOutcome(result(JSON.stringify({ result: body })))).toEqual(want);
+  });
+
+  it("is published without a link when Artifacts is archived", () => {
+    expect(artifactOutcome(result(JSON.stringify({ artifact: ARTIFACT, link: null })))).toEqual({
+      kind: "published",
+      title: "Q3 memo",
+      path: "out/q3.md",
+      link: null,
+    });
+  });
+
+  it("is refused in the tool's own words, and never trusts an error", () => {
+    expect(
+      artifactOutcome(result("Error: couldn't publish '../x': Path escapes working directory"))
+    ).toEqual({
+      kind: "refused",
+      reason: "Error: couldn't publish '../x': Path escapes working directory",
+    });
+    expect(
+      artifactOutcome(result(JSON.stringify({ artifact: ARTIFACT, link: ALINK }), true)).kind
+    ).toBe("refused");
+    expect(artifactOutcome(result(""))).toEqual({
+      kind: "refused",
+      reason: "the file could not be published",
+    });
+  });
+});
+
 describe("readAppMessage", () => {
+  it("accepts a request to show one of the user's conversations", () => {
+    expect(readAppMessage({ type: MSG.session, session_id: "s9" })).toEqual({
+      type: MSG.session,
+      session_id: "s9",
+    });
+    expect(readAppMessage({ type: MSG.session, session_id: "" })).toBeNull();
+    expect(readAppMessage({ type: MSG.session, session_id: 7 })).toBeNull();
+    expect(readAppMessage({ type: MSG.session, session_id: "x".repeat(5000) })).toBeNull();
+  });
+
   it("accepts where an app says it is", () => {
     expect(readAppMessage({ type: MSG.location, target: "#/n/a", title: "A" })).toEqual({
       type: MSG.location,
