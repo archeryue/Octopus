@@ -2823,6 +2823,11 @@ test.describe("Composer history", () => {
     await page
       .locator(".session-item .session-name", { hasText: "History Session" })
       .click();
+    // History is what the transcript holds, so it is recallable once the
+    // transcript has loaded — pressing ArrowUp before then raced the fetch.
+    await expect(
+      page.locator(".chat-messages .msg-user", { hasText: "second thing I asked" })
+    ).toBeVisible();
 
     const box = page.locator(".chat-input-bar textarea");
     await box.click();
