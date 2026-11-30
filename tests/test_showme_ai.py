@@ -38,31 +38,36 @@ async def _run(harness: FakeHarness, text: str = "this file", messages=None, **k
 # --- Layer 1: exact-path short-circuit ---
 
 
-def test_resolve_local_path_returns_existing_file(tmp_path):
+@pytest.mark.asyncio
+async def test_resolve_local_path_returns_existing_file(tmp_path):
     (tmp_path / "README.md").write_text("hi")
-    assert resolve_local_path("README.md", str(tmp_path)) == "README.md"
+    assert await resolve_local_path("README.md", str(tmp_path), None) == "README.md"
 
 
-def test_resolve_local_path_returns_none_for_missing(tmp_path):
-    assert resolve_local_path("does-not-exist.md", str(tmp_path)) is None
+@pytest.mark.asyncio
+async def test_resolve_local_path_returns_none_for_missing(tmp_path):
+    assert await resolve_local_path("does-not-exist.md", str(tmp_path), None) is None
 
 
-def test_resolve_local_path_rejects_escape(tmp_path):
+@pytest.mark.asyncio
+async def test_resolve_local_path_rejects_escape(tmp_path):
     (tmp_path.parent / "outside.txt").write_text("nope")
-    assert resolve_local_path("../outside.txt", str(tmp_path)) is None
+    assert await resolve_local_path("../outside.txt", str(tmp_path), None) is None
 
 
-def test_resolve_local_path_handles_nested(tmp_path):
+@pytest.mark.asyncio
+async def test_resolve_local_path_handles_nested(tmp_path):
     sub = tmp_path / "sub"
     sub.mkdir()
     (sub / "note.md").write_text("hi")
-    assert resolve_local_path("sub/note.md", str(tmp_path)) == "sub/note.md"
+    assert await resolve_local_path("sub/note.md", str(tmp_path), None) == "sub/note.md"
 
 
-def test_resolve_local_path_returns_none_for_empty_and_multiline(tmp_path):
-    assert resolve_local_path("", str(tmp_path)) is None
-    assert resolve_local_path("  ", str(tmp_path)) is None
-    assert resolve_local_path("a\nb", str(tmp_path)) is None
+@pytest.mark.asyncio
+async def test_resolve_local_path_returns_none_for_empty_and_multiline(tmp_path):
+    assert await resolve_local_path("", str(tmp_path), None) is None
+    assert await resolve_local_path("  ", str(tmp_path), None) is None
+    assert await resolve_local_path("a\nb", str(tmp_path), None) is None
 
 
 @pytest.mark.asyncio

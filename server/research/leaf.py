@@ -125,7 +125,7 @@ async def run_reason_leaf(
         text = await harness.run_oneshot(ctx, timeout=timeout)
         return LeafResult(text=(text or "").strip())
     except HarnessOneshotError as e:
-        return LeafResult(text="", error=f"reasoning leaf failed: {e.code}")
+        return LeafResult(text="", error=f"reasoning leaf failed: {e.code} ({e})")
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001

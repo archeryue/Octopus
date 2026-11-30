@@ -26,21 +26,30 @@ def test_path_derivation(agents_root):
     assert agent_memory.agent_memory_dir("a1", user_id=None) == agents_root / "a1" / "memory"
 
 
-def test_ensure_and_remove_agent_dirs(agents_root):
-    agent_memory.ensure_agent_dirs("a", user_id=None)
+@pytest.mark.asyncio
+async def test_ensure_and_remove_agent_dirs(agents_root):
+    await agent_memory.ensure_agent_dirs("a", user_id=None)
     assert agent_memory.agent_memory_dir("a", user_id=None).is_dir()
 
-    agent_memory.remove_agent_dir("a", user_id=None)
+    await agent_memory.remove_agent_dir("a", user_id=None)
     assert not agent_memory.agent_state_dir("a", user_id=None).exists()
+    await agent_memory.remove_agent_dir("a", user_id=None)  # gone already: fine
 
 
-def test_ensure_agent_dirs_is_idempotent(agents_root):
-    agent_memory.ensure_agent_dirs("a", user_id=None)
+@pytest.mark.asyncio
+async def test_ensure_agent_dirs_is_idempotent(agents_root):
+    await agent_memory.ensure_agent_dirs("a", user_id=None)
     # Drop a file in, re-ensure, confirm it survives (no clobber).
     fact = agent_memory.agent_memory_dir("a", user_id=None) / "MEMORY.md"
     fact.write_text("- [x](x.md) — y")
-    agent_memory.ensure_agent_dirs("a", user_id=None)
+    await agent_memory.ensure_agent_dirs("a", user_id=None)
     assert fact.read_text() == "- [x](x.md) — y"
+
+
+@pytest.mark.parametrize("bad", ["", ".", "..", "a/b"])
+def test_an_agent_id_cannot_name_another_directory(agents_root, bad):
+    with pytest.raises(ValueError):
+        agent_memory.agent_state_dir(bad, user_id=None)
 
 
 def test_uses_configured_agents_dir(tmp_path, monkeypatch):

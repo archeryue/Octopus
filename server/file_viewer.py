@@ -5,7 +5,9 @@ browser modal via `/showme`. The endpoint funnels through
 `resolve_safe_path` so the security model is single-sourced.
 
 Threats addressed:
-  - Path traversal (../../etc/passwd): realpath + commonpath gate.
+  - Path traversal (../../etc/passwd): realpath + containment gate, on
+    the runtime's disk — the session's files are wherever its owner's
+    runtime keeps them, so a check against this process's disk is decoration.
   - Symlink escape: a symlink under working_dir pointing outside is
     rejected after resolution.
   - Oversized files: 2 MiB cap returns FileTooLarge so the caller can
@@ -20,7 +22,9 @@ from __future__ import annotations
 
 import mimetypes
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePosixPath
+
+from .runtime import TenantId, get_runtime
 
 # Hard cap. PDFs and screenshots are the realistic ceiling; 2 MiB
 # comfortably covers both without letting the model surface multi-MB
@@ -144,14 +148,14 @@ class ResolvedFile:
     is the Content-Type for the HTTP response.
     """
 
-    abs_path: Path
+    abs_path: PurePosixPath  # in the owner's runtime
     relative_path: str
     kind: str
     mime_type: str
     size: int
 
 
-def _classify(path: Path) -> str:
+def _classify(path: PurePosixPath) -> str:
     suffix = path.suffix.lower()
     if suffix in EXT_KINDS:
         return EXT_KINDS[suffix]
@@ -163,7 +167,7 @@ def _classify(path: Path) -> str:
     )
 
 
-def _mime_for(path: Path, kind: str) -> str:
+def _mime_for(path: PurePosixPath, kind: str) -> str:
     # mimetypes covers the common ones; we override only where its
     # default is wrong for what the browser wants.
     if kind == "markdown":
@@ -185,8 +189,11 @@ def _mime_for(path: Path, kind: str) -> str:
     return "application/octet-stream"
 
 
-def resolve_safe_path(working_dir: str | Path, requested: str) -> ResolvedFile:
-    """Validate `requested` against `working_dir`. Raises on rejection.
+async def resolve_safe_path(
+    tenant: TenantId, working_dir: str, requested: str
+) -> ResolvedFile:
+    """Validate `requested` against `working_dir` in the tenant's runtime.
+    Raises on rejection.
 
     `requested` may be absolute or relative. Either way, after
     resolution it must live under `working_dir` (also resolved, so
@@ -201,36 +208,39 @@ def resolve_safe_path(working_dir: str | Path, requested: str) -> ResolvedFile:
     # No tilde expansion — we sandbox to working_dir, full stop.
     if cleaned.startswith("~"):
         raise PathRejected("Tilde paths are not allowed; use a working-dir-relative path")
+    if "\x00" in cleaned:
+        raise PathRejected("Path contains a NUL byte")
 
-    root = Path(working_dir).resolve(strict=False)
-    if not root.is_dir():
+    rt = get_runtime()
+    try:
+        root = PurePosixPath(await rt.realpath(tenant, working_dir))
+    except ValueError:
+        raise PathRejected(f"Working directory is not absolute: {working_dir}") from None
+    root_stat = await rt.stat(tenant, str(root))
+    if root_stat is None or root_stat.kind != "dir":
         raise PathRejected(f"Working directory does not exist: {working_dir}")
 
-    candidate = Path(cleaned)
+    candidate = PurePosixPath(cleaned)
     if not candidate.is_absolute():
         candidate = root / candidate
 
-    # `strict=False`: we want to resolve symlinks even if the final
-    # component doesn't exist, so we can surface "not found" cleanly
-    # below rather than as a confusing path-rejected error.
-    resolved = candidate.resolve(strict=False)
+    # Resolve symlinks even if the final component doesn't exist, so we can
+    # surface "not found" cleanly below rather than as a confusing
+    # path-rejected error.
+    resolved = PurePosixPath(await rt.realpath(tenant, str(candidate)))
 
-    try:
-        resolved.relative_to(root)
-    except ValueError:
-        raise PathRejected(
-            f"Path escapes working directory: {requested!r}"
-        ) from None
+    if not (resolved == root or resolved.is_relative_to(root)):
+        raise PathRejected(f"Path escapes working directory: {requested!r}")
 
-    if not resolved.exists():
+    st = await rt.stat(tenant, str(resolved))
+    if st is None:
         raise FileNotFound(f"File not found: {requested!r}")
-    if not resolved.is_file():
+    if st.kind != "file":
         raise FileNotFound(f"Not a regular file: {requested!r}")
 
-    size = resolved.stat().st_size
-    if size > MAX_FILE_BYTES:
+    if st.size > MAX_FILE_BYTES:
         raise FileTooLarge(
-            f"File is {size} bytes; viewer limit is {MAX_FILE_BYTES} bytes"
+            f"File is {st.size} bytes; viewer limit is {MAX_FILE_BYTES} bytes"
         )
 
     kind = _classify(resolved)
@@ -242,5 +252,5 @@ def resolve_safe_path(working_dir: str | Path, requested: str) -> ResolvedFile:
         relative_path=rel,
         kind=kind,
         mime_type=mime,
-        size=size,
+        size=st.size,
     )

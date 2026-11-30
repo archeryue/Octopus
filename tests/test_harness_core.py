@@ -693,3 +693,23 @@ def test_spawn_signature_follows_where_the_mcp_namespaces_are_served():
         assert stdio.spawn_signature("/tmp", None) != before
     finally:
         settings.port = original_port
+
+
+def test_a_working_dir_is_normalised_never_resolved_here():
+    """The working dir names a directory in the tenant's runtime: it is
+    normalised, not resolved against this process's cwd or disk."""
+    from server.harness.run import absolute_dir
+
+    assert absolute_dir("/w/a/../b/") == "/w/b"
+    with pytest.raises(ValueError):
+        absolute_dir("relative/dir")
+
+
+@pytest.mark.asyncio
+async def test_the_spawn_cwd_is_made_in_the_runtime(tmp_path):
+    from server.harness.run import ensure_cwd
+
+    cwd = tmp_path / "gone" / "deeper"
+    await ensure_cwd(None, {"cwd": str(cwd)})
+    assert cwd.is_dir()
+    await ensure_cwd(None, {})  # nothing named, nothing made

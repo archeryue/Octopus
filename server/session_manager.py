@@ -23,7 +23,6 @@ from .sessions import (
     Session,
     SessionManager,
     fork_info_fields,
-    resolve_working_dir,
     session_manager,
 )
 
@@ -46,6 +45,5 @@ __all__ = [
     "Session",
     "SessionManager",
     "fork_info_fields",
-    "resolve_working_dir",
     "session_manager",
 ]

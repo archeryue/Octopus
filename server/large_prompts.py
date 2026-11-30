@@ -18,19 +18,19 @@ tool supports offset/limit and Grep, so prompts much larger than the
 model's own context window are still consumable — the model decides
 what to ingest.
 
-Lifecycle: spill files live alongside attachments and are wiped by
-`delete_session_large_prompts(session_id)` when the session is
-deleted.
+Spill files live in the session owner's runtime (runtime-providers.md §12),
+at `<paths(owner).large_prompts>/<session_id>/<uuid>.txt` — the path in the
+pointer is the one the agent's `Read` opens, wherever the runtime is. They are
+wiped by `delete_session_large_prompts` when the session is deleted.
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
+import posixpath
 import uuid
-from pathlib import Path
 
-from .config import settings
+from .runtime import TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -47,24 +47,16 @@ LARGE_PROMPT_THRESHOLD_BYTES = 100 * 1024
 _PRESERVED_MARKERS = ("[bg-task-result]", "[octopus-large-prompt]")
 
 
-def _large_prompts_root() -> Path:
-    """Spill root with `~` expanded. Mirrors attachments_root() — we
-    don't mkdir here so importing the module is a no-op."""
-    return Path(settings.large_prompts_dir).expanduser().resolve()
-
-
-def _session_dir(session_id: str) -> Path:
-    """Per-session spill directory. Created on demand.
+def _session_dir(tenant: TenantId, session_id: str) -> str:
+    """Per-session spill directory, as the runtime sees it (a write creates it).
 
     Guards against a malformed session_id scribbling outside the root
     — session ids are uuid4 hex prefixes in production, but defensive
     in case a future caller passes user input through.
     """
-    if not session_id or "/" in session_id or "\\" in session_id:
+    if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
         raise ValueError(f"invalid session_id for large-prompt spill: {session_id!r}")
-    d = _large_prompts_root() / session_id
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return posixpath.join(str(get_runtime().paths(tenant).large_prompts), session_id)
 
 
 def _extract_preserved_marker(prompt: str) -> str | None:
@@ -80,9 +72,9 @@ def _extract_preserved_marker(prompt: str) -> str | None:
     return None
 
 
-def spill_if_large(session_id: str, prompt: str) -> str:
+async def spill_if_large(tenant: TenantId, session_id: str, prompt: str) -> str:
     """Return the prompt unchanged if it fits in argv; otherwise spill
-    it to disk and return a small pointer prompt for the backend.
+    it to the owner's runtime and return a small pointer prompt.
 
     The pointer prompt:
       - preserves a recognized leading marker (so frontend/auto-badge
@@ -91,41 +83,32 @@ def spill_if_large(session_id: str, prompt: str) -> str:
       - explicitly instructs the model to Read it in full before
         responding (so it can't be missed)
     """
-    byte_size = len(prompt.encode("utf-8"))
+    data = prompt.encode("utf-8")
+    byte_size = len(data)
     if byte_size <= LARGE_PROMPT_THRESHOLD_BYTES:
         return prompt
 
-    spill_dir = _session_dir(session_id)
-    fname = f"{uuid.uuid4().hex}.txt"
-    path = spill_dir / fname
-    # Write atomically: write to a temp sibling, then rename. Avoids a
-    # half-written file being observed by the model on a crash mid-write
-    # (the model's Read would see truncated content). rename(2) within
-    # the same directory is atomic on POSIX.
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(prompt, encoding="utf-8")
-    tmp.rename(path)
+    path = posixpath.join(_session_dir(tenant, session_id), f"{uuid.uuid4().hex}.txt")
+    # `write_file` is atomic: the model's Read never sees half the message.
+    await get_runtime().write_file(tenant, path, data)
 
-    abs_path = str(path)
     marker = _extract_preserved_marker(prompt)
     prefix = f"{marker} " if marker else ""
     pointer = (
         f"{prefix}[octopus-large-prompt] The actual user message is "
         f"{byte_size:,} bytes — too large to deliver inline. "
-        f"It's saved at {abs_path}. Read that file in full to see the "
+        f"It's saved at {path}. Read that file in full to see the "
         f"message, then respond to it. Use Read with offset/limit and "
         f"Grep if it's larger than your context window."
     )
-    logger.info(
-        "Spilled %d-byte prompt for session %s to %s",
-        byte_size, session_id, abs_path,
-    )
+    logger.info("Spilled %d-byte prompt for session %s to %s", byte_size, session_id, path)
     return pointer
 
 
-def delete_session_large_prompts(session_id: str) -> None:
+async def delete_session_large_prompts(tenant: TenantId, session_id: str) -> None:
     """Wipe the session's spill dir. No-op if missing. Best-effort —
-    a failed rmtree shouldn't block session deletion."""
-    d = _large_prompts_root() / session_id
-    if d.exists():
-        shutil.rmtree(d, ignore_errors=True)
+    a failed removal shouldn't block session deletion, so it is logged."""
+    try:
+        await get_runtime().remove(tenant, _session_dir(tenant, session_id), recursive=True)
+    except (OSError, ValueError):
+        logger.warning("could not remove the spilled prompts of %s", session_id, exc_info=True)

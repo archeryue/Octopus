@@ -215,7 +215,7 @@ class UserManager:
         # account; invite-registration did not, so a registered account's first
         # turn spawned the CLI with cwd=<workspace> and died on
         # FileNotFoundError. One place now covers every way an account is made.
-        get_runtime().paths(user["id"]).ensure()
+        await get_runtime().provision(user["id"])
         if default_agent:
             await self.ensure_default_agent(user["id"])
         return user
@@ -228,7 +228,7 @@ class UserManager:
         from . import agent_memory
 
         agent = await self.db.ensure_system_agent(user_id)
-        agent_memory.ensure_agent_dirs(agent["id"], user_id)
+        await agent_memory.ensure_agent_dirs(agent["id"], user_id)
         return agent
 
     async def create_user(

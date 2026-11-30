@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
+import posixpath
 import re
 import signal
 from typing import Any
@@ -435,9 +435,11 @@ async def _git_toplevel(working_dir: str, *, tenant: TenantId = None) -> str | N
     return out.strip()
 
 
-def _norm(path: str, base: str) -> str:
-    p = path if os.path.isabs(path) else os.path.join(base, path)
-    return os.path.realpath(p)
+async def _norm(path: str, base: str, tenant: TenantId) -> str:
+    """`path` (against `base` when relative) as the runtime resolves it: the
+    repository is on the runtime's disk, and so are its symlinks."""
+    p = path if posixpath.isabs(path) else posixpath.join(base, path)
+    return await get_runtime().realpath(tenant, p)
 
 
 async def safe_revert_preflight(
@@ -478,10 +480,10 @@ async def safe_revert_preflight(
     # (Vera review SHOULD-FIX #3). Absolute paths ignore the base.
     touched_abs: set[str] = set()
     for p in agent_touched_paths:
-        touched_abs.add(_norm(p, working_dir))
-        if not os.path.isabs(p):
-            touched_abs.add(_norm(p, top))
-    extra = [p for p in dirty_rel if _norm(p, top) not in touched_abs]
+        touched_abs.add(await _norm(p, working_dir, tenant))
+        if not posixpath.isabs(p):
+            touched_abs.add(await _norm(p, top, tenant))
+    extra = [p for p in dirty_rel if await _norm(p, top, tenant) not in touched_abs]
     if extra:
         return (
             False,

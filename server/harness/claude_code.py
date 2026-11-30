@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import posixpath
 import re
 from pathlib import Path
 from typing import Any
 
+from ..runtime import get_runtime
 from .events import (
     HarnessCredential,
     HarnessEvent,
@@ -41,6 +42,7 @@ from .profile import (
     WebCapability,
 )
 from .registry import register
+from .run import oneshot_cwd
 
 logger = logging.getLogger(__name__)
 
@@ -621,7 +623,7 @@ def build_oneshot_argv(ctx: OneShotContext) -> tuple[list[str], dict[str, Any]]:
     # What this turn adds; the runtime supplies the base (runtime-providers.md §4).
     env: dict[str, str] = {}
     _apply_env_credential(env, ctx.credential)
-    return argv, {"cwd": ctx.working_dir or os.getcwd(), "env": env}
+    return argv, {"cwd": ctx.working_dir or oneshot_cwd(ctx), "env": env}
 
 
 def parse_oneshot_stdout(stdout: str) -> str:
@@ -691,21 +693,56 @@ async def _fork_prepare_replay(
     return ForkArtifact(resume_id=None, needs_replay=True)
 
 
-def _claude_project_dir(working_dir: str) -> Path:
-    """Claude stores each session transcript under
-    ``~/.claude/projects/<cwd-slug>/<session_id>.jsonl``, where the slug is the
-    absolute cwd with EVERY non-alphanumeric character replaced by ``-`` —
-    verified against the real CLI: ``/`` ``\\`` ``.`` ``_`` etc. all map to ``-``
-    (``/home/u/.octopus/fork/my_proj`` -> ``-home-u--octopus-fork-my-proj``),
-    with no run-collapsing. Honors CLAUDE_CONFIG_DIR if set, else ~/.claude."""
-    slug = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
-    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
-    base = Path(cfg) if cfg else Path.home() / ".claude"
-    return base / "projects" / slug
+def _project_slug(working_dir: str) -> str:
+    """The directory name Claude gives a working directory under
+    ``projects/``: the absolute cwd with EVERY non-alphanumeric character
+    replaced by ``-`` — verified against the real CLI: ``/`` ``\\`` ``.`` ``_``
+    etc. all map to ``-`` (``/home/u/.octopus/fork/my_proj`` ->
+    ``-home-u--octopus-fork-my-proj``), with no run-collapsing."""
+    return re.sub(r"[^A-Za-z0-9]", "-", working_dir)
+
+
+async def _claude_project_dir(tenant: str | None, working_dir: str) -> str:
+    """Where Claude keeps the transcripts of sessions run in `working_dir`:
+    ``<config>/projects/<slug>/<session_id>.jsonl``, `<config>` being
+    `CLAUDE_CONFIG_DIR` if set, else ``~/.claude``.
+
+    Both answered by the tenant's runtime, not by this process: the CLI ran
+    there, so its state is in that runtime's home (runtime-providers.md §5)."""
+    rt = get_runtime()
+    config = await rt.getenv(tenant, "CLAUDE_CONFIG_DIR")
+    if not config:
+        config = posixpath.join(await rt.home(tenant), ".claude")
+    return posixpath.join(config, "projects", _project_slug(working_dir))
+
+
+def _rewrite_transcript(
+    data: bytes, *, parent_resume_id: str, new_resume_id: str, dest_working_dir: str
+) -> bytes:
+    """The parent's transcript as the fork's: each line's `sessionId` -> the
+    new id and `cwd` -> the fork's directory. A line that is not JSON is kept
+    as it was; blank lines are dropped."""
+    out = []
+    for raw in data.decode("utf-8", errors="surrogateescape").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            out.append(line)
+            continue
+        if d.get("sessionId") == parent_resume_id:
+            d["sessionId"] = new_resume_id
+        if d.get("cwd"):
+            d["cwd"] = dest_working_dir
+        out.append(json.dumps(d))
+    return ("\n".join(out) + "\n").encode("utf-8", errors="surrogateescape") if out else b""
 
 
 async def _fork_copy(
     *,
+    user_id: str | None,
     parent_working_dir: str,
     parent_resume_id: str | None,
     parent_credential: Any = None,  # unused: Claude transcripts live under ~/.claude
@@ -718,41 +755,33 @@ async def _fork_copy(
     the whole conversation as real context — no history replay. Verified: the
     CLI resumes such a copied (own-format) transcript reliably; the earlier
     'No conversation found' was specific to SYNTHESIZED transcripts. Falls back
-    to replay when the parent has no transcript yet (never ran a turn)."""
+    to replay when the parent has no transcript yet (never ran a turn).
+
+    Done through the runtime's file operations (runtime-providers.md §10 step
+    9): the transcript is in the tenant's runtime, wherever that is, and
+    `write_file` is atomic, so a crash mid-copy cannot leave half a transcript
+    that later looks resumable."""
     from .fork import ForkArtifact
 
     if not parent_resume_id:
         return ForkArtifact(resume_id=None, needs_replay=True)
-    src = _claude_project_dir(parent_working_dir) / f"{parent_resume_id}.jsonl"
-    if not src.is_file():
+    rt = get_runtime()
+    src = posixpath.join(
+        await _claude_project_dir(user_id, parent_working_dir), f"{parent_resume_id}.jsonl"
+    )
+    st = await rt.stat(user_id, src)
+    if st is None or st.kind != "file":
         return ForkArtifact(resume_id=None, needs_replay=True)
-
-    dest_dir = _claude_project_dir(dest_working_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f"{new_resume_id}.jsonl"
-    # Write to a temp file then atomically rename, so a crash mid-copy can't
-    # leave a half-written transcript that later looks resumable (Vera review).
-    tmp = dest.with_suffix(".jsonl.tmp")
-    try:
-        with src.open() as fin, tmp.open("w") as fout:
-            for line in fin:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    fout.write(line + "\n")
-                    continue
-                if d.get("sessionId") == parent_resume_id:
-                    d["sessionId"] = new_resume_id
-                if d.get("cwd"):
-                    d["cwd"] = dest_working_dir
-                fout.write(json.dumps(d) + "\n")
-        os.replace(tmp, dest)
-    except Exception:
-        tmp.unlink(missing_ok=True)  # don't leave partial temp junk behind
-        raise
+    copied = _rewrite_transcript(
+        await rt.read_file(user_id, src),
+        parent_resume_id=parent_resume_id,
+        new_resume_id=new_resume_id,
+        dest_working_dir=dest_working_dir,
+    )
+    dest = posixpath.join(
+        await _claude_project_dir(user_id, dest_working_dir), f"{new_resume_id}.jsonl"
+    )
+    await rt.write_file(user_id, dest, copied)
     return ForkArtifact(resume_id=new_resume_id, needs_replay=False)
 
 
@@ -761,6 +790,7 @@ async def _fork_cleanup(
     resume_id_hint: str | None,
     fork_id: str,
     *,
+    user_id: str | None,
     credential: Any = None,
 ) -> None:
     """Remove a copied transcript left by an incomplete full-copy saga
@@ -770,11 +800,9 @@ async def _fork_cleanup(
     the unused hint doesn't exist)."""
     if not resume_id_hint:
         return
-    f = _claude_project_dir(working_dir) / f"{resume_id_hint}.jsonl"
+    f = posixpath.join(await _claude_project_dir(user_id, working_dir), f"{resume_id_hint}.jsonl")
     try:
-        f.unlink()
-    except FileNotFoundError:
-        pass  # already gone — idempotent
+        await get_runtime().remove(user_id, f)  # False when already gone: idempotent
     except OSError:
         # RE-RAISE: callers (compensation / startup sweep) treat a returning
         # cleanup as success and then delete the DB row, which would strand this
@@ -830,7 +858,7 @@ class _OAuthLoginDriver:
 
         await oauth_login_manager.cancel(login_id)
 
-    def cleanup_credential(self, credential_id: str) -> None:
+    async def cleanup_credential(self, tenant: str | None, credential_id: str) -> None:
         # Claude credentials are a secret blob in the DB — nothing on disk to
         # revoke; row deletion is sufficient.
         return None

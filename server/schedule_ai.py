@@ -655,6 +655,12 @@ async def parse_schedule_text(
     try:
         model_text = await run(ctx)
     except HarnessOneshotError as e:
+        if e.code == "runtime_offline":
+            # The provider's own reason, not a guess (runtime-providers.md §13).
+            raise ScheduleParseError(
+                f"Your workspace can't be reached right now ({e}), so the AI couldn't "
+                'read that. Try again once it is back, or use the explicit "30m …" form.'
+            )
         raise ScheduleParseError(
             _ONESHOT_ERROR_MESSAGES.get(e.code, _ONESHOT_ERROR_MESSAGES["failed"])
         )

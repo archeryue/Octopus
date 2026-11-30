@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -33,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .applications import data_dir_for
 from .instance import TurnsRefused, instance
+from .runtime import get_runtime
 
 if TYPE_CHECKING:
     from .applications import ApplicationManager
@@ -379,7 +379,7 @@ class AppAgentManager:
         # writes belong to the app's state and must survive a rebuild, and
         # the app's source is off-limits from here by design (§5).
         work_dir = data_dir_for(app_row["app_dir"])
-        os.makedirs(work_dir, exist_ok=True)
+        await get_runtime().make_dirs(app_row.get("user_id"), work_dir)
 
         stamp = datetime.now(UTC).strftime("%H:%M")
         name = (title or "").strip() or f"{app_row['name']} — {stamp}"

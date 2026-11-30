@@ -15,8 +15,10 @@ from httpx import ASGITransport, AsyncClient
 from server.attachments import (
     MAX_FILE_BYTES,
     AttachmentError,
+    blit_attachment,
     delete_session_attachments,
     get_path,
+    get_path_with_fork_fallback,
     save_upload,
 )
 from server.database import Database
@@ -60,75 +62,126 @@ async def client(attachments_root):
 # ---------------------------------------------------------------------------
 
 
-def test_save_upload_writes_file_and_returns_metadata(attachments_root):
-    rec = save_upload("sess-abc", "hello.txt", b"hi there", declared_mime="text/plain")
+@pytest.mark.asyncio
+async def test_save_upload_writes_file_and_returns_metadata(attachments_root):
+    rec = await save_upload(None, "sess-abc", "hello.txt", b"hi there", declared_mime="text/plain")
     assert rec.size == 8
     assert rec.filename == "hello.txt"
     assert rec.mime_type == "text/plain"
-    assert rec.path.is_file()
-    assert rec.path.read_bytes() == b"hi there"
+    path = Path(rec.path)
+    assert path.is_file()
+    assert path.read_bytes() == b"hi there"
     # Layout is `<id>__<filename>` inside the session subdir
-    assert rec.path.parent.name == "sess-abc"
-    assert rec.path.name.endswith("__hello.txt")
-    assert rec.path.name.startswith(rec.id + "__")
+    assert path.parent == attachments_root / "sess-abc"
+    assert path.name.endswith("__hello.txt")
+    assert path.name.startswith(rec.id + "__")
 
 
-def test_save_upload_rejects_oversize(attachments_root):
+@pytest.mark.asyncio
+async def test_save_upload_rejects_oversize(attachments_root):
     big = b"x" * (MAX_FILE_BYTES + 1)
     with pytest.raises(AttachmentError):
-        save_upload("s", "big.bin", big)
+        await save_upload(None, "s", "big.bin", big)
 
 
-def test_save_upload_rejects_empty(attachments_root):
+@pytest.mark.asyncio
+async def test_save_upload_rejects_empty(attachments_root):
     with pytest.raises(AttachmentError):
-        save_upload("s", "empty.txt", b"")
+        await save_upload(None, "s", "empty.txt", b"")
 
 
-def test_save_upload_sanitizes_filename(attachments_root):
-    rec = save_upload("s", "../../../etc/passwd", b"data")
+@pytest.mark.asyncio
+async def test_save_upload_rejects_a_bad_session_id(attachments_root):
+    for bad in ("", "..", "a/b", "a\\b"):
+        with pytest.raises(AttachmentError):
+            await save_upload(None, bad, "x.txt", b"data")
+
+
+@pytest.mark.asyncio
+async def test_save_upload_sanitizes_filename(attachments_root):
+    rec = await save_upload(None, "s", "../../../etc/passwd", b"data")
     # Path separators stripped; .. runs collapsed; file lands inside session dir
-    assert "/" not in rec.path.name
-    assert "\\" not in rec.path.name
-    assert rec.path.parent.name == "s"
+    path = Path(rec.path)
+    assert "/" not in path.name
+    assert "\\" not in path.name
+    assert path.parent == attachments_root / "s"
     assert ".." not in rec.filename
 
 
-def test_save_upload_handles_blank_filename(attachments_root):
-    rec = save_upload("s", "", b"data")
+@pytest.mark.asyncio
+async def test_save_upload_handles_blank_filename(attachments_root):
+    rec = await save_upload(None, "s", "", b"data")
     assert rec.filename  # always non-empty fallback
-    assert rec.path.is_file()
+    assert Path(rec.path).is_file()
 
 
-def test_get_path_roundtrip(attachments_root):
-    rec = save_upload("s", "hello.txt", b"data")
-    found = get_path("s", rec.id)
-    assert found == rec.path
+@pytest.mark.asyncio
+async def test_get_path_roundtrip(attachments_root):
+    rec = await save_upload(None, "s", "hello.txt", b"data")
+    assert await get_path(None, "s", rec.id) == rec.path
 
 
-def test_get_path_missing_returns_none(attachments_root):
-    assert get_path("nonexistent", "abcdef123456") is None
-    rec = save_upload("s", "hello.txt", b"data")
-    assert get_path("s", "wrongid000000") is None
+@pytest.mark.asyncio
+async def test_get_path_missing_returns_none(attachments_root):
+    assert await get_path(None, "nonexistent", "abcdef123456") is None
+    rec = await save_upload(None, "s", "hello.txt", b"data")
+    assert await get_path(None, "s", "wrongid000000") is None
     # Real id still resolves
-    assert get_path("s", rec.id) == rec.path
+    assert await get_path(None, "s", rec.id) == rec.path
 
 
-def test_get_path_rejects_traversal(attachments_root):
-    save_upload("s", "ok.txt", b"data")
+@pytest.mark.asyncio
+async def test_get_path_rejects_traversal_and_patterns(attachments_root):
+    await save_upload(None, "s", "ok.txt", b"data")
     # Path separators in the id can't escape the session dir
-    assert get_path("s", "../other") is None
-    assert get_path("s", "..\\other") is None
+    assert await get_path(None, "s", "../other") is None
+    assert await get_path(None, "s", "..\\other") is None
+    # Nor can a glob pattern stand in for an id it doesn't know
+    assert await get_path(None, "s", "*") is None
+    assert await get_path(None, "s", "[a-f]*") is None
 
 
-def test_delete_session_attachments_wipes_dir(attachments_root):
-    save_upload("s", "a.txt", b"1")
-    save_upload("s", "b.txt", b"2")
+@pytest.mark.asyncio
+async def test_delete_session_attachments_wipes_dir(attachments_root):
+    await save_upload(None, "s", "a.txt", b"1")
+    await save_upload(None, "s", "b.txt", b"2")
     session_dir = attachments_root / "s"
     assert session_dir.is_dir()
-    delete_session_attachments("s")
+    await delete_session_attachments(None, "s")
     assert not session_dir.exists()
     # Idempotent
-    delete_session_attachments("s")
+    await delete_session_attachments(None, "s")
+
+
+@pytest.mark.asyncio
+async def test_fork_fallback_and_blit(attachments_root):
+    """A fork references its parent's files by metadata; the fallback finds
+    them in an ancestor's dir, and the blit gives the fork its own copy."""
+    rec = await save_upload(None, "parent", "p.txt", b"parent data")
+    assert await get_path(None, "fork", rec.id) is None
+    src = await get_path_with_fork_fallback(None, ["fork", "parent"], rec.id)
+    assert src == rec.path
+    await blit_attachment(None, "fork", src)
+    own = await get_path(None, "fork", rec.id)
+    assert own is not None and Path(own).read_bytes() == b"parent data"
+    await blit_attachment(None, "fork", src)  # already there: a no-op
+
+
+@pytest.mark.asyncio
+async def test_an_accounts_attachments_are_in_its_own_directory(tmp_path, monkeypatch):
+    """Every account once uploaded into the install's one directory
+    (runtime-providers.md §12): each account's are under its own root, and
+    one account cannot resolve another's by id."""
+    from server.config import settings
+
+    monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+    monkeypatch.setattr(settings, "attachments_dir", str(tmp_path / "shared"))
+    rec = await save_upload("u1", "s", "mine.txt", b"u1's")
+    assert Path(rec.path).parent == tmp_path / "users" / "u1" / "attachments" / "s"
+    assert not (tmp_path / "shared").exists()
+    assert await get_path("u1", "s", rec.id) == rec.path
+    assert await get_path("u2", "s", rec.id) is None
+    assert await get_path(None, "s", rec.id) is None
 
 
 # ---------------------------------------------------------------------------
@@ -284,9 +337,9 @@ async def test_send_message_prepends_attachment_header(
     assert "<attachments>" in prompt
     assert "</attachments>" in prompt
     # Absolute path to the file we uploaded should be in the header
-    expected_path = get_path(sid, aid)
+    expected_path = await get_path(None, sid, aid)
     assert expected_path is not None
-    assert str(expected_path) in prompt
+    assert expected_path in prompt
     # Original user text still present, after the header
     assert "what's in this file?" in prompt
     assert prompt.index("</attachments>") < prompt.index("what's in this file?")

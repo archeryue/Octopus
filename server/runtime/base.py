@@ -9,18 +9,21 @@ suite, which is the contract — this file is its vocabulary.
 
 The protocol is versioned surface: a provider ships on its own release
 cadence, so a breaking change here needs a new `PROTOCOL_VERSION`, not a
-commit.
+commit. `runtime-2.0` (runtime-providers.md §12) made every operation one a
+network can carry — `confine` became async, a runtime can be offline, and a
+tenant's files and session history are reached through the runtime rather
+than with `Path` on the server's disk.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from ..workspace import UserPaths
 
-PROTOCOL_VERSION = "runtime-1.0"
+PROTOCOL_VERSION = "runtime-2.0"
 
 # Whose work this is: an account id, or None for the install itself — the
 # pre-accounts era, where nothing has an owner yet (multi-tenancy.md §9).
@@ -47,6 +50,69 @@ StderrMode = Literal["pipe", "stdout"]
 #   minimal — code the operator did not write (an Application's install.sh /
 #             start.sh): PATH, HOME and LANG only.
 BaseEnv = Literal["agent", "minimal"]
+
+
+class RuntimeOffline(Exception):
+    """The tenant's runtime cannot be reached or started (runtime-providers.md
+    §13). Raised by `ensure` — and by any operation, since a runtime can go
+    away between two calls. Nothing was done: a caller surfaces `reason` and
+    does not retry on its own, because whether and when the runtime comes back
+    is the provider's to say."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+FileKind = Literal["file", "dir", "other"]
+
+
+@dataclass(frozen=True)
+class FileStat:
+    """What `stat` reports: symlinks followed, as `os.stat` does. `mode` is
+    the permission bits (`st_mode & 0o7777`) — what says whether a script the
+    runtime would run is executable."""
+
+    kind: FileKind
+    size: int
+    mtime: float
+    mode: int = 0
+
+    @property
+    def executable(self) -> bool:
+        return self.kind == "file" and bool(self.mode & 0o111)
+
+
+@dataclass(frozen=True)
+class DirEntry:
+    name: str
+    kind: FileKind
+    size: int
+    mtime: float
+
+
+@dataclass(frozen=True)
+class HistoryRow:
+    """One row of a session's history (runtime-providers.md §14): what the
+    chat view renders, in the order it happened. `seq` is unique within the
+    session and assigned by the server; every other field is the server's to
+    interpret and the runtime's to keep verbatim. `content` and `tool_input`
+    are any JSON value."""
+
+    seq: int
+    role: str
+    type: str
+    content: Any = None
+    tool_name: str | None = None
+    tool_input: Any = None
+    tool_use_id: str | None = None
+    is_error: bool | None = None
+    session_id_ref: str | None = None
+    cost: float | None = None
+    attachments: list[dict[str, Any]] = field(default_factory=list)
+    git_head: str | None = None
+    git_status_clean: bool | None = None
+    created_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -150,9 +216,19 @@ class Runtime(Protocol):
     `ensure` / `release` are the server's decisions, made from facts it
     already has (runtime-providers.md §3): `ensure` before every `exec`,
     `release` once the tenant has nothing left running. Both idempotent.
+
+    Every operation may raise `RuntimeOffline`. Every path is absolute and
+    names a place in the tenant's runtime as the runtime sees it — what
+    `paths()`, `confine()` and `home()` hand out.
     """
 
     name: str
+
+    # The provider's own lifetime, once per server process: `start` before the
+    # first call of anything else (a remote provider connects and learns its
+    # layout here), `close` after the last.
+    async def start(self) -> None: ...
+    async def close(self) -> None: ...
 
     async def ensure(self, tenant: TenantId) -> None: ...
     async def release(self, tenant: TenantId) -> None: ...
@@ -168,11 +244,77 @@ class Runtime(Protocol):
     def callback_base(self, tenant: TenantId) -> str: ...
 
     # Paths — the tenant's directories as the runtime sees them (§8, §9).
+    # `paths` is a pure function of the tenant (a layout, not a lookup), so it
+    # stays synchronous; `confine` resolves symlinks on the runtime's disk.
     def paths(self, tenant: TenantId) -> UserPaths: ...
-    def confine(
+    async def confine(
         self,
         requested: str | None,
         tenant: TenantId,
         *,
         extra_roots: list[str] | None = None,
     ) -> str: ...
+
+    # Files (§12) — on the runtime's disk. Errors are the builtin OSError
+    # subclasses (`FileNotFoundError`, `NotADirectoryError`,
+    # `IsADirectoryError`, `FileExistsError`, `PermissionError`); a relative
+    # path is a `ValueError`.
+    async def home(self, tenant: TenantId) -> str: ...
+    async def getenv(self, tenant: TenantId, name: str) -> str | None: ...
+    async def stat(self, tenant: TenantId, path: str) -> FileStat | None: ...
+    # `os.path.realpath` on the runtime's disk: symlinks followed, `..`
+    # collapsed, and a tail that does not exist yet kept as written — the
+    # spelling every containment check compares, because a check made against
+    # the server's disk says nothing about the runtime's.
+    async def realpath(self, tenant: TenantId, path: str) -> str: ...
+    async def read_file(
+        self, tenant: TenantId, path: str, *, offset: int = 0, length: int = -1
+    ) -> bytes: ...
+    async def write_file(
+        self, tenant: TenantId, path: str, data: bytes, *, mode: int | None = None
+    ) -> None: ...
+    # Appended, creating the file (and its parents) if absent — a log's shape,
+    # which `write_file`'s whole-file replace cannot serve line by line.
+    async def append_file(self, tenant: TenantId, path: str, data: bytes) -> None: ...
+    async def list_dir(self, tenant: TenantId, path: str) -> list[DirEntry]: ...
+    async def glob(self, tenant: TenantId, root: str, pattern: str) -> list[str]: ...
+    async def make_dirs(self, tenant: TenantId, path: str) -> None: ...
+    async def remove(
+        self, tenant: TenantId, path: str, *, recursive: bool = False
+    ) -> bool: ...
+    async def copy(self, tenant: TenantId, src: str, dst: str) -> None: ...
+    async def rename(self, tenant: TenantId, src: str, dst: str) -> None: ...
+
+    # Session history (§14) — the tenant's transcripts, kept in its runtime.
+    async def history_append(
+        self, tenant: TenantId, session_id: str, rows: Sequence[HistoryRow]
+    ) -> None: ...
+    async def history_read(
+        self,
+        tenant: TenantId,
+        session_id: str,
+        *,
+        max_seq: int | None = None,
+        limit: int = 0,
+        offset: int = 0,
+        newest_first: bool = False,
+    ) -> list[HistoryRow]: ...
+    async def history_count(self, tenant: TenantId, session_id: str) -> int: ...
+    async def history_last(
+        self, tenant: TenantId
+    ) -> dict[str, HistoryRow]: ...
+    async def history_copy(
+        self, tenant: TenantId, src: str, dst: str, *, max_seq: int
+    ) -> int: ...
+    async def history_set_attachments(
+        self,
+        tenant: TenantId,
+        session_id: str,
+        seq: int,
+        attachments: list[dict[str, Any]],
+    ) -> None: ...
+    async def history_delete(
+        self, tenant: TenantId, session_id: str, *, from_seq: int | None = None
+    ) -> None: ...
+    async def history_sessions(self, tenant: TenantId) -> list[str]: ...
+    async def history_flush(self, tenant: TenantId) -> None: ...

@@ -4,7 +4,11 @@ duplicate continues with real context instead of replaying history.
 
 These exercise the pure filesystem mechanics (no real CLI) — copy + id/cwd
 rewrite + fallback + cleanup — for both backends. Real CLI copy->resume->recall
-lives in test_fork_native_copy_real.py (gated)."""
+lives in test_fork_native_copy_real.py (gated).
+
+Every file is reached through the runtime (runtime-providers.md §10 step 9);
+under LocalRuntime its home is this process's `HOME`, which each test points
+at a tmp dir."""
 
 import json
 import re
@@ -18,7 +22,8 @@ from server.harness.events import HarnessCredential
 
 # ----------------------------------------------------------------- Claude
 
-def test_claude_project_slug_matches_cli(monkeypatch, tmp_path):
+@pytest.mark.asyncio
+async def test_claude_project_slug_matches_cli(monkeypatch, tmp_path):
     # Pin the slug to the REAL CLI behavior (verified by the gated real test):
     # every non-alphanumeric char -> '-', case preserved, runs NOT collapsed.
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -33,12 +38,18 @@ def test_claude_project_slug_matches_cli(monkeypatch, tmp_path):
             "-home-u--octopus-fork-Octopus-a0434",
     }
     for wd, slug in cases.items():
-        assert cc._claude_project_dir(wd) == base / slug
+        assert await cc._claude_project_dir(None, wd) == str(base / slug)
 
 
-def _write_claude_transcript(base_home, working_dir, sid):
+@pytest.mark.asyncio
+async def test_claude_project_dir_honours_the_runtimes_config_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert await cc._claude_project_dir(None, "/a/b") == str(tmp_path / "cfg" / "projects" / "-a-b")
+
+
+async def _write_claude_transcript(base_home, working_dir, sid):
     """Seed a minimal real-shape Claude transcript under <home>/projects/<slug>."""
-    d = cc._claude_project_dir(working_dir)
+    d = Path(await cc._claude_project_dir(None, working_dir))
     d.mkdir(parents=True, exist_ok=True)
     f = d / f"{sid}.jsonl"
     lines = [
@@ -55,16 +66,17 @@ async def test_claude_fork_copy_rewrites_and_resumes(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     parent_wd, dest_wd = "/proj/parent", "/home/u/.octopus/fork/parent-abc"
-    _write_claude_transcript(tmp_path, parent_wd, "pid-1")
+    await _write_claude_transcript(tmp_path, parent_wd, "pid-1")
 
     art = await cc._fork_copy(
+        user_id=None,
         parent_working_dir=parent_wd, parent_resume_id="pid-1",
         dest_working_dir=dest_wd, new_resume_id="nid-2",
     )
     assert art.resume_id == "nid-2"
     assert art.needs_replay is False
 
-    dest = cc._claude_project_dir(dest_wd) / "nid-2.jsonl"
+    dest = Path(await cc._claude_project_dir(None, dest_wd)) / "nid-2.jsonl"
     assert dest.is_file()
     rows = [json.loads(line) for line in dest.read_text().splitlines() if line]
     # Every sessionId rewritten; every cwd repointed to the copied dir.
@@ -78,12 +90,14 @@ async def test_claude_fork_copy_fallback_when_no_transcript(tmp_path, monkeypatc
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     # No parent resume id → replay fallback.
     art = await cc._fork_copy(
+        user_id=None,
         parent_working_dir="/p", parent_resume_id=None,
         dest_working_dir="/d", new_resume_id="n",
     )
     assert art.resume_id is None and art.needs_replay is True
     # Resume id present but file missing → still fallback.
     art2 = await cc._fork_copy(
+        user_id=None,
         parent_working_dir="/p", parent_resume_id="ghost",
         dest_working_dir="/d", new_resume_id="n",
     )
@@ -97,11 +111,14 @@ async def test_claude_fork_cleanup_reraises_on_oserror(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     dest_wd = "/x/y"
-    d = cc._claude_project_dir(dest_wd)
+    d = Path(await cc._claude_project_dir(None, dest_wd))
     d.mkdir(parents=True, exist_ok=True)
-    (d / "nid.jsonl").mkdir()  # a dir → unlink raises IsADirectoryError (OSError)
+    # A non-empty dir where the copy should be: not removable without
+    # `recursive`, so the removal fails with an OSError.
+    (d / "nid.jsonl").mkdir()
+    (d / "nid.jsonl" / "inside").write_text("x")
     with pytest.raises(OSError):
-        await cc._fork_cleanup(dest_wd, "nid", "fork1")
+        await cc._fork_cleanup(dest_wd, "nid", "fork1", user_id=None)
 
 
 @pytest.mark.asyncio
@@ -109,17 +126,23 @@ async def test_claude_fork_cleanup_removes_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     dest_wd = "/home/u/.octopus/fork/x-1"
-    d = cc._claude_project_dir(dest_wd)
+    d = Path(await cc._claude_project_dir(None, dest_wd))
     d.mkdir(parents=True, exist_ok=True)
     (d / "nid.jsonl").write_text("{}\n")
-    await cc._fork_cleanup(dest_wd, "nid", "fork1")
+    await cc._fork_cleanup(dest_wd, "nid", "fork1", user_id=None)
     assert not (d / "nid.jsonl").exists()
     # Idempotent + no-op for replay (resume id None).
-    await cc._fork_cleanup(dest_wd, "nid", "fork1")
-    await cc._fork_cleanup(dest_wd, None, "fork1")
+    await cc._fork_cleanup(dest_wd, "nid", "fork1", user_id=None)
+    await cc._fork_cleanup(dest_wd, None, "fork1", user_id=None)
 
 
 # ----------------------------------------------------------------- Codex
+
+
+async def _find(home, rid):
+    found = await cx._find_rollout(None, str(home / "sessions"), rid)
+    return Path(found) if found is not None else None
+
 
 def _write_codex_rollout(home_dir, rid):
     sess = Path(home_dir) / "sessions" / "2026" / "06" / "15"
@@ -141,13 +164,14 @@ async def test_codex_fork_copy_rewrites_session_meta(tmp_path):
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
 
     art = await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id="rid-1",
         parent_credential=cred, dest_working_dir="/y", new_resume_id="rid-2",
     )
     assert art.resume_id == "rid-2"
     assert art.needs_replay is False
 
-    copied = cx._find_rollout(home / "sessions", "rid-2")
+    copied = await _find(home, "rid-2")
     assert copied is not None
     meta = json.loads(copied.read_text().splitlines()[0])
     assert meta["payload"]["id"] == "rid-2"
@@ -164,11 +188,12 @@ async def test_codex_fork_copy_has_a_canonical_rollout_name(tmp_path):
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
 
     await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id="rid-1",
         parent_credential=cred, dest_working_dir="/y", new_resume_id="rid-2",
     )
 
-    copied = cx._find_rollout(home / "sessions", "rid-2")
+    copied = await _find(home, "rid-2")
     assert copied is not None
     m = re.fullmatch(
         r"rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-rid-2\.jsonl", copied.name
@@ -187,7 +212,7 @@ async def test_codex_fork_cleanup_removes_a_copy_named_by_an_older_build(tmp_pat
     legacy.write_text(json.dumps({"type": "session_meta", "payload": {"id": "rid-2"}}) + "\n")
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
 
-    await cx._fork_cleanup("/y", "rid-2", "fork1", credential=cred)
+    await cx._fork_cleanup("/y", "rid-2", "fork1", user_id=None, credential=cred)
     assert not legacy.exists()
 
 
@@ -197,11 +222,13 @@ async def test_codex_fork_copy_fallback_when_no_rollout(tmp_path):
     home.mkdir()
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
     art = await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id="missing",
         parent_credential=cred, dest_working_dir="/y", new_resume_id="n",
     )
     assert art.needs_replay is True
     art2 = await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id=None,
         parent_credential=cred, dest_working_dir="/y", new_resume_id="n",
     )
@@ -220,8 +247,8 @@ async def test_codex_find_rollout_confirms_session_meta(tmp_path):
     # filename says rid-2, content says rid-1
     f = sess / "rollout-2026-06-15T00-00-00-rid-2.jsonl"
     f.write_text(json.dumps({"type": "session_meta", "payload": {"id": "rid-1"}}) + "\n")
-    assert cx._find_rollout(home / "sessions", "rid-2") is None
-    assert cx._find_rollout(home / "sessions", "rid-1") == f
+    assert await _find(home, "rid-2") is None
+    assert await _find(home, "rid-1") == f
 
 
 @pytest.mark.asyncio
@@ -231,6 +258,7 @@ async def test_codex_fork_cleanup_reraises_on_oserror(tmp_path, monkeypatch):
     _write_codex_rollout(home, "rid-1")
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
     await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id="rid-1",
         parent_credential=cred, dest_working_dir="/y", new_resume_id="rid-2",
     )
@@ -240,7 +268,7 @@ async def test_codex_fork_cleanup_reraises_on_oserror(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "unlink", _boom)
     with pytest.raises(OSError):
-        await cx._fork_cleanup("/y", "rid-2", "fork1", credential=cred)
+        await cx._fork_cleanup("/y", "rid-2", "fork1", user_id=None, credential=cred)
 
 
 @pytest.mark.asyncio
@@ -250,11 +278,12 @@ async def test_codex_fork_cleanup_removes_copy(tmp_path):
     _write_codex_rollout(home, "rid-1")
     cred = HarnessCredential(backend="codex", auth_type="oauth", home_dir=str(home))
     await cx._fork_copy(
+        user_id=None,
         parent_working_dir="/x", parent_resume_id="rid-1",
         parent_credential=cred, dest_working_dir="/y", new_resume_id="rid-2",
     )
-    assert cx._find_rollout(home / "sessions", "rid-2") is not None
-    await cx._fork_cleanup("/y", "rid-2", "fork1", credential=cred)
-    assert cx._find_rollout(home / "sessions", "rid-2") is None
+    assert await _find(home, "rid-2") is not None
+    await cx._fork_cleanup("/y", "rid-2", "fork1", user_id=None, credential=cred)
+    assert await _find(home, "rid-2") is None
     # The ORIGINAL rollout is untouched.
-    assert cx._find_rollout(home / "sessions", "rid-1") is not None
+    assert await _find(home, "rid-1") is not None

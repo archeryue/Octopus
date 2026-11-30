@@ -147,7 +147,7 @@ class HarnessEvent:
 class HarnessOneshotError(Exception):
     """A one-shot (`run_oneshot`) model call failed. `code` is a stable
     machine token (``not_found`` | ``timeout`` | ``failed`` | ``bad_output``
-    | ``empty``) the caller maps to a domain-specific, user-facing message
+    | ``empty`` | ``runtime_offline``) the caller maps to a domain-specific, user-facing message
     (e.g. schedule parsing → ScheduleParseError)."""
 
     def __init__(self, code: str, message: str = "") -> None:

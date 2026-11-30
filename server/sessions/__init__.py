@@ -29,7 +29,6 @@ from .base import (
     Session,
     SessionManagerBase,
     fork_info_fields,
-    resolve_working_dir,
 )
 from .credentials import CredentialsMixin
 from .events import EventsMixin
@@ -84,6 +83,5 @@ __all__ = [
     "Session",
     "SessionManager",
     "fork_info_fields",
-    "resolve_working_dir",
     "session_manager",
 ]

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
-import shutil
+import posixpath
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -139,25 +139,105 @@ async def _existing_working_dirs(db: Database) -> list[str]:
     return roots
 
 
-def _move_agent_memory(user_id: str) -> int:
-    """Move the install's agent memory under the new account.
+async def _move_entries(tenant: str, source: str, destination: str) -> int:
+    """Move every entry of `source` into `destination`, in `tenant`'s runtime;
+    an entry already at the destination is left where it is. Returns how many
+    moved.
 
-    A move rather than a copy: two copies of an agent's memory diverging is
-    worse than either, and the destination is on the same filesystem. Skipped
-    silently when there is nothing there, which is the fresh-install case.
+    A move rather than a copy: two copies diverging is worse than either. The
+    install's files and an account's are on one machine — an install without
+    accounts is one box's (multi-tenancy.md §9) — so this is a rename.
     """
-    legacy = Path(settings.agents_dir).expanduser()
-    if not legacy.is_dir():
+    rt = get_runtime()
+    st = await rt.stat(tenant, source)
+    if st is None or st.kind != "dir":
         return 0
-    destination = get_runtime().paths(user_id).agents
-    destination.mkdir(parents=True, exist_ok=True)
     moved = 0
-    for entry in legacy.iterdir():
-        target = destination / entry.name
-        if target.exists():
+    for entry in await rt.list_dir(tenant, source):
+        target = posixpath.join(destination, entry.name)
+        if await rt.stat(tenant, target) is not None:
             continue
-        shutil.move(str(entry), str(target))
+        await rt.rename(tenant, posixpath.join(source, entry.name), target)
         moved += 1
+    return moved
+
+
+async def _move_agent_memory(user_id: str) -> int:
+    """Move the install's agent memory under the new account. Nothing there is
+    the fresh-install case."""
+    rt = get_runtime()
+    return await _move_entries(
+        user_id, str(rt.paths(None).agents), str(rt.paths(user_id).agents)
+    )
+
+
+async def _into_owner(
+    owner: str, src: str, dst: str
+) -> None:
+    """`src` to `dst` in the owner's runtime; when both exist (a crash between
+    two moves) the entries are merged and the emptied source dropped."""
+    rt = get_runtime()
+    if await rt.stat(owner, dst) is None:
+        await rt.rename(owner, src, dst)
+        return
+    await _move_entries(owner, src, dst)
+    if not await rt.list_dir(owner, src):
+        await rt.remove(owner, src)
+
+
+async def _subdirs(root: str) -> list[str]:
+    rt = get_runtime()
+    st = await rt.stat(None, root)
+    if st is None or st.kind != "dir":
+        return []
+    return [e.name for e in await rt.list_dir(None, root) if e.kind == "dir"]
+
+
+async def move_files_to_owners(db: Any) -> dict[str, int]:
+    """Move what each account owns out of the install's shared directories
+    into its own (runtime-providers.md §12): a session's uploads and prompt
+    spills, and a Codex credential's CODEX_HOME.
+
+    Every account once kept them in the install's one `attachments`,
+    `large-prompts` and `codex` directory, so an install that gained accounts
+    before that was fixed has them there still. Run at bootstrap, for what it
+    adopts, and at every start, for an install upgraded with the files already
+    in place; what nobody owns stays, since the shared directory *is* the
+    pre-accounts install's own. Returns how many directories moved, per kind.
+    """
+    rt = get_runtime()
+    users = UserManager(db)
+    install = rt.paths(None)
+    moved = {"attachments": 0, "large_prompts": 0, "codex_home": 0}
+    for kind in ("attachments", "large_prompts"):
+        root = str(getattr(install, kind))
+        for name in await _subdirs(root):
+            owner = await db.session_owner(name)
+            if owner is None:
+                continue
+            await _into_owner(
+                owner,
+                posixpath.join(root, name),
+                posixpath.join(str(getattr(rt.paths(owner), kind)), name),
+            )
+            moved[kind] += 1
+
+    root = str(install.codex_home)
+    for name in await _subdirs(root):
+        row = await db.get_credential(name, UNSCOPED)  # unscoped: finding each credential's owner
+        owner = row.get("user_id") if row else None
+        if owner is None:
+            continue
+        dst = posixpath.join(str(rt.paths(owner).codex_home), name)
+        await _into_owner(owner, posixpath.join(root, name), dst)
+        # The row names its directory (routers/credentials.py); keep it true.
+        await db.update_credential(
+            name, secret_encrypted=encrypt(dst, await users.data_key_for(owner))
+        )
+        moved["codex_home"] += 1
+
+    if any(moved.values()):
+        logger.info("moved files to their owners' directories: %s", moved)
     return moved
 
 
@@ -208,8 +288,9 @@ async def bootstrap_first_account(
         if roots:
             await db.update_user_field(user["id"], extra_roots=json.dumps(roots))
         summary["extra_roots"] = roots
-        summary["agent_memory_moved"] = _move_agent_memory(user["id"])
-        get_runtime().paths(user["id"]).ensure()
+        summary["agent_memory_moved"] = await _move_agent_memory(user["id"])
+        await get_runtime().provision(user["id"])
+        summary["files_moved"] = await move_files_to_owners(db)
         if session_manager is not None:
             summary["live_sessions_adopted"] = session_manager.adopt_orphan_sessions(
                 user["id"]

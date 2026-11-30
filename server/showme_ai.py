@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import posixpath
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from .harness import HarnessCredential, OneShotContext
+from .runtime import TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -43,21 +44,24 @@ class ShowMeResolution:
 _PATH_LIKE_RE = re.compile(r"^[\w./\-]+\.[A-Za-z0-9]{1,8}$")
 
 
-def resolve_local_path(text: str, working_dir: str) -> str | None:
+async def resolve_local_path(text: str, working_dir: str, tenant: TenantId) -> str | None:
     """Return `text` if it already resolves to a file inside `working_dir`,
-    else None. No model call. Sandboxed: rejects anything that resolves
-    outside `working_dir` (defends against `../etc/passwd` etc.)."""
+    else None. No model call. Sandboxed — on the runtime's disk, where the
+    session's files are: rejects anything that resolves outside
+    `working_dir` (defends against `../etc/passwd` etc.)."""
     text = (text or "").strip()
-    if not text or "\n" in text:
+    if not text or "\n" in text or "\x00" in text:
         return None
+    rt = get_runtime()
     try:
-        wd_real = os.path.realpath(working_dir)
-        cand_real = os.path.realpath(os.path.join(wd_real, text))
+        wd_real = await rt.realpath(tenant, working_dir)
+        cand_real = await rt.realpath(tenant, posixpath.join(wd_real, text))
     except (OSError, ValueError):
         return None
-    if not cand_real.startswith(wd_real + os.sep) and cand_real != wd_real:
+    if not cand_real.startswith(wd_real.rstrip("/") + "/") and cand_real != wd_real:
         return None
-    return text if os.path.isfile(cand_real) else None
+    st = await rt.stat(tenant, cand_real)
+    return text if st is not None and st.kind == "file" else None
 
 
 def extract_json(model_text: str) -> dict | None:
@@ -157,7 +161,7 @@ async def resolve_showme_reference(
     # Layer 1 — exact-path short-circuit. Saves a model call for the common
     # case and means `/showme README.md` can't fail just because the model
     # got chatty.
-    direct = resolve_local_path(text, working_dir)
+    direct = await resolve_local_path(text, working_dir, user_id)
     if direct is not None:
         return ShowMeResolution(path=direct)
 

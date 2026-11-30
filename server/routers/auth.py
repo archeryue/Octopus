@@ -295,7 +295,7 @@ async def set_extra_roots(
     """
     if await users.db.get_user(user_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such account")
-    roots = [str(normalise_root(r)) for r in req.extra_roots]
+    roots = [str(await normalise_root(r, user_id)) for r in req.extra_roots]
     # Deduplicated, keeping the order given, so the list reads as it was typed.
     seen: dict[str, None] = {}
     for r in roots:

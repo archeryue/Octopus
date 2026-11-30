@@ -185,7 +185,7 @@ async def test_a_stored_foreign_credential_is_not_used(two_accounts, tmp_path, b
     ctx = two_accounts
     vera_cred = await _credential(ctx["db"], user_id=ctx["vera"]["user"]["id"], backend=backend)
     if backend == "codex":
-        home = codex_home_for(vera_cred)
+        home = codex_home_for(ctx["vera"]["user"]["id"], vera_cred)
         os.makedirs(home, exist_ok=True)
         open(os.path.join(home, "auth.json"), "w").close()
     session = ctx["archer"]["session"]

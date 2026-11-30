@@ -4,6 +4,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Clear this so the `claude` CLI subprocess doesn't think it's nested
@@ -56,6 +57,7 @@ from .routers import bg_tasks as bg_tasks_router
 from .routers import delegations as delegations_router
 from .routers import monitor as monitor_router
 from .routers import research as research_router
+from .runtime import RuntimeOffline
 from .scheduler import ScheduleRunner
 from .session_manager import session_manager
 from .tunnel import CloudflareTunnel
@@ -80,6 +82,12 @@ async def lifespan(app: FastAPI):
     passive = settings.passive
     if passive:
         logger.warning("passive: serving a copy of the data; nothing will run")
+    # The runtime first: a remote provider connects and learns its layout here,
+    # and everything below reaches a tenant's files or history through it
+    # (runtime-providers.md §12, §14). LocalRuntime has nothing to do.
+    from .runtime import get_runtime
+
+    await get_runtime().start()
     db = Database(settings.db_path)
     await db.initialize()
     if passive:
@@ -155,16 +163,34 @@ async def lifespan(app: FastAPI):
     if not passive:
         await research_manager.recover_interrupted()
 
+    # An install that gained accounts before uploads, prompt spills and Codex
+    # homes were per-account still has its accounts' in the shared
+    # directories; move them to their owners' before anything looks (§12).
+    if not passive and await db.count_users() > 0:
+        from .bootstrap import move_files_to_owners
+
+        try:
+            await move_files_to_owners(db)
+        except Exception:
+            logger.exception("moving files to their owners failed; retried next start")
+
     # Image attachments uploaded before their dimensions were recorded get
     # them now, so their thumbnails reserve the right box (chat-scroll.md §5.1).
     from .attachments import backfill_dimensions
 
-    try:
-        filled = await backfill_dimensions(db)
-        if filled:
-            logger.info("recorded image dimensions on %d older messages", filled)
-    except Exception:
-        logger.exception("image dimensions backfill failed; thumbnails fall back to a fixed box")
+    # Once per install: every upload since records its dimensions itself, and
+    # walking every transcript in every runtime on each boot would cost more
+    # than it ever finds (runtime-providers.md §14).
+    if not passive and await db.history_state("image_dimensions_backfilled_at") is None:
+        try:
+            filled = await backfill_dimensions(db)
+            if filled:
+                logger.info("recorded image dimensions on %d older messages", filled)
+            await db.set_history_state(
+                "image_dimensions_backfilled_at", datetime.now(UTC).isoformat()
+            )
+        except Exception:
+            logger.exception("image dimensions backfill failed; thumbnails fall back to a fixed box")
 
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
@@ -248,13 +274,14 @@ async def lifespan(app: FastAPI):
     if not passive:
         await schedule_runner.shutdown()
     # Last of the execution owners: every process above has been stopped by
-    # its own owner, so all that is left is the runtime's pending releases.
-    from .runtime import get_runtime
-    await get_runtime().shutdown()
+    # its own owner, so all that is left is the runtime's pending releases —
+    # and, once the database below has drained the turns still writing, its
+    # history (closed after `db.close()`).
     # `db.close()` drains the turns still in flight first — they are registered
     # as a close hook when the manager is initialized — so nothing is left
     # awaiting a connection that has gone.
     await db.close()
+    await get_runtime().shutdown()
 
 
 app = FastAPI(title="Octopus", version="0.1.0", lifespan=lifespan)
@@ -267,6 +294,20 @@ async def _turns_refused(_request: Request, exc: TurnsRefused) -> JSONResponse:
     is not taking work. 503, so a client knows to try again rather than fix
     anything."""
     return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+@app.exception_handler(RuntimeOffline)
+async def _runtime_offline(_request: Request, exc: RuntimeOffline) -> JSONResponse:
+    """An account's runtime that cannot be reached (runtime-providers.md §13).
+    503 with the provider's reason — the request was fine, the place it needed
+    to run is not there — and `code` so a client can say which."""
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "detail": f"Your workspace can't be reached right now: {exc.reason}",
+            "code": "runtime_offline",
+        },
+    )
+
 
 @app.exception_handler(WorkspaceError)
 async def _workspace_error(_request: Request, exc: WorkspaceError) -> JSONResponse:

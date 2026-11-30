@@ -32,10 +32,17 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from ..workspace import WorkspaceError
-from .base import BaseEnv, ExecSpec, Execution, Runtime, StderrMode, StdinMode
+from .base import (
+    BaseEnv,
+    ExecSpec,
+    Execution,
+    HistoryRow,
+    Runtime,
+    StderrMode,
+    StdinMode,
+)
 
 # Every case finishes in well under this on a healthy provider; a hang is a
 # failure, not a reason to wait.
@@ -47,7 +54,8 @@ class ConformanceTarget:
     """One provider, set up to be tested.
 
     `tenant` must be an *account* (not None): confinement only applies to an
-    account, and the cases write under its paths. `serve_callback(body)` must,
+    account, and the cases write under its paths. `other_tenant` is a second
+    account, for the cases that hold two tenants' state apart. `serve_callback(body)` must,
     while entered, answer `GET <callback_base(tenant)>/conformance` with
     `body` — it is how the callback round-trip is observed from the server's
     side, wherever the provider puts the server relative to the runtime.
@@ -63,6 +71,7 @@ class ConformanceTarget:
     # Whether the provider claims isolation from the server (§1): if it does,
     # it is held to `ISOLATION_CASES` too. LocalRuntime claims none.
     isolated: bool = False
+    other_tenant: str = "conformance-other"
 
 
 Case = Callable[[ConformanceTarget], Awaitable[None]]
@@ -165,14 +174,11 @@ async def stderr_merges_into_stdout(t: ConformanceTarget) -> None:
 
 
 async def cwd_is_honoured(t: ConformanceTarget) -> None:
-    workspace = t.runtime.paths(t.tenant).workspace
-    rc, _, _ = await _run(
-        t, f"import os; os.makedirs({str(workspace)!r}, exist_ok=True)"
-    )
+    workspace = str(t.runtime.paths(t.tenant).workspace)
+    await t.runtime.make_dirs(t.tenant, workspace)
+    rc, out, _ = await _run(t, "import os; print(os.getcwd())", cwd=workspace)
     assert rc == 0
-    rc, out, _ = await _run(t, "import os; print(os.getcwd())", cwd=str(workspace))
-    assert rc == 0
-    assert os.path.realpath(out.strip()) == os.path.realpath(workspace), out
+    assert out.strip() == await _child_realpath(t, workspace), out
 
 
 async def streaming_with_stdin(t: ConformanceTarget) -> None:
@@ -392,6 +398,23 @@ async def callback_round_trip(t: ConformanceTarget) -> None:
 
 
 # ---------------------------------------------------------------- the disk
+#
+# Every case below reaches the runtime's disk through the runtime — its file
+# operations, or a child it runs — and never with `Path` on the server's: for
+# any provider but LocalRuntime the two are different machines.
+
+
+async def _child_realpath(t: ConformanceTarget, path: str) -> str:
+    rc, out, err = await _run(t, f"import os; print(os.path.realpath({path!r}))")
+    assert rc == 0, err
+    return out.strip()
+
+
+async def _scratch(t: ConformanceTarget) -> str:
+    """A fresh directory under the tenant's workspace, made by the runtime."""
+    d = f"{t.runtime.paths(t.tenant).workspace}/conformance-{uuid.uuid4().hex[:8]}"
+    await t.runtime.make_dirs(t.tenant, d)
+    return d
 
 
 async def confinement(t: ConformanceTarget) -> None:
@@ -399,49 +422,67 @@ async def confinement(t: ConformanceTarget) -> None:
     path the tenant may use, or `WorkspaceError` — for `..`, for a symlink
     that escapes, and allowing a path that does not exist yet."""
     rt, tenant = t.runtime, t.tenant
-    workspace = rt.paths(tenant).workspace
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = str(rt.paths(tenant).workspace)
+    await rt.make_dirs(tenant, workspace)
+    real_workspace = await _child_realpath(t, workspace)
 
-    default = rt.confine(None, tenant)
-    assert os.path.isabs(default) and Path(default) == workspace.resolve(), default
+    default = await rt.confine(None, tenant)
+    assert os.path.isabs(default) and default == real_workspace, (default, real_workspace)
 
-    fresh = rt.confine("not-yet-there/deeper", tenant)
-    assert Path(fresh) == (workspace / "not-yet-there" / "deeper").resolve(), fresh
+    fresh = await rt.confine("not-yet-there/deeper", tenant)
+    assert fresh == f"{real_workspace}/not-yet-there/deeper", fresh
 
-    for escape in ("../../..", "/", str(workspace / ".." / ".." / "..")):
+    for escape in ("../../..", "/", f"{workspace}/../../.."):
         try:
-            got = rt.confine(escape, tenant)
+            got = await rt.confine(escape, tenant)
         except WorkspaceError:
             continue
         raise AssertionError(f"confine({escape!r}) let the tenant out: {got}")
 
-    link = workspace / f"escape-{uuid.uuid4().hex[:6]}"
-    link.symlink_to("/", target_is_directory=True)
+    link = f"{workspace}/escape-{uuid.uuid4().hex[:6]}"
+    rc, _, err = await _run(t, f"import os; os.symlink('/', {link!r})")
+    assert rc == 0, err
     try:
-        rt.confine(str(link), tenant)
+        await rt.confine(link, tenant)
     except WorkspaceError:
         pass
     else:
         raise AssertionError("a symlink out of the workspace was followed out of it")
     finally:
-        link.unlink()
+        await rt.remove(tenant, link)
+
+
+async def realpath_is_the_runtimes(t: ConformanceTarget) -> None:
+    """`realpath` follows the links on the runtime's disk — the ones its
+    children see — and keeps a tail that does not exist yet."""
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    await rt.make_dirs(tenant, f"{d}/real")
+    rc, _, err = await _run(t, f"import os; os.symlink({d + '/real'!r}, {d + '/link'!r})")
+    assert rc == 0, err
+    real = await _child_realpath(t, f"{d}/real")
+    assert await rt.realpath(tenant, f"{d}/link") == real
+    assert await rt.realpath(tenant, f"{d}/link/../real/x/y") == f"{real}/x/y"
+    assert await rt.realpath(tenant, f"{d}/link/not-yet") == f"{real}/not-yet"
+    await _raises(ValueError, rt.realpath(tenant, "relative"), "a relative realpath")
+    await rt.remove(tenant, d, recursive=True)
 
 
 async def state_survives_release(t: ConformanceTarget) -> None:
     """A file written under `paths(tenant)` survives `release()` then
     `ensure()` (runtime-providers.md §5 — a released runtime that forgot its
     CLI logins would sign every tenant out on idle)."""
-    target = t.runtime.paths(t.tenant).workspace / f"persist-{uuid.uuid4().hex[:8]}"
+    target = f"{t.runtime.paths(t.tenant).workspace}/persist-{uuid.uuid4().hex[:8]}"
     payload = uuid.uuid4().hex
     rc, _, err = await _run(
         t,
-        f"import os; p = {str(target)!r}; os.makedirs(os.path.dirname(p), exist_ok=True); "
+        f"import os; p = {target!r}; os.makedirs(os.path.dirname(p), exist_ok=True); "
         f"open(p, 'w').write({payload!r})",
     )
     assert rc == 0, err
     await t.runtime.release(t.tenant)
     await t.runtime.ensure(t.tenant)
-    rc, out, err = await _run(t, f"print(open({str(target)!r}).read())")
+    rc, out, err = await _run(t, f"print(open({target!r}).read())")
     assert rc == 0, err
     assert out.strip() == payload, out
 
@@ -454,6 +495,253 @@ async def lifecycle_is_idempotent(t: ConformanceTarget) -> None:
     for _ in range(2):
         await t.runtime.release(t.tenant)
     await t.runtime.ensure(t.tenant)
+
+
+# ------------------------------------------------------------- the files
+
+
+async def _raises(exc: type[BaseException], coro: Awaitable[object], what: str) -> None:
+    try:
+        await coro
+    except exc:
+        return
+    except BaseException as other:  # noqa: BLE001 — reported as the wrong error
+        raise AssertionError(f"{what}: expected {exc.__name__}, got {other!r}") from other
+    raise AssertionError(f"{what}: expected {exc.__name__}, nothing was raised")
+
+
+async def files_round_trip(t: ConformanceTarget) -> None:
+    """`write_file` then `read_file`: the bytes, a byte range, the parents
+    made, an overwrite replacing the whole file, and `stat` agreeing."""
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    path = f"{d}/a/b/c.bin"
+    data = bytes(range(256)) * 64
+    await rt.write_file(tenant, path, data)
+    assert await rt.read_file(tenant, path) == data
+    assert await rt.read_file(tenant, path, offset=10, length=5) == data[10:15]
+    assert await rt.read_file(tenant, path, offset=len(data) - 3) == data[-3:]
+    st = await rt.stat(tenant, path)
+    assert st is not None and st.kind == "file" and st.size == len(data), st
+    dir_st = await rt.stat(tenant, f"{d}/a")
+    assert dir_st is not None and dir_st.kind == "dir", dir_st
+    await rt.write_file(tenant, path, b"short")
+    assert await rt.read_file(tenant, path) == b"short", "an overwrite left the old tail"
+    assert await rt.stat(tenant, f"{d}/missing") is None
+
+
+async def append_creates_then_appends(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    path = f"{await _scratch(t)}/logs/app.log"
+    await rt.append_file(tenant, path, b"one\n")
+    await rt.append_file(tenant, path, b"two\n")
+    assert await rt.read_file(tenant, path) == b"one\ntwo\n"
+    await _raises(ValueError, rt.append_file(tenant, "relative.log", b"x"), "a relative append")
+
+
+async def files_mode_is_applied(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    path = f"{await _scratch(t)}/script.sh"
+    await rt.write_file(tenant, path, b"#!/bin/sh\necho ran\n", mode=0o755)
+    st = await rt.stat(tenant, path)
+    assert st is not None and st.mode == 0o755 and st.executable, st
+    await rt.write_file(tenant, f"{path}.plain", b"x", mode=0o644)
+    plain = await rt.stat(tenant, f"{path}.plain")
+    assert plain is not None and plain.mode == 0o644 and not plain.executable, plain
+    rc, out, err = await _run(
+        t, f"import subprocess; print(subprocess.run([{path!r}], capture_output=True, text=True).stdout)"
+    )
+    assert rc == 0, err
+    assert out.strip() == "ran", out
+
+
+async def files_errors_are_the_builtin_ones(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    await _raises(FileNotFoundError, rt.read_file(tenant, f"{d}/nope"), "read of a missing file")
+    await _raises(IsADirectoryError, rt.read_file(tenant, d), "read of a directory")
+    await _raises(FileNotFoundError, rt.list_dir(tenant, f"{d}/nope"), "list of a missing dir")
+    await rt.write_file(tenant, f"{d}/f", b"x")
+    await _raises(NotADirectoryError, rt.list_dir(tenant, f"{d}/f"), "list of a file")
+    await _raises(ValueError, rt.read_file(tenant, "relative/path"), "a relative path")
+    await _raises(FileExistsError, rt.copy(tenant, f"{d}/f", f"{d}/f"), "copy onto a file")
+
+
+async def files_are_the_childrens_disk(t: ConformanceTarget) -> None:
+    """What the file operations write, a child in the runtime reads — and the
+    other way round. They are one disk, the runtime's."""
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    await rt.write_file(tenant, f"{d}/from-server", b"written by the server")
+    rc, out, err = await _run(
+        t,
+        f"print(open({d + '/from-server'!r}).read()); "
+        f"open({d + '/from-child'!r}, 'w').write('written by a child')",
+    )
+    assert rc == 0, err
+    assert out.strip() == "written by the server", out
+    assert await rt.read_file(tenant, f"{d}/from-child") == b"written by a child"
+
+
+async def listing_and_glob(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    await rt.write_file(tenant, f"{d}/b.txt", b"bb")
+    await rt.write_file(tenant, f"{d}/a.jsonl", b"a")
+    await rt.write_file(tenant, f"{d}/2026/11/30/rollout-x.jsonl", b"r")
+    entries = await rt.list_dir(tenant, d)
+    assert [(e.name, e.kind) for e in entries] == [
+        ("2026", "dir"), ("a.jsonl", "file"), ("b.txt", "file"),
+    ], entries
+    assert next(e for e in entries if e.name == "b.txt").size == 2
+    assert await rt.glob(tenant, d, "*.jsonl") == [f"{d}/a.jsonl"]
+    assert await rt.glob(tenant, d, "**/*.jsonl") == sorted(
+        [f"{d}/a.jsonl", f"{d}/2026/11/30/rollout-x.jsonl"]
+    )
+    assert await rt.glob(tenant, f"{d}/absent", "*") == []
+
+
+async def copy_rename_remove(t: ConformanceTarget) -> None:
+    """`copy` copies a tree with its symlinks as links (never what they point
+    at); `rename` replaces; `remove` reports whether there was anything."""
+    rt, tenant = t.runtime, t.tenant
+    d = await _scratch(t)
+    await rt.write_file(tenant, f"{d}/src/inner/file", b"payload")
+    rc, _, err = await _run(t, f"import os; os.symlink('/', {d + '/src/out'!r})")
+    assert rc == 0, err
+    await rt.copy(tenant, f"{d}/src", f"{d}/dst")
+    assert await rt.read_file(tenant, f"{d}/dst/inner/file") == b"payload"
+    rc, out, err = await _run(t, f"import os; print(os.path.islink({d + '/dst/out'!r}))")
+    assert (rc, out.strip()) == (0, "True"), (out, err)
+    await rt.copy(tenant, f"{d}/src/inner/file", f"{d}/single")
+    assert await rt.read_file(tenant, f"{d}/single") == b"payload"
+
+    await rt.write_file(tenant, f"{d}/target", b"old")
+    await rt.rename(tenant, f"{d}/single", f"{d}/target")
+    assert await rt.read_file(tenant, f"{d}/target") == b"payload"
+    assert await rt.stat(tenant, f"{d}/single") is None
+
+    assert await rt.remove(tenant, f"{d}/target") is True
+    assert await rt.remove(tenant, f"{d}/target") is False
+    # The link is removed, not followed into `/`.
+    assert await rt.remove(tenant, f"{d}/src/out") is True
+    await _raises(OSError, rt.remove(tenant, f"{d}/dst"), "removing a full dir without recursive")
+    assert await rt.remove(tenant, f"{d}/dst", recursive=True) is True
+    assert await rt.stat(tenant, f"{d}/dst") is None
+
+
+async def home_and_environment(t: ConformanceTarget) -> None:
+    """`home` and `getenv` answer what a child under the `agent` base sees."""
+    rt, tenant = t.runtime, t.tenant
+    home = await rt.home(tenant)
+    assert os.path.isabs(home), home
+    st = await rt.stat(tenant, home)
+    assert st is not None and st.kind == "dir", (home, st)
+    child = await _child_environ(t, "agent")
+    if "HOME" not in t.base_env:
+        assert child.get("HOME") == home, (child.get("HOME"), home)
+        assert await rt.getenv(tenant, "HOME") == home
+    absent = f"CONFORMANCE_ABSENT_{uuid.uuid4().hex[:6].upper()}"
+    assert await rt.getenv(tenant, absent) is None
+
+
+# ------------------------------------------------------------ the history
+
+
+def _rows(n: int, *, start: int = 0) -> list[HistoryRow]:
+    return [
+        HistoryRow(
+            seq=start + i,
+            role="user" if i % 2 == 0 else "assistant",
+            type="text",
+            content={"text": f"message {start + i} — ünïcode ✓", "nested": [1, {"k": None}]},
+            created_at=f"2026-11-30T00:00:{(start + i) % 60:02d}+00:00",
+        )
+        for i in range(n)
+    ]
+
+
+async def history_round_trip(t: ConformanceTarget) -> None:
+    """What is appended is read back verbatim, in seq order, and windows the
+    way the chat view pages it."""
+    rt, tenant = t.runtime, t.tenant
+    sid = f"conf-{uuid.uuid4().hex[:8]}"
+    rows = _rows(10)
+    rows[3] = HistoryRow(
+        seq=3, role="assistant", type="tool_use", tool_name="Bash",
+        tool_input={"command": "ls"}, tool_use_id="tu-1", is_error=False,
+        attachments=[{"id": "a1", "mime_type": "image/png", "width": 2, "height": 3}],
+        git_head="abc123", git_status_clean=True, cost=0.25, session_id_ref="cli-1",
+        created_at="2026-11-30T00:00:03+00:00",
+    )
+    await rt.history_append(tenant, sid, rows[:4])
+    await rt.history_append(tenant, sid, rows[4:])
+    assert await rt.history_read(tenant, sid) == rows
+    assert await rt.history_count(tenant, sid) == 10
+    assert await rt.history_read(tenant, sid, max_seq=2) == rows[:3]
+    assert await rt.history_read(tenant, sid, limit=3, newest_first=True) == rows[7:]
+    assert await rt.history_read(tenant, sid, limit=3, offset=3, newest_first=True) == rows[4:7]
+    assert await rt.history_read(tenant, sid, limit=2, offset=1) == rows[1:3]
+    assert await rt.history_read(tenant, f"{sid}-none") == []
+
+
+async def history_last_and_sessions(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    a, b = f"conf-a-{uuid.uuid4().hex[:6]}", f"conf-b-{uuid.uuid4().hex[:6]}"
+    await rt.history_append(tenant, a, _rows(3))
+    await rt.history_append(tenant, b, _rows(5))
+    last = await rt.history_last(tenant)
+    assert last[a] == _rows(3)[-1] and last[b] == _rows(5)[-1], last
+    sessions = await rt.history_sessions(tenant)
+    assert a in sessions and b in sessions, sessions
+
+
+async def history_copy_and_delete(t: ConformanceTarget) -> None:
+    """A fork's prefix (`history_copy`), a cut from a seq on, and a whole
+    session gone."""
+    rt, tenant = t.runtime, t.tenant
+    src, dst = f"conf-src-{uuid.uuid4().hex[:6]}", f"conf-dst-{uuid.uuid4().hex[:6]}"
+    await rt.history_append(tenant, src, _rows(6))
+    assert await rt.history_copy(tenant, src, dst, max_seq=3) == 4
+    assert await rt.history_read(tenant, dst) == _rows(4)
+    assert await rt.history_read(tenant, src) == _rows(6), "the copy touched its source"
+    await rt.history_delete(tenant, src, from_seq=2)
+    assert await rt.history_read(tenant, src) == _rows(2)
+    await rt.history_delete(tenant, src)
+    assert await rt.history_count(tenant, src) == 0
+    assert await rt.history_count(tenant, dst) == 4
+
+
+async def history_attachments_update(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    sid = f"conf-att-{uuid.uuid4().hex[:6]}"
+    await rt.history_append(tenant, sid, _rows(3))
+    att = [{"id": "x", "mime_type": "image/png", "width": 10, "height": 20}]
+    await rt.history_set_attachments(tenant, sid, 1, att)
+    got = await rt.history_read(tenant, sid)
+    assert got[1].attachments == att and got[0].attachments == [] and got[2].attachments == []
+
+
+async def history_is_per_tenant(t: ConformanceTarget) -> None:
+    """Two tenants' histories never mix, even under one session id."""
+    rt = t.runtime
+    sid = f"conf-shared-{uuid.uuid4().hex[:6]}"
+    await rt.ensure(t.other_tenant)
+    await rt.history_append(t.tenant, sid, _rows(2))
+    await rt.history_append(t.other_tenant, sid, _rows(1, start=100))
+    assert await rt.history_read(t.tenant, sid) == _rows(2)
+    assert await rt.history_read(t.other_tenant, sid) == _rows(1, start=100)
+    assert await rt.history_count(t.other_tenant, sid) == 1
+
+
+async def history_survives_release(t: ConformanceTarget) -> None:
+    rt, tenant = t.runtime, t.tenant
+    sid = f"conf-keep-{uuid.uuid4().hex[:6]}"
+    await rt.history_append(tenant, sid, _rows(4))
+    await rt.history_flush(tenant)
+    await rt.release(tenant)
+    await rt.ensure(tenant)
+    assert await rt.history_read(tenant, sid) == _rows(4)
 
 
 CASES: list[Case] = [
@@ -473,8 +761,23 @@ CASES: list[Case] = [
     exposed_port_round_trip,
     callback_round_trip,
     confinement,
+    realpath_is_the_runtimes,
     state_survives_release,
     lifecycle_is_idempotent,
+    files_round_trip,
+    files_mode_is_applied,
+    append_creates_then_appends,
+    files_errors_are_the_builtin_ones,
+    files_are_the_childrens_disk,
+    listing_and_glob,
+    copy_rename_remove,
+    home_and_environment,
+    history_round_trip,
+    history_last_and_sessions,
+    history_copy_and_delete,
+    history_attachments_update,
+    history_is_per_tenant,
+    history_survives_release,
 ]
 
 # Held only by a provider that claims isolation (`ConformanceTarget.isolated`,

@@ -116,7 +116,7 @@ async def test_duplicate_native_copy_when_parent_has_transcript(manager, tmp_pat
     # Pretend the parent ran turns: give it a resume id + a native transcript.
     parent.claude_session_id = "parent-sid"
     await manager.db.update_session_field(parent.id, claude_session_id="parent-sid")
-    pdir = cc._claude_project_dir(str(repo))
+    pdir = Path(await cc._claude_project_dir(None, str(repo)))
     pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "parent-sid.jsonl").write_text(
         json.dumps({"type": "user", "sessionId": "parent-sid", "cwd": str(repo),
@@ -128,7 +128,7 @@ async def test_duplicate_native_copy_when_parent_has_transcript(manager, tmp_pat
     assert fork.fork_needs_replay is False
     assert fork.claude_session_id not in (None, "parent-sid")
     # The copied transcript exists at the fork's own slug under its new id.
-    copied = cc._claude_project_dir(fork.working_dir) / f"{fork.claude_session_id}.jsonl"
+    copied = Path(await cc._claude_project_dir(None, fork.working_dir)) / f"{fork.claude_session_id}.jsonl"
     assert copied.is_file()
     rows = [json.loads(line) for line in copied.read_text().splitlines() if line]
     assert {r["sessionId"] for r in rows} == {fork.claude_session_id}
@@ -387,7 +387,7 @@ async def test_duplicate_copy_failure_removes_partial_dir(manager, tmp_path, mon
 
     captured = {}
 
-    def boom_copy(src, dest):
+    async def boom_copy(tenant, src, dest):
         # Simulate copytree leaving a half-populated dir before raising.
         Path(dest).mkdir(parents=True, exist_ok=True)
         (Path(dest) / "partial").write_text("x")
@@ -477,7 +477,7 @@ async def test_resolve_credential_require_auth_false(manager, tmp_path, monkeypa
     from server.codex_login import codex_home_for
 
     cid = "cred-xyz"
-    home = codex_home_for(cid)
+    home = codex_home_for(None, cid)
     await manager.db.save_credential(
         credential_id=cid, backend="codex", label="x", auth_type="oauth",
         secret_encrypted="", created_at="t", user_id=None,

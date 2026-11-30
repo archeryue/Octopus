@@ -125,14 +125,15 @@ def test_slugify_is_filesystem_safe():
     assert len(slugify("x" * 200)) <= 48
 
 
-def test_allocate_app_dir_dedupes(apps_root):
-    first = allocate_app_dir("Notes", user_id=None)
+@pytest.mark.asyncio
+async def test_allocate_app_dir_dedupes(apps_root):
+    first = await allocate_app_dir("Notes", user_id=None)
     os.makedirs(first)
-    second = allocate_app_dir("Notes", user_id=None)
+    second = await allocate_app_dir("Notes", user_id=None)
     assert os.path.basename(first) == "notes"
     assert os.path.basename(second) == "notes-2"
     os.makedirs(second)
-    assert os.path.basename(allocate_app_dir("notes", user_id=None)) == "notes-3"
+    assert os.path.basename(await allocate_app_dir("notes", user_id=None)) == "notes-3"
 
 
 def test_is_safe_relative_path():
@@ -144,34 +145,37 @@ def test_is_safe_relative_path():
     assert not is_safe_relative_path("assets/../../outside.html")
 
 
-def test_resolve_within_blocks_traversal(tmp_path):
+@pytest.mark.asyncio
+async def test_resolve_within_blocks_traversal(tmp_path):
     base = tmp_path / "app"
     base.mkdir()
     (base / "index.html").write_text("hi")
     (tmp_path / "secret.txt").write_text("nope")
 
-    assert resolve_within(str(base), "index.html") == str(base / "index.html")
-    assert resolve_within(str(base), "") == str(base)
-    assert resolve_within(str(base), "../secret.txt") is None
-    assert resolve_within(str(base), "/../secret.txt") is None
-    assert resolve_within(str(base), "a/b/../../../secret.txt") is None
+    assert await resolve_within(None, str(base), "index.html") == str(base / "index.html")
+    assert await resolve_within(None, str(base), "") == str(base)
+    assert await resolve_within(None, str(base), "../secret.txt") is None
+    assert await resolve_within(None, str(base), "/../secret.txt") is None
+    assert await resolve_within(None, str(base), "a/b/../../../secret.txt") is None
 
 
-def test_resolve_within_blocks_escaping_symlink(tmp_path):
+@pytest.mark.asyncio
+async def test_resolve_within_blocks_escaping_symlink(tmp_path):
     base = tmp_path / "app"
     base.mkdir()
     (tmp_path / "secret.txt").write_text("nope")
     os.symlink(tmp_path / "secret.txt", base / "link.txt")
-    assert resolve_within(str(base), "link.txt") is None
+    assert await resolve_within(None, str(base), "link.txt") is None
 
 
-def test_is_inside_root_guards_the_managed_tree(apps_root, tmp_path):
+@pytest.mark.asyncio
+async def test_is_inside_root_guards_the_managed_tree(apps_root, tmp_path):
     os.makedirs(apps_root, exist_ok=True)
-    assert is_inside_root(str(apps_root / "todo"))
+    assert await is_inside_root(None, str(apps_root / "todo"))
     # The root itself is not "inside" it — deleting it would take every app.
-    assert not is_inside_root(str(apps_root))
-    assert not is_inside_root(str(tmp_path / "elsewhere"))
-    assert not is_inside_root("/")
+    assert not await is_inside_root(None, str(apps_root))
+    assert not await is_inside_root(None, str(tmp_path / "elsewhere"))
+    assert not await is_inside_root(None, "/")
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +521,45 @@ async def test_delete_removes_row_and_directory(am, db, sent):
     await am.delete_application(row["id"], user_id=None)
     assert await db.get_application(row["id"], user_id=None) is None
     assert not os.path.exists(row["app_dir"])
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_accounts_application_removes_its_files(am, db, sent, tmp_path, monkeypatch):
+    """An account's applications live under its own root. The delete guard
+    compared against the install's root, so every account's app failed it and
+    its files — code, data, runtime — were left behind."""
+    from server.users import UserManager
+
+    monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+    user = await UserManager(db).create_user(username="archer", password="password1")
+    agent = await db.get_system_agent(user["id"])
+    row = await am.create_application(
+        name="Mine", description="d", agent_id=agent["id"], user_id=user["id"]
+    )
+    app_dir = row["app_dir"]
+    assert app_dir.startswith(str(tmp_path / "users" / user["id"] / "applications") + "/")
+    for d in (app_dir + ".data", app_dir + ".runtime"):
+        os.makedirs(d)
+    await am.delete_application(row["id"], user_id=user["id"])
+    for d in (app_dir, app_dir + ".data", app_dir + ".runtime"):
+        assert not os.path.exists(d), d
+
+
+@pytest.mark.asyncio
+async def test_an_app_dir_outside_its_owners_root_is_not_deleted(am, db, sent, tmp_path):
+    """A hand-edited `app_dir` pointing outside the owner's root is refused,
+    and the files stay."""
+    row = await _create_app(am, db)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("mine")
+    # Not a field the API writes: a hand edit, as the guard's docstring says.
+    await db.conn.execute(
+        "UPDATE applications SET app_dir = ? WHERE id = ?", (str(elsewhere), row["id"])
+    )
+    await db.conn.commit()
+    await am.delete_application(row["id"], user_id=None)
+    assert (elsewhere / "keep.txt").read_text() == "mine"
 
 
 @pytest.mark.asyncio
@@ -866,29 +909,32 @@ def _app(tmp_path, name="app"):
     return str(d)
 
 
-def test_icon_found_by_convention_at_the_root(tmp_path):
+@pytest.mark.asyncio
+async def test_icon_found_by_convention_at_the_root(tmp_path):
     """`icon.svg` at the root is what compose_build_prompt asks agents for."""
     from server.applications import discover_icon_src
 
     d = _app(tmp_path)
     (Path(d) / "index.html").write_text("<html></html>")
     (Path(d) / "icon.svg").write_text("<svg/>")
-    assert discover_icon_src(d, "index.html") == "icon.svg"
+    assert await discover_icon_src(None, d, "index.html") == "icon.svg"
 
 
-def test_convention_candidates_are_tried_in_priority_order(tmp_path):
+@pytest.mark.asyncio
+async def test_convention_candidates_are_tried_in_priority_order(tmp_path):
     from server.applications import discover_icon_src
 
     d = _app(tmp_path)
     (Path(d) / "index.html").write_text("<html></html>")
     (Path(d) / "favicon.png").write_text("x")
     (Path(d) / "apple-touch-icon.png").write_text("x")
-    assert discover_icon_src(d, "index.html") == "favicon.png"
+    assert await discover_icon_src(None, d, "index.html") == "favicon.png"
     (Path(d) / "icon.svg").write_text("<svg/>")
-    assert discover_icon_src(d, "index.html") == "icon.svg"
+    assert await discover_icon_src(None, d, "index.html") == "icon.svg"
 
 
-def test_icon_found_via_the_link_tag_in_a_subdirectory(tmp_path):
+@pytest.mark.asyncio
+async def test_icon_found_via_the_link_tag_in_a_subdirectory(tmp_path):
     """The case a convention-only implementation misses. Real apps declare
     their mark with <link rel="icon"> and keep it in a subdirectory — both apps
     on the machine this feature was requested from do exactly that."""
@@ -901,10 +947,11 @@ def test_icon_found_via_the_link_tag_in_a_subdirectory(tmp_path):
         '<html><head><link rel="icon" href="assets/mark.svg" '
         'type="image/svg+xml" /></head></html>'
     )
-    assert discover_icon_src(d, "index.html") == "assets/mark.svg"
+    assert await discover_icon_src(None, d, "index.html") == "assets/mark.svg"
 
 
-def test_inline_data_uri_icon_is_kept_verbatim(tmp_path):
+@pytest.mark.asyncio
+async def test_inline_data_uri_icon_is_kept_verbatim(tmp_path):
     """An inline SVG favicon IS the app's real mark. Rendered through <img
     src>, so scripts inside the SVG don't execute."""
     from server.applications import discover_icon_src
@@ -914,10 +961,11 @@ def test_inline_data_uri_icon_is_kept_verbatim(tmp_path):
     (Path(d) / "index.html").write_text(
         f'<html><head><link rel="icon" href="{uri}"></head></html>'
     )
-    assert discover_icon_src(d, "index.html") == uri
+    assert await discover_icon_src(None, d, "index.html") == uri
 
 
-def test_non_image_data_uri_is_rejected(tmp_path):
+@pytest.mark.asyncio
+async def test_non_image_data_uri_is_rejected(tmp_path):
     from server.applications import discover_icon_src
 
     d = _app(tmp_path)
@@ -925,10 +973,11 @@ def test_non_image_data_uri_is_rejected(tmp_path):
         '<html><head><link rel="icon" href="data:text/html,<script>alert(1)</script>">'
         "</head></html>"
     )
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
 
-def test_remote_icon_is_not_adopted(tmp_path):
+@pytest.mark.asyncio
+async def test_remote_icon_is_not_adopted(tmp_path):
     """Not ours to serve, and not always reachable."""
     from server.applications import discover_icon_src
 
@@ -936,10 +985,11 @@ def test_remote_icon_is_not_adopted(tmp_path):
     (Path(d) / "index.html").write_text(
         '<html><head><link rel="icon" href="https://example.com/i.png"></head></html>'
     )
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
 
-def test_icon_escaping_the_app_dir_is_rejected(tmp_path):
+@pytest.mark.asyncio
+async def test_icon_escaping_the_app_dir_is_rejected(tmp_path):
     """Same guard as the static route: `..` and symlinks pointing out are
     refused, so an app can't nominate a file it was never given."""
     from server.applications import discover_icon_src
@@ -950,7 +1000,7 @@ def test_icon_escaping_the_app_dir_is_rejected(tmp_path):
     (Path(d) / "index.html").write_text(
         '<html><head><link rel="icon" href="../secret.svg"></head></html>'
     )
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
     # ...and via a symlink that points outside.
     d2 = _app(tmp_path, "linker")
@@ -958,10 +1008,11 @@ def test_icon_escaping_the_app_dir_is_rejected(tmp_path):
         '<html><head><link rel="icon" href="link.svg"></head></html>'
     )
     os.symlink(str(outside), str(Path(d2) / "link.svg"))
-    assert discover_icon_src(d2, "index.html") is None
+    assert await discover_icon_src(None, d2, "index.html") is None
 
 
-def test_oversized_icon_file_is_skipped(tmp_path):
+@pytest.mark.asyncio
+async def test_oversized_icon_file_is_skipped(tmp_path):
     """A stray large asset isn't a sidebar icon, and would be fetched on every
     render of every row."""
     from server.applications import _MAX_ICON_BYTES, discover_icon_src
@@ -969,10 +1020,11 @@ def test_oversized_icon_file_is_skipped(tmp_path):
     d = _app(tmp_path)
     (Path(d) / "index.html").write_text("<html></html>")
     (Path(d) / "icon.png").write_bytes(b"x" * (_MAX_ICON_BYTES + 1))
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
 
-def test_oversized_inline_icon_is_skipped(tmp_path):
+@pytest.mark.asyncio
+async def test_oversized_inline_icon_is_skipped(tmp_path):
     """An inline icon ships in every API response, so it has to stay small."""
     from server.applications import _MAX_DATA_ICON_CHARS, discover_icon_src
 
@@ -981,26 +1033,28 @@ def test_oversized_inline_icon_is_skipped(tmp_path):
     (Path(d) / "index.html").write_text(
         f'<html><head><link rel="icon" href="{huge}"></head></html>'
     )
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
 
-def test_no_icon_anywhere_is_none(tmp_path):
+@pytest.mark.asyncio
+async def test_no_icon_anywhere_is_none(tmp_path):
     from server.applications import discover_icon_src
 
     d = _app(tmp_path)
     (Path(d) / "index.html").write_text("<html><head></head></html>")
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
 
 
-def test_missing_entrypoint_does_not_throw(tmp_path):
+@pytest.mark.asyncio
+async def test_missing_entrypoint_does_not_throw(tmp_path):
     """Discovery runs even for a failed build, where the entrypoint may never
     have been written."""
     from server.applications import discover_icon_src
 
     d = _app(tmp_path)
-    assert discover_icon_src(d, "index.html") is None
+    assert await discover_icon_src(None, d, "index.html") is None
     (Path(d) / "icon.svg").write_text("<svg/>")
-    assert discover_icon_src(d, "index.html") == "icon.svg"
+    assert await discover_icon_src(None, d, "index.html") == "icon.svg"
 
 
 async def test_existing_database_migrates_to_icon_src(tmp_path):
@@ -1116,7 +1170,8 @@ def _script(app_dir: str, name: str, body: str, executable: bool = True) -> None
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def test_a_backend_is_declared_by_an_executable_start_script(tmp_path):
+@pytest.mark.asyncio
+async def test_a_backend_is_declared_by_an_executable_start_script(tmp_path):
     """Presence of `start.sh` IS the declaration — there is no manifest. A
     non-executable one reports as absent rather than being run, so a forgotten
     chmod fails as "no backend" instead of a confusing exec error."""
@@ -1124,13 +1179,13 @@ def test_a_backend_is_declared_by_an_executable_start_script(tmp_path):
 
     d = tmp_path / "app"
     d.mkdir()
-    assert has_backend(str(d)) is False
+    assert await has_backend(None, str(d)) is False
 
     _script(str(d), "start.sh", "#!/bin/sh\nsleep 1\n", executable=False)
-    assert has_backend(str(d)) is False
+    assert await has_backend(None, str(d)) is False
 
     _script(str(d), "start.sh", "#!/bin/sh\nsleep 1\n")
-    assert has_backend(str(d)) is True
+    assert await has_backend(None, str(d)) is True
 
 
 def test_script_environment_excludes_the_servers_own(monkeypatch):
@@ -1332,7 +1387,8 @@ def test_build_prompt_states_the_home_screen_icon_rules():
     assert "RELATIVE" in prompt
 
 
-def test_apple_touch_icon_is_discovered_for_the_sidebar_too(tmp_path):
+@pytest.mark.asyncio
+async def test_apple_touch_icon_is_discovered_for_the_sidebar_too(tmp_path):
     """The same file doubles as the sidebar icon when an app ships nothing
     else — it's already in the candidate list, ahead of favicon.ico."""
     from server.applications import discover_icon_src
@@ -1342,7 +1398,7 @@ def test_apple_touch_icon_is_discovered_for_the_sidebar_too(tmp_path):
     (d / "index.html").write_text("<html></html>")
     (d / "apple-touch-icon.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     (d / "favicon.ico").write_bytes(b"\x00")
-    assert discover_icon_src(str(d), "index.html") == "apple-touch-icon.png"
+    assert await discover_icon_src(None, str(d), "index.html") == "apple-touch-icon.png"
 
 
 # ---------------------------------------------------------------------------

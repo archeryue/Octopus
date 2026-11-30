@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings
 DATA_DIR_LAYOUT: dict[str, str] = {
     "db_path": "octopus.db",
     "metrics_db_path": "octopus-metrics.db",
+    "history_db_path": "octopus-history.db",
     "master_key_file": "master.key",
     "users_root": "users",
     "attachments_dir": "attachments",
@@ -73,6 +74,12 @@ class Settings(BaseSettings):
     # without touching session history, and a collection bug cannot corrupt
     # anything a user would miss.
     metrics_db_path: str = "octopus-metrics.db"
+    # The install's own session history before accounts exist
+    # (runtime-providers.md §14). Each account's is `<users_root>/<id>/history.db`;
+    # this is the tenant-None file LocalRuntime keeps. Unset, it goes beside
+    # `db_path` — where an install that names its database explicitly already
+    # keeps its state — rather than wherever the server happened to start.
+    history_db_path: str = "octopus-history.db"
     # How long an event or gauge reading is kept.
     metrics_retention_days: int = 30
 
@@ -115,9 +122,13 @@ class Settings(BaseSettings):
     # `~` expanded at use time.
     fork_dir: str = "~/.octopus/fork"
     # Where a tenant's work executes (runtime-providers.md): `local` — child
-    # processes on this box, the behaviour Octopus always had — or a provider
-    # living outside this repository, named as `package.module:Class`.
+    # processes on this box, the behaviour Octopus always had — `remote`, a
+    # runtime server reached over the wire protocol (§15) at `runtime_url`
+    # with `runtime_token`, or a provider living outside this repository,
+    # named as `package.module:Class`.
     runtime_provider: str = "local"
+    runtime_url: str = ""
+    runtime_token: str = ""
     # How long a tenant with nothing left running keeps its runtime before
     # `release()` (runtime-providers.md §3). Long enough that the gap between
     # one turn ending and the next starting does not cost a cold start.
@@ -201,6 +212,10 @@ class Settings(BaseSettings):
             for field, name in DATA_DIR_LAYOUT.items():
                 if field not in self.model_fields_set:
                     setattr(self, field, os.path.join(root, name))
+        elif "history_db_path" not in self.model_fields_set and self.db_path != ":memory:":
+            self.history_db_path = os.path.join(
+                os.path.dirname(self.db_path), DATA_DIR_LAYOUT["history_db_path"]
+            )
         return self
 
     @property

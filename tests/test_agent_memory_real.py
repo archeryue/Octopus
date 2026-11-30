@@ -88,7 +88,7 @@ async def _recall(backend: str, cfg: dict, wd: str) -> str:
 async def test_claude_reads_per_agent_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-claude"
-    agent_memory.ensure_agent_dirs(aid, user_id=None)
+    await agent_memory.ensure_agent_dirs(aid, user_id=None)
     _seed(aid)
     wd = str(tmp_path / "ws")
     os.makedirs(wd)
@@ -102,7 +102,7 @@ async def test_claude_reads_per_agent_memory(tmp_path, monkeypatch):
 async def test_codex_reads_per_agent_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-codex"
-    agent_memory.ensure_agent_dirs(aid, user_id=None)
+    await agent_memory.ensure_agent_dirs(aid, user_id=None)
     _seed(aid)
     wd = str(tmp_path / "ws")
     os.makedirs(wd)
@@ -119,7 +119,7 @@ async def test_claude_resume_survives_memory_override(tmp_path, monkeypatch):
     Turn 1 states a fact; a fresh process RESUMES and recalls it."""
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     aid = "memtest-resume"
-    agent_memory.ensure_agent_dirs(aid, user_id=None)
+    await agent_memory.ensure_agent_dirs(aid, user_id=None)
     cfg = dict(model="haiku", memory_dir=str(agent_memory.agent_memory_dir(aid, user_id=None)))
     wd = str(tmp_path / "ws")
     os.makedirs(wd)

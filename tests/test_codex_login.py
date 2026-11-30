@@ -93,6 +93,46 @@ async def test_cancel_kills_and_cleans(monkeypatch):
     assert not os.path.exists(session.codex_home)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["fail", "cancel"])
+async def test_a_failed_reauthorization_keeps_the_credentials_home(monkeypatch, how):
+    """Re-authorizing runs `codex login` in the credential's existing
+    CODEX_HOME. A login that fails or is cancelled must leave it: removing it
+    revoked the very sign-in the user was trying to renew."""
+    home = codex_login.codex_home_for(None, "cred-old")
+    os.makedirs(home)
+    open(os.path.join(home, "auth.json"), "w").write("{}")
+    monkeypatch.setenv("CODEX_FAKE_LOGIN_MODE", "fail" if how == "fail" else "hang")
+    mgr = codex_login.CodexLoginManager()
+    session = await mgr.start("renew", reauth_credential_id="cred-old", user_id=None)
+    if how == "fail":
+        await session._task
+    else:
+        await mgr.cancel(session.id)
+    assert session.state != codex_login.CodexLoginState.success
+    assert os.path.exists(os.path.join(home, "auth.json"))
+
+
+@pytest.mark.asyncio
+async def test_an_accounts_codex_home_is_its_own(tmp_path, monkeypatch):
+    """Every account's Codex sign-ins once shared the install's `codex`
+    directory (runtime-providers.md §12); an account's are under its root."""
+    monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+    mgr = codex_login.CodexLoginManager()
+    session = await mgr.start("mine", user_id="u1")
+    await session._task
+    assert session.state == codex_login.CodexLoginState.success
+    assert session.codex_home == str(tmp_path / "users" / "u1" / "codex" / session.credential_id)
+    assert os.path.exists(os.path.join(session.codex_home, "auth.json"))
+    assert not os.path.exists(tmp_path / "codex")
+
+
+@pytest.mark.parametrize("bad", ["", ".", "..", "a/b"])
+def test_a_credential_id_cannot_name_another_directory(bad):
+    with pytest.raises(ValueError):
+        codex_login.codex_home_for(None, bad)
+
+
 # --- route tests -----------------------------------------------------------
 
 
@@ -133,7 +173,7 @@ async def test_codex_login_route_end_to_end(client):
     assert any(x["id"] == cred["id"] and x["backend"] == "codex" for x in listed)
 
     # Deleting it removes the CODEX_HOME dir.
-    home = codex_login.codex_home_for(cred["id"])
+    home = codex_login.codex_home_for(None, cred["id"])
     assert os.path.exists(os.path.join(home, "auth.json"))
     delr = await c.delete(f"/api/credentials/{cred['id']}", headers=HEADERS)
     assert delr.status_code == 204
@@ -174,7 +214,7 @@ async def test_codex_home_credential_resolution():
     # No dir yet → fall back to host login (None).
     assert await mgr.resolve_session_credential(sess, None, codex) is None
 
-    home = codex_login.codex_home_for("credX")
+    home = codex_login.codex_home_for(None, "credX")
     os.makedirs(home, exist_ok=True)
     # Dir exists but no auth.json (interrupted login) → still None.
     assert await mgr.resolve_session_credential(sess, None, codex) is None
@@ -192,7 +232,7 @@ async def test_codex_home_credential_resolution():
     # No credential anywhere → None.
     assert await mgr.resolve_session_credential(no_cred, None, codex) is None
     # A directory with a login in it, but no row: not a credential.
-    stray = codex_login.codex_home_for("credY")
+    stray = codex_login.codex_home_for(None, "credY")
     os.makedirs(stray, exist_ok=True)
     open(os.path.join(stray, "auth.json"), "w").close()
     assert await mgr.resolve_session_credential(

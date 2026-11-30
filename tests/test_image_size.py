@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
 
-from server.image_size import image_dimensions
+from server.image_size import dimensions_from_header
 
 
 def png(w: int, h: int) -> bytes:
@@ -65,21 +66,20 @@ def jpeg(w: int, h: int, orientation: int | None = None) -> bytes:
         (jpeg(4032, 3024, orientation=8), (3024, 4032)),
     ],
 )
-def test_reads_displayed_dimensions(tmp_path, data, expected):
-    f = tmp_path / "img"
-    f.write_bytes(data)
-    assert image_dimensions(f) == expected
+def test_reads_displayed_dimensions(data, expected):
+    assert dimensions_from_header(data) == expected
 
 
 @pytest.mark.parametrize("data", [b"", b"not an image", png(640, 480)[:20], b"\xff\xd8\xff\xe0\x00", b"<svg/>"])
-def test_unreadable_input_has_no_dimensions_and_no_error(tmp_path, data):
-    f = tmp_path / "img"
-    f.write_bytes(data)
-    assert image_dimensions(f) is None
+def test_unreadable_input_has_no_dimensions_and_no_error(data):
+    assert dimensions_from_header(data) is None
 
 
-def test_a_missing_file_has_no_dimensions(tmp_path):
-    assert image_dimensions(tmp_path / "gone") is None
+@pytest.mark.asyncio
+async def test_a_missing_file_has_no_dimensions(tmp_path):
+    from server.attachments import dimensions
+
+    assert await dimensions(None, str(tmp_path / "gone"), "image/png") == (None, None)
 
 
 @pytest.mark.asyncio
@@ -89,7 +89,8 @@ async def test_the_backfill_fills_older_images_once_and_skips_the_rest(tmp_path,
     from server.database import Database
 
     monkeypatch.setattr(settings, "attachments_dir", str(tmp_path / "att"))
-    d = attachments.session_dir("s1")
+    d = Path(attachments.session_dir(None, "s1"))
+    d.mkdir(parents=True)
     (d / "a1__photo.png").write_bytes(png(800, 600))
     db = Database(":memory:")
     await db.initialize()

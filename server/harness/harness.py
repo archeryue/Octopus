@@ -17,11 +17,18 @@ import logging
 import signal
 
 from ..aio import stopped_within
-from ..runtime import get_runtime
+from ..runtime import RuntimeOffline, get_runtime
 from .events import HarnessOneshotError
 from .login import LoginDriver
 from .profile import OneShotContext, RuntimeProfile
-from .run import HarnessRun, RunConfig, _which_with_fallback, prepare_spawn, spawn_spec
+from .run import (
+    HarnessRun,
+    RunConfig,
+    _which_with_fallback,
+    ensure_cwd,
+    prepare_spawn,
+    spawn_spec,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +157,7 @@ class Harness:
     async def prepare_fork_copy(
         self,
         *,
+        user_id: str | None,
         parent_working_dir: str,
         parent_resume_id: str | None,
         parent_credential=None,
@@ -162,7 +170,8 @@ class Harness:
         `/fork` duplicate resumes with real context — no history replay into the
         first prompt. Returns a `ForkArtifact`. Falls back to
         `needs_replay=True` when the backend has no native-copy strategy or the
-        parent has no transcript yet (e.g. it never ran a turn)."""
+        parent has no transcript yet (e.g. it never ran a turn). `user_id` is
+        whose runtime the transcripts are in."""
         from .fork import BackendForkNotSupported, ForkArtifact
 
         if not self.profile.can_fork:
@@ -170,6 +179,7 @@ class Harness:
         if self.profile.fork_copy is None:
             return ForkArtifact(resume_id=None, needs_replay=True)
         return await self.profile.fork_copy(
+            user_id=user_id,
             parent_working_dir=parent_working_dir,
             parent_resume_id=parent_resume_id,
             parent_credential=parent_credential,
@@ -183,6 +193,7 @@ class Harness:
         resume_id_hint: str | None,
         fork_id: str,
         *,
+        user_id: str | None,
         credential=None,
     ) -> None:
         """Sweep any backend-specific files a fork strategy may have left when a
@@ -193,7 +204,7 @@ class Harness:
         if self.profile.fork_cleanup is None:
             return
         await self.profile.fork_cleanup(
-            working_dir, resume_id_hint, fork_id, credential=credential
+            working_dir, resume_id_hint, fork_id, user_id=user_id, credential=credential
         )
 
     # ------------------------------------------------------------------ one-shot
@@ -209,6 +220,7 @@ class Harness:
         argv, kwargs = self.profile.build_oneshot_argv(ctx)
         try:
             argv, kwargs = prepare_spawn(argv, kwargs)
+            await ensure_cwd(ctx.user_id, kwargs)
             proc = await get_runtime().exec(
                 # devnull so a CLI that reads stdin (codex exec) gets EOF
                 # immediately and proceeds with the argv prompt instead of
@@ -217,6 +229,8 @@ class Harness:
             )
         except FileNotFoundError:
             raise HarnessOneshotError("not_found", f"{self.profile.binary} CLI not found")
+        except RuntimeOffline as offline:
+            raise HarnessOneshotError("runtime_offline", offline.reason) from offline
         from .run import _terminate_process_group
 
         def _reap() -> None:

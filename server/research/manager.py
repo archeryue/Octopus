@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
+import posixpath
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -54,11 +54,10 @@ def _research_dir(user_id: str | None) -> str:
     A job's scratch cwd and its report are the user's own data, so they belong
     under the user's own root rather than in one shared directory (§6). The
     pre-accounts answer is the directory Octopus has always used, so an install
-    being upgraded keeps the reports it already wrote.
+    being upgraded keeps the reports it already wrote. As the account's
+    runtime sees it; not created here — a write makes its parents.
     """
-    d = str(get_runtime().paths(user_id).research)
-    os.makedirs(d, exist_ok=True)
-    return d
+    return str(get_runtime().paths(user_id).research)
 
 
 class ResearchManager:
@@ -184,8 +183,8 @@ class ResearchManager:
                 # working_dir — a web/reasoning leaf has no reason to read the
                 # user's repo, and this keeps the read-only-sandbox/denylist
                 # leaves from touching real files (Vera review).
-                scratch = os.path.join(_research_dir(session.user_id), job_id, "cwd")
-                os.makedirs(scratch, exist_ok=True)
+                scratch = posixpath.join(_research_dir(session.user_id), job_id, "cwd")
+                await get_runtime().make_dirs(session.user_id, scratch)
                 report = await asyncio.wait_for(
                     run_research(
                         question,
@@ -204,7 +203,7 @@ class ResearchManager:
                 )
 
             # Persist the report file (best-effort) + mark completed.
-            report_path = self._write_report(job_id, report.report, session.user_id)
+            report_path = await self._write_report(job_id, report.report, session.user_id)
             await self.db.update_research_job(
                 job_id, status="completed", phase="done", cost=report.cost,
                 completed_at=_now(), report_path=report_path,
@@ -313,11 +312,12 @@ class ResearchManager:
 
     # --------------------------------------------------------------- helpers
 
-    def _write_report(self, job_id: str, report: str, user_id: str | None) -> str | None:
+    async def _write_report(self, job_id: str, report: str, user_id: str | None) -> str | None:
+        """The report as a file in the account's runtime — where the agent the
+        report is injected into can `Read` it."""
         try:
-            path = os.path.join(_research_dir(user_id), f"{job_id}.md")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(report)
+            path = posixpath.join(_research_dir(user_id), f"{job_id}.md")
+            await get_runtime().write_file(user_id, path, report.encode("utf-8"))
             return path
         except Exception:
             logger.exception("research %s: could not write report file", job_id)

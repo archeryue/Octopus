@@ -8,10 +8,9 @@ so no call site moved.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-import shutil
+import posixpath
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -21,7 +20,7 @@ from ..aio import stopped_within
 from ..attachments import get_path as get_attachment_path
 from ..harness import BackendForkNotSupported, get_harness
 from ..models import MessageContent
-from ..workspace import paths_for
+from ..runtime import RuntimeOffline, get_runtime
 from .base import (
     ForkError,
     Session,
@@ -85,7 +84,7 @@ class ForkingMixin(SessionManagerBase):
                     )
                     await harness.cleanup_incomplete_fork_artifacts(
                         row["working_dir"], row["resume_id"], fork_id,
-                        credential=cred,
+                        user_id=row["user_id"], credential=cred,
                     )
                 except Exception:
                     logger.exception(
@@ -101,7 +100,7 @@ class ForkingMixin(SessionManagerBase):
                 # leak the copied tree (session-fork.md). A /rewind fork
                 # shares the parent's dir, which `_is_fork_copy_dir` excludes.
                 if self._is_fork_copy_dir(row["working_dir"], row["user_id"]):
-                    shutil.rmtree(row["working_dir"], ignore_errors=True)
+                    await self._remove_fork_copy(row["user_id"], row["working_dir"])
                 logger.info("fork %s: purged incomplete (initializing) saga", fork_id)
             elif status == "reverting":
                 try:
@@ -320,7 +319,8 @@ class ForkingMixin(SessionManagerBase):
                 # (the row still anchors resume_id_hint/fork_id), then delete.
                 try:
                     await harness.cleanup_incomplete_fork_artifacts(
-                        parent.working_dir, resume_id_hint, fork_id
+                        parent.working_dir, resume_id_hint, fork_id,
+                        user_id=parent.user_id,
                     )
                 except Exception:
                     logger.exception(
@@ -429,11 +429,11 @@ class ForkingMixin(SessionManagerBase):
     @staticmethod
     def _fork_copy_base(user_id: str | None) -> str:
         """Base dir holding an account's /fork working-dir copies
-        (session-fork.md): `paths_for(owner).forks` — `settings.fork_dir`
+        (session-fork.md): `paths(owner).forks` — `settings.fork_dir`
         before accounts, `<users_root>/<id>/forks` after. The copy is the
         owner's files, so it lives in the owner's corner of the disk
         (multi-tenancy.md §6), not in one directory every account shares."""
-        return str(paths_for(user_id).forks)
+        return str(get_runtime().paths(user_id).forks)
 
     @staticmethod
     def _fork_copy_dest(
@@ -441,11 +441,11 @@ class ForkingMixin(SessionManagerBase):
     ) -> str:
         """Destination for a /fork working-dir copy: <forks>/<name>-<id>
         (session-fork.md). Keeps the project basename for readability +
-        the fork id for uniqueness. Creates the base dir."""
+        the fork id for uniqueness. Nothing is created here: the copy makes
+        its own parents, in the runtime."""
         base = ForkingMixin._fork_copy_base(user_id)
-        os.makedirs(base, exist_ok=True)
-        name = os.path.basename(os.path.normpath(src_working_dir)) or "session"
-        return os.path.join(base, f"{name}-{fork_id}")
+        name = posixpath.basename(posixpath.normpath(src_working_dir)) or "session"
+        return posixpath.join(base, f"{name}-{fork_id}")
 
     @staticmethod
     def _is_fork_copy_dir(working_dir: str | None, user_id: str | None) -> bool:
@@ -473,12 +473,21 @@ class ForkingMixin(SessionManagerBase):
             wd != base and (wd + os.sep).startswith(base + os.sep) for base in bases
         )
 
-    @staticmethod
-    def _copy_tree(src: str, dest: str) -> None:
-        # Literal full copy (the user's explicit choice — incl. .git /
-        # node_modules / .venv). Symlinks copied AS symlinks so we don't follow
-        # them into huge targets / loops.
-        shutil.copytree(src, dest, symlinks=True)
+    async def _copy_tree(self, tenant: str | None, src: str, dest: str) -> None:
+        """Literal full copy (the user's explicit choice — incl. .git /
+        node_modules / .venv), in the owner's runtime (runtime-providers.md §9
+        step 9). `copy` keeps symlinks AS symlinks, so nothing follows them
+        into huge targets / loops."""
+        await get_runtime().copy(tenant, src, dest)
+
+    async def _remove_fork_copy(self, tenant: str | None, path: str) -> None:
+        """Best-effort removal of a /fork working-dir copy: a copy that could
+        not be removed is logged and left, never allowed to fail the cleanup
+        it is part of."""
+        try:
+            await get_runtime().remove(tenant, path, recursive=True)
+        except Exception:
+            logger.exception("could not remove the fork copy %s", path)
 
     async def duplicate_session(
         self,
@@ -550,9 +559,11 @@ class ForkingMixin(SessionManagerBase):
             #    copytree can leave a partial dir behind on a mid-copy error, so
             #    sweep it before surfacing the failure (Vera review).
             try:
-                await asyncio.to_thread(self._copy_tree, parent.working_dir, dest)
+                await self._copy_tree(parent.user_id, parent.working_dir, dest)
+            except RuntimeOffline:
+                raise
             except Exception as e:
-                shutil.rmtree(dest, ignore_errors=True)
+                await self._remove_fork_copy(parent.user_id, dest)
                 raise ForkError(
                     f"Failed to copy the working directory: {e}",
                     reason="copy_failed", status_code=500,
@@ -590,7 +601,7 @@ class ForkingMixin(SessionManagerBase):
                     fork_metadata=fork_meta, user_id=parent.user_id,
                 )
             except Exception:
-                shutil.rmtree(dest, ignore_errors=True)
+                await self._remove_fork_copy(parent.user_id, dest)
                 raise
             fork = Session(
                 id=fork_id, name=fork_name, working_dir=dest, created_at=now,
@@ -611,6 +622,7 @@ class ForkingMixin(SessionManagerBase):
             #    needs_replay=True and we fall back to the replay path.
             try:
                 artifact = await harness.prepare_fork_copy(
+                    user_id=parent.user_id,
                     parent_working_dir=parent.working_dir,
                     parent_resume_id=parent.claude_session_id,
                     parent_credential=parent_cred,
@@ -627,7 +639,8 @@ class ForkingMixin(SessionManagerBase):
                 # review). The sweep rmtrees the copied dir once cleanup wins.
                 try:
                     await harness.cleanup_incomplete_fork_artifacts(
-                        dest, resume_id_hint, fork_id, credential=parent_cred
+                        dest, resume_id_hint, fork_id, user_id=parent.user_id,
+                        credential=parent_cred,
                     )
                 except Exception:
                     logger.exception(
@@ -639,7 +652,7 @@ class ForkingMixin(SessionManagerBase):
                     raise
                 await self.db.delete_session(fork_id)
                 self.sessions.pop(fork_id, None)
-                shutil.rmtree(dest, ignore_errors=True)
+                await self._remove_fork_copy(parent.user_id, dest)
                 raise
 
             # 4. Apply resume state + finalize. fork_after_seq stays = last_seq
@@ -827,8 +840,8 @@ class ForkingMixin(SessionManagerBase):
             for m in msgs:
                 for att in m.get("attachments") or []:
                     aid = att.get("id")
-                    if not aid or get_attachment_path(fork_id, aid) is not None:
+                    if not aid or await get_attachment_path(user_id, fork_id, aid) is not None:
                         continue  # fork already owns the file
-                    src = get_path_with_fork_fallback(ancestors, aid)
+                    src = await get_path_with_fork_fallback(user_id, ancestors, aid)
                     if src is not None:
-                        blit_attachment(fork_id, src)
+                        await blit_attachment(user_id, fork_id, src)

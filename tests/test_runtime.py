@@ -86,14 +86,16 @@ def _local_callback_server(monkeypatch):
 
 
 @pytest.fixture(params=["bare", "managed"])
-def target(request, monkeypatch) -> ConformanceTarget:
-    runtime = LocalRuntime() if request.param == "bare" else ManagedRuntime(LocalRuntime())
-    return ConformanceTarget(
+def target(request, monkeypatch):
+    local = LocalRuntime()
+    runtime = local if request.param == "bare" else ManagedRuntime(local)
+    yield ConformanceTarget(
         runtime=runtime,
         tenant=TENANT,
         python=sys.executable,
         serve_callback=_local_callback_server(monkeypatch),
     )
+    local.close_now()
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.__name__)
@@ -103,13 +105,17 @@ async def test_local_runtime_conforms(case, target):
 
 
 async def test_run_all_reports_every_case(monkeypatch):
+    local = LocalRuntime()
     target = ConformanceTarget(
-        runtime=LocalRuntime(),
+        runtime=local,
         tenant=TENANT,
         python=sys.executable,
         serve_callback=_local_callback_server(monkeypatch),
     )
-    results = await run_all(target)
+    try:
+        results = await run_all(target)
+    finally:
+        local.close_now()
     assert set(results) == {c.__name__ for c in CASES}  # LocalRuntime claims no isolation
     assert {k: v for k, v in results.items() if v is not None} == {}
 
@@ -263,6 +269,7 @@ class RecordingProvider(LocalRuntime):
     name = "recording"
 
     def __init__(self) -> None:
+        super().__init__()
         self.calls: list[tuple[str, object]] = []
         self.specs: list[ExecSpec] = []
 

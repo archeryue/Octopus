@@ -50,6 +50,9 @@ class UserPaths:
     # A full-copy /fork's private copy of its working directory
     # (session-fork.md): one account's files, so under that account.
     forks: Path
+    # The account's session history (runtime-providers.md §14) — a *file*,
+    # LocalRuntime's SQLite store of every transcript the account has.
+    history: Path
 
     def ensure(self) -> UserPaths:
         for path in (
@@ -61,6 +64,7 @@ class UserPaths:
             self.codex_home,
             self.research,
             self.forks,
+            self.history.parent,
         ):
             path.mkdir(parents=True, exist_ok=True)
         return self
@@ -92,6 +96,7 @@ def paths_for(user_id: str | None) -> UserPaths:
             codex_home=_expand(settings.codex_home_dir),
             research=_expand(settings.research_dir),
             forks=_expand(settings.fork_dir),
+            history=_expand(settings.history_db_path),
         )
     root = user_root(user_id)
     return UserPaths(
@@ -103,17 +108,18 @@ def paths_for(user_id: str | None) -> UserPaths:
         codex_home=root / "codex",
         research=root / "research",
         forks=root / "forks",
+        history=root / "history.db",
     )
 
 
-def normalise_root(raw: str) -> Path:
-    """Vet one `extra_roots` entry, or raise `WorkspaceError`.
+async def normalise_root(raw: str, tenant: str | None) -> Path:
+    """Vet one `extra_roots` entry for `tenant`, or raise `WorkspaceError`.
 
     An extra root is a hole in the confinement, so the rules are about what the
     hole may be rather than about typos:
 
     * **Absolute**, because a relative path means something different depending
-      on where the server was started.
+      on where the server was started. `~` is the runtime's home.
     * **Real, and a directory** — a path that does not exist yet would be
       allowed to become anything later, including a symlink somewhere else.
     * **Resolved**, so what is stored is what `confine()` will compare against;
@@ -122,19 +128,28 @@ def normalise_root(raw: str) -> Path:
     * **Not the filesystem root, and not a home directory's parent**: `/` or
       `/home` do not open a repository, they switch confinement off while
       leaving it looking switched on.
+
+    All of it on the tenant's runtime's disk, which is where the root is and
+    where `confine()` will compare against it (runtime-providers.md §12).
     """
+    from .runtime import get_runtime
+
     text = (raw or "").strip()
     if not text:
         raise WorkspaceError("An extra root cannot be empty")
-    path = Path(text).expanduser()
-    if not path.is_absolute():
-        raise WorkspaceError(f"{text} is not an absolute path")
-    try:
-        resolved = path.resolve(strict=True)
-    except OSError as exc:
-        raise WorkspaceError(f"{text} does not exist") from exc
-    if not resolved.is_dir():
-        raise WorkspaceError(f"{text} is not a directory")
+    if "\x00" in text:
+        raise WorkspaceError("An extra root cannot contain a NUL byte")
+    rt = get_runtime()
+    if text == "~" or text.startswith("~/"):
+        text = (await rt.home(tenant)).rstrip("/") + text[1:]
+    if not text.startswith("/"):
+        raise WorkspaceError(f"{raw.strip()} is not an absolute path")
+    resolved = Path(await rt.realpath(tenant, text))
+    st = await rt.stat(tenant, str(resolved))
+    if st is None:
+        raise WorkspaceError(f"{raw.strip()} does not exist")
+    if st.kind != "dir":
+        raise WorkspaceError(f"{raw.strip()} is not a directory")
     if resolved == Path(resolved.root) or resolved in (Path("/home"), Path("/Users")):
         raise WorkspaceError(
             f"{resolved} is too broad to be an extra root — name the directory "

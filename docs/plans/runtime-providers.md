@@ -1,12 +1,15 @@
-# Runtime providers (`runtime-1.0`)
+# Runtime providers (`runtime-2.0`)
 
-> **Status:** in-progress — Design: the execution layer becomes an interface, with `LocalRuntime` as the default and providers living out of tree.
+> **Status:** shipped — The execution layer is an interface (`runtime-2.0`): `LocalRuntime` is the default, a wire protocol carries it over the network, and providers live out of tree.
 
 > The execution layer becomes an interface with two implementations — the
 > local one Octopus has always had, and whatever the cloud version brings
 > (the first being [Octopus-Runtime](https://github.com/archeryue/Octopus-Runtime)).
-> The interface, `LocalRuntime` and the conformance suite are on `main`
-> (§10, steps 1–7 and the base environment); no other provider exists yet.
+> `runtime-1.0` (§1–§10) made execution an interface; `runtime-2.0` (§12–§15)
+> made every operation one a network can carry — a tenant's files and session
+> history are reached through its runtime, a runtime can be offline, and the
+> protocol has a wire form, a client (`RemoteRuntime`) and a reference server
+> (`octopus runtime serve`) that the conformance suite runs against.
 
 [`multi-tenancy.md`](multi-tenancy.md) §2 chose the lowest rung of isolation on
 purpose, and recorded what replaces it: *"C — Container or VM per tenant — real
@@ -70,9 +73,9 @@ Concretely, three rules hold for every version of the protocol:
   protocol on this box's processes and filesystem; what it does not provide is
   isolation between accounts, and it says so (`multi-tenancy.md` §2, level A).
 * **Every protocol addition lands in `LocalRuntime` in the same change.** File
-  operations (`runtime-1.1`, §9), an `ensure` that can report a runtime
-  offline, session history kept in the runtime — none of these exists until
-  `LocalRuntime` implements it and Octopus's own suites pass on it. A method
+  operations (§9, §12), an `ensure` that can report a runtime offline (§13),
+  session history kept in the runtime (§14) — each of these landed with
+  `LocalRuntime` implementing it and Octopus's own suites passing on it. A method
   that only a remote provider implements is a feature the single-box install
   silently lacks.
 * **The conformance suite has two tiers.** *Functional* cases — exec shapes,
@@ -166,7 +169,10 @@ provider's, and it is made from facts the server already has:
 
 ## 4. The interface
 
-As implemented in `server/runtime/base.py` (`PROTOCOL_VERSION = "runtime-1.0"`):
+As `runtime-1.0` defined it in `server/runtime/base.py`. `runtime-2.0` (§12)
+keeps all of it — `confine` became `async`, which is what made it a new
+version — and adds files (§12), offline (§13), history (§14) and `start` /
+`close`:
 
 ```python
 class Runtime(Protocol):
@@ -413,43 +419,46 @@ honours it, and a provider is free to ignore it.
 
 ---
 
-## 9. Files are deliberately not in this version
+## 9. Files: deferred in `runtime-1.0`, on the interface in `runtime-2.0`
 
-`paths()` returns the tenant's directories, but there is no `read`/`write`/
-`list` on the interface, and callers keep using `Path` directly.
+`runtime-1.0` left file access off the interface on purpose: designing
+primitives against one implementation is guessing, and every call site was
+correct as written while the server and the runtime shared a disk. The list of
+those call sites was the argument — `file_viewer.py`, `attachments.py`,
+`agent_memory.py`, `large_prompts.py`, `applications.py`, and the two
+harnesses' fork copies — and it was also the work `runtime-2.0` did: every one
+of them now reaches the tenant's files through the runtime (§12).
 
-That is a real limitation and it is chosen. Writing file primitives now means
-designing them against one implementation where they are pure overhead —
-`LocalRuntime.read()` would be `Path.read_bytes()` with extra steps — and
-guessing at the granularity the second provider wants. The call sites that
-touch files are known and small:
+Moving them found five bugs the shared disk had been hiding, all fixed in the
+same change because each was a path into another account's files or out of
+the runtime:
 
-| Module | What it touches |
-|---|---|
-| `file_viewer.py` | reads one file from the session's cwd for `/showme` |
-| `attachments.py` | writes uploads into `attachments/` |
-| `agent_memory.py` | provisions `agents/<id>/memory/` |
-| `large_prompts.py` | spills an oversize prompt, hands the model a path to `Read` |
-| `applications.py` | the app directory tree |
-| `harness/claude_code.py` `_fork_copy` | reads the parent's CLI transcript under `~/.claude/projects/<slug>/`, writes the fork's copy |
-| `harness/codex.py` `_fork_copy` / `_find_rollout` | finds and copies a rollout under `CODEX_HOME/sessions/` |
+1. **Uploads and prompt spills were the install's, not the account's.**
+   `attachments.py` and `large_prompts.py` wrote under the install-wide
+   directories, so every account's files were in one place. They are under
+   `paths(owner)` now, and `bootstrap.move_files_to_owners` moves an existing
+   install's (at bootstrap, and at every start for an install that gained
+   accounts before the fix).
+2. **Codex sign-ins were the install's.** `codex_login` put every account's
+   `CODEX_HOME` under the shared `codex` directory; it is `paths(owner).codex_home`
+   now, moved the same way, with the credential row re-pointed. A failed or
+   cancelled *re*-authorization also used to delete the credential's home — the
+   sign-in the user was trying to renew; it is kept now.
+3. **Deleting an account's application left its files.** The delete guard
+   compared the app directory against the install's applications root, which no
+   account's app is under, so it refused every one. It compares against the
+   owner's root.
+4. **A one-shot without a working directory ran in the server's cwd.** It runs
+   in the tenant's workspace (`harness.run.oneshot_cwd`).
+5. **Symlink checks ran on the server's disk.** Extra-root validation, the file
+   viewer, `/showme`, the application static route, the fork revert preflight
+   and a delegation's flagged files all resolved paths with `os.path.realpath`
+   here. They ask the runtime (`realpath`), which is where the links are.
 
-Under `LocalRuntime` every one of these is correct as written. Under a remote
-provider every one of them is broken, loudly and immediately — `Path` on the
-server does not see the runtime's disk. That is the right failure: a second
-provider cannot be half-finished without the first thing it touches failing.
-
-The two fork rows are different in kind from the rest: they touch the **CLIs'
-own state**, not Octopus's (§5). Under a per-tenant runtime those files are in
-the tenant's home, so a full-copy fork is the first thing a remote provider
-breaks after the callbacks. The natural shape is not a file primitive but a
-step that *runs inside the runtime* — the copy is a few lines that can be an
-`exec` like any other — and that is how it should move when it moves.
-
-`large_prompts.py` is the sharpest illustration and worth keeping in view: it
-writes a file *so the model can `Read` it*. Server-side and runtime-side are
-the same disk today; the moment they are not, the spill must land where the
-model can reach it, or the prompt silently points at nothing.
+The fork copies became runtime steps (§10, step 9) by being written against
+these operations rather than as a separate `exec`: a copy is `copy`, a
+transcript rewrite is `read_file` + `write_file`, and finding a rollout is
+`glob` — no step of a fork touches the server's disk any more.
 
 ---
 
@@ -508,7 +517,7 @@ site routed through `exec()` with its owning tenant, `expose()` and
 and the lifecycle tested against a recording provider (`tests/test_runtime.py`).
 The conformance suite is `server/runtime/conformance.py`, framework-free so an
 out-of-tree provider runs it under its own runner; `LocalRuntime` passes it
-both bare and wrapped. Step 9 remains; step 8 is superseded (below).
+both bare and wrapped. Step 8 is superseded and step 9 is done (below).
 §4's base-environment rule (decided 2026-11-28) landed with the rebase onto
 `main` (2026-11-30): `ExecSpec.base`, `LocalRuntime`'s two bases
 (`local.base_env`), every caller passing only its additions, and the
@@ -528,12 +537,12 @@ the refactor has landed:
    `LocalRuntime`'s `agent` base; for a remote provider the server's
    environment never leaves the server at all. An allowlist would have broken
    agent tooling on the single box for no gain.
-9. **Fork as a runtime step.** Move the full-copy fork's transcript copy
-   (§9) from server-side `Path` calls to an `exec` inside the tenant's runtime,
-   so a remote provider can fork. `LocalRuntime` runs the same copy in a child
-   process; the result on disk is identical.
-
-Step 9 does not change the protocol, so it needs no version.
+9. ~~Fork as a runtime step.~~ **Done (2026-11-30)**, as part of
+   `runtime-2.0` rather than as an `exec`: the full-copy fork's transcript copy,
+   its rollout lookup and its cleanup are the runtime's file operations (§9,
+   §12), so a remote provider forks with no fork-specific code. The CLI's
+   config directory is the runtime's (`getenv("CLAUDE_CONFIG_DIR")`, else
+   `home()/.claude`), not the server's.
 
 A note on the protocol's status once step 5 lands: it is published surface. The
 in-tree freedom to rename a method because it reads better ends there, and a
@@ -547,8 +556,6 @@ breaking change needs a version, not a commit.
   before the first one that hosts *other people* goes live, the server-side
   gaps in `multi-tenancy-gaps.md` (§1) must be closed — a VM per tenant does
   not stop one tenant acting on another's session through the server.
-* **File primitives on the interface** (§9) — added when a second provider
-  forces them, shaped by what it actually needs.
 * **Isolation between an account's own sessions** (§3) — cgroups and quotas
   inside a tenant runtime, once there is a runtime that can enforce them.
 * **Multi-host scheduling.** `ensure(tenant)` says nothing about *where*, and
@@ -562,12 +569,226 @@ breaking change needs a version, not a commit.
   provider needs the binary and its `node` found on *its* machine, which is a
   protocol question (a `which` on the interface, or a provider-owned argv
   rewrite) that only a second provider can shape. Until one exists, the argv a
-  provider receives names the CLI by the absolute path it has on the server.
-* **Per-tenant databases.** `multi-tenancy.md` §11 already defers these to
-  "when tenants move to their own containers". They become attractive at that
-  point — a tenant with its own runtime and its own SQLite file is a tenant
-  that can be moved by copying a directory — but nothing here depends on it.
+  provider receives names the CLI by the absolute path it has on the server —
+  which `octopus runtime serve` satisfies when the runtime box has the CLIs
+  where the server has them, and which Octopus-Runtime's image is the first
+  case to shape.
+* **The rest of the per-tenant database.** Session history — the bulk of
+  every account's data — is the runtime's since `runtime-2.0` (§14);
+  sessions, agents, schedules and the ledger stay in the site database, which
+  is what the site needs to answer a request without asking a runtime.
+  Moving those too waits for `multi-tenancy.md` §11's trigger (tenants in
+  their own containers, moved by copying a directory).
 * **SSO.** Unrelated to execution, and separable: the key hierarchy does not
   touch it. `users.data_key()` unwraps a DEK the master key wrapped, and
   `set_password()` only rewrites `password_hash` — so an identity provider
   replaces `authenticate()` and leaves §4 of `multi-tenancy.md` alone.
+
+---
+
+## 12. `runtime-2.0`: every operation is one a network can carry
+
+`runtime-1.0` was an interface with one implementation on the same box as
+the server, and three of its assumptions only held there: `confine` was a
+synchronous call, the tenant's files were the server's to `open()`, and the
+tenant's conversations were rows in the server's database. `runtime-2.0`
+removes all three. `confine` becoming `async` is the breaking change (every
+provider's signature moves), so it is a new `PROTOCOL_VERSION`, and the rest
+rides with it:
+
+```python
+    # Lifecycle of the provider itself: connect, disconnect.
+    async def start(self) -> None: ...
+    async def close(self) -> None: ...
+
+    # Paths stay a pure function of the tenant; confinement does not.
+    def paths(self, tenant: TenantId) -> UserPaths: ...
+    async def confine(self, requested, tenant, *, extra_roots=None) -> str: ...
+
+    # Files — on the runtime's disk, absolute paths only (§9).
+    async def home(self, tenant) -> str: ...
+    async def getenv(self, tenant, name) -> str | None: ...
+    async def stat(self, tenant, path) -> FileStat | None: ...       # kind, size, mtime, mode
+    async def realpath(self, tenant, path) -> str: ...
+    async def read_file(self, tenant, path, *, offset=0, length=-1) -> bytes: ...
+    async def write_file(self, tenant, path, data, *, mode=None) -> None: ...   # atomic
+    async def append_file(self, tenant, path, data) -> None: ...
+    async def list_dir(self, tenant, path) -> list[DirEntry]: ...
+    async def glob(self, tenant, root, pattern) -> list[str]: ...
+    async def make_dirs(self, tenant, path) -> None: ...
+    async def remove(self, tenant, path, *, recursive=False) -> bool: ...
+    async def copy(self, tenant, src, dst) -> None: ...             # links kept as links
+    async def rename(self, tenant, src, dst) -> None: ...
+
+    # Session history (§14).
+    async def history_append(self, tenant, session_id, rows) -> None: ...
+    async def history_read(self, tenant, session_id, *, max_seq=None, limit=0,
+                           offset=0, newest_first=False) -> list[HistoryRow]: ...
+    async def history_count / history_last / history_copy /
+              history_set_attachments / history_delete / history_sessions /
+              history_flush
+```
+
+**The errors are the builtin ones.** A missing file is `FileNotFoundError`, a
+file where a directory was expected `NotADirectoryError`, a copy onto
+something that exists `FileExistsError`, a relative path `ValueError` —
+whatever the provider's own storage says, and whether or not a network is in
+between (§15). A caller handles exactly what it handled when it called
+`pathlib`, which is why moving the call sites changed almost no error paths.
+
+**The shapes are the call sites'.** `write_file` is atomic because every
+writer wanted that (a prompt spill read half-written is a model answering
+half a message). `append_file` exists for one caller — an Application
+backend's log, appended a line at a time — which `write_file`'s whole-file
+replace cannot serve. `stat` carries the permission bits because "is
+`start.sh` executable" is how an application declares a backend. `realpath`
+exists because every containment check in the server resolved symlinks, and
+a check against the server's disk says nothing about the runtime's (§9, bug 5).
+`copy` keeps symlinks as links: a link out of a tree must not become a copy of
+whatever it points at.
+
+`ManagedRuntime` puts `ensure` in front of every file and history operation,
+as it does in front of `exec`, and reschedules the tenant's release after —
+reaching a tenant's files is using its runtime.
+
+The conformance suite grew with the protocol: files (round trip, modes and
+`executable`, appends, the builtin errors, the children's disk being the one
+the operations see, listing and glob, copy/rename/remove, home and
+environment, `realpath`) and history (round trip, last and sessions, copy and
+delete, attachment updates, per-tenant separation, surviving `release`).
+
+---
+
+## 13. Offline
+
+A remote runtime can be unreachable, and before `runtime-2.0` nothing in the
+server could say so: an exec that failed was an `OSError` from a spawn site
+that assumed the box was there. Now any operation may raise
+`RuntimeOffline(reason)`, and every caller that a user is waiting on says it,
+with the provider's reason, rather than failing obscurely:
+
+| Where | What the user sees |
+|---|---|
+| a turn (`ensure` before anything is persisted; mid-turn) | an ephemeral `error` frame, code `runtime_offline`, never written to history — the prompt did not go anywhere |
+| any REST route | `503 {"detail": <reason>, "code": "runtime_offline"}` (one handler in `main.py`) |
+| a one-shot (`/schedule` parsing, `/showme`, research leaves) | `HarnessOneshotError("runtime_offline", reason)`, mapped to each feature's own message |
+| `mcp__bg__run` | the task fails at once with "the workspace runtime is offline: …" |
+| an Application backend | `failed`, with the reason as its error and in its log |
+| `codex login` | 503, and the home made for the attempt is removed |
+
+No caller retries on its own: whether and when the runtime comes back is the
+provider's to say, and a server that retried would turn one clear message
+into a hang. `LocalRuntime` is never offline — the box it would be reaching is
+the one it runs on.
+
+---
+
+## 14. Session history is the runtime's
+
+Every message of every conversation was a row in the site database's
+`messages` table — the bulk of an account's data, in a file every account
+shared. It is in the owner's runtime now (`server/db/history.py`): the
+database methods keep their names and shapes (`append_message`,
+`load_messages`, …), so no caller changed, but the rows are appended to and
+read from `get_runtime().history_*` for the session's owner. `LocalRuntime`
+keeps one SQLite file per tenant (`UserPaths.history`: `<users_root>/<id>/history.db`,
+or `history_db_path` for the install), batched the way the shared table was
+(32 rows or half a second; every read commits first). One file per account is
+also the single box's first physical isolation between accounts: deleting an
+account's directory deletes its conversations, and no query can reach across
+two files by forgetting a `WHERE user_id`.
+
+**The upgrade, and the way back.** The `messages` table is kept as the
+rollback path:
+
+* On the first start of this build every legacy row is copied to its owner's
+  runtime, session by session (`migrate_history`), and the table is left as it
+  was — the previous build still finds every conversation as of the upgrade.
+  `history_migrated` records how far each session has been copied; a
+  `pending_from_seq` set while a session is being appended makes a crash
+  part-way safe (the next start deletes from there and appends again), so no
+  row is ever there twice.
+* `octopus history rollback` (server stopped) writes what this build added
+  back into `messages`, recorded as already migrated, so a planned rollback
+  loses nothing and the next upgrade moves nothing twice.
+* An *unplanned* rollback — the pipeline swapping images back — loses only
+  what the newer build wrote; what the older build writes in the meantime is
+  migrated on the next upgrade, renumbered after what the newer build had.
+* `octopus history drop-legacy` deletes the legacy copies once no rollback is
+  wanted; a rollback after it needs `octopus history rollback` first, which
+  then writes every row back.
+* A passive copy (`deploy-pipeline.md` §7.2) never migrates: one taken before
+  any migration reads `messages`.
+
+Bootstrap adoption moves the install's conversations to the first account's
+runtime (`move_history`: copied, verified by count, then deleted from the
+source), as it moves the account's other files (§9).
+
+---
+
+## 15. The wire protocol
+
+`server/runtime/wire.py` is the vocabulary, `remote.RemoteRuntime` the client
+(`runtime_provider = "remote"`, `runtime_url`, `runtime_token`), and
+`remote_server.RuntimeServer` the reference server — any `Runtime` on the
+network; `octopus runtime serve` runs it around this box's `LocalRuntime`.
+`tests/test_runtime_remote.py` holds `RemoteRuntime`, bare and managed, to the
+*whole* conformance suite through a reference server in its own process: a
+case that passes locally and fails there is a protocol bug, found before any
+provider ships.
+
+**Transport.** HTTP/1.1, every request carrying `Authorization: Bearer
+<token>` (a wrong token is `401`, which the client reports as offline: the
+server cannot use that runtime). The token is read from a file or the
+environment, never argv. No WebSocket: an execution is a handful of plain
+requests, which a proxy carries without configuration.
+
+**Discovery.** `GET /v1/info` answers the protocol version (a client refuses a
+server speaking another), the provider's name, and the layout: `paths` for the
+install and as templates with `{tenant}` in place of the account id, and the
+callback base the same way. `paths()` and `callback_base()` stay synchronous
+and pure on the client, computed from those templates. A tenant id is
+`[A-Za-z0-9_-]{1,64}` on both ends, so no tenant can name a directory outside
+the layout.
+
+**Operations.** One `POST /v1/<op>` per operation, a JSON body
+`{"tenant": …, <arguments>}`, answered `{"value": …}`. File contents are not
+JSON: `GET /v1/files?tenant=&path=&offset=&length=` returns the bytes, `PUT
+/v1/files?…&mode=` and `POST /v1/files/append?…` take them as the body.
+History is `POST /v1/history/<op>`, rows as `HistoryRow`'s fields.
+
+**Errors.** `{"error": <kind>, "message": …, "errno": …, "filename": …}` with a
+status per kind (404 `FileNotFoundError`, 409 `FileExistsError` /
+`IsADirectoryError` / `NotADirectoryError`, 403 `PermissionError` /
+`WorkspaceError`, 400 `ValueError`, 503 `RuntimeOffline`). The client raises
+the same class again. An error the protocol does not name is a provider bug:
+`500`, raised on the client as `RuntimeError` rather than as a builtin a caller
+might handle as expected. A request that cannot reach the server at all is
+`RuntimeOffline`.
+
+**Executions.** `POST /v1/exec` with the `ExecSpec`'s fields starts one and
+answers its id; it then belongs to the server, not to the request — a
+background task's process outlives the coroutine that started it. Its output
+is `GET /v1/exec/<id>/output?after=<seq>`: one stream of frames, each a kind
+byte, an 8-byte sequence number, a 4-byte length (big-endian) and the payload
+— stdout data, stderr data, an EOF per stream, and the exit code. One stream
+keeps stdout and stderr in the order they were read; the bound on frames in
+flight lets TCP carry the backpressure, so a caller that stops reading stops
+the child, as a full pipe did. The server keeps the last frames it sent, and a
+client whose stream dropped reattaches with `after=` the last sequence number
+it read and loses nothing; one that cannot reattach ends the execution's
+streams and `wait()` raises `RuntimeOffline`. `POST …/stdin` (bytes, in
+order), `…/stdin/close` and `…/signal` (`{"sig", "group"}`) are the rest;
+`DELETE /v1/exec/<id>` lets the server forget it once the exit has been read
+(the server also forgets an exited execution after five minutes, and kills a
+running one it is told to forget, since nothing could read it any more).
+`signal` stays synchronous on the client, as the protocol allows: it queues
+the request and answers what the server would.
+
+**History is written behind.** A turn appends a row per event, and a round
+trip per row would put the network's latency on every token. The client
+batches appends per tenant (32 rows or half a second) and flushes before any
+other history call for that tenant, so a reader always sees what was appended
+before it. A flush that fails keeps its rows: the next call raises
+`RuntimeOffline`, and nothing is dropped.
+

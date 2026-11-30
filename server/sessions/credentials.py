@@ -9,7 +9,7 @@ so no call site moved.
 from __future__ import annotations
 
 import json
-import os
+import posixpath
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -19,6 +19,7 @@ from ..harness import HarnessCredential
 from ..models import CredentialStatus
 from ..oauth_errors import RefreshErrorCode
 from ..oauth_providers import OAuthTokenSet, get_provider
+from ..runtime import get_runtime
 from .base import (
     Session,
     SessionManagerBase,
@@ -97,7 +98,7 @@ class CredentialsMixin(SessionManagerBase):
         *its* owner's key and handed to this owner's CLI.
 
         - ``home_dir`` (Codex): the credential is directory-backed; its dir is
-          deterministic (`<codex_home_dir>/<credential_id>/`). The row is still
+          deterministic (`<paths(owner).codex_home>/<credential_id>/`). The row is still
           read, for the owner check — resolving the directory from the id
           alone ran any account's Codex subscription for whoever named it — and
           a completed login (auth.json present) is required.
@@ -132,8 +133,10 @@ class CredentialsMixin(SessionManagerBase):
         if style == "home_dir":
             from ..codex_login import codex_home_for
 
-            home = codex_home_for(cred_id)
-            if require_auth and not os.path.exists(os.path.join(home, "auth.json")):
+            home = codex_home_for(owner, cred_id)
+            if require_auth and not await get_runtime().exists(
+                owner, posixpath.join(home, "auth.json")
+            ):
                 return None  # inherit the host default ~/.codex (option A)
             return HarnessCredential(backend="codex", auth_type="oauth", home_dir=home)
 

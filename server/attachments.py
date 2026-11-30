@@ -1,12 +1,18 @@
-"""On-disk storage for user-uploaded session attachments.
+"""Storage for user-uploaded session attachments.
 
-Files live at:
-    <attachments_root>/<session_id>/<attachment_id>__<sanitized_filename>
+Files live in the session owner's runtime (runtime-providers.md §12):
+    <paths(owner).attachments>/<session_id>/<attachment_id>__<sanitized_filename>
 
-`attachments_root` defaults to `~/.octopus/attachments` and is configurable
-via `OCTOPUS_ATTACHMENTS_DIR`. Filenames keep the original extension (so
-the agent's `Read` tool picks the right handler), prefixed with a short
-unique id so two uploads of `screenshot.png` don't collide.
+— `OCTOPUS_ATTACHMENTS_DIR` (default `~/.octopus/attachments`) before accounts,
+`<users_root>/<id>/attachments` for an account. Every account once shared the
+install's directory; `migrate_to_owners` moves those files to their owner's
+(multi-tenancy.md §6). Filenames keep the original extension (so the agent's
+`Read` tool picks the right handler), prefixed with a short unique id so two
+uploads of `screenshot.png` don't collide.
+
+The path recorded for an attachment is the one the *runtime* sees — what the
+agent's `Read` tool opens, wherever the runtime is — and the server reaches
+the file only through the runtime's file operations.
 
 Lifecycle: attachments live as long as their owning session row. When a
 session is hard-deleted (`DELETE /api/sessions/{id}`), the per-session
@@ -16,15 +22,17 @@ uploaded but never sent gets wiped when its session is deleted.
 
 from __future__ import annotations
 
+import logging
 import mimetypes
+import posixpath
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from .config import settings
+from .runtime import TenantId, get_runtime
+
+logger = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MB / file
 MAX_ATTACHMENTS_PER_MESSAGE = 10
@@ -53,28 +61,22 @@ class AttachmentRecord:
     filename: str
     size: int
     mime_type: str
-    path: Path  # absolute path on disk; what the agent's Read tool will open
+    path: str  # absolute, in the owner's runtime; what the agent's Read tool will open
 
 
-def attachments_root() -> Path:
-    """Return the configured attachments root, with `~` expanded.
-
-    Created on demand by `session_dir`; we don't mkdir here so importing
-    the module is a no-op.
-    """
-    return Path(settings.attachments_dir).expanduser().resolve()
+def attachments_root(tenant: TenantId) -> str:
+    """The owner's attachments root, as their runtime sees it."""
+    return str(get_runtime().paths(tenant).attachments)
 
 
-def session_dir(session_id: str) -> Path:
-    """Per-session subdirectory. Created if missing."""
-    if not session_id or "/" in session_id or "\\" in session_id:
+def session_dir(tenant: TenantId, session_id: str) -> str:
+    """Per-session subdirectory (not created: a write makes its parents)."""
+    if not session_id or "/" in session_id or "\\" in session_id or session_id in (".", ".."):
         # Defensive — session ids are uuid4 hex prefixes, never user input,
         # but a wrong id slipping in shouldn't be able to scribble outside
         # the root.
         raise AttachmentError(f"invalid session_id: {session_id!r}")
-    d = attachments_root() / session_id
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return posixpath.join(attachments_root(tenant), session_id)
 
 
 def _sanitize_filename(name: str) -> str:
@@ -107,7 +109,8 @@ def _detect_mime(filename: str, declared: str | None) -> str:
     return guess or "application/octet-stream"
 
 
-def save_upload(
+async def save_upload(
+    tenant: TenantId,
     session_id: str,
     filename: str,
     content: bytes,
@@ -128,27 +131,41 @@ def save_upload(
     attachment_id = uuid.uuid4().hex[:12]
     # `<id>__<name>` so listing the dir is human-readable AND `id` alone
     # is enough to recover the file (we glob for `<id>__*`).
-    on_disk_name = f"{attachment_id}__{sanitized}"
-    dest = session_dir(session_id) / on_disk_name
-    dest.write_bytes(content)
+    dest = posixpath.join(session_dir(tenant, session_id), f"{attachment_id}__{sanitized}")
+    await get_runtime().write_file(tenant, dest, content)
 
     return AttachmentRecord(
         id=attachment_id,
         filename=sanitized,
         size=len(content),
         mime_type=_detect_mime(sanitized, declared_mime),
-        path=dest.resolve(),
+        path=dest,
     )
 
 
-def dimensions(path: Path, mime_type: str) -> tuple[int | None, int | None]:
-    """An image attachment's displayed width and height, or (None, None)."""
+def dimensions_of(head: bytes, mime_type: str) -> tuple[int | None, int | None]:
+    """An image's displayed width and height from its first bytes, or
+    (None, None)."""
     if not mime_type.startswith("image/"):
         return None, None
-    from .image_size import image_dimensions
+    from .image_size import dimensions_from_header
 
-    dims = image_dimensions(path)
+    dims = dimensions_from_header(head)
     return dims if dims else (None, None)
+
+
+async def dimensions(tenant: TenantId, path: str, mime_type: str) -> tuple[int | None, int | None]:
+    """An image attachment's displayed width and height, or (None, None) —
+    read through the runtime, header only."""
+    if not mime_type.startswith("image/"):
+        return None, None
+    from .image_size import HEADER_BYTES
+
+    try:
+        head = await get_runtime().read_file(tenant, path, length=HEADER_BYTES)
+    except OSError:
+        return None, None
+    return dimensions_of(head, mime_type)
 
 
 async def backfill_dimensions(db: Any) -> int:
@@ -157,26 +174,27 @@ async def backfill_dimensions(db: Any) -> int:
     skipped, and a file that is gone is left as it is. Returns how many
     messages were updated."""
     updated = 0
-    for row_id, session_id, attachments in await db.image_attachment_rows():
+    for session_id, seq, attachments in await db.image_attachment_rows():
+        tenant = await db.session_owner(session_id)
         changed = False
         for a in attachments:
             if not str(a.get("mime_type", "")).startswith("image/") or a.get("width"):
                 continue
-            path = get_path(session_id, str(a.get("id", "")))
+            path = await get_path(tenant, session_id, str(a.get("id", "")))
             if path is None:
                 continue
-            width, height = dimensions(path, a["mime_type"])
+            width, height = await dimensions(tenant, path, a["mime_type"])
             if width is not None:
                 a["width"], a["height"] = width, height
                 changed = True
         if changed:
-            await db.set_message_attachments(row_id, attachments)
+            await db.set_message_attachments(session_id, seq, attachments)
             updated += 1
     return updated
 
 
-def get_path(session_id: str, attachment_id: str) -> Path | None:
-    """Resolve an attachment id back to its on-disk path. Returns None if
+async def get_path(tenant: TenantId, session_id: str, attachment_id: str) -> str | None:
+    """Resolve an attachment id back to its path in the runtime. None if
     the file isn't there (deleted, wrong id, etc.).
 
     Only the id is needed because the on-disk name is `<id>__<filename>`
@@ -185,50 +203,57 @@ def get_path(session_id: str, attachment_id: str) -> Path | None:
     """
     if not attachment_id or "/" in attachment_id or "\\" in attachment_id:
         return None
-    d = attachments_root() / session_id
-    if not d.is_dir():
+    if any(ch in attachment_id for ch in "*?["):
+        return None  # a glob pattern, not an id
+    try:
+        d = session_dir(tenant, session_id)
+    except AttachmentError:
         return None
-    matches = list(d.glob(f"{attachment_id}__*"))
-    if not matches:
-        return None
-    return matches[0].resolve()
+    rt = get_runtime()
+    for match in await rt.glob(tenant, d, f"{attachment_id}__*"):
+        st = await rt.stat(tenant, match)
+        if st is not None and st.kind == "file":
+            return match
+    return None
 
 
-def get_path_with_fork_fallback(
-    session_ids: list[str], attachment_id: str
-) -> Path | None:
+async def get_path_with_fork_fallback(
+    tenant: TenantId, session_ids: list[str], attachment_id: str
+) -> str | None:
     """Resolve an attachment id, trying each session id in order
     (session-rewind.md §5.1 step 5.2). A fork copies only attachment
     *metadata*, not files — so at read time we fall back from the fork's own
     dir to its `forked_from_session_id` ancestors. `session_ids` should be
-    `[this_session, *ancestor_chain]`."""
+    `[this_session, *ancestor_chain]`, all one owner's."""
     for sid in session_ids:
-        p = get_path(sid, attachment_id)
+        p = await get_path(tenant, sid, attachment_id)
         if p is not None:
             return p
     return None
 
 
-def blit_attachment(dest_session_id: str, src_path: Path) -> None:
+async def blit_attachment(tenant: TenantId, dest_session_id: str, src_path: str) -> None:
     """Copy `src_path` into `dest_session_id`'s own attachment dir, preserving
     the `<id>__<filename>` on-disk name (session-rewind.md §5.5). Used on
     parent-delete to materialize files a descendant fork only referenced by
     metadata, before the parent's dir is removed. No-op if already present."""
     try:
-        dest = session_dir(dest_session_id) / src_path.name
-        if not dest.exists():
-            shutil.copy2(src_path, dest)
+        dest = posixpath.join(session_dir(tenant, dest_session_id), posixpath.basename(src_path))
+        rt = get_runtime()
+        if await rt.stat(tenant, dest) is None:
+            await rt.copy(tenant, src_path, dest)
     except (OSError, AttachmentError):
         # Best-effort: a failed blit must not block the parent delete.
-        pass
+        logger.warning("could not copy attachment %s to %s", src_path, dest_session_id, exc_info=True)
 
 
-def delete_session_attachments(session_id: str) -> None:
+async def delete_session_attachments(tenant: TenantId, session_id: str) -> None:
     """Wipe the session's attachment dir. No-op if missing.
 
     Called from session_manager.delete_session. Best-effort: a failed
-    rmtree shouldn't block the session delete itself, so we swallow.
+    removal shouldn't block the session delete itself, so it is logged.
     """
-    d = attachments_root() / session_id
-    if d.exists():
-        shutil.rmtree(d, ignore_errors=True)
+    try:
+        await get_runtime().remove(tenant, session_dir(tenant, session_id), recursive=True)
+    except (OSError, AttachmentError):
+        logger.warning("could not remove the attachments of %s", session_id, exc_info=True)

@@ -17,17 +17,15 @@ and height swap. Phone photos are exactly this case.
 from __future__ import annotations
 
 import struct
-from pathlib import Path
 
-_HEADER_BYTES = 256 * 1024  # JPEG SOF can sit after a large EXIF/thumbnail
+# How much of a file to read: a JPEG's SOF can sit after a large
+# EXIF/thumbnail. The file is in its owner's runtime (runtime-providers.md
+# §12), so the caller reads this much through it and passes the bytes here.
+HEADER_BYTES = 256 * 1024
 
 
-def image_dimensions(path: str | Path) -> tuple[int, int] | None:
-    try:
-        with open(path, "rb") as f:
-            head = f.read(_HEADER_BYTES)
-    except OSError:
-        return None
+def dimensions_from_header(head: bytes) -> tuple[int, int] | None:
+    """The dimensions an image's first `HEADER_BYTES` say it has."""
     try:
         if head.startswith(b"\x89PNG\r\n\x1a\n"):
             return _png(head)

@@ -304,3 +304,88 @@ async def test_without_adoption_the_first_account_gets_a_fresh_default_agent(leg
     made = await db.get_system_agent(summary["user_id"])
     assert made is not None and made["id"] != agent["id"]
     assert summary["default_agent"] == made["id"]
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_moves_an_adopted_sessions_files_to_its_owner(legacy, tmp_path, monkeypatch):
+    """Uploads and prompt spills were once in the install's shared
+    directories (runtime-providers.md §12); an adopted session's move with it,
+    so its account finds them — and nobody else's can."""
+    from server.attachments import get_path, save_upload
+    from server.bootstrap import move_files_to_owners
+    from server.large_prompts import LARGE_PROMPT_THRESHOLD_BYTES, spill_if_large
+
+    db, _agent = legacy
+    monkeypatch.setattr(settings, "attachments_dir", str(tmp_path / "shared-att"))
+    monkeypatch.setattr(settings, "large_prompts_dir", str(tmp_path / "shared-lp"))
+    rec = await save_upload(None, "s-old", "notes.txt", b"from before")
+    await spill_if_large(None, "s-old", "x" * (LARGE_PROMPT_THRESHOLD_BYTES + 1))
+
+    summary = await bootstrap_first_account(db, username="archer", password="password1")
+    uid = summary["user_id"]
+    assert summary["files_moved"] == {"attachments": 1, "large_prompts": 1, "codex_home": 0}
+
+    moved = await get_path(uid, "s-old", rec.id)
+    assert moved is not None and open(moved, "rb").read() == b"from before"
+    assert await get_path(None, "s-old", rec.id) is None
+    assert len(list((paths_for(uid).large_prompts / "s-old").glob("*.txt"))) == 1
+    assert not (tmp_path / "shared-lp" / "s-old").exists()
+    # Idempotent: a second pass (every start runs one) finds nothing to move.
+    assert await move_files_to_owners(db) == {
+        "attachments": 0, "large_prompts": 0, "codex_home": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_half_finished_move_is_merged(legacy, tmp_path, monkeypatch):
+    """A crash between two renames leaves the session's files on both sides;
+    the next pass merges them and drops the emptied source."""
+    from server.bootstrap import move_files_to_owners
+
+    db, _agent = legacy
+    monkeypatch.setattr(settings, "attachments_dir", str(tmp_path / "shared-att"))
+    summary = await bootstrap_first_account(db, username="archer", password="password1")
+    uid = summary["user_id"]
+    shared = tmp_path / "shared-att" / "s-old"
+    shared.mkdir(parents=True)
+    (shared / "a__left.txt").write_bytes(b"left")
+    own = paths_for(uid).attachments / "s-old"
+    own.mkdir(parents=True)
+    (own / "b__there.txt").write_bytes(b"there")
+
+    assert (await move_files_to_owners(db))["attachments"] == 1
+    assert sorted(p.name for p in own.iterdir()) == ["a__left.txt", "b__there.txt"]
+    assert not shared.exists()
+
+
+@pytest.mark.asyncio
+async def test_an_accounts_codex_home_moves_to_its_own_directory(legacy, tmp_path, monkeypatch):
+    """A Codex credential is its CODEX_HOME; an account's once lived in the
+    install's shared `codex` directory. It moves under the account, the row
+    is re-pointed, and the credential still resolves."""
+    from server.bootstrap import move_files_to_owners
+    from server.codex_login import codex_home_for
+
+    db, _agent = legacy
+    monkeypatch.setattr(settings, "codex_home_dir", str(tmp_path / "shared-codex"))
+    await db.save_credential(
+        credential_id="cx-1", backend="codex", label="Codex", auth_type="oauth",
+        secret_encrypted=encrypt(str(tmp_path / "shared-codex" / "cx-1"), "the-old-token"),
+        created_at="2026-01-01T00:00:00Z", user_id=None,
+    )
+    shared = tmp_path / "shared-codex" / "cx-1"
+    shared.mkdir(parents=True)
+    (shared / "auth.json").write_text("{}")
+
+    summary = await bootstrap_first_account(db, username="archer", password="password1")
+    uid = summary["user_id"]
+    assert summary["files_moved"]["codex_home"] == 1
+    home = codex_home_for(uid, "cx-1")
+    assert (paths_for(uid).codex_home / "cx-1" / "auth.json").is_file()
+    assert home == str(paths_for(uid).codex_home / "cx-1")
+    assert not shared.exists()
+    row = await db.get_credential("cx-1", uid)
+    assert decrypt(row["secret_encrypted"], await UserManager(db).data_key_for(uid)) == home
+    cred = await session_manager.resolve_credential_by_id("cx-1", owner=uid, style="home_dir")
+    assert cred is not None and cred.home_dir == home
+    assert (await move_files_to_owners(db))["codex_home"] == 0

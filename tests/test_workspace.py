@@ -152,7 +152,8 @@ class TestExtraRootValidation:
     """What an extra root may be. It is a hole in the confinement, so the rules
     are about what the hole may be rather than about typos."""
 
-    def test_a_real_directory_is_stored_resolved(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_a_real_directory_is_stored_resolved(self, tmp_path):
         from server.workspace import normalise_root
 
         real = tmp_path / "repo"
@@ -161,24 +162,43 @@ class TestExtraRootValidation:
         link.symlink_to(real)
         # Resolved on the way in, so a symlink cannot change what an approved
         # root means afterwards.
-        assert normalise_root(str(link)) == real.resolve()
+        assert await normalise_root(str(link), "u1") == real.resolve()
 
     @pytest.mark.parametrize(
         "bad", ["", "   ", "relative/path", "~/nope-not-here", "/", "/home"]
     )
-    def test_refused(self, bad):
+    @pytest.mark.asyncio
+    async def test_refused(self, bad):
         from server.workspace import normalise_root
 
         with pytest.raises(WorkspaceError):
-            normalise_root(bad)
+            await normalise_root(bad, "u1")
 
-    def test_a_file_is_not_a_root(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_a_file_is_not_a_root(self, tmp_path):
         from server.workspace import normalise_root
 
         f = tmp_path / "a-file"
         f.write_text("x")
         with pytest.raises(WorkspaceError):
-            normalise_root(str(f))
+            await normalise_root(str(f), "u1")
+
+
+    @pytest.mark.asyncio
+    async def test_a_tilde_is_the_runtimes_home(self, tmp_path, monkeypatch):
+        """`~` is the runtime's home — the one its children see — not this
+        process's."""
+        from server.runtime import get_runtime
+        from server.workspace import normalise_root
+
+        (tmp_path / "repo").mkdir()
+        rt = get_runtime()
+
+        async def home(tenant):
+            return str(tmp_path)
+
+        monkeypatch.setattr(rt.provider, "home", home)
+        assert await normalise_root("~/repo", "u1") == (tmp_path / "repo").resolve()
 
 
 class TestRelativePathsResolveAgainstTheWorkspace:

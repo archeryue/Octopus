@@ -38,57 +38,65 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 # ---------------------------------------------------------------------------
 
 
-def test_resolves_simple_relative_path(tmp_path):
+@pytest.mark.asyncio
+async def test_resolves_simple_relative_path(tmp_path):
     (tmp_path / "doc.md").write_text("# hi")
-    r = resolve_safe_path(tmp_path, "doc.md")
+    r = await resolve_safe_path(None, str(tmp_path), "doc.md")
     assert r.relative_path == "doc.md"
     assert r.kind == "markdown"
     assert r.mime_type.startswith("text/markdown")
     assert r.size == 4
 
 
-def test_resolves_nested_relative_path(tmp_path):
+@pytest.mark.asyncio
+async def test_resolves_nested_relative_path(tmp_path):
     sub = tmp_path / "sub" / "deep"
     sub.mkdir(parents=True)
     (sub / "file.py").write_text("x = 1\n")
-    r = resolve_safe_path(tmp_path, "sub/deep/file.py")
+    r = await resolve_safe_path(None, str(tmp_path), "sub/deep/file.py")
     assert r.kind == "code"
     assert r.relative_path == str(Path("sub/deep/file.py"))
 
 
-def test_accepts_absolute_path_inside_root(tmp_path):
+@pytest.mark.asyncio
+async def test_accepts_absolute_path_inside_root(tmp_path):
     (tmp_path / "a.txt").write_text("hello")
-    r = resolve_safe_path(tmp_path, str(tmp_path / "a.txt"))
+    r = await resolve_safe_path(None, str(tmp_path), str(tmp_path / "a.txt"))
     assert r.relative_path == "a.txt"
 
 
-def test_rejects_empty_path(tmp_path):
+@pytest.mark.asyncio
+async def test_rejects_empty_path(tmp_path):
     with pytest.raises(PathRejected):
-        resolve_safe_path(tmp_path, "")
+        await resolve_safe_path(None, str(tmp_path), "")
     with pytest.raises(PathRejected):
-        resolve_safe_path(tmp_path, "   ")
+        await resolve_safe_path(None, str(tmp_path), "   ")
 
 
-def test_rejects_tilde_path(tmp_path):
+@pytest.mark.asyncio
+async def test_rejects_tilde_path(tmp_path):
     with pytest.raises(PathRejected):
-        resolve_safe_path(tmp_path, "~/secret")
+        await resolve_safe_path(None, str(tmp_path), "~/secret")
 
 
-def test_rejects_dotdot_escape(tmp_path):
+@pytest.mark.asyncio
+async def test_rejects_dotdot_escape(tmp_path):
     sub = tmp_path / "inside"
     sub.mkdir()
     (tmp_path.parent / "outside.txt").write_text("nope")
     with pytest.raises(PathRejected):
-        resolve_safe_path(sub, "../outside.txt")
+        await resolve_safe_path(None, str(sub), "../outside.txt")
 
 
-def test_rejects_absolute_path_outside_root(tmp_path):
+@pytest.mark.asyncio
+async def test_rejects_absolute_path_outside_root(tmp_path):
     (tmp_path.parent / "elsewhere.txt").write_text("nope")
     with pytest.raises(PathRejected):
-        resolve_safe_path(tmp_path, str(tmp_path.parent / "elsewhere.txt"))
+        await resolve_safe_path(None, str(tmp_path), str(tmp_path.parent / "elsewhere.txt"))
 
 
-def test_rejects_symlink_escaping_root(tmp_path):
+@pytest.mark.asyncio
+async def test_rejects_symlink_escaping_root(tmp_path):
     outside_root = tmp_path / "outside"
     outside_root.mkdir()
     (outside_root / "secret.md").write_text("# secret")
@@ -98,69 +106,79 @@ def test_rejects_symlink_escaping_root(tmp_path):
     # realpath resolves it; relative_to(/inside) must fail.
     (inside_root / "link.md").symlink_to(outside_root / "secret.md")
     with pytest.raises(PathRejected):
-        resolve_safe_path(inside_root, "link.md")
+        await resolve_safe_path(None, str(inside_root), "link.md")
 
 
-def test_missing_file_raises_filenotfound(tmp_path):
+@pytest.mark.asyncio
+async def test_missing_file_raises_filenotfound(tmp_path):
     with pytest.raises(FileNotFound):
-        resolve_safe_path(tmp_path, "nope.md")
+        await resolve_safe_path(None, str(tmp_path), "nope.md")
 
 
-def test_directory_path_raises_filenotfound(tmp_path):
+@pytest.mark.asyncio
+async def test_directory_path_raises_filenotfound(tmp_path):
     (tmp_path / "subdir").mkdir()
     with pytest.raises(FileNotFound):
-        resolve_safe_path(tmp_path, "subdir")
+        await resolve_safe_path(None, str(tmp_path), "subdir")
 
 
-def test_oversized_file_raises_filetoolarge(tmp_path):
+@pytest.mark.asyncio
+async def test_oversized_file_raises_filetoolarge(tmp_path):
     big = tmp_path / "huge.md"
     big.write_bytes(b"x" * (MAX_FILE_BYTES + 1))
     with pytest.raises(FileTooLarge):
-        resolve_safe_path(tmp_path, "huge.md")
+        await resolve_safe_path(None, str(tmp_path), "huge.md")
 
 
-def test_unsupported_extension_raises(tmp_path):
+@pytest.mark.asyncio
+async def test_unsupported_extension_raises(tmp_path):
     (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02")
     with pytest.raises(UnsupportedType):
-        resolve_safe_path(tmp_path, "blob.bin")
+        await resolve_safe_path(None, str(tmp_path), "blob.bin")
 
 
-def test_extensionless_dockerfile_allowed(tmp_path):
+@pytest.mark.asyncio
+async def test_extensionless_dockerfile_allowed(tmp_path):
     (tmp_path / "Dockerfile").write_text("FROM python\n")
-    r = resolve_safe_path(tmp_path, "Dockerfile")
+    r = await resolve_safe_path(None, str(tmp_path), "Dockerfile")
     assert r.kind == "code"
 
 
-def test_extensionless_readme_allowed(tmp_path):
+@pytest.mark.asyncio
+async def test_extensionless_readme_allowed(tmp_path):
     (tmp_path / "README").write_text("hi\n")
-    r = resolve_safe_path(tmp_path, "README")
+    r = await resolve_safe_path(None, str(tmp_path), "README")
     assert r.kind == "code"
 
 
-def test_classify_image(tmp_path):
+@pytest.mark.asyncio
+async def test_classify_image(tmp_path):
     (tmp_path / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
-    r = resolve_safe_path(tmp_path, "shot.png")
+    r = await resolve_safe_path(None, str(tmp_path), "shot.png")
     assert r.kind == "image"
     assert r.mime_type == "image/png"
 
 
-def test_classify_pdf(tmp_path):
+@pytest.mark.asyncio
+async def test_classify_pdf(tmp_path):
     (tmp_path / "doc.pdf").write_bytes(b"%PDF-1.4\n%fake")
-    r = resolve_safe_path(tmp_path, "doc.pdf")
+    r = await resolve_safe_path(None, str(tmp_path), "doc.pdf")
     assert r.kind == "pdf"
     assert r.mime_type == "application/pdf"
 
 
-def test_classify_text_log(tmp_path):
+@pytest.mark.asyncio
+async def test_classify_text_log(tmp_path):
     (tmp_path / "out.log").write_text("hello\n")
-    r = resolve_safe_path(tmp_path, "out.log")
+    r = await resolve_safe_path(None, str(tmp_path), "out.log")
     assert r.kind == "text"
     assert r.mime_type == "text/plain; charset=utf-8"
 
 
-def test_classify_yaml_is_code(tmp_path):
+@pytest.mark.asyncio
+async def test_classify_yaml_is_code(tmp_path):
     (tmp_path / "ci.yaml").write_text("on: push\n")
-    r = resolve_safe_path(tmp_path, "ci.yaml")
+    r = await resolve_safe_path(None, str(tmp_path), "ci.yaml")
     assert r.kind == "code"
 
 

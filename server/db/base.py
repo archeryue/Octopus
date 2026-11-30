@@ -357,6 +357,10 @@ class DatabaseBase:
         # Work that has to unwind before the connection goes away; see
         # `add_close_hook`.
         self._close_hooks: list[Callable[[], Awaitable[None]]] = []
+        # Session id → owner, for the history kept in the owner's runtime
+        # (db/history.py), and whether this process reads the legacy table.
+        self._owners: dict[str, str | None] = {}
+        self._history_legacy: bool = False
 
     async def initialize(self) -> None:
         self._conn = await aiosqlite.connect(self._db_path)
@@ -384,13 +388,6 @@ class DatabaseBase:
         )
         versions = "\n".join(row[0] for row in await cursor.fetchall())
         return hashlib.sha256(versions.encode()).hexdigest()[:12]
-
-    async def newest_message_at(self) -> str | None:
-        """When the newest message was written — what "data as of" means for a
-        passive copy (deploy-pipeline.md §6)."""
-        cursor = await self.conn.execute("SELECT MAX(created_at) FROM messages")
-        row = await cursor.fetchone()
-        return row[0] if row else None
 
     async def _stamp(self, version: str) -> None:
         """Record a migration as applied. The ledger exists so "what has run"

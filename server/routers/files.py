@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Query, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, Response
 
 from ..deps import SessionMgr, ViewerUser
 from ..file_viewer import (
@@ -33,6 +33,7 @@ from ..harness import get_harness
 from ..models import ShowMeResolveRequest, ShowMeResolveResponse
 from ..sessions import SessionManager
 from ..showme_ai import resolve_showme_reference
+from .responses import runtime_file_response
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +60,13 @@ async def _working_dir_for(
     return archived.working_dir
 
 
-def _resolve_or_raise(working_dir: str, path: str) -> ResolvedFile:
+async def _resolve_or_raise(
+    session_manager: SessionManager, session_id: str, user_id: str | None, path: str
+) -> ResolvedFile:
+    working_dir = await _working_dir_for(session_manager, session_id, user_id)
+    tenant = await session_manager.session_tenant(session_id, user_id)
     try:
-        return resolve_safe_path(working_dir, path)
+        return await resolve_safe_path(tenant, working_dir, path)
     except PathRejected as e:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e))
     except FileNotFound as e:
@@ -136,8 +141,7 @@ async def file_meta(
     file, we show the error inline rather than streaming kilobytes
     that will never render). Same security path as /files.
     """
-    working_dir = await _working_dir_for(session_manager, session_id, user_id)
-    resolved = _resolve_or_raise(working_dir, path)
+    resolved = await _resolve_or_raise(session_manager, session_id, user_id, path)
     return JSONResponse(
         {
             "path": resolved.relative_path,
@@ -150,18 +154,19 @@ async def file_meta(
 
 @router.get("/{session_id}/files")
 async def get_file(
+    request: Request,
     session_manager: SessionMgr,
     session_id: str,
     path: str = Query(...),
     user_id: ViewerUser = None,
-) -> FileResponse:
-    working_dir = await _working_dir_for(session_manager, session_id, user_id)
-    resolved = _resolve_or_raise(working_dir, path)
-    # FileResponse handles streaming + ETag + Range. We override
-    # media_type so e.g. .md is delivered as text/markdown rather
+) -> Response:
+    resolved = await _resolve_or_raise(session_manager, session_id, user_id, path)
+    # media_type overridden so e.g. .md is delivered as text/markdown rather
     # than the default application/octet-stream.
-    return FileResponse(
-        resolved.abs_path,
+    return await runtime_file_response(
+        request,
+        await session_manager.session_tenant(session_id, user_id),
+        str(resolved.abs_path),
         media_type=resolved.mime_type,
         filename=resolved.abs_path.name,
     )

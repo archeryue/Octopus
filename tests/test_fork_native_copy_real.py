@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -68,6 +69,7 @@ async def test_claude_native_copy_resume_recalls_context(tmp_path):
 
     nid = str(uuid.uuid4())
     art = await cc._fork_copy(
+        user_id=None,
         parent_working_dir=str(src), parent_resume_id=sid,
         dest_working_dir=str(dst), new_resume_id=nid,
     )
@@ -87,7 +89,7 @@ async def test_claude_native_copy_resume_recalls_context(tmp_path):
     finally:
         import shutil
         for wd in (str(src), str(dst)):
-            shutil.rmtree(cc._claude_project_dir(wd), ignore_errors=True)
+            shutil.rmtree(await cc._claude_project_dir(None, wd), ignore_errors=True)
 
 
 def _codex_home_with_auth() -> str | None:
@@ -146,6 +148,7 @@ async def test_codex_native_copy_resume_recalls_context(tmp_path):
 
     nid = str(uuid.uuid4())
     art = await cx._fork_copy(
+        user_id=None,
         parent_working_dir=str(src), parent_resume_id=rid,
         parent_credential=cred, dest_working_dir=str(dst), new_resume_id=nid,
     )
@@ -158,6 +161,6 @@ async def test_codex_native_copy_resume_recalls_context(tmp_path):
         assert r2.returncode == 0, r2.stderr
         assert "ZEBRA77" in r2.stdout
     finally:
-        copied = cx._find_rollout(cx._codex_sessions_dir(cred), nid)
+        copied = await cx._find_rollout(None, await cx._codex_sessions_dir(None, cred), nid)
         if copied is not None:
-            copied.unlink(missing_ok=True)
+            Path(copied).unlink(missing_ok=True)

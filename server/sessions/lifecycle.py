@@ -23,7 +23,6 @@ from .base import (
     Session,
     SessionManagerBase,
     fork_info_fields,
-    resolve_working_dir,
     session_from_row,
 )
 
@@ -94,11 +93,12 @@ class LifecycleMixin(SessionManagerBase):
         session = Session(
             id=sid,
             name=name,
-            # Confined to the owner's workspace (multi-tenancy.md §6), then
-            # frozen absolute as it always was — in that order, because a path
-            # that escapes must be refused before it is stored, not after.
-            working_dir=resolve_working_dir(
-                get_runtime().confine(working_dir, owner_id, extra_roots=extra_roots)
+            # Confined to the owner's workspace (multi-tenancy.md §6) and frozen
+            # absolute in one step: `confine` answers the resolved path, on the
+            # runtime's disk, so a path that escapes is refused before it is
+            # stored and the server's cwd never enters into it.
+            working_dir=await get_runtime().confine(
+                working_dir, owner_id, extra_roots=extra_roots
             ),
             credential_id=credential_id,
             agent_id=agent_id,
@@ -152,8 +152,8 @@ class LifecycleMixin(SessionManagerBase):
         session = Session(
             id=sid,
             name=name,
-            working_dir=resolve_working_dir(
-                get_runtime().confine(working_dir, owner_id, extra_roots=extra_roots)
+            working_dir=await get_runtime().confine(
+                working_dir, owner_id, extra_roots=extra_roots
             ),
             claude_session_id=claude_session_id,
             credential_id=credential_id,
@@ -509,8 +509,8 @@ class LifecycleMixin(SessionManagerBase):
             await self.db.delete_session(session_id)
         # Best-effort: wipe any uploaded files for this session. We do
         # this after the DB delete so the FK cascade has already removed
-        # message rows pointing at them — if rmtree fails, the session
+        # message rows pointing at them — if the removal fails, the session
         # row is still gone, which is the user-visible expectation.
-        delete_session_attachments(session_id)
-        delete_session_large_prompts(session_id)
+        await delete_session_attachments(session.user_id, session_id)
+        await delete_session_large_prompts(session.user_id, session_id)
         return True

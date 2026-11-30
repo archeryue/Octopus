@@ -9,7 +9,6 @@ without a real CLI.
 from __future__ import annotations
 
 import asyncio
-import os
 
 import pytest
 
@@ -163,7 +162,17 @@ class TestResearchLivesUnderItsOwner:
         one, two = _research_dir("u1"), _research_dir("u2")
         assert one != two
         assert not one.startswith(two) and not two.startswith(one)
-        assert os.path.isdir(one) and os.path.isdir(two)
+        assert one == str(tmp_path / "users" / "u1" / "research")
+
+    @pytest.mark.asyncio
+    async def test_a_report_is_written_in_the_accounts_runtime(self, tmp_path, monkeypatch):
+        from server.config import settings
+        from server.research.manager import ResearchManager
+
+        monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+        path = await ResearchManager()._write_report("job1", "# findings", "u1")
+        assert path == str(tmp_path / "users" / "u1" / "research" / "job1.md")
+        assert open(path).read() == "# findings"
 
     def test_before_accounts_it_is_where_it_has_always_been(self, tmp_path, monkeypatch):
         from server.config import settings

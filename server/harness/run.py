@@ -17,13 +17,13 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import shutil
 import signal
 import uuid as uuid_module
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from ..aio import drain_cancelled
@@ -37,7 +37,7 @@ from ..runtime import (
 from ..runtime import StdinMode as RuntimeStdin
 from . import assembly
 from .events import HarnessCredential, HarnessEvent
-from .profile import RuntimeProfile, StdinMode, TurnContext
+from .profile import OneShotContext, RuntimeProfile, StdinMode, TurnContext
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,16 @@ def augmented_path(base: str | None = None, extra_dir: str | None = None) -> str
     return os.pathsep.join([d for d in dirs if d] + ([base] if base else []))
 
 
+def absolute_dir(working_dir: str) -> str:
+    """`working_dir` normalised, refusing a relative one. It names a directory
+    in the tenant's runtime, so it cannot be resolved against this process's
+    cwd or its disk's symlinks; confinement made it absolute already
+    (`Runtime.confine`), and a relative one reaching here is a caller's bug."""
+    if not posixpath.isabs(working_dir):
+        raise ValueError(f"a working directory must be absolute, got {working_dir!r}")
+    return posixpath.normpath(working_dir)
+
+
 def prepare_spawn(
     argv: list[str], kwargs: dict[str, Any]
 ) -> tuple[list[str], dict[str, Any]]:
@@ -106,17 +116,6 @@ def prepare_spawn(
                 f"{argv[0]} not found on PATH — install the CLI first"
             )
         argv = [resolved, *argv[1:]]
-    # The working directory must exist, or `create_subprocess_exec` raises
-    # FileNotFoundError on the *cwd* — a failure that reads like "the CLI is
-    # missing" but is not. An account is provisioned with its workspace when it
-    # is created (users._insert), so in normal operation it already exists; this
-    # is the safety net for every other way it could be absent (a dir removed
-    # under a live session, an older account created before provisioning), so a
-    # turn never dies on a missing directory. Confinement has already vetted the
-    # path by the time it reaches here.
-    cwd = kwargs.get("cwd")
-    if cwd:
-        os.makedirs(cwd, exist_ok=True)
     # The profile's additions only; the runtime lays them over its base
     # environment (runtime-providers.md §4).
     env = dict(kwargs.get("env") or {})
@@ -128,6 +127,29 @@ def prepare_spawn(
     # (turn-safety.md §2). Shared by the streaming engine and run_oneshot.
     # bg_tasks / codex_login already do this.
     return argv, {**kwargs, "env": env, "start_new_session": True}
+
+
+async def ensure_cwd(tenant: str | None, kwargs: dict[str, Any]) -> None:
+    """Make the spawn's working directory, in the tenant's runtime.
+
+    It must exist, or the exec fails on the *cwd* — a failure that reads like
+    "the CLI is missing" but is not. An account is provisioned with its
+    workspace when it is created (users._insert), so in normal operation it
+    already exists; this is the safety net for every other way it could be
+    absent (a dir removed under a live session, an older account created
+    before provisioning), so a turn never dies on a missing directory.
+    Confinement has already vetted the path by the time it reaches here."""
+    cwd = kwargs.get("cwd")
+    if cwd:
+        await get_runtime().make_dirs(tenant, str(cwd))
+
+
+def oneshot_cwd(ctx: OneShotContext) -> str:
+    """Where a one-shot runs when its caller names no directory: the tenant's
+    workspace, in its runtime. It used to be this process's own cwd — the
+    server's checkout handed to a child, and on a remote runtime a path that
+    does not exist there."""
+    return str(get_runtime().paths(ctx.user_id).workspace)
 
 
 _BEARER = re.compile(r"(Bearer\s+)[^\s\"']+")
@@ -289,7 +311,7 @@ class HarnessRun:
         free, so both `build_argv` (argv inspection) and `start()` use it."""
         # Resolve working_dir to ABSOLUTE before handing it to the CLI: MCP
         # grandchildren inherit cwd, so a relative path would be double-resolved.
-        abs_wd = str(Path(working_dir).resolve())
+        abs_wd = absolute_dir(working_dir)
         callback_env = assembly.build_callback_env(
             self._config.session_id, self._config.user_id
         )
@@ -350,6 +372,7 @@ class HarnessRun:
         ctx = self._make_context(prompt, working_dir, resume_id, credential)
         argv, kwargs = self._profile.build_turn_argv(ctx)
         argv, kwargs = prepare_spawn(argv, kwargs)
+        await ensure_cwd(self._config.user_id, kwargs)
 
         logger.info(
             "Spawning harness %s: %s (cwd=%s)",
@@ -474,7 +497,7 @@ class HarnessRun:
                     for conn, inst in self._config.connectors
                 )
             ),
-            str(Path(working_dir).resolve()),
+            absolute_dir(working_dir),
             (credential.auth_type + ":" + (credential.secret or "")) if credential else "",
         ]
         return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()

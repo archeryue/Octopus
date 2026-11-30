@@ -182,7 +182,7 @@ async def delete_credential(
         else None
     )
     if driver is not None:
-        driver.cleanup_credential(credential_id)
+        await driver.cleanup_credential(row.get("user_id"), credential_id)
 
 
 # ---------------------------------------------------------------------------

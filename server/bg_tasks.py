@@ -40,7 +40,7 @@ from typing import Any
 
 from .aio import drain_cancelled, stopped_within
 from .database import Database
-from .runtime import ExecSpec, Execution, TenantId, get_runtime
+from .runtime import ExecSpec, Execution, RuntimeOffline, TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +257,10 @@ class BgTaskManager:
                     process_group=True,  # isolate process group so we can SIGTERM cleanly
                 )
             )
+        except RuntimeOffline as e:
+            # Said as what it is, so the model does not retry the command as
+            # though the command were the problem (runtime-providers.md §13).
+            raise BgTaskError(f"the workspace runtime is offline: {e.reason}") from e
         except Exception as e:
             # Don't even persist a row — the task never existed. The
             # MCP tool will surface this as an error string the model

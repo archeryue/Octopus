@@ -12,35 +12,33 @@ directory both harnesses point at:
   reads/writes it with file tools. ``CODEX_HOME`` is unchanged.
 
 Memory is thus fully decoupled from both harnesses' config/auth dirs. Pure path
-helpers + idempotent provisioning; no global state. ``~`` is expanded at call
-time so tests that monkeypatch ``$HOME`` see the override.
+helpers + idempotent provisioning, through the owner's runtime; no global
+state. Paths are read at call time so a test's settings override is seen.
 """
 
 from __future__ import annotations
 
-import os
-import shutil
+import logging
 from pathlib import Path
 
-from .config import settings
+from .runtime import get_runtime
+
+logger = logging.getLogger(__name__)
 
 
 def _agents_root(user_id: str | None) -> Path:
-    """Where agents' state lives — this account's, or the install's.
-
-    Per account since multi-tenancy.md §6. `user_id=None` answers the legacy
-    directory, which is both what a pre-accounts install has and what an
-    upgraded one keeps until §9 moves it.
+    """Where agents' state lives — this account's, or the install's — as the
+    owner's runtime sees it (multi-tenancy.md §6, runtime-providers.md §12).
+    `user_id=None` is the install's `agents_dir`, which is both what a
+    pre-accounts install has and what an upgraded one keeps until §9 moves it.
     """
-    from .runtime import get_runtime
-
-    if user_id is None:
-        return Path(os.path.expanduser(settings.agents_dir))
     return get_runtime().paths(user_id).agents
 
 
 def agent_state_dir(agent_id: str, user_id: str | None) -> Path:
     """``<agents_root>/<agent_id>/`` — the agent's durable state root."""
+    if not agent_id or "/" in agent_id or agent_id in (".", ".."):
+        raise ValueError(f"invalid agent id: {agent_id!r}")
     return _agents_root(user_id) / agent_id
 
 
@@ -50,12 +48,17 @@ def agent_memory_dir(agent_id: str, user_id: str | None) -> Path:
     return agent_state_dir(agent_id, user_id) / "memory"
 
 
-def ensure_agent_dirs(agent_id: str, user_id: str | None) -> None:
-    """Create the canonical ``memory/`` dir (idempotent)."""
-    agent_memory_dir(agent_id, user_id).mkdir(parents=True, exist_ok=True)
+async def ensure_agent_dirs(agent_id: str, user_id: str | None) -> None:
+    """Create the canonical ``memory/`` dir in the owner's runtime
+    (idempotent)."""
+    await get_runtime().make_dirs(user_id, str(agent_memory_dir(agent_id, user_id)))
 
 
-def remove_agent_dir(agent_id: str, user_id: str | None) -> None:
+async def remove_agent_dir(agent_id: str, user_id: str | None) -> None:
     """Delete the agent's entire state tree. Called on hard agent delete;
-    archiving keeps the files."""
-    shutil.rmtree(agent_state_dir(agent_id, user_id), ignore_errors=True)
+    archiving keeps the files. Best-effort: the row is already gone, so a
+    failure is logged rather than raised."""
+    try:
+        await get_runtime().remove(user_id, str(agent_state_dir(agent_id, user_id)), recursive=True)
+    except OSError:
+        logger.warning("could not remove the state of agent %s", agent_id, exc_info=True)

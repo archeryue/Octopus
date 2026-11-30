@@ -17,7 +17,7 @@ importing the managers directly and branching on backend kind:
   - `submit_code(id,code)` oauth_redirect only — exchange the pasted code
   - `get(id)`              device_code only — poll the in-flight login
   - `cancel(id)`           abort (idempotent)
-  - `cleanup_credential(id)` revoke local state on delete (Codex: rmtree
+  - `cleanup_credential(t,id)` revoke local state on delete, in the owner's runtime (Codex: remove
                            its CODEX_HOME; Claude: nothing on disk)
 
 Methods a given method doesn't use raise NotImplementedError. The drivers
@@ -54,4 +54,4 @@ class LoginDriver(Protocol):
     async def submit_code(self, login_id: str, code: str) -> Any: ...
     def get(self, login_id: str) -> Any: ...  # the record, or None
     async def cancel(self, login_id: str) -> None: ...
-    def cleanup_credential(self, credential_id: str) -> None: ...
+    async def cleanup_credential(self, tenant: str | None, credential_id: str) -> None: ...

@@ -4,7 +4,7 @@ An **application** is a directory of static files that one of the user's
 agents wrote, served back under ``/apps/{id}/`` and rendered in the main pane
 like a browser tab. The row owns three things:
 
-  * the directory (allocated under ``settings.applications_dir``),
+  * the directory (allocated under the owner's ``paths().applications``),
   * the *build session* — a normal ``Session`` with ``origin='application'``
     whose turns write the files (the same "reuse the session concept" trick
     delegations use for children),
@@ -24,17 +24,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import os
+import posixpath
 import re
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from .config import settings
 from .instance import TurnsRefused, instance
-from .runtime import get_runtime
+from .runtime import TenantId, get_runtime
 from .scoping import UNSCOPED
 
 if TYPE_CHECKING:
@@ -100,11 +98,13 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def applications_root() -> str:
-    """The managed root every application directory lives under. Expanded at
-    call time (not import time) so tests and the e2e suite can repoint
-    `OCTOPUS_APPLICATIONS_DIR` after Settings has been constructed."""
-    return os.path.abspath(os.path.expanduser(settings.applications_dir))
+def applications_root(tenant: TenantId) -> str:
+    """The managed root an account's application directories live under, as
+    its runtime sees it — the install's `applications_dir` before accounts,
+    `<users_root>/<id>/applications` after (multi-tenancy.md §6). Read at call
+    time so tests and the e2e suite can repoint `OCTOPUS_APPLICATIONS_DIR`
+    after Settings has been constructed."""
+    return str(get_runtime().paths(tenant).applications)
 
 
 def slugify(name: str) -> str:
@@ -113,8 +113,8 @@ def slugify(name: str) -> str:
     return slug[:48] or "app"
 
 
-def allocate_app_dir(name: str, user_id: str | None) -> str:
-    """Pick an unused directory for `name` under the managed root.
+async def allocate_app_dir(name: str, user_id: TenantId) -> str:
+    """Pick an unused directory for `name` under the owner's managed root.
 
     The slug is the readable part; collisions get a `-2`, `-3`, … suffix so
     two applications never share a directory. The result is stored on the row,
@@ -122,18 +122,17 @@ def allocate_app_dir(name: str, user_id: str | None) -> str:
     why applications that already exist keep working when this root moves: the
     row says where they are, not this function.
 
-    Under the owner's root once there is one (multi-tenancy.md §6), which also
-    means two accounts' apps cannot collide on a slug.
+    Under the owner's root (multi-tenancy.md §6), which also means two
+    accounts' apps cannot collide on a slug.
     """
-    root = (
-        str(get_runtime().paths(user_id).applications) if user_id else applications_root()
-    )
-    os.makedirs(root, exist_ok=True)
+    rt = get_runtime()
+    root = applications_root(user_id)
+    await rt.make_dirs(user_id, root)
     stem = slugify(name)
-    candidate = os.path.join(root, stem)
+    candidate = posixpath.join(root, stem)
     n = 2
-    while os.path.exists(candidate):
-        candidate = os.path.join(root, f"{stem}-{n}")
+    while await rt.exists(user_id, candidate):
+        candidate = posixpath.join(root, f"{stem}-{n}")
         n += 1
     return candidate
 
@@ -160,7 +159,7 @@ def runtime_dir_for(app_dir: str) -> str:
     return app_dir.rstrip("/") + ".runtime"
 
 
-def backend_script(app_dir: str, name: str) -> str | None:
+async def backend_script(tenant: TenantId, app_dir: str, name: str) -> str | None:
     """Path to `install.sh` / `start.sh` if the app ships an executable one.
 
     Presence of `start.sh` IS the declaration that an application has a
@@ -171,46 +170,65 @@ def backend_script(app_dir: str, name: str) -> str | None:
     """
     if name not in ("install.sh", "start.sh"):
         raise ValueError(f"not a backend script: {name}")
-    path = resolve_within(app_dir, name)
-    if path is None or not os.path.isfile(path):
+    path = await resolve_within(tenant, app_dir, name)
+    if path is None:
         return None
-    return path if os.access(path, os.X_OK) else None
+    st = await get_runtime().stat(tenant, path)
+    return path if st is not None and st.executable else None
 
 
-def has_backend(app_dir: str) -> bool:
-    return backend_script(app_dir, "start.sh") is not None
+async def has_backend(tenant: TenantId, app_dir: str) -> bool:
+    return await backend_script(tenant, app_dir, "start.sh") is not None
 
 
-def is_inside_root(path: str) -> bool:
-    """True iff `path` resolves inside the managed applications root. Guards
-    the delete path — a hand-edited `app_dir` must not be able to make us
-    `rmtree` something outside our own tree."""
-    root = os.path.realpath(applications_root())
-    target = os.path.realpath(path)
-    return target != root and os.path.commonpath([root, target]) == root
+def _contains(root: str, target: str) -> bool:
+    return target == root or target.startswith(root.rstrip("/") + "/")
+
+
+async def is_inside_root(tenant: TenantId, path: str) -> bool:
+    """True iff `path` resolves strictly inside the owner's managed
+    applications root, on the owner's runtime. Guards the delete path — a
+    hand-edited `app_dir` must not be able to make us remove something outside
+    our own tree. The owner's root, not the install's: compared against the
+    install's, every account's application failed the check and its files
+    were left behind on delete."""
+    rt = get_runtime()
+    try:
+        root = await rt.realpath(tenant, applications_root(tenant))
+        target = await rt.realpath(tenant, path)
+    except (OSError, ValueError):
+        return False
+    return target != root and _contains(root, target)
 
 
 def is_safe_relative_path(rel_path: str) -> bool:
     """True iff `rel_path` is a relative path that can't climb out of its own
     directory. Used to validate a stored `entrypoint` before it ever reaches
     the filesystem."""
-    if not rel_path or os.path.isabs(rel_path) or rel_path.startswith("/"):
+    if not rel_path or rel_path.startswith("/"):
         return False
     parts = PurePosixPath(rel_path).parts
     return bool(parts) and ".." not in parts
 
 
-def resolve_within(app_dir: str, rel_path: str) -> str | None:
-    """Resolve `rel_path` inside `app_dir`, or None if it escapes.
+async def resolve_within(tenant: TenantId, app_dir: str, rel_path: str) -> str | None:
+    """Resolve `rel_path` inside `app_dir`, on the owner's runtime, or None if
+    it escapes.
 
     Used by the static-file route. Returns None for absolute paths, `..`
     traversal, and symlinks pointing out of the directory — the caller turns
     that into a 404 rather than a 403, so probing can't confirm what exists
     outside the app.
     """
-    base = os.path.realpath(app_dir)
-    target = os.path.realpath(os.path.join(base, rel_path.lstrip("/")))
-    if target != base and os.path.commonpath([base, target]) != base:
+    if "\x00" in rel_path:
+        return None
+    rt = get_runtime()
+    try:
+        base = await rt.realpath(tenant, app_dir)
+        target = await rt.realpath(tenant, posixpath.join(base, rel_path.lstrip("/")))
+    except (OSError, ValueError):
+        return None
+    if not _contains(base, target):
         return None
     return target
 
@@ -250,26 +268,26 @@ _ICON_LINK_RE = re.compile(
 _HREF_RE = re.compile(r"""\bhref\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
 
 
-def _usable_icon_file(app_dir: str, rel_path: str) -> str | None:
+async def _usable_icon_file(tenant: TenantId, app_dir: str, rel_path: str) -> str | None:
     """`rel_path` if it's a sane icon file inside `app_dir`, else None.
 
     Goes through `resolve_within`, so `..` and symlinks pointing outside are
     rejected exactly as they are for the static route — an icon is just another
     file the app asked us to serve.
     """
-    target = resolve_within(app_dir, rel_path)
-    if target is None or not os.path.isfile(target):
+    target = await resolve_within(tenant, app_dir, rel_path)
+    if target is None:
         return None
-    try:
-        if os.path.getsize(target) > _MAX_ICON_BYTES:
-            logger.info("icon candidate %s is too large; skipping", rel_path)
-            return None
-    except OSError:
+    st = await get_runtime().stat(tenant, target)
+    if st is None or st.kind != "file":
+        return None
+    if st.size > _MAX_ICON_BYTES:
+        logger.info("icon candidate %s is too large; skipping", rel_path)
         return None
     return rel_path.lstrip("/")
 
 
-def discover_icon_src(app_dir: str, entrypoint: str) -> str | None:
+async def discover_icon_src(tenant: TenantId, app_dir: str, entrypoint: str) -> str | None:
     """What the UI should put in an `<img src>` for this app, or None.
 
     Returns either a path relative to the app directory (served through
@@ -278,18 +296,19 @@ def discover_icon_src(app_dir: str, entrypoint: str) -> str | None:
     it, without ever touching the emoji a user typed.
     """
     for candidate in _ICON_CANDIDATES:
-        found = _usable_icon_file(app_dir, candidate)
+        found = await _usable_icon_file(tenant, app_dir, candidate)
         if found:
             return found
 
     # Fall back to whatever the page itself declares.
-    entry = resolve_within(app_dir, entrypoint)
-    if entry is None or not os.path.isfile(entry):
+    entry = await resolve_within(tenant, app_dir, entrypoint)
+    if entry is None:
         return None
     try:
         # The link lives in <head>; no need to read a large document.
-        with open(entry, encoding="utf-8", errors="replace") as fh:
-            head = fh.read(64 * 1024)
+        head = (
+            await get_runtime().read_file(tenant, entry, length=64 * 1024)
+        ).decode("utf-8", errors="replace")
     except OSError:
         return None
 
@@ -312,7 +331,7 @@ def discover_icon_src(app_dir: str, entrypoint: str) -> str | None:
             return href
         if "://" in low or low.startswith("//"):
             continue  # remote icon: not ours to serve, and not always reachable
-        found = _usable_icon_file(app_dir, href.split("?")[0].split("#")[0])
+        found = await _usable_icon_file(tenant, app_dir, href.split("?")[0].split("#")[0])
         if found:
             return found
     return None
@@ -422,8 +441,8 @@ class ApplicationManager:
             raise ApplicationError("entrypoint must be a path inside the app")
 
         app_id = uuid.uuid4().hex[:12]
-        app_dir = allocate_app_dir(name, owner_id)
-        os.makedirs(app_dir, exist_ok=True)
+        app_dir = await allocate_app_dir(name, owner_id)
+        await get_runtime().make_dirs(owner_id, app_dir)
         now = _now()
         await db.save_application(
             app_id=app_id,
@@ -724,14 +743,14 @@ class ApplicationManager:
 
         if not keep_files:
             app_dir = row["app_dir"]
-            if is_inside_root(app_dir):
-                shutil.rmtree(app_dir, ignore_errors=True)
-                # The data and runtime directories are siblings, so rmtree on
+            owner = row.get("user_id")
+            if await is_inside_root(owner, app_dir):
+                # The data and runtime directories are siblings, so removing
                 # the code directory leaves them behind. Deleting an
                 # application means deleting its state too.
-                for extra in (data_dir_for(app_dir), runtime_dir_for(app_dir)):
-                    if is_inside_root(extra):
-                        shutil.rmtree(extra, ignore_errors=True)
+                for d in (app_dir, data_dir_for(app_dir), runtime_dir_for(app_dir)):
+                    if d == app_dir or await is_inside_root(owner, d):
+                        await self._remove_tree(owner, d)
             else:
                 logger.warning(
                     "Refusing to delete application dir outside the managed "
@@ -743,13 +762,24 @@ class ApplicationManager:
 
     # ------------------------------------------------------------- build eval
 
-    def entrypoint_path(self, row: dict[str, Any]) -> str | None:
-        """Absolute path of the app's entry file, or None if it escapes."""
-        return resolve_within(row["app_dir"], row["entrypoint"])
+    @staticmethod
+    async def _remove_tree(owner: TenantId, path: str) -> None:
+        """Best-effort: the row goes either way, so a failure is logged."""
+        try:
+            await get_runtime().remove(owner, path, recursive=True)
+        except OSError:
+            logger.warning("could not remove %s", path, exc_info=True)
 
-    def is_built(self, row: dict[str, Any]) -> bool:
-        path = self.entrypoint_path(row)
-        return path is not None and os.path.isfile(path)
+    async def entrypoint_path(self, row: dict[str, Any]) -> str | None:
+        """Absolute path of the app's entry file, or None if it escapes."""
+        return await resolve_within(row.get("user_id"), row["app_dir"], row["entrypoint"])
+
+    async def is_built(self, row: dict[str, Any]) -> bool:
+        path = await self.entrypoint_path(row)
+        if path is None:
+            return False
+        st = await get_runtime().stat(row.get("user_id"), path)
+        return st is not None and st.kind == "file"
 
     async def refresh_icons(self) -> int:
         """Re-discover every live application's own icon. Returns how many changed.
@@ -768,7 +798,9 @@ class ApplicationManager:
         changed = 0
         for row in await db.load_applications(include_archived=False, user_id=UNSCOPED):  # unscoped: refreshes every account's app icons at startup
             try:
-                found = discover_icon_src(row["app_dir"], row["entrypoint"])
+                found = await discover_icon_src(
+                    row.get("user_id"), row["app_dir"], row["entrypoint"]
+                )
             except Exception:
                 logger.exception(
                     "icon refresh failed for application %s", row["id"]
@@ -792,7 +824,7 @@ class ApplicationManager:
         row = await db.get_application(app_id, user_id=UNSCOPED)  # unscoped: re-derives status after any build turn, on the server's behalf
         if row is None:
             return None
-        built = self.is_built(row)
+        built = await self.is_built(row)
         if built:
             fields = {
                 "status": STATUS_READY,
@@ -814,7 +846,9 @@ class ApplicationManager:
         # rather than linger. Never touches `icon` — a user's typed emoji is
         # theirs and always wins in the UI.
         try:
-            fields["icon_src"] = discover_icon_src(row["app_dir"], row["entrypoint"])
+            fields["icon_src"] = await discover_icon_src(
+                row.get("user_id"), row["app_dir"], row["entrypoint"]
+            )
         except Exception:
             logger.exception("icon discovery failed for application %s", app_id)
 

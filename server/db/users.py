@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import DatabaseBase
+from .history import HistoryMixin
 
 
 def _row_to_user(row: Any) -> dict[str, Any]:
@@ -35,7 +35,7 @@ _USER_COLUMNS = (
 )
 
 
-class UsersMixin(DatabaseBase):
+class UsersMixin(HistoryMixin):
     # -- users --------------------------------------------------------------
 
     async def create_user(
@@ -118,6 +118,12 @@ class UsersMixin(DatabaseBase):
         leaving the tables before it moved and the ones after it not.
         """
         await self._ensure_connected()
+        # The conversations go with their sessions: each session's history is
+        # in its owner's runtime (runtime-providers.md §14), so adopting the
+        # rows without it would leave every transcript behind in the install's.
+        cursor = await self.conn.execute("SELECT id FROM sessions WHERE user_id IS NULL")
+        orphans = [r[0] for r in await cursor.fetchall()]
+        await self.move_history(orphans, user_id)
         moved: dict[str, int] = {}
         try:
             for table in self.OWNED_TABLES:
@@ -129,6 +135,8 @@ class UsersMixin(DatabaseBase):
                     moved[table] = cursor.rowcount
         except BaseException:
             await self.conn.rollback()
+            # The rows stay the install's, so their history goes back too.
+            await self.move_history(orphans, None)
             raise
         await self.conn.commit()
         return moved

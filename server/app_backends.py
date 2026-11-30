@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
+import posixpath
 import signal
 import socket
 import time
@@ -32,7 +32,7 @@ from .applications import (
     runtime_dir_for,
 )
 from .config import settings
-from .runtime import ExecSpec, Execution, TenantId, get_runtime
+from .runtime import ExecSpec, Execution, RuntimeOffline, TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +132,9 @@ class BackendState:
     log: deque[str] = field(default_factory=lambda: deque(maxlen=LOG_TAIL_LINES), repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _readers: list[asyncio.Task[None]] = field(default_factory=list, repr=False)
+    # Lines not yet appended to backend.log, and the task appending them.
+    _unwritten: list[str] = field(default_factory=list, repr=False)
+    _writer: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -159,13 +162,17 @@ class BackendSupervisor:
     def get(self, app_id: str) -> BackendState | None:
         return self._backends.get(app_id)
 
-    def describe(self, app_id: str, app_dir: str) -> dict[str, Any]:
+    async def describe(self, app_id: str, app_dir: str, tenant: TenantId) -> dict[str, Any]:
         """Public backend status for the API, without starting anything."""
         st = self._backends.get(app_id)
         if st is not None:
             return st.public()
-        absent = BackendState(app_id=app_id, app_dir=app_dir)
-        absent.state = STOPPED if backend_script(app_dir, "start.sh") else ABSENT
+        absent = BackendState(app_id=app_id, app_dir=app_dir, tenant=tenant)
+        try:
+            declared = await backend_script(tenant, app_dir, "start.sh") is not None
+        except RuntimeOffline:
+            declared = False  # described as absent; starting it says why
+        absent.state = STOPPED if declared else ABSENT
         return absent.public()
 
     def _state_for(self, app_id: str, app_dir: str) -> BackendState:
@@ -178,14 +185,26 @@ class BackendSupervisor:
     # -------------------------------------------------------------- logging
 
     def _log(self, st: BackendState, line: str) -> None:
+        """Keep `line` in the tail the API shows, and append it to
+        `<runtime dir>/logs/backend.log` in the app's runtime. Appends are
+        batched by one writer per backend, so a chatty backend costs one
+        runtime call per burst rather than one per line."""
         st.log.append(line)
-        path = os.path.join(runtime_dir_for(st.app_dir), "logs")
-        try:
-            os.makedirs(path, exist_ok=True)
-            with open(os.path.join(path, "backend.log"), "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
-        except OSError:
-            pass  # a log we can't write must never break the app
+        st._unwritten.append(line)
+        if st._writer is None or st._writer.done():
+            st._writer = asyncio.get_running_loop().create_task(self._write_log(st))
+
+    async def _write_log(self, st: BackendState) -> None:
+        path = posixpath.join(runtime_dir_for(st.app_dir), "logs", "backend.log")
+        while st._unwritten:
+            batch, st._unwritten = st._unwritten, []
+            try:
+                await get_runtime().append_file(
+                    st.tenant, path, ("\n".join(batch) + "\n").encode("utf-8")
+                )
+            except (OSError, ValueError, RuntimeOffline):
+                # A log we can't write must never break the app.
+                logger.debug("backend log for %s not written", st.app_id, exc_info=True)
 
     async def _pump(self, st: BackendState, stream: Any, tag: str) -> None:
         try:
@@ -207,7 +226,18 @@ class BackendSupervisor:
         """
         st = self._state_for(app_id, app_dir)
         st.tenant = tenant
-        script = backend_script(app_dir, "install.sh")
+        rt = get_runtime()
+        try:
+            script = await backend_script(tenant, app_dir, "install.sh")
+            if script is not None:
+                await rt.make_dirs(tenant, runtime_dir_for(app_dir))
+                await rt.make_dirs(tenant, data_dir_for(app_dir))
+        except RuntimeOffline as offline:
+            st.state = FAILED
+            st.error = f"install.sh could not be run: the app's runtime is offline ({offline.reason})"
+            st.failed_at = time.monotonic()
+            self._log(st, st.error)
+            return False
         if script is None:
             st.installed = True
             return True
@@ -215,10 +245,8 @@ class BackendSupervisor:
         st.state = INSTALLING
         st.error = None
         self._log(st, "--- install.sh ---")
-        os.makedirs(runtime_dir_for(app_dir), exist_ok=True)
-        os.makedirs(data_dir_for(app_dir), exist_ok=True)
         try:
-            proc = await get_runtime().exec(
+            proc = await rt.exec(
                 ExecSpec(
                     tenant=tenant,
                     argv=[script],
@@ -230,6 +258,12 @@ class BackendSupervisor:
                     process_group=True,
                 )
             )
+        except RuntimeOffline as offline:
+            st.state = FAILED
+            st.error = f"install.sh could not be run: the app's runtime is offline ({offline.reason})"
+            st.failed_at = time.monotonic()
+            self._log(st, st.error)
+            return False
         except OSError as exc:
             st.state = FAILED
             st.error = f"install.sh could not be run: {exc}"
@@ -275,7 +309,14 @@ class BackendSupervisor:
         st.tenant = tenant
         st.last_used = time.monotonic()
 
-        if backend_script(app_dir, "start.sh") is None:
+        try:
+            declared = await backend_script(tenant, app_dir, "start.sh") is not None
+        except RuntimeOffline as offline:
+            st.state = FAILED
+            st.error = f"start.sh could not be run: the app's runtime is offline ({offline.reason})"
+            st.failed_at = time.monotonic()
+            return st
+        if not declared:
             st.state = ABSENT
             return st
         if settings.passive:
@@ -304,19 +345,26 @@ class BackendSupervisor:
             return st
 
     async def _start_locked(self, st: BackendState) -> None:
-        script = backend_script(st.app_dir, "start.sh")
-        if script is None:
-            st.state = ABSENT
-            return
         runtime = get_runtime()
-        exposed = await runtime.expose(st.tenant)
+        try:
+            script = await backend_script(st.tenant, st.app_dir, "start.sh")
+            if script is None:
+                st.state = ABSENT
+                return
+            exposed = await runtime.expose(st.tenant)
+            await runtime.make_dirs(st.tenant, data_dir_for(st.app_dir))
+        except RuntimeOffline as offline:
+            st.state = FAILED
+            st.error = f"start.sh could not be run: the app's runtime is offline ({offline.reason})"
+            st.failed_at = time.monotonic()
+            self._log(st, st.error)
+            return
         port = exposed.port
         st.state = STARTING
         st.error = None
         st.port = port
         st.dial = exposed.dial
         self._log(st, f"--- start.sh (port {port}) ---")
-        os.makedirs(data_dir_for(st.app_dir), exist_ok=True)
         try:
             proc = await runtime.exec(
                 ExecSpec(
@@ -333,6 +381,12 @@ class BackendSupervisor:
                     process_group=True,
                 )
             )
+        except RuntimeOffline as offline:
+            st.state = FAILED
+            st.error = f"start.sh could not be run: the app's runtime is offline ({offline.reason})"
+            st.failed_at = time.monotonic()
+            self._log(st, st.error)
+            return
         except OSError as exc:
             st.state = FAILED
             st.error = f"start.sh could not be run: {exc}"
@@ -409,7 +463,11 @@ class BackendSupervisor:
             return
         await self.stop(app_id)
         st.installed = False
-        st.state = STOPPED if backend_script(app_dir, "start.sh") else ABSENT
+        try:
+            declared = await backend_script(st.tenant, app_dir, "start.sh") is not None
+        except RuntimeOffline:
+            declared = False
+        st.state = STOPPED if declared else ABSENT
         st.error = None
         st.failed_at = None
 

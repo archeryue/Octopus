@@ -34,12 +34,12 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (1,663 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (1,875 tests; all of them
    run on a dev box with both CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 1,629 tests, ~75 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 1,841 tests, ~95 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
    - `pytest -m real` — the 34 tests that drive a live model. `real_claude`
      (24) and `real_codex` (8) want a CLI that is installed *and signed in*;
@@ -52,7 +52,7 @@ You MUST verify your changes before considering them done:
    import is what used to make a plain `--collect-only` spawn a real `claude`
    call (16.44 s vs 0.80 s). Run with the nvm bin prepended so `codex`
    resolves (see Conventions).
-2. **Frontend unit tests**: `cd web && bun run test` (324 tests)
+2. **Frontend unit tests**: `cd web && bun run test` (333 tests)
 3. **TypeScript check**: `cd web && bun run typecheck` (`tsc -b --force`).
    Not `tsc --noEmit`: `web/tsconfig.json` is a solution file — `"files": []`
    plus two references — so `--noEmit` on it checks *zero* files and exits 0
@@ -83,14 +83,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 1629 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, research, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site going through it). No CLI, no network. ~75 s. |
+| Backend unit | pytest | `pytest -m "not real"` | 1841 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, research, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback). No CLI, no network beyond loopback. ~95 s. |
 | Real-CLI tier | pytest | `pytest -m real` | 34 | The cases that must drive a live model: both backends end to end, delegation chains, an agent scheduling itself, memory read-back, fork copy, codex login. Needs a signed-in CLI. |
-| Frontend unit | vitest | `cd web && bun run test` | 324 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page. ~4 s. |
+| Frontend unit | vitest | `cd web && bun run test` | 333 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page. ~4 s. |
 | E2E | Playwright | `cd web && bun run test:e2e` | 118 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors, applications, sidebar pins (drag + keyboard reorder), `/rewind`, `/research`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (76, ~65 s) skips the `@llm` half; `:llm` (42, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 1,663 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 1,875 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure
@@ -191,7 +191,9 @@ agents, which gained `POST /api/agents/{id}/unarchive` for the same section).
 - `server/mcp_http.py` + `server/mcp_identity.py` — The tool namespaces, served in-process (`docs/plans/polish-2026-09.md` §4 B1): each is mounted at `/mcp/<key>` over streamable-HTTP instead of spawned as a stdio subprocess per session (7 per session, ~39 MB PSS each), and identity rides in a per-session bearer because Codex has no per-server header. `build_servers` also moves every `def` tool body onto a worker thread — FastMCP dispatches a sync tool on the event loop, and these bodies call back into this same process, so on the loop each call deadlocked until its own timeout.
 - `server/deps.py` — Request-scoped dependencies (`§3 A2`): routers declare `session_manager: SessionMgr` and FastAPI resolves it, so a test overrides one dependency instead of monkeypatching a module global in every router. The singleton stays for the background paths (scheduler, delegations, bridges).
 - `server/aio.py` — `drain_cancelled` / `stopped_within`: the two teardown shapes that were written as `except (asyncio.CancelledError, Exception): pass` in eight places (`§8 F4`). The cancellation is expected; anything else is the task's last words and now reaches the log.
-- `server/runtime/` — Where a tenant's work executes (`docs/plans/runtime-providers.md`): the `Runtime` protocol (`base`), `LocalRuntime` — child processes on this box, the behaviour Octopus always had (`local`), `get_runtime()` returning the configured provider (`runtime_provider`: `local` or `package.module:Class`) wrapped in `ManagedRuntime`, which calls `ensure` before every `exec` and `release` once a tenant has nothing running (`registry`), and the framework-free provider conformance suite (`conformance`). Every process Octopus starts for a tenant — turn, one-shot, bg task, Application backend, `git`, `codex login` — goes through `get_runtime().exec(ExecSpec(...))`; `ExecSpec.env` is only what Octopus adds, laid over a base the runtime supplies from its own machine — `agent` (LocalRuntime: the operator's environment minus `OCTOPUS_*`) or `minimal` (PATH/HOME/LANG, for an Application's scripts) — so no server variable is ever shipped to a runtime. `tunnel.py` is the one deliberate exception.
+- `server/runtime/` — Where a tenant's work executes, and where its files and session history live (`docs/plans/runtime-providers.md`, `runtime-2.0`): the `Runtime` protocol (`base` — exec, async `confine`, file ops `stat`/`realpath`/`read_file`/`write_file`/`append_file`/`list_dir`/`glob`/`make_dirs`/`remove`/`copy`/`rename`/`home`/`getenv` that raise the builtin `OSError`s, `history_*`, and `RuntimeOffline`), `LocalRuntime` — child processes on this box, its disk (`local_files`) and one SQLite history file per tenant (`local_history`) (`local`), `get_runtime()` returning the configured provider (`runtime_provider`: `local`, `remote`, or `package.module:Class`) wrapped in `ManagedRuntime`, which calls `ensure` before every `exec`, file and history op and `release` once a tenant has nothing running (`registry`), the framework-free provider conformance suite (`conformance`), and the wire protocol (§15): `wire` (framing, error kinds), `remote.RemoteRuntime` (the client — reattaching output streams, backpressure, write-behind history) and `remote_server.RuntimeServer` (the reference server, `octopus runtime serve`; `tests/test_runtime_remote.py` runs the whole conformance suite through it). Every process Octopus starts for a tenant — turn, one-shot, bg task, Application backend, `git`, `codex login` — goes through `get_runtime().exec(ExecSpec(...))`, and every file of a tenant's (uploads, prompt spills, codex homes, apps, agent memory, the file viewer) through the runtime's file ops — never `open()` or `Path` on the server; `ExecSpec.env` is only what Octopus adds, laid over a base the runtime supplies from its own machine — `agent` (LocalRuntime: the operator's environment minus `OCTOPUS_*`) or `minimal` (PATH/HOME/LANG, for an Application's scripts) — so no server variable is ever shipped to a runtime. `tunnel.py` is the one deliberate exception.
+- `server/db/history.py` — Session history, stored in the owner's runtime (`runtime-providers.md` §14): the `messages` methods keep their names but read and append through `get_runtime().history_*`; the legacy `messages` table is migrated per session at startup and kept as the rollback path (`octopus history rollback` / `drop-legacy`).
+- `server/routers/responses.py` — `runtime_file_response`: a tenant's file streamed out of its runtime with Range / HEAD / Last-Modified, shared by attachments, the file viewer and the Application static route.
 - `server/harness/` — Harness layer: the single boundary for all model/runtime interaction (`docs/plans/harness-layer.md`). One `Harness` class + one `HarnessRun` engine, configured by a `RuntimeProfile` *value* per backend kind (`claude_code`, `codex`) — no per-framework subclasses. Holds `assembly` (shared per-turn MCP/system-prompt assembly), `run` (subprocess+JSONL engine + PATH helpers), `registry` (`get_harness`/`available_backends`), `login` (LoginDriver protocol). Capabilities are derived from the profile; `run_oneshot` powers backend-agnostic `/schedule` parsing.
 ### Connectors
 

@@ -57,6 +57,9 @@ class Database(
         # After the migrations, which may have just created `users` or adopted
         # rows: every account has its Default Agent (multi-tenancy.md §5).
         await self._backfill_system_agents()
+        # Session history lives in each owner's runtime (runtime-providers.md
+        # §14): move whatever the legacy table still holds there.
+        await self._prepare_history()
 
 
 __all__ = ["Database", "DatabaseBase"]

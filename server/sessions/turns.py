@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import posixpath
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from ..instance import instance
 from ..large_prompts import spill_if_large
 from ..models import AttachmentMetadata, MessageContent, MessageRole, SessionStatus
 from ..monitor import Event as _MonEvent
+from ..runtime import RuntimeOffline, get_runtime
 from .base import (
     _DELTA_FLUSH_SECONDS,
     _HELD_STOP_TIMEOUT,
@@ -638,6 +640,17 @@ class TurnsMixin(SessionManagerBase):
             await slot.enter_async_context(
                 self.turn_gate.slot(session.user_id, unblocks=unblocks, session_id=session_id)
             )
+            # The account's runtime, before anything is persisted or spawned
+            # (runtime-providers.md §13): the prompt and its history live
+            # there, so an offline runtime means this turn cannot start, and
+            # the user is told so rather than shown a prompt that went nowhere.
+            try:
+                await get_runtime().ensure(session.user_id)
+            except RuntimeOffline as offline:
+                refused = self._runtime_offline_event(session, offline)
+                await self._broadcast(refused)
+                yield refused
+                return
             # Resolve attachment ids → on-disk paths so the prompt can
             # cite absolute paths the agent's `Read` tool will open.
             # Missing files are dropped (with a logged warning) rather
@@ -645,29 +658,32 @@ class TurnsMixin(SessionManagerBase):
             # prompt; an orphaned id from a deleted file shouldn't eat it.
             attachments_meta: list[AttachmentMetadata] = []
             attachment_paths: list[str] = []
+            rt = get_runtime()
             for aid in attachment_ids or []:
-                path = get_attachment_path(session_id, aid)
-                if path is None or not path.is_file():
+                path = await get_attachment_path(session.user_id, session_id, aid)
+                st = await rt.stat(session.user_id, path) if path is not None else None
+                if path is None or st is None or st.kind != "file":
                     logger.warning(
                         "Session %s: dropped missing attachment %s", session_id, aid
                     )
                     continue
                 # Reconstruct the user-visible filename from the on-disk
                 # `<id>__<filename>` layout.
-                fname = path.name.split("__", 1)[1] if "__" in path.name else path.name
+                base = posixpath.basename(path)
+                fname = base.split("__", 1)[1] if "__" in base else base
                 mime = _guess_mime(fname)
-                width, height = attachment_dimensions(path, mime)
+                width, height = await attachment_dimensions(session.user_id, path, mime)
                 attachments_meta.append(
                     AttachmentMetadata(
                         id=aid,
                         filename=fname,
-                        size=path.stat().st_size,
+                        size=st.size,
                         mime_type=mime,
                         width=width,
                         height=height,
                     )
                 )
-                attachment_paths.append(str(path))
+                attachment_paths.append(path)
 
             # Capture the turn-start git anchor onto the user-message row
             # (session-rewind.md §5.6.3): this row's git state IS the
@@ -743,12 +759,21 @@ class TurnsMixin(SessionManagerBase):
             # hand the backend a small pointer instead. Triggers most
             # often on bg-task-result injection of large test-suite
             # output. See server/large_prompts.py.
-            backend_dispatch_prompt = spill_if_large(session_id, augmented_prompt)
+            backend_dispatch_prompt = await spill_if_large(
+                session.user_id, session_id, augmented_prompt
+            )
 
             try:
                 async for ws_event in self._run_backend(session, backend_dispatch_prompt):
                     await self._broadcast(ws_event)
                     yield ws_event
+            except RuntimeOffline as offline:
+                # Gone mid-turn. Not persisted: the history it would go into is
+                # in the runtime that just went away.
+                logger.warning("Session %s: runtime offline mid-turn: %s", session_id, offline.reason)
+                event = self._runtime_offline_event(session, offline)
+                await self._broadcast(event)
+                yield event
             except Exception as e:
                 logger.exception("Backend error in session %s", session_id)
                 error_msg = MessageContent(
@@ -776,6 +801,24 @@ class TurnsMixin(SessionManagerBase):
             session._turn_running = False
             await slot.aclose()
             session._lock.release()
+
+    @staticmethod
+    def _runtime_offline_event(session: Session, offline: RuntimeOffline) -> dict[str, Any]:
+        """What the user sees when their runtime cannot be reached: an error
+        frame, carrying the provider's reason, that is never persisted."""
+        _monitor.record(_MonEvent(
+            kind="turn_failure", session_id=session.id, ok=False,
+            error_code="runtime_offline", detail={"provider": offline.reason[:300]},
+        ))
+        return {
+            "type": "error",
+            "session_id": session.id,
+            "code": "runtime_offline",
+            "message": (
+                "Your workspace can't be reached right now, so nothing was run. "
+                f"Send it again once it is back.\n\nWhat it said: {offline.reason}"
+            ),
+        }
 
     async def interrupt(self, session_id: str) -> bool:
         _monitor.record(_MonEvent(kind="turn_interrupt", session_id=session_id))
@@ -902,6 +945,11 @@ class TurnsMixin(SessionManagerBase):
                 logger.warning(
                     "session %s: abandoning a process we couldn't stop", session.id
                 )
+        if reused is None and session.agent_id:
+            # The memory dir the run is pointed at exists before the CLI does.
+            from .. import agent_memory
+
+            await agent_memory.ensure_agent_dirs(session.agent_id, session.user_id)
         backend = reused or self._make_run(session, agent, connectors)
         if reused is None:
             # The process's MCP scope bearers are minted at its spawn and expire
@@ -1292,7 +1340,8 @@ class TurnsMixin(SessionManagerBase):
             kept, omitted = fork_helpers.select_lost_history(history)
             replayed = len(kept)
             if kept:
-                recovery_prompt = spill_if_large(
+                recovery_prompt = await spill_if_large(
+                    session.user_id,
                     session.id,
                     fork_helpers.wrap_for_lost_history(
                         turn.prompt, kept, omitted=omitted
@@ -1781,9 +1830,9 @@ class TurnsMixin(SessionManagerBase):
         if session.model:
             model = session.model
 
-        # Per-agent native memory (docs/plans/memory.md): derive the agent's
-        # canonical memory dir and ensure it exists. None when there's no agent
-        # → memory wiring is inert. Both harnesses point at this one dir —
+        # Per-agent native memory (docs/plans/memory.md): the agent's
+        # canonical memory dir (made before the spawn, `_acquire_backend`). None
+        # when there's no agent → memory wiring is inert. Both harnesses point at this one dir —
         # Claude via CLAUDE_COWORK_MEMORY_PATH_OVERRIDE, Codex via its blurb —
         # so memory never touches CLAUDE_CONFIG_DIR / CODEX_HOME (auth + resume
         # stay put).
@@ -1791,7 +1840,6 @@ class TurnsMixin(SessionManagerBase):
         if session.agent_id:
             from .. import agent_memory
 
-            agent_memory.ensure_agent_dirs(session.agent_id, session.user_id)
             memory_dir = str(
                 agent_memory.agent_memory_dir(session.agent_id, session.user_id)
             )

@@ -312,6 +312,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the working directory stored in the session",
     )
 
+    history_parser = subparsers.add_parser(
+        "history",
+        help="Move session history between the runtimes and the legacy table",
+        description=(
+            "Session history lives in each account's runtime (runtime-providers.md "
+            "§14); the site database's `messages` table is kept as the way back to "
+            "an older build. Run with the server stopped."
+        ),
+    )
+    history_parser.add_argument(
+        "action",
+        choices=["rollback", "drop-legacy"],
+        help=(
+            "rollback: write every runtime row the legacy table lacks back into it, "
+            "before starting a build from before runtime history. "
+            "drop-legacy: delete the legacy rows already in their runtimes, once "
+            "no rollback is wanted."
+        ),
+    )
+
+    runtime_parser = subparsers.add_parser(
+        "runtime",
+        help="Serve this box as a runtime over the wire protocol",
+        description=(
+            "Serve this box's LocalRuntime over the runtime-2.0 wire protocol "
+            "(runtime-providers.md §15), for an Octopus server configured with "
+            "runtime_provider = remote."
+        ),
+    )
+    runtime_parser.add_argument("action", choices=["serve"])
+    runtime_parser.add_argument("--host", default="127.0.0.1")
+    runtime_parser.add_argument("--port", type=int, default=8100)
+    runtime_parser.add_argument(
+        "--token-file", help="File holding the token clients present (else OCTOPUS_RUNTIME_TOKEN)"
+    )
+    runtime_parser.add_argument(
+        "--dial-host",
+        help="Host the Octopus server reaches exposed ports at (default: the runtime's own answer)",
+    )
+
     monitor_parser = subparsers.add_parser(
         "monitor",
         help="Read what the server has recorded about itself",
@@ -410,6 +450,94 @@ def _fmt(v) -> str:
     return str(v)
 
 
+def _server_answers(port: int) -> bool:
+    """Does an Octopus answer `/health` on this box's `port`?"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as resp:
+            return resp.status == 200
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def do_history(args: argparse.Namespace) -> int:
+    """`octopus history rollback|drop-legacy` (runtime-providers.md §14).
+
+    Both are for a stopped server: a running one goes on appending to its
+    runtimes' history while this copies, and what it appended after the copy
+    would be missing from the result.
+    """
+    import asyncio
+
+    from .config import settings
+    from .database import Database
+    from .runtime import get_runtime
+
+    if _server_answers(settings.port):
+        print(
+            f"An Octopus server is answering on port {settings.port}. Stop it first: "
+            "history it writes while this runs would not be included."
+        )
+        return 1
+
+    async def run() -> int:
+        rt = get_runtime()
+        await rt.start()
+        # `initialize` migrates whatever legacy rows are not yet in a runtime,
+        # so both operations start from every row being in its runtime.
+        db = Database(settings.db_path)
+        try:
+            await db.initialize()
+            if args.action == "rollback":
+                added = await db.rollback_history()
+                total = sum(added.values())
+                print(
+                    f"Wrote {total:,} message(s) of {len(added):,} session(s) back into the "
+                    f"legacy table of {settings.db_path}. A build from before runtime "
+                    "history now finds every conversation; the runtime copies are kept, "
+                    "so upgrading again moves nothing twice."
+                )
+            else:
+                dropped = await db.drop_legacy_history()
+                print(
+                    f"Deleted {dropped:,} legacy message row(s) already in their runtimes. "
+                    "Rolling back to a build before runtime history now needs "
+                    "`octopus history rollback` first."
+                )
+            return 0
+        finally:
+            await db.close()
+            await rt.shutdown()
+
+    return asyncio.run(run())
+
+
+def do_runtime_serve(args: argparse.Namespace) -> int:
+    """`octopus runtime serve`: this box's LocalRuntime, served over the
+    runtime-2.0 wire protocol (runtime-providers.md §15) — what a server with
+    `runtime_provider = "remote"` connects to.
+
+    The token is read from `--token-file` or `OCTOPUS_RUNTIME_TOKEN`, never
+    from the command line, where every user on the box could read it in `ps`.
+    """
+    import uvicorn
+
+    from .config import settings
+    from .runtime.local import LocalRuntime
+    from .runtime.remote_server import RuntimeServer
+
+    if args.token_file:
+        with open(args.token_file, encoding="utf-8") as fh:
+            token = fh.read().strip()
+    else:
+        token = settings.runtime_token
+    if not token:
+        print("No token: pass --token-file or set OCTOPUS_RUNTIME_TOKEN.")
+        return 2
+    server = RuntimeServer(LocalRuntime(), token=token, dial_host=args.dial_host)
+    uvicorn.run(server.app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def main() -> None:
     """CLI entry point."""
     parser = build_parser()
@@ -423,6 +551,10 @@ def main() -> None:
         do_pull(args)
     elif args.command == "monitor":
         do_monitor(args)
+    elif args.command == "history":
+        raise SystemExit(do_history(args))
+    elif args.command == "runtime":
+        raise SystemExit(do_runtime_serve(args))
     else:
         parser.print_help()
 

@@ -18,17 +18,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import posixpath
 import re
-import shutil
 import signal
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 
 from .aio import stopped_within
-from .config import settings
 from .harness.run import _which_with_fallback, augmented_path
-from .runtime import ExecSpec, Execution, get_runtime
+from .runtime import ExecSpec, Execution, RuntimeOffline, TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +60,10 @@ class CodexLoginSession:
     persisted: bool = False  # set once the route saves the credential row
     # Who started this login — see `LoginSession.user_id` in oauth_login.py.
     user_id: str | None = None
+    # Re-authorizing an existing credential: its CODEX_HOME was there before
+    # this login and stays after a failed or cancelled one — removing it
+    # would revoke the sign-in the user was trying to renew.
+    reauth: bool = False
     _proc: Execution | None = field(default=None, repr=False)
     _task: asyncio.Task | None = field(default=None, repr=False)
     _watchdog: asyncio.Task | None = field(default=None, repr=False)
@@ -77,12 +80,23 @@ def build_codex_login_argv() -> list[str] | None:
     return [binary, "login", "--device-auth"]
 
 
-def codex_home_root() -> str:
-    return os.path.expanduser(settings.codex_home_dir)
+def codex_home_for(tenant: TenantId, credential_id: str) -> str:
+    """The credential's CODEX_HOME, in its owner's runtime: one directory per
+    sign-in under the account's own `codex` root (runtime-providers.md §12) —
+    every account's once shared the install's."""
+    if not credential_id or "/" in credential_id or credential_id in (".", ".."):
+        raise ValueError(f"invalid credential id: {credential_id!r}")
+    return posixpath.join(str(get_runtime().paths(tenant).codex_home), credential_id)
 
 
-def codex_home_for(credential_id: str) -> str:
-    return os.path.join(codex_home_root(), credential_id)
+async def remove_codex_home(tenant: TenantId, credential_id: str) -> None:
+    """Delete a credential's CODEX_HOME — revoking the sign-in it holds.
+    Best-effort: logged, never raised, because the caller is already
+    unwinding (a failed login, a deleted credential)."""
+    try:
+        await get_runtime().remove(tenant, codex_home_for(tenant, credential_id), recursive=True)
+    except (OSError, ValueError, RuntimeOffline):
+        logger.warning("could not remove the CODEX_HOME of %s", credential_id, exc_info=True)
 
 
 def _kill_process_group(proc: Execution | None) -> None:
@@ -120,8 +134,9 @@ class CodexLoginManager:
         # already points at — no new dir, no path change, bindings preserved
         # (harness-credential-reauth.md §5). A fresh sign-in mints a new id.
         credential_id = reauth_credential_id or uuid.uuid4().hex[:12]
-        home = codex_home_for(credential_id)
-        os.makedirs(home, exist_ok=True)
+        home = codex_home_for(user_id, credential_id)
+        rt = get_runtime()
+        await rt.make_dirs(user_id, home)
 
         env = {
             "CODEX_HOME": home,
@@ -132,7 +147,7 @@ class CodexLoginManager:
         }
 
         try:
-            proc = await get_runtime().exec(
+            proc = await rt.exec(
                 ExecSpec(
                     tenant=user_id,
                     argv=argv,
@@ -145,8 +160,15 @@ class CodexLoginManager:
                 )
             )
         except FileNotFoundError:
-            shutil.rmtree(home, ignore_errors=True)
+            if reauth_credential_id is None:
+                await remove_codex_home(user_id, credential_id)
             raise RuntimeError("Could not launch the `codex` CLI for sign-in.")
+        except RuntimeOffline:
+            # Answered as a 503 with the provider's reason (main.py); the
+            # home made for this attempt goes with it.
+            if reauth_credential_id is None:
+                await remove_codex_home(user_id, credential_id)
+            raise
 
         loop = asyncio.get_running_loop()
         session = CodexLoginSession(
@@ -157,6 +179,7 @@ class CodexLoginManager:
             _proc=proc,
             _created_at=loop.time(),
             user_id=user_id,
+            reauth=reauth_credential_id is not None,
         )
         session._task = asyncio.create_task(self._drive(session))
         # Scrape happens asynchronously — `start` returns immediately so the
@@ -205,7 +228,12 @@ class CodexLoginManager:
         rc = await proc.wait()
         if session.state == CodexLoginState.cancelled:
             return
-        auth_ok = os.path.exists(os.path.join(session.codex_home, "auth.json"))
+        try:
+            auth_ok = await get_runtime().exists(
+                session.user_id, posixpath.join(session.codex_home, "auth.json")
+            )
+        except RuntimeOffline:
+            auth_ok = False
         if rc == 0 and auth_ok:
             session.state = CodexLoginState.success
             logger.info("Codex login %s: success", session.id)
@@ -246,7 +274,8 @@ class CodexLoginManager:
         session.message = message
         _kill_process_group(session._proc)
         # Clean up so a half-written CODEX_HOME can't masquerade as valid.
-        shutil.rmtree(session.codex_home, ignore_errors=True)
+        if not session.reauth:
+            await remove_codex_home(session.user_id, session.credential_id)
         logger.info("Codex login %s: error — %s", session.id, message)
 
     async def cancel(self, login_id: str) -> None:
@@ -259,7 +288,8 @@ class CodexLoginManager:
         session.message = "cancelled by user"
         _kill_process_group(session._proc)
         await self._reap(session)
-        shutil.rmtree(session.codex_home, ignore_errors=True)
+        if not session.reauth:
+            await remove_codex_home(session.user_id, session.credential_id)
         logger.info("Codex login %s: cancelled", login_id)
 
     def get(self, login_id: str) -> CodexLoginSession | None:

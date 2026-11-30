@@ -70,7 +70,7 @@ def _usable_codex_credential() -> str | None:
     """A directory-backed codex credential id for this test's isolated
     `codex_home_dir`, or None if the box has no working codex sign-in.
 
-    A codex credential *is* its directory (`codex_home_for(id)`), so the
+    A codex credential *is* its directory (`codex_home_for(owner, id)`), so the
     credential is a symlink to the working home rather than a copy: a copy
     would be a second holder of the same refresh token, and the first refresh
     through either would invalidate the other. Not cached — `codex_home_dir`
@@ -80,7 +80,7 @@ def _usable_codex_credential() -> str | None:
     home = _usable_codex_home()
     if home is None:
         return None
-    link = codex_home_for(_TEST_CREDENTIAL)
+    link = codex_home_for(None, _TEST_CREDENTIAL)
     os.makedirs(os.path.dirname(link), exist_ok=True)
     if not os.path.lexists(link):
         os.symlink(home, link)

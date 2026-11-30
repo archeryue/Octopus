@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import json
 import mimetypes
-import os
 from collections.abc import AsyncIterator
 from urllib.parse import unquote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 
 from .. import deps
 from ..app_agent import AppAgentError, app_agent_manager
@@ -48,6 +47,8 @@ from ..models import (
     ApplicationUpdate,
     PinOrderRequest,
 )
+from ..runtime import get_runtime
+from .responses import runtime_file_response
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
 static_router = APIRouter(tags=["applications"])
@@ -73,7 +74,7 @@ def _get_manager() -> ApplicationManager:
     return _manager
 
 
-def _read(row: dict) -> ApplicationRead:
+async def _read(row: dict) -> ApplicationRead:
     """One application row as the API shape, with its live backend state.
 
     The backend isn't a column — it's a running process the supervisor knows
@@ -84,7 +85,7 @@ def _read(row: dict) -> ApplicationRead:
     return ApplicationRead(
         **row,
         backend=ApplicationBackend(
-            **backend_supervisor.describe(row["id"], row["app_dir"])
+            **await backend_supervisor.describe(row["id"], row["app_dir"], row.get("user_id"))
         ),
     )
 
@@ -107,7 +108,7 @@ async def list_applications(
     rows = await _get_manager().list_applications(
         only_archived=archived, user_id=user_id
     )
-    return [_read(a) for a in rows]
+    return [await _read(a) for a in rows]
 
 
 @router.post("", response_model=ApplicationRead, status_code=status.HTTP_201_CREATED)
@@ -127,7 +128,7 @@ async def create_application(
         )
     except ApplicationError as e:
         raise _http_error(e)
-    return _read(app_row)
+    return await _read(app_row)
 
 
 @router.put("/pin-order", response_model=list[ApplicationRead])
@@ -140,7 +141,7 @@ async def reorder_application_pins(
         rows = await _get_manager().reorder_pins(req.ids, user_id)
     except ApplicationError as e:
         raise _http_error(e)
-    return [_read(a) for a in rows]
+    return [await _read(a) for a in rows]
 
 
 @router.get("/{app_id}", response_model=ApplicationRead)
@@ -148,7 +149,7 @@ async def get_application(
     app_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
     try:
-        return _read(await _get_manager().get_application(app_id, user_id))
+        return await _read(await _get_manager().get_application(app_id, user_id))
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -168,7 +169,7 @@ async def update_application(
         )
     except ApplicationError as e:
         raise _http_error(e)
-    return _read(row)
+    return await _read(row)
 
 
 @router.post("/{app_id}/build", response_model=ApplicationRead)
@@ -183,7 +184,7 @@ async def build_application(
         row = await _get_manager().request_build(app_id, req.prompt, user_id)
     except ApplicationError as e:
         raise _http_error(e)
-    return _read(row)
+    return await _read(row)
 
 
 @router.post("/{app_id}/archive", response_model=ApplicationRead)
@@ -191,7 +192,7 @@ async def archive_application(
     app_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
     try:
-        return _read(await _get_manager().set_archived(app_id, True, user_id))
+        return await _read(await _get_manager().set_archived(app_id, True, user_id))
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -201,7 +202,7 @@ async def unarchive_application(
     app_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
     try:
-        return _read(await _get_manager().set_archived(app_id, False, user_id))
+        return await _read(await _get_manager().set_archived(app_id, False, user_id))
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -212,7 +213,7 @@ async def pin_application(
 ):
     """Put the application in the sidebar, at the bottom of the pinned ones."""
     try:
-        return _read(await _get_manager().set_pinned(app_id, True, user_id))
+        return await _read(await _get_manager().set_pinned(app_id, True, user_id))
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -223,7 +224,7 @@ async def unpin_application(
 ):
     """Take the application out of the sidebar. It keeps serving."""
     try:
-        return _read(await _get_manager().set_pinned(app_id, False, user_id))
+        return await _read(await _get_manager().set_pinned(app_id, False, user_id))
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -299,7 +300,7 @@ async def _viewer(request: Request, app_id: str) -> str | None:
     return user_id
 
 
-async def _serve(request: Request, app_id: str, path: str) -> FileResponse:
+async def _serve(request: Request, app_id: str, path: str) -> Response:
     viewer = await _viewer(request, app_id)
     try:
         row = await _get_manager().get_application(
@@ -308,16 +309,21 @@ async def _serve(request: Request, app_id: str, path: str) -> FileResponse:
     except ApplicationError as e:
         raise _http_error(e)
 
-    target = resolve_within(row["app_dir"], path or "")
+    # The app's files are in its owner's runtime (runtime-providers.md §12).
+    owner = row.get("user_id")
+    rt = get_runtime()
+    target = await resolve_within(owner, row["app_dir"], path or "")
     # A traversal attempt is a 404, not a 403: refusing differently would
     # confirm what exists outside the application directory.
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
-    if os.path.isdir(target):
-        target = resolve_within(target, row["entrypoint"])
+    st = await rt.stat(owner, target)
+    if st is not None and st.kind == "dir":
+        target = await resolve_within(owner, target, row["entrypoint"])
         if target is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
-    if not os.path.isfile(target):
+        st = await rt.stat(owner, target)
+    if st is None or st.kind != "file":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
 
     media_type = mimetypes.guess_type(target)[0] or "application/octet-stream"
@@ -331,9 +337,8 @@ async def _serve(request: Request, app_id: str, path: str) -> FileResponse:
     cache = "no-store"
     if row.get("icon_src") and path.lstrip("/") == row["icon_src"].lstrip("/"):
         cache = "public, max-age=300"
-    return FileResponse(
-        target,
-        media_type=media_type,
+    return await runtime_file_response(
+        request, owner, target, media_type=media_type, stat=st,
         headers={"Cache-Control": cache},
     )
 

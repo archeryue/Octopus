@@ -250,12 +250,13 @@ class DelegationManager:
         if caller_rec is not None and caller_rec.state == "running":
             caller_rec._awaiting_sub_relay = True
 
-        composed = self._compose_initial_prompt(
+        composed = await self._compose_initial_prompt(
             parent_name=parent_name,
             parent_session_id=parent.id,
             request=request,
             files=files or [],
             working_dir=parent.working_dir,
+            tenant=parent.user_id,
         )
         try:
             await self.session_mgr.start_message(child.id, composed)
@@ -682,7 +683,7 @@ class DelegationManager:
                 status_code=409,
             )
 
-    def _compose_initial_prompt(
+    async def _compose_initial_prompt(
         self,
         *,
         parent_name: str,
@@ -690,6 +691,7 @@ class DelegationManager:
         request: str,
         files: list[str],
         working_dir: str,
+        tenant: str | None,
     ) -> str:
         """The child's first user message. Names the caller, ships the
         request verbatim, and optionally lists files the parent flagged
@@ -699,7 +701,8 @@ class DelegationManager:
         absolute paths pass through unchanged; relative ones get joined
         to the working dir. We also check existence and clearly flag
         missing entries — better the child sees ``(not found)`` than a
-        misleading absolute path that doesn't exist on disk.
+        misleading absolute path that doesn't exist on disk. Both on the
+        runtime's disk (``tenant``'s), where the files are.
 
         We do NOT include any of the parent's transcript — that's a
         deliberate scope/privacy boundary (plan §2).
@@ -712,8 +715,11 @@ class DelegationManager:
         agent about this so it completes all work in this turn rather than
         sending a preliminary "I'll start" reply and deferring to a second
         turn that will never be delivered."""
-        from pathlib import Path
+        import posixpath
 
+        from .runtime import get_runtime
+
+        rt = get_runtime()
         lines = [
             f"You were asked by agent **{parent_name}** "
             f"(session `{parent_session_id}`) to handle a task on their behalf.",
@@ -743,20 +749,17 @@ class DelegationManager:
                 "The caller flagged these files as relevant "
                 f"(paths resolved against `{working_dir}`):"
             )
-            base = Path(working_dir)
             for raw in files:
-                resolved = (
-                    Path(raw) if Path(raw).is_absolute() else base / raw
-                )
+                joined = raw if posixpath.isabs(raw) else posixpath.join(working_dir, raw)
                 try:
-                    resolved = resolved.resolve()
-                except OSError:
+                    resolved = await rt.realpath(tenant, joined)
+                except (OSError, ValueError):
                     # Path resolution failed (e.g. permission error
                     # walking a symlink); surface the raw form so the
                     # child still sees what the parent meant.
                     lines.append(f"- {raw}  (could not resolve)")
                     continue
-                if resolved.exists():
+                if await rt.exists(tenant, resolved):
                     lines.append(f"- {resolved}")
                 else:
                     lines.append(f"- {resolved}  (not found)")

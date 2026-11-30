@@ -6,10 +6,8 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
-from ..config import settings
 from ..database import Database
 from ..harness import (
     HarnessCredential,
@@ -68,27 +66,6 @@ class ForkError(Exception):
         super().__init__(message)
         self.reason = reason
         self.status_code = status_code
-
-
-def resolve_working_dir(working_dir: str | None) -> str:
-    """Freeze a session's working directory to an ABSOLUTE path at creation.
-
-    A session's conversation + memory live under a path Claude derives from
-    its working directory (``projects/<cwd-slug>/``). If we stored the dir
-    relative (``.``, ``Octopus``), the slug would be re-resolved against the
-    *server process's* cwd on every turn — so the storage location would
-    depend on where/how the server happens to be launched. That ambient
-    coupling silently relocates (and orphans) a session's history whenever
-    the server's cwd differs: a manual launch from another dir, an edited
-    systemd unit, or a cloud deployment with a different pwd.
-
-    Resolving to absolute once, here, removes ``os.getcwd()`` from the
-    equation forever after: the slug becomes a pure function of session-owned
-    data. Relative input is interpreted against the server cwd this one time
-    (the natural meaning of a path the caller typed), then frozen.
-    """
-    raw = working_dir or settings.default_working_dir
-    return str(Path(raw).expanduser().resolve())
 
 
 def _session_fork_kwargs(row: dict[str, Any]) -> dict[str, Any]:
@@ -714,6 +691,19 @@ class SessionManagerBase:
             return False
         rows = await self.db.load_sessions(include_archived=True, user_id=user_id)
         return any(row["id"] == session_id for row in rows)
+
+    async def session_tenant(self, session_id: str, user_id: str | None) -> str | None:
+        """Whose runtime holds a session's files — its owner's. The caller's
+        account when it has one (the routes have already checked the session
+        is theirs), else the row's, else the pre-accounts install's (None)."""
+        if user_id is not None:
+            return user_id
+        live = self.sessions.get(session_id)
+        if live is not None:
+            return live.user_id
+        if self.db is None:
+            return None
+        return await self.db.session_owner(session_id)
 
     def adopt_orphan_sessions(self, user_id: str) -> int:
         """Give every live session with no owner to `user_id`.

@@ -12,12 +12,16 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from ..child_env import agent_env
 from ..config import settings
 from ..workspace import UserPaths, confine, paths_for
-from .base import BaseEnv, ExecSpec, Exposed, TenantId
+from .base import BaseEnv, DirEntry, ExecSpec, Exposed, FileStat, HistoryRow, TenantId
+from .local_files import LocalFiles
+from .local_history import LocalHistory
 
 _STDIN = {
     "devnull": asyncio.subprocess.DEVNULL,
@@ -138,9 +142,30 @@ def _free_port() -> int:
 
 
 class LocalRuntime:
-    """Every tenant's work as a child of this process, on this box."""
+    """Every tenant's work as a child of this process, on this box.
+
+    Its files are this box's disk and its history one SQLite file per tenant
+    (`UserPaths.history`). It is never offline: the box it would be reaching
+    is the one it is running on."""
 
     name = "local"
+
+    def __init__(self) -> None:
+        self._files = LocalFiles()
+        self._history = LocalHistory(lambda tenant: paths_for(tenant).history)
+
+    async def start(self) -> None:
+        """Nothing to connect to."""
+
+    async def close(self) -> None:
+        """Commit and close every tenant's history file."""
+        await self._history.close()
+
+    def close_now(self) -> None:
+        """`close`, synchronously — for a test harness between tests, where
+        the loop that last touched a file may already be gone. Files reopen
+        on next use."""
+        self._history.close_sync()
 
     async def ensure(self, tenant: TenantId) -> None:
         """The box is already there."""
@@ -173,11 +198,105 @@ class LocalRuntime:
     def paths(self, tenant: TenantId) -> UserPaths:
         return paths_for(tenant)
 
-    def confine(
+    async def confine(
         self,
         requested: str | None,
         tenant: TenantId,
         *,
         extra_roots: list[str] | None = None,
     ) -> str:
-        return confine(requested, user_id=tenant, extra_roots=extra_roots)
+        return await asyncio.to_thread(
+            confine, requested, user_id=tenant, extra_roots=extra_roots
+        )
+
+    # ------------------------------------------------------------- files
+
+    async def home(self, tenant: TenantId) -> str:
+        return base_env("agent").get("HOME") or str(Path.home())
+
+    async def getenv(self, tenant: TenantId, name: str) -> str | None:
+        return base_env("agent").get(name)
+
+    async def stat(self, tenant: TenantId, path: str) -> FileStat | None:
+        return await self._files.stat(path)
+
+    async def realpath(self, tenant: TenantId, path: str) -> str:
+        return await self._files.realpath(path)
+
+    async def read_file(
+        self, tenant: TenantId, path: str, *, offset: int = 0, length: int = -1
+    ) -> bytes:
+        return await self._files.read_file(path, offset=offset, length=length)
+
+    async def write_file(
+        self, tenant: TenantId, path: str, data: bytes, *, mode: int | None = None
+    ) -> None:
+        await self._files.write_file(path, data, mode=mode)
+
+    async def append_file(self, tenant: TenantId, path: str, data: bytes) -> None:
+        await self._files.append_file(path, data)
+
+    async def list_dir(self, tenant: TenantId, path: str) -> list[DirEntry]:
+        return await self._files.list_dir(path)
+
+    async def glob(self, tenant: TenantId, root: str, pattern: str) -> list[str]:
+        return await self._files.glob(root, pattern)
+
+    async def make_dirs(self, tenant: TenantId, path: str) -> None:
+        await self._files.make_dirs(path)
+
+    async def remove(self, tenant: TenantId, path: str, *, recursive: bool = False) -> bool:
+        return await self._files.remove(path, recursive=recursive)
+
+    async def copy(self, tenant: TenantId, src: str, dst: str) -> None:
+        await self._files.copy(src, dst)
+
+    async def rename(self, tenant: TenantId, src: str, dst: str) -> None:
+        await self._files.rename(src, dst)
+
+    # ----------------------------------------------------------- history
+
+    async def history_append(
+        self, tenant: TenantId, session_id: str, rows: Sequence[HistoryRow]
+    ) -> None:
+        await self._history.append(tenant, session_id, rows)
+
+    async def history_read(
+        self,
+        tenant: TenantId,
+        session_id: str,
+        *,
+        max_seq: int | None = None,
+        limit: int = 0,
+        offset: int = 0,
+        newest_first: bool = False,
+    ) -> list[HistoryRow]:
+        return await self._history.read(
+            tenant, session_id, max_seq=max_seq, limit=limit, offset=offset,
+            newest_first=newest_first,
+        )
+
+    async def history_count(self, tenant: TenantId, session_id: str) -> int:
+        return await self._history.count(tenant, session_id)
+
+    async def history_last(self, tenant: TenantId) -> dict[str, HistoryRow]:
+        return await self._history.last(tenant)
+
+    async def history_copy(self, tenant: TenantId, src: str, dst: str, *, max_seq: int) -> int:
+        return await self._history.copy(tenant, src, dst, max_seq=max_seq)
+
+    async def history_set_attachments(
+        self, tenant: TenantId, session_id: str, seq: int, attachments: list[dict[str, Any]]
+    ) -> None:
+        await self._history.set_attachments(tenant, session_id, seq, attachments)
+
+    async def history_delete(
+        self, tenant: TenantId, session_id: str, *, from_seq: int | None = None
+    ) -> None:
+        await self._history.delete(tenant, session_id, from_seq=from_seq)
+
+    async def history_sessions(self, tenant: TenantId) -> list[str]:
+        return await self._history.sessions(tenant)
+
+    async def history_flush(self, tenant: TenantId) -> None:
+        await self._history.flush(tenant)

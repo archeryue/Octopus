@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import posixpath
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
+from ..runtime import get_runtime
 from .events import HarnessCredential, HarnessEvent, SubagentUpdate
 from .harness import Harness
 from .login import LoginMethod
@@ -35,6 +35,7 @@ from .profile import (
     WebCapability,
 )
 from .registry import register
+from .run import oneshot_cwd
 
 logger = logging.getLogger(__name__)
 
@@ -554,7 +555,7 @@ def build_oneshot_argv(ctx: OneShotContext) -> tuple[list[str], dict[str, Any]]:
     # What this turn adds; the runtime supplies the base (runtime-providers.md §4).
     env: dict[str, str] = {}
     _apply_home_dir(env, ctx.credential)
-    return argv, {"cwd": ctx.working_dir or os.getcwd(), "env": env}
+    return argv, {"cwd": ctx.working_dir or oneshot_cwd(ctx), "env": env}
 
 
 def parse_oneshot_stdout(stdout: str) -> str:
@@ -595,55 +596,66 @@ async def _fork_prepare_replay(
     return ForkArtifact(resume_id=None, needs_replay=True)
 
 
-def _codex_sessions_dir(credential: Any) -> Path:
+async def _codex_sessions_dir(tenant: str | None, credential: Any) -> str:
     """CODEX_HOME/sessions — codex's rollout store (date-partitioned files named
     ``rollout-<ts>-<id>.jsonl``). The id is cwd-independent, so a copy resumes
-    from anywhere. Uses the credential's CODEX_HOME, else the host default
-    ~/.codex."""
-    home = (
-        credential.home_dir
-        if credential is not None and getattr(credential, "home_dir", None)
-        else os.path.join(os.path.expanduser("~"), ".codex")
-    )
-    return Path(home) / "sessions"
+    from anywhere. Uses the credential's CODEX_HOME, else the tenant runtime's
+    default ``~/.codex`` (runtime-providers.md §5: the CLI's state is where the
+    CLI ran)."""
+    if credential is not None and getattr(credential, "home_dir", None):
+        home = credential.home_dir
+    else:
+        home = posixpath.join(await get_runtime().home(tenant), ".codex")
+    return posixpath.join(home, "sessions")
 
 
-def _rollout_meta_id(p: Path) -> str | None:
+#: A rollout's first record (`session_meta`) carries the base instructions, so
+#: it can run to tens of kilobytes; read in chunks up to this much for it.
+_META_CHUNK = 64 * 1024
+_META_LIMIT = 8 * 1024 * 1024
+
+
+async def _rollout_meta_id(tenant: str | None, path: str) -> str | None:
     """The `session_meta.payload.id` of a rollout (its first line), or None."""
+    rt = get_runtime()
+    head = b""
     try:
-        with p.open() as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                d = json.loads(line)
-                if d.get("type") == "session_meta":
-                    return (d.get("payload") or {}).get("id")
-                return None  # session_meta is the first record
+        while b"\n" not in head and len(head) < _META_LIMIT:
+            chunk = await rt.read_file(tenant, path, offset=len(head), length=_META_CHUNK)
+            if not chunk:
+                break
+            head += chunk
+        for line in head.decode("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            d = json.loads(line)
+            if d.get("type") == "session_meta":
+                return (d.get("payload") or {}).get("id")
+            return None  # session_meta is the first record
     except (OSError, json.JSONDecodeError):
         return None
     return None
 
 
-def _find_rollout(sessions_dir: Path, resume_id: str) -> Path | None:
+async def _find_rollout(tenant: str | None, sessions_dir: str, resume_id: str) -> str | None:
     """Locate the rollout whose `session_meta.id` == resume_id. The filename
     usually embeds the id, but since this also drives DELETION we CONFIRM against
     session_meta before returning a match (Vera review) — never delete on a mere
     filename-substring hit."""
-    if not sessions_dir.is_dir():
-        return None
+    rt = get_runtime()
     # Fast path: filename contains the id — confirm before trusting it.
-    for p in sessions_dir.rglob(f"*{resume_id}*.jsonl"):
-        if _rollout_meta_id(p) == resume_id:
+    for p in await rt.glob(tenant, sessions_dir, f"**/*{resume_id}*.jsonl"):
+        if await _rollout_meta_id(tenant, p) == resume_id:
             return p
     # Fallback: scan every rollout's session_meta.
-    for p in sessions_dir.rglob("rollout-*.jsonl"):
-        if _rollout_meta_id(p) == resume_id:
+    for p in await rt.glob(tenant, sessions_dir, "**/rollout-*.jsonl"):
+        if await _rollout_meta_id(tenant, p) == resume_id:
             return p
     return None
 
 
-def _canonical_rollout_path(sessions_dir: Path, thread_id: str) -> Path:
+def _canonical_rollout_path(sessions_dir: str, thread_id: str) -> str:
     """Where codex itself would put a rollout started now:
     ``sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<id>.jsonl``, local time.
 
@@ -652,17 +664,38 @@ def _canonical_rollout_path(sessions_dir: Path, thread_id: str) -> Path:
     canonical rollout filename") — so a copy named anything else is a fork that
     cannot take its first turn."""
     now = datetime.now()
-    return (
-        sessions_dir
-        / now.strftime("%Y")
-        / now.strftime("%m")
-        / now.strftime("%d")
-        / f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{thread_id}.jsonl"
+    return posixpath.join(
+        sessions_dir,
+        now.strftime("%Y"),
+        now.strftime("%m"),
+        now.strftime("%d"),
+        f"rollout-{now.strftime('%Y-%m-%dT%H-%M-%S')}-{thread_id}.jsonl",
     )
+
+
+def _rewrite_rollout(data: bytes, *, parent_resume_id: str, new_resume_id: str) -> bytes:
+    """The parent's rollout as the fork's: `session_meta.id` -> the new id.
+    A line that is not JSON is kept; blank lines are dropped."""
+    out = []
+    for raw in data.decode("utf-8", errors="surrogateescape").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            out.append(line)
+            continue
+        if d.get("type") == "session_meta" and isinstance(d.get("payload"), dict):
+            if d["payload"].get("id") == parent_resume_id:
+                d["payload"]["id"] = new_resume_id
+        out.append(json.dumps(d))
+    return ("\n".join(out) + "\n").encode("utf-8", errors="surrogateescape") if out else b""
 
 
 async def _fork_copy(
     *,
+    user_id: str | None,
     parent_working_dir: str,
     parent_resume_id: str | None,
     parent_credential: Any = None,
@@ -674,40 +707,26 @@ async def _fork_copy(
     `new_resume_id`, so the fork resumes the whole conversation natively — no
     history replay. Codex resume is by id (cwd-independent), so the copied
     working dir is irrelevant here. Falls back to replay when the parent has no
-    rollout yet (never ran a turn)."""
+    rollout yet (never ran a turn).
+
+    Through the runtime's file operations (runtime-providers.md §10 step 9);
+    `write_file` is atomic, so a crash mid-copy cannot leave half a rollout
+    that later looks resumable."""
     from .fork import ForkArtifact
 
     if not parent_resume_id:
         return ForkArtifact(resume_id=None, needs_replay=True)
-    sessions = _codex_sessions_dir(parent_credential)
-    src = _find_rollout(sessions, parent_resume_id)
+    rt = get_runtime()
+    sessions = await _codex_sessions_dir(user_id, parent_credential)
+    src = await _find_rollout(user_id, sessions, parent_resume_id)
     if src is None:
         return ForkArtifact(resume_id=None, needs_replay=True)
-
-    dest = _canonical_rollout_path(sessions, new_resume_id)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    # Temp + atomic rename so a crash mid-copy can't leave a half-written
-    # rollout that later looks resumable (Vera review).
-    tmp = dest.with_suffix(".jsonl.tmp")
-    try:
-        with src.open() as fin, tmp.open("w") as fout:
-            for line in fin:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    fout.write(line + "\n")
-                    continue
-                if d.get("type") == "session_meta" and isinstance(d.get("payload"), dict):
-                    if d["payload"].get("id") == parent_resume_id:
-                        d["payload"]["id"] = new_resume_id
-                fout.write(json.dumps(d) + "\n")
-        os.replace(tmp, dest)
-    except Exception:
-        tmp.unlink(missing_ok=True)  # don't leave partial temp junk behind
-        raise
+    copied = _rewrite_rollout(
+        await rt.read_file(user_id, src),
+        parent_resume_id=parent_resume_id,
+        new_resume_id=new_resume_id,
+    )
+    await rt.write_file(user_id, _canonical_rollout_path(sessions, new_resume_id), copied)
     return ForkArtifact(resume_id=new_resume_id, needs_replay=False)
 
 
@@ -716,6 +735,7 @@ async def _fork_cleanup(
     resume_id_hint: str | None,
     fork_id: str,
     *,
+    user_id: str | None,
     credential: Any = None,
 ) -> None:
     """Remove a copied rollout left by an incomplete full-copy saga. Rollouts
@@ -724,27 +744,23 @@ async def _fork_cleanup(
     named by the hint exists)."""
     if not resume_id_hint:
         return
-    sessions = _codex_sessions_dir(credential)
+    rt = get_runtime()
+    sessions = await _codex_sessions_dir(user_id, credential)
     # Target the COPY's deterministic name (`_fork_copy` wrote
     # rollout-<ts>-<id>.jsonl; builds before codex 0.164 wrote
-    # rollout-fork-<id>.jsonl, which the same pattern matches) directly — NOT the read-based `_find_rollout`,
-    # whose session_meta read could fail and make a present-but-unreadable
-    # rollout look absent, so cleanup "succeeds" and the row is deleted, leaking
-    # it (Vera review). A name match needs no read.
-    if not sessions.is_dir():
-        return
-    for copied in sessions.rglob(f"rollout-*-{resume_id_hint}.jsonl"):
+    # rollout-fork-<id>.jsonl, which the same pattern matches) directly — NOT
+    # the read-based `_find_rollout`, whose session_meta read could fail and
+    # make a present-but-unreadable rollout look absent, so cleanup "succeeds"
+    # and the row is deleted, leaking it (Vera review). A name match needs no
+    # read.
+    for copied in await rt.glob(user_id, sessions, f"**/rollout-*-{resume_id_hint}.jsonl"):
         try:
-            copied.unlink()
-        except FileNotFoundError:
-            pass  # already gone — idempotent
+            await rt.remove(user_id, copied)  # False when already gone: idempotent
         except OSError:
             # RE-RAISE: a returning cleanup is read as success and the caller
             # then deletes the DB row, which would strand this rollout. Keep the
             # row by surfacing the failure for a later retry.
-            logger.exception(
-                "fork %s: failed to remove copied rollout %s", fork_id, copied
-            )
+            logger.exception("fork %s: failed to remove copied rollout %s", fork_id, copied)
             raise
 
 
@@ -788,14 +804,12 @@ class _DeviceLoginDriver:
 
         await codex_login_manager.cancel(login_id)
 
-    def cleanup_credential(self, credential_id: str) -> None:
+    async def cleanup_credential(self, tenant: str | None, credential_id: str) -> None:
         # A Codex credential IS its CODEX_HOME dir (auth.json + token) — remove
-        # it so deletion actually revokes local access.
-        import shutil
+        # it, in the owner's runtime, so deletion actually revokes access.
+        from ..codex_login import remove_codex_home
 
-        from ..codex_login import codex_home_for
-
-        shutil.rmtree(codex_home_for(credential_id), ignore_errors=True)
+        await remove_codex_home(tenant, credential_id)
 
 
 # ------------------------------------------------------------------ profile
