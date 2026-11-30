@@ -139,6 +139,13 @@ test.describe("Sidebar pins", () => {
     // then travel in steps so the sortable sees the pointer pass over rows.
     const from = (await row(page, PIN_C).boundingBox())!;
     const to = (await row(page, PIN_A).boundingBox())!;
+    // The sidebar shows the new order before the server has it (optimistic),
+    // so "the order survives a reload" has to reload after the save is
+    // answered — not merely after it shows. Reloading on the optimistic order
+    // raced the PUT, and under load the reload won.
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/api/agents/pin-order") && r.request().method() === "PUT"
+    );
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 - 10, {
@@ -150,6 +157,7 @@ test.describe("Sidebar pins", () => {
     await expect.poll(() => ownOrder(page)).toEqual([PIN_C, PIN_A, PIN_B]);
     // A drag is not a click: nothing unfolded.
     await expect(row(page, PIN_C)).not.toHaveClass(/expanded/);
+    expect((await saved).ok()).toBe(true);
 
     await page.reload();
     await expect(page.locator(".agent-list-header h2")).toHaveText("Agents");
