@@ -29,8 +29,7 @@ what each was used for.
 
 - A **Runtime** is where a session *lives*: the harness CLI runs there and keeps
   its transcript there. It is the agent's brain
-  ([`runtime-providers.md`](https://github.com/archeryue/Octopus/blob/runtime-provider/docs/plans/runtime-providers.md),
-  on the `runtime-provider` branch).
+  ([`runtime-providers.md`](runtime-providers.md)).
 - A **Device** is a machine an agent *reaches out to* from its runtime, to run a
   command, move a file, or forward a port. It is the agent's hands.
 

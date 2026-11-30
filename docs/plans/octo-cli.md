@@ -72,8 +72,8 @@ The bearer reaches the process as `OCTO_TOKEN` and the base URL as
 builds the MCP entries, and the base URL is the runtime's `callback_base` — the
 server as seen from wherever the session runs. That is already a designed
 direction of the Runtime interface
-([`runtime-providers.md`](https://github.com/archeryue/Octopus/blob/runtime-provider/docs/plans/runtime-providers.md)
-§7, on the `runtime-provider` branch), so `octo` works unchanged on the local
+([`runtime-providers.md`](runtime-providers.md)
+§7), so `octo` works unchanged on the local
 box and inside a tenant's VM.
 
 ### 2.3 Permissions
@@ -142,7 +142,7 @@ interface layer, so even operational reads stop opening the database.
   ships in the same Python package first, as a second console script.
 - It is designed to become a **single static binary** later. A copy in every
   tenant VM image costs a few MB and no interpreter
-  ([`runtime-providers.md`](https://github.com/archeryue/Octopus/blob/runtime-provider/docs/plans/runtime-providers.md)).
+  ([`runtime-providers.md`](runtime-providers.md)).
   The interface is the contract, so the client's language can change without
   any consumer noticing.
 

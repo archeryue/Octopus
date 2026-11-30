@@ -138,23 +138,21 @@ rule, on write *and* on use", §7.1):
 
 ## 2. The Runtime architecture
 
-Plan: [`runtime-providers.md`](https://github.com/archeryue/Octopus/blob/runtime-provider/docs/plans/runtime-providers.md),
-on the `runtime-provider` branch; the platform side is
+Plan: [`runtime-providers.md`](plans/runtime-providers.md); the platform side is
 [Octopus-Runtime](https://github.com/archeryue/Octopus-Runtime) `docs/design.md`.
 
-- **Done on the branch:**
+- **Done** (merged to `main` 2026-11-30, all suites green):
   - steps 1–7: the `Runtime` interface, `LocalRuntime`, every spawn site through
     `exec()`, `expose` / `callback_base`, `confine` / `paths`, the ensure/release
     lifecycle;
-  - the conformance suite.
-- **Remaining:**
-  - Rebase `runtime-provider` onto `main` and merge, keeping all suites green.
-  - **The base environment** (decided 2026-11-28, replacing step 8's
+  - the conformance suite, functional and isolation tiers;
+  - **the base environment** (decided 2026-11-28, replacing step 8's
     allowlist): the runtime supplies a child's base environment and callers
-    pass only what Octopus adds. `LocalRuntime`'s base is `main`'s
+    pass only what Octopus adds. `LocalRuntime`'s base is
     `child_env.agent_env()`, so nothing changes on one box; a remote provider
     uses its own machine's, and the server's environment never leaves the
-    server. Implemented with the rebase.
+    server.
+- **Remaining:**
   - **Step 9** — fork as a runtime step.
   - **`runtime-1.1` file operations**, implemented in `LocalRuntime` first: the
     largest gap for any remote provider.

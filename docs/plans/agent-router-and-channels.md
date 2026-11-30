@@ -480,5 +480,4 @@ by a test that fails on regression.
   batching data says it scales further than expected.
 - Agent-to-agent communication across installs or accounts.
 - Compute / state / environment separation, owned by
-  [`runtime-providers.md`](https://github.com/archeryue/Octopus/blob/runtime-provider/docs/plans/runtime-providers.md)
-  (on the `runtime-provider` branch) and Octopus-Runtime.
+  [`runtime-providers.md`](runtime-providers.md) and Octopus-Runtime.

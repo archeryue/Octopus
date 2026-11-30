@@ -5,7 +5,8 @@
 > The execution layer becomes an interface with two implementations — the
 > local one Octopus has always had, and whatever the cloud version brings
 > (the first being [Octopus-Runtime](https://github.com/archeryue/Octopus-Runtime)).
-> Nothing is built yet.
+> The interface, `LocalRuntime` and the conformance suite are on `main`
+> (§10, steps 1–7 and the base environment); no other provider exists yet.
 
 [`multi-tenancy.md`](multi-tenancy.md) §2 chose the lowest rung of isolation on
 purpose, and recorded what replaces it: *"C — Container or VM per tenant — real
