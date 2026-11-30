@@ -4,19 +4,21 @@ import {
   IconArchive,
   IconArrowUp,
   IconExternalLink,
+  IconLayoutSidebarRight,
   IconMessage,
   IconMessages,
   IconRefresh,
   IconWand,
 } from "@tabler/icons-react";
 import {
-  applicationUrl,
+  appTargetUrl,
   archiveApplication,
   buildApplication,
   primeAppCookie,
 } from "../api/applications";
 import { selectSession } from "../lib/selectSession";
 import { useSessionStore } from "../stores/sessionStore";
+import { usePanelStore } from "../stores/panelStore";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
 import {
@@ -48,6 +50,8 @@ export function ApplicationView({
   const token = useSessionStore((s) => s.token);
   const applications = useSessionStore((s) => s.applications);
   const activeApplicationId = useSessionStore((s) => s.activeApplicationId);
+  const target = useSessionStore((s) => s.activeApplicationTarget);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const agents = useSessionStore((s) => s.agents);
   const upsertApplication = useSessionStore((s) => s.upsertApplication);
   const removeApplication = useSessionStore((s) => s.removeApplication);
@@ -106,8 +110,8 @@ export function ApplicationView({
   }, [status]);
 
   const src = useMemo(
-    () => (app ? applicationUrl(app.id, nonce) : ""),
-    [app, nonce]
+    () => (app ? appTargetUrl(app.id, target, nonce) : ""),
+    [app, target, nonce]
   );
 
   if (!app) {
@@ -132,6 +136,16 @@ export function ApplicationView({
     } catch {
       // The WS event would have done this too; leave the view as-is.
     }
+  };
+
+  // Back to the conversation, with this app at this page beside it
+  // (apps-in-the-conversation.md §5.2).
+  const openBeside = () => {
+    if (!activeSessionId) return;
+    usePanelStore
+      .getState()
+      .open(activeSessionId, { app: app.id, target, title: app.name });
+    useSessionStore.getState().showChat();
   };
 
   const openBuildSession = () => {
@@ -208,9 +222,19 @@ export function ApplicationView({
             >
               <IconRefresh size={16} />
             </button>
+            {activeSessionId && app.status === "ready" && (
+              <button
+                className="btn-application-beside inline-flex size-8 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-950"
+                onClick={openBeside}
+                title="Open beside the conversation"
+                aria-label="Open beside the conversation"
+              >
+                <IconLayoutSidebarRight size={16} />
+              </button>
+            )}
             <a
               className="btn-application-open-tab inline-flex size-8 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-950"
-              href={applicationUrl(app.id)}
+              href={appTargetUrl(app.id, target)}
               target="_blank"
               rel="noreferrer"
               title="Open in a new tab"

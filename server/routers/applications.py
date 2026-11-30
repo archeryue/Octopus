@@ -26,6 +26,7 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from .. import deps
 from ..app_agent import AppAgentError, app_agent_manager
 from ..app_backends import ABSENT, RUNNING, backend_supervisor
+from ..app_manifest import InvalidTarget, normalize_target, read_manifest
 from ..applications import (
     ApplicationError,
     ApplicationManager,
@@ -45,13 +46,19 @@ from ..models import (
     ApplicationCreate,
     ApplicationRead,
     ApplicationUpdate,
+    AppLink,
+    AppManifest,
+    AppOpenRequest,
+    AppSummary,
     PinOrderRequest,
 )
 from ..runtime import get_runtime
+from ..sessions import SessionManager
 from .responses import runtime_file_response
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
 static_router = APIRouter(tags=["applications"])
+session_router = APIRouter(prefix="/api/sessions", tags=["applications"])
 
 # The cookie the SPA sets before mounting an application's iframe. Scoped to
 # /apps so it never rides along with API or SPA requests.
@@ -242,6 +249,98 @@ async def delete_application(
         )
     except ApplicationError as e:
         raise _http_error(e)
+
+
+@router.get("/{app_id}/manifest", response_model=AppManifest)
+async def application_manifest(
+    app_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
+):
+    """The app's `octopus.json` as read (apps-in-the-conversation.md §4.2) —
+    the side panel asks it how to move an open app to a new page."""
+    try:
+        row = await _get_manager().get_application(app_id, user_id)
+    except ApplicationError as e:
+        raise _http_error(e)
+    return await read_manifest(row.get("user_id"), row["app_dir"])
+
+
+# ------------------------------------------------- an agent's view (§9)
+#
+# Session-scoped, like an agent's own schedules: the caller is the MCP shim
+# inside a turn, and the session is the one thing it is trusted with — the
+# account whose apps it sees is the session's, never a parameter.
+
+
+def _session_or_404(session_manager: SessionManager, session_id: str, user_id: str | None) -> None:
+    if session_manager.get_session(session_id, user_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Session {session_id} not found")
+
+
+def _find_app(rows: list[dict], ref: str) -> dict:
+    """An app by id, else by name (case-insensitive — names are unique among
+    live apps that way, which create and rename enforce). The model usually
+    knows the name the user said; an id from `list` is exact."""
+    ref = ref.strip()
+    by_id = next((r for r in rows if r["id"] == ref), None)
+    if by_id is not None:
+        return by_id
+    by_name = next((r for r in rows if r["name"].strip().lower() == ref.lower()), None)
+    if by_name is not None:
+        return by_name
+    names = ", ".join(repr(r["name"]) for r in rows) or "none"
+    raise HTTPException(
+        status.HTTP_404_NOT_FOUND, f"No app {ref!r}. The apps there are: {names}"
+    )
+
+
+@session_router.get("/{session_id}/apps", response_model=list[AppSummary])
+async def list_session_apps(
+    session_manager: SessionMgr,
+    session_id: str,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """The account's live applications, each with the pages its manifest
+    declares — what `mcp__apps__list` shows the model."""
+    _session_or_404(session_manager, session_id, user_id)
+    rows = await _get_manager().list_applications(user_id=user_id)
+    return [
+        AppSummary(
+            id=r["id"],
+            name=r["name"],
+            description=r.get("description") or "",
+            status=r["status"],
+            links=(await read_manifest(r.get("user_id"), r["app_dir"])).links,
+        )
+        for r in rows
+    ]
+
+
+@session_router.post("/{session_id}/apps/open", response_model=AppLink)
+async def open_session_app(
+    session_manager: SessionMgr,
+    session_id: str,
+    req: AppOpenRequest,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """A link into one of the account's apps, validated — what the
+    conversation renders as a card. Opening it is the user's click; nothing
+    here moves their screen."""
+    _session_or_404(session_manager, session_id, user_id)
+    rows = await _get_manager().list_applications(user_id=user_id)
+    row = _find_app(rows, req.app)
+    try:
+        target = normalize_target(req.target)
+    except InvalidTarget as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+    title = (req.title or "").strip()
+    return AppLink(
+        app=row["id"],
+        target=target,
+        title=title or row["name"],
+        subtitle=row["name"] if title else None,
+    )
 
 
 # ------------------------------------------------------------ static serving

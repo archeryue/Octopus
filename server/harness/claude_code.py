@@ -172,7 +172,11 @@ When the user says "every morning…", "every Monday…", "check this hourly", "
 
 Pass exactly one recurrence: `cron="0 9 * * 1-5"` (5-field crontab, the right choice for clock times), `interval_seconds=1800` (every N seconds, min 60), or `run_at="2026-09-22T15:00"` (once, then it deletes itself). Timezone defaults to the host's; pass `timezone` when the user names another. Write `prompt` self-contained — when it fires, this conversation's context is long gone and nobody is waiting to answer questions.
 
-Related: `mcp__schedule__list()` (ids, next fire times — call it before changing anything), `mcp__schedule__update(schedule_id, enabled=False | cron=… | prompt=…)` (pausing is usually what "stop doing X for now" means), `mcp__schedule__delete(schedule_id)`."""
+Related: `mcp__schedule__list()` (ids, next fire times — call it before changing anything), `mcp__schedule__update(schedule_id, enabled=False | cron=… | prompt=…)` (pausing is usually what "stop doing X for now" means), `mcp__schedule__delete(schedule_id)`.
+
+[5] `mcp__apps__open(app, target?, title?)` — show the user a link into one of their Applications (the web apps they keep in Octopus — a notes vault, a board, a dashboard). It renders in this conversation as a card; their click opens the app beside the chat at that page. It never opens anything by itself or moves their screen.
+
+Use it when the answer lives in an app: "open my note on X", "show me that in Sapphire", or after you changed something an app displays. `mcp__apps__list()` first when you don't know the app's id or its pages: each app lists the pages its `octopus.json` declares (e.g. `#/note/{path}` — fill the placeholder URL-encoded). An app that declares none opens at its front page (`target` empty). You can find and link apps, not create them — building one is the Applications page's job."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:

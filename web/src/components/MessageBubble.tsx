@@ -30,6 +30,8 @@ import {
 } from "./AgentDelegationEventCard";
 import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
+import { AppLinkForToolUse } from "./AppLinkCard";
+import { APPS_OPEN_TOOL } from "../lib/appLink";
 
 // Marker the backend prepends to the synthesized user message it
 // injects when a bg task completes. Used to render those messages
@@ -442,6 +444,9 @@ function ToolUseBlock({
         )}
       </div>
       {isBgRun && <BgChipForToolUse sessionId={sessionId} message={message} />}
+      {message.tool_name === APPS_OPEN_TOOL && (
+        <AppLinkForToolUse sessionId={sessionId} message={message} />
+      )}
       {/* Native sub-agents (native-subagents.md). Deliberately NOT matched on
         * the tool's name: Claude Code has called it `Task` and now `Agent`,
         * and Codex's is `subagent:<tool>`. The run is keyed by tool_use_id,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "research", "schedule"]
+_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "research", "schedule", "apps"]
 _DEFAULT_MCP_SERVERS_JSON = json.dumps(_DEFAULT_MCP_SERVERS)
 
 _SCHEMA = """
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT,                             -- e.g. "claude-opus-4-7"; null = backend default
     credential_id TEXT REFERENCES backend_credentials(id) ON DELETE SET NULL,
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
-    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","research","schedule"]',
+    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","research","schedule","apps"]',
                                             -- JSON array of built-in Octopus MCP server ids.
     tool_allow TEXT NOT NULL DEFAULT '',    -- newline-separated tool/MCP names; empty = allow all
     tool_deny  TEXT NOT NULL DEFAULT '',    -- newline-separated; deny takes precedence over allow

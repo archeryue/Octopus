@@ -3,7 +3,7 @@
  * Applications are agent-built static web apps: the row lives here, the files
  * are served under `/apps/{id}/` and rendered in an iframe. */
 
-import type { ApplicationCreate, ApplicationRead, ApplicationUpdate } from ".";
+import type { AppManifest, ApplicationCreate, ApplicationRead, ApplicationUpdate } from ".";
 
 const API = window.location.origin;
 
@@ -162,4 +162,28 @@ export function primeAppCookie(token: string): void {
 export function applicationUrl(id: string, version?: number | string): string {
   const q = version === undefined ? "" : `?v=${encodeURIComponent(String(version))}`;
   return `${API}/apps/${id}/${q}`;
+}
+
+/** The URL of a page inside an application (apps-in-the-conversation.md §4.1):
+ * `target` resolved against the app's own root, so a fragment, a query or a
+ * relative path all land inside it. Anything that would resolve elsewhere —
+ * an absolute path, `..`, another origin — is refused here as well as by the
+ * server, because this is the string an iframe is pointed at. `version`, as
+ * for `applicationUrl`, forces a fresh navigation. */
+export function appTargetUrl(id: string, target: string, version?: number | string): string {
+  const root = `${API}/apps/${id}/`;
+  const url = new URL(target || "", root);
+  if (url.origin !== window.location.origin || !url.pathname.startsWith(`/apps/${id}/`)) {
+    return root;
+  }
+  if (version !== undefined) url.searchParams.set("v", String(version));
+  return url.href;
+}
+
+/** What an app's `octopus.json` says — how the panel moves it to a new page
+ * without a reload. */
+export async function fetchApplicationManifest(token: string, id: string): Promise<AppManifest> {
+  return json<AppManifest>(
+    await fetch(`${API}/api/applications/${id}/manifest`, { headers: authHeaders(token) })
+  );
 }

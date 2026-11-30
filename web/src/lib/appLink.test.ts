@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+
+import { appTargetUrl } from "../api/applications";
+import { MSG, appLinkOutcome, linkKey, readAppMessage } from "./appLink";
+import type { Message } from "../stores/sessionStore";
+
+const result = (content: string, is_error = false): Message => ({
+  role: "tool",
+  type: "tool_result",
+  tool_use_id: "toolu_1",
+  content,
+  is_error,
+});
+
+const LINK = { app: "a1", target: "#/note/x", title: "X", subtitle: "Sapphire" };
+
+describe("appLinkOutcome", () => {
+  it("is pending until the call has a result", () => {
+    expect(appLinkOutcome(undefined)).toEqual({ kind: "pending" });
+  });
+
+  it("reads the link Octopus answered with", () => {
+    expect(appLinkOutcome(result(JSON.stringify({ link: LINK, note: "…" })))).toEqual({
+      kind: "opened",
+      link: LINK,
+    });
+  });
+
+  it("reads it through the envelope a CLI wraps a tool's text in", () => {
+    const wrapped = JSON.stringify({ result: JSON.stringify({ link: LINK }) });
+    expect(appLinkOutcome(result(wrapped))).toEqual({ kind: "opened", link: LINK });
+  });
+
+  it("gives a link with no target the front page", () => {
+    const { target: _t, ...front } = LINK;
+    const out = appLinkOutcome(result(JSON.stringify({ link: front })));
+    expect(out).toEqual({ kind: "opened", link: { ...front, target: "" } });
+  });
+
+  it("is refused in the tool's own words", () => {
+    expect(
+      appLinkOutcome(result('{"result":"Error: couldn\'t open \'Notion\': No app \'Notion\'."}'))
+    ).toEqual({ kind: "refused", reason: "Error: couldn't open 'Notion': No app 'Notion'." });
+  });
+
+  it("does not trust a link in a result that is an error", () => {
+    expect(appLinkOutcome(result(JSON.stringify({ link: LINK }), true)).kind).toBe("refused");
+  });
+
+  it("does not draw something that is not a link", () => {
+    for (const bad of [{ link: { app: "", title: "x" } }, { link: { app: "a" } }, { link: "a1" }]) {
+      expect(appLinkOutcome(result(JSON.stringify(bad))).kind).toBe("refused");
+    }
+    expect(appLinkOutcome(result("")).kind).toBe("refused");
+  });
+});
+
+describe("readAppMessage", () => {
+  it("accepts where an app says it is", () => {
+    expect(readAppMessage({ type: MSG.location, target: "#/n/a", title: "A" })).toEqual({
+      type: MSG.location,
+      target: "#/n/a",
+      title: "A",
+    });
+    expect(readAppMessage({ type: MSG.location, target: "" })).toEqual({
+      type: MSG.location,
+      target: "",
+      title: null,
+    });
+  });
+
+  it("accepts an open, in the panel unless it asks for full width", () => {
+    expect(readAppMessage({ type: MSG.open, target: "#/x" })).toEqual({
+      type: MSG.open,
+      app: null,
+      target: "#/x",
+      mode: "panel",
+    });
+    expect(readAppMessage({ type: MSG.open, app: "a2", target: "", mode: "full" })).toEqual({
+      type: MSG.open,
+      app: "a2",
+      target: "",
+      mode: "full",
+    });
+  });
+
+  it("ignores anything else", () => {
+    for (const bad of [
+      null,
+      "octopus:v1:location",
+      { type: "octopus:v2:location", target: "" },
+      { type: MSG.navigate, target: "#/x" },
+      { type: MSG.location, target: 7 },
+      { type: MSG.open, app: 7, target: "" },
+      { type: MSG.location, target: "x".repeat(5000) },
+    ]) {
+      expect(readAppMessage(bad)).toBeNull();
+    }
+  });
+});
+
+describe("appTargetUrl", () => {
+  const root = `${window.location.origin}/apps/a1/`;
+
+  it("resolves a page against the app's own root", () => {
+    expect(appTargetUrl("a1", "")).toBe(root);
+    expect(appTargetUrl("a1", "#/note/x")).toBe(`${root}#/note/x`);
+    expect(appTargetUrl("a1", "notes/b.html?q=1")).toBe(`${root}notes/b.html?q=1`);
+  });
+
+  it("adds the version before the fragment", () => {
+    expect(appTargetUrl("a1", "#/n", 3)).toBe(`${root}?v=3#/n`);
+  });
+
+  it("never points the frame anywhere but inside the app", () => {
+    for (const escape of ["../a2/", "/api/sessions", "https://evil.example/", "//evil.example/", "%2e%2e/a2/"]) {
+      expect(appTargetUrl("a1", escape)).toBe(root);
+    }
+  });
+});
+
+describe("linkKey", () => {
+  it("is the app and the page", () => {
+    expect(linkKey({ app: "a", target: "#/x" })).toBe(linkKey({ app: "a", target: "#/x" }));
+    expect(linkKey({ app: "a", target: "#/x" })).not.toBe(linkKey({ app: "a", target: "#/y" }));
+  });
+});

@@ -555,6 +555,7 @@ summary {
   .btn-session-archive,
   .btn-application-pin,
   .btn-application-unpin,
+  .btn-application-beside,
   .btn-agent-pin,
   .btn-agent-unpin,
   .btn-session-add {
@@ -584,6 +585,7 @@ summary {
   .session-item:not(.active) .btn-session-archive,
   .application-item:not(.active) .btn-application-pin,
   .application-item:not(.active) .btn-application-unpin,
+  .application-item:not(.active) .btn-application-beside,
   .agent-item:not(.expanded) .btn-agent-pin,
   .agent-item:not(.expanded) .btn-agent-unpin,
   .agent-item:not(.expanded) .btn-session-add {
@@ -791,4 +793,25 @@ summary {
 .application-item:focus-visible {
   outline: 2px solid hsl(var(--primary-200));
   outline-offset: -2px;
+}
+
+/* The app panel beside a conversation (apps-in-the-conversation.md §5.1). A
+   phone has no room for two columns, so there the panel is a sheet over the
+   chat — the same component, a different frame — and the handle that sizes
+   a column has nothing to size. `!important` beats the inline width the
+   desktop split sets. */
+@media (max-width: 768px) {
+  .app-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    width: 100% !important;
+    border-left: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .app-panel-handle {
+    display: none;
+  }
 }

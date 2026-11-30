@@ -24,6 +24,10 @@ export type AttachmentMetadata = components["schemas"]["AttachmentMetadata"];
 // What the file viewer needs before it fetches bytes — one shape for every
 // source (apps-in-the-conversation.md §3.2).
 export type FileMeta = components["schemas"]["FileMeta"];
+// A page inside an application, and what an app says about its pages
+// (apps-in-the-conversation.md §4).
+export type AppLink = components["schemas"]["AppLink"];
+export type AppManifest = components["schemas"]["AppManifest"];
 export type AuthType = components["schemas"]["AuthType"];
 export type BackendKind = components["schemas"]["BackendKind"];
 export type CredentialInfo = components["schemas"]["CredentialInfo"];

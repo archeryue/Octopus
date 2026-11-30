@@ -40,6 +40,7 @@ _BUILTIN_MODULES: dict[str, str] = {
     "ask_agent": "server.mcp_servers.ask_agent",
     "research": "server.mcp_servers.research",
     "schedule": "server.mcp_servers.schedule",
+    "apps": "server.mcp_servers.apps",
 }
 
 # Connector kind -> module path. One mount per kind; the installation comes

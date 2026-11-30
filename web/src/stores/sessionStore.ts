@@ -189,6 +189,9 @@ interface SessionStore {
   // that selects a session gets the behavior for free.
   mainView: MainView;
   activeApplicationId: string | null;
+  // The page inside it the full view opens at (apps-in-the-conversation.md
+  // §4.1) — empty for its front page.
+  activeApplicationTarget: string;
   // Which agent the agent form is editing; null = the new-agent draft.
   editingAgentId: string | null;
   // Which tab the Agents / Applications page is on (sidebar-pins.md §6):
@@ -197,7 +200,7 @@ interface SessionStore {
   // sidebar's "+", the account menu's agent settings) decides the tab.
   pageTab: PageTab;
   setPageTab: (tab: PageTab) => void;
-  openApplication: (id: string) => void;
+  openApplication: (id: string, target?: string) => void;
   openApplicationCreate: () => void;
   openAgentForm: (agentId?: string | null) => void;
   // Unpinned applications whose build failed while nobody was looking at
@@ -500,12 +503,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   mainView: "chat",
   activeApplicationId: null,
+  activeApplicationTarget: "",
   editingAgentId: null,
   pageTab: "form",
   setPageTab: (pageTab) => set({ pageTab }),
-  openApplication: (id) =>
+  openApplication: (id, target = "") =>
     set((s) => ({
       activeApplicationId: id,
+      activeApplicationTarget: target,
       mainView: "application",
       sidebarOpen: false,
       // Opening it is what "seen" means.

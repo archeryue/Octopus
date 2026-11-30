@@ -37,6 +37,9 @@ _BUILTIN_MODULES = {
     # The agent's own schedules (schedule-tool.md §4). Thin shim to the
     # session-scoped /api/sessions/{sid}/schedules routes.
     "schedule": "server.mcp_servers.schedule",
+    # The user's Applications, from a conversation (apps-in-the-conversation.md
+    # §9): list them, and hand the user a link card into one.
+    "apps": "server.mcp_servers.apps",
 }
 
 
@@ -105,6 +108,11 @@ def select_mcp_servers(
         "schedule": {
             "command": sys.executable,
             "args": ["-m", _BUILTIN_MODULES["schedule"]],
+            "env": dict(callback_env),
+        },
+        "apps": {
+            "command": sys.executable,
+            "args": ["-m", _BUILTIN_MODULES["apps"]],
             "env": dict(callback_env),
         },
     }

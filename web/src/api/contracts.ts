@@ -395,6 +395,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{app_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Application Manifest
+         * @description The app's `octopus.json` as read (apps-in-the-conversation.md §4.2) —
+         *     the side panel asks it how to move an open app to a new page.
+         */
+        get: operations["application_manifest_api_applications__app_id__manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apps/{app_id}/agent/agents": {
         parameters: {
             query?: never;
@@ -506,6 +527,49 @@ export interface paths {
         get: operations["serve_application_file_apps__app_id___path__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Session Apps
+         * @description The account's live applications, each with the pages its manifest
+         *     declares — what `mcp__apps__list` shows the model.
+         */
+        get: operations["list_session_apps_api_sessions__session_id__apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/apps/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Session App
+         * @description A link into one of the account's apps, validated — what the
+         *     conversation renders as a card. Opening it is the user's click; nothing
+         *     here moves their screen.
+         */
+        post: operations["open_session_app_api_sessions__session_id__apps_open_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2459,6 +2523,86 @@ export interface components {
             text?: string | null;
             /** Seq */
             seq: number;
+        };
+        /**
+         * AppLink
+         * @description A page inside an application (§4.1): opened at `/apps/{app}/{target}`.
+         *     `target` is app-relative — path, query and fragment, or empty for the
+         *     front page.
+         */
+        AppLink: {
+            /** App */
+            app: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle?: string | null;
+        };
+        /**
+         * AppLinkTemplate
+         * @description One kind of page an application has, as its `octopus.json` declares it
+         *     (apps-in-the-conversation.md §4.2): `target` with `{placeholders}`, and a
+         *     sentence saying what fills them. Documentation the app owns, for the agent
+         *     — not a router Octopus enforces.
+         */
+        AppLinkTemplate: {
+            /** Target */
+            target: string;
+            /**
+             * Describe
+             * @default
+             */
+            describe: string;
+        };
+        /**
+         * AppManifest
+         * @description An application's `octopus.json`, as read (§4.2). Every field has the
+         *     answer an app with no manifest gets: no declared links, and a reload to
+         *     move an open app to a new target.
+         */
+        AppManifest: {
+            /** Links */
+            links?: components["schemas"]["AppLinkTemplate"][];
+            /** Navigate */
+            navigate?: ("hash" | "message") | null;
+        };
+        /**
+         * AppOpenRequest
+         * @description `mcp__apps__open` — the app by id or by name, and the page in it.
+         */
+        AppOpenRequest: {
+            /** App */
+            app: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * AppSummary
+         * @description What `mcp__apps__list` tells an agent about one application (§9).
+         */
+        AppSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            status: components["schemas"]["ApplicationStatus"];
+            /** Links */
+            links?: components["schemas"]["AppLinkTemplate"][];
         };
         /**
          * ApplicationBackend
@@ -4764,6 +4908,39 @@ export interface operations {
             };
         };
     };
+    application_manifest_api_applications__app_id__manifest_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_app_agents_apps__app_id__agent_agents_get: {
         parameters: {
             query?: never;
@@ -4973,6 +5150,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_apps_api_sessions__session_id__apps_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_session_app_api_sessions__session_id__apps_open_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLink"];
                 };
             };
             /** @description Validation Error */

@@ -4,6 +4,7 @@ import { AccountPage } from "./components/AccountPage";
 import { AgentFormPage } from "./components/AgentFormPage";
 import { ApplicationFormPage } from "./components/ApplicationFormPage";
 import { ApplicationView } from "./components/ApplicationView";
+import { ConversationSplit } from "./components/AppPanel";
 import { ArchivedSessionsDialog } from "./components/ArchivedSessionsDialog";
 import { ChatView } from "./components/ChatView";
 import { ConnectorsPage } from "./components/ConnectorsPage";
@@ -155,18 +156,22 @@ function AuthenticatedApp() {
             mainView === "chat" ? "" : "hidden"
           }`}
         >
-          <ChatView
-            sendMessage={sendMessage}
-            interrupt={interrupt}
-            approveTool={approveTool}
-            denyTool={denyTool}
-            answerQuestion={answerQuestion}
-            connected={connected}
-            onToggleSidebar={toggleSidebar}
-            onOpenSchedules={() =>
-              useSessionStore.getState().openManage("schedules")
-            }
-          />
+          {/* The conversation, and the app this session has open beside it
+           * (apps-in-the-conversation.md §5). */}
+          <ConversationSplit>
+            <ChatView
+              sendMessage={sendMessage}
+              interrupt={interrupt}
+              approveTool={approveTool}
+              denyTool={denyTool}
+              answerQuestion={answerQuestion}
+              connected={connected}
+              onToggleSidebar={toggleSidebar}
+              onOpenSchedules={() =>
+                useSessionStore.getState().openManage("schedules")
+              }
+            />
+          </ConversationSplit>
         </div>
         {mainView === "application" && (
           <ApplicationView onToggleSidebar={toggleSidebar} />

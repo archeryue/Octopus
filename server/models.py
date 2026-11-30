@@ -921,6 +921,57 @@ class ApplicationRead(BaseModel):
     pin_order: int | None = None
 
 
+class AppLinkTemplate(BaseModel):
+    """One kind of page an application has, as its `octopus.json` declares it
+    (apps-in-the-conversation.md §4.2): `target` with `{placeholders}`, and a
+    sentence saying what fills them. Documentation the app owns, for the agent
+    — not a router Octopus enforces."""
+
+    target: str
+    describe: str = ""
+
+
+class AppManifest(BaseModel):
+    """An application's `octopus.json`, as read (§4.2). Every field has the
+    answer an app with no manifest gets: no declared links, and a reload to
+    move an open app to a new target."""
+
+    links: list[AppLinkTemplate] = Field(default_factory=list)
+    # How an app already open in the panel moves to a new target without a
+    # reload: Octopus sets `location.hash`, or posts `octopus:v1:navigate`.
+    # None = reload the frame at the new URL (always correct, merely slower).
+    navigate: Literal["hash", "message"] | None = None
+
+
+class AppLink(BaseModel):
+    """A page inside an application (§4.1): opened at `/apps/{app}/{target}`.
+    `target` is app-relative — path, query and fragment, or empty for the
+    front page."""
+
+    app: str
+    target: str = ""
+    title: str
+    subtitle: str | None = None
+
+
+class AppSummary(BaseModel):
+    """What `mcp__apps__list` tells an agent about one application (§9)."""
+
+    id: str
+    name: str
+    description: str = ""
+    status: ApplicationStatus
+    links: list[AppLinkTemplate] = Field(default_factory=list)
+
+
+class AppOpenRequest(BaseModel):
+    """`mcp__apps__open` — the app by id or by name, and the page in it."""
+
+    app: str = Field(min_length=1)
+    target: str = ""
+    title: str | None = None
+
+
 class ApplicationCreate(BaseModel):
     name: str = Field(min_length=1)
     # Required: the description IS the brief the agent builds from.

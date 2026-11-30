@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { IconPin, IconPinnedOff, IconPlus } from "@tabler/icons-react";
+import { IconLayoutSidebarRight, IconPin, IconPinnedOff, IconPlus } from "@tabler/icons-react";
 import {
   fetchApplications,
   reorderApplicationPins,
@@ -7,6 +7,7 @@ import {
 } from "../api/applications";
 import { sidebarApplications, withPinOrder } from "../lib/sidebarPins";
 import { useSessionStore, type Application } from "../stores/sessionStore";
+import { usePanelStore } from "../stores/panelStore";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SortablePin, SortablePins, type DragHandle } from "./SortablePins";
 import { AppIcon } from "./AppIcon";
@@ -32,6 +33,7 @@ export function SidebarApplications() {
   const mainView = useSessionStore((s) => s.mainView);
   const openApplication = useSessionStore((s) => s.openApplication);
   const openApplicationCreate = useSessionStore((s) => s.openApplicationCreate);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const unseenFailedApplications = useSessionStore(
     (s) => s.unseenFailedApplications
   );
@@ -71,6 +73,14 @@ export function SidebarApplications() {
     }
   };
 
+  // Beside the conversation you are in (apps-in-the-conversation.md §5.2),
+  // which is where the click takes you.
+  const openBeside = (app: Application) => {
+    if (!activeSessionId) return;
+    usePanelStore.getState().open(activeSessionId, { app: app.id, target: "", title: app.name });
+    useSessionStore.getState().showChat();
+  };
+
   const { pinned, present } = sidebarApplications(applications, {
     mainView,
     activeApplicationId,
@@ -108,11 +118,24 @@ export function SidebarApplications() {
             aria-label={app.status}
           />
         )}
+        {activeSessionId && app.status === "ready" && (
+          <button
+            className="btn-application-beside ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-200 hover:text-gray-900 group-hover/app:opacity-100 focus-visible:opacity-100"
+            onClick={(e) => {
+              e.stopPropagation();
+              openBeside(app);
+            }}
+            title="Open beside the conversation"
+            aria-label={`Open ${app.name} beside the conversation`}
+          >
+            <IconLayoutSidebarRight size={13} />
+          </button>
+        )}
         <button
           className={`${
             isPinned ? "btn-application-unpin" : "btn-application-pin"
           } inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-200 hover:text-gray-900 group-hover/app:opacity-100 ${
-            app.status === "ready" ? "ml-auto" : ""
+            app.status === "ready" && !activeSessionId ? "ml-auto" : ""
           }`}
           onClick={(e) => {
             e.stopPropagation();

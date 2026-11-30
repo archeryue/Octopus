@@ -93,7 +93,16 @@ one-shot). Timezone defaults to the host's. Write `prompt` self-contained: \
 when it fires the conversation is gone and nobody can answer questions. \
 Related: `mcp__schedule__list()`, `mcp__schedule__update(schedule_id, \
 enabled=False|…)` (pause rather than delete when the user may want it \
-back), `mcp__schedule__delete(schedule_id)`."""
+back), `mcp__schedule__delete(schedule_id)`.
+
+[5] `mcp__apps__open(app, target?, title?)` — show the user a link into one \
+of their Applications (web apps they keep in Octopus). It renders here as a \
+card; their click opens the app beside the chat at that page — it never \
+moves their screen itself. Use it when the answer lives in an app ("open my \
+note on X", "show me that in Sapphire"). Call `mcp__apps__list()` first when \
+you don't know the app's id or pages: each lists the pages its \
+`octopus.json` declares (e.g. `#/note/{path}`, placeholder URL-encoded); \
+empty `target` is the front page. You can link apps, not create them."""
 
 
 def _toml_basic_string(value: str) -> str:

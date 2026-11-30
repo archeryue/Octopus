@@ -34,15 +34,15 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (1,914 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (1,960 tests; all of them
    run on a dev box with both CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 1,880 tests, ~95 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 1,924 tests, ~95 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
-   - `pytest -m real` — the 34 tests that drive a live model. `real_claude`
-     (24) and `real_codex` (8) want a CLI that is installed *and signed in*;
+   - `pytest -m real` — the 36 tests that drive a live model. `real_claude`
+     (25) and `real_codex` (9) want a CLI that is installed *and signed in*;
      one two-hop case carries both. `claude_bin` (1) and `codex_bin` (2) want
      only the binary, because a test of `codex login` must not require already
      being logged in.
@@ -52,19 +52,19 @@ You MUST verify your changes before considering them done:
    import is what used to make a plain `--collect-only` spawn a real `claude`
    call (16.44 s vs 0.80 s). Run with the nvm bin prepended so `codex`
    resolves (see Conventions).
-2. **Frontend unit tests**: `cd web && bun run test` (364 tests)
+2. **Frontend unit tests**: `cd web && bun run test` (401 tests)
 3. **TypeScript check**: `cd web && bun run typecheck` (`tsc -b --force`).
    Not `tsc --noEmit`: `web/tsconfig.json` is a solution file — `"files": []`
    plus two references — so `--noEmit` on it checks *zero* files and exits 0
    whatever is broken. It passed for months while `bun run build` failed.
-4. **E2E tests**: `cd web && bun run test:e2e` (119 tests, no skips, ~6 min,
+4. **E2E tests**: `cd web && bun run test:e2e` (123 tests, no skips, ~6 min,
    Playwright auto-starts servers). It *is* the two buckets, run as two
    invocations — not one run that covers both. The accounts spec needs a second
    backend and dev server of its own (`playwright.config.ts`: claiming an
    install retires the token every other spec signs in with), and with those two
    idle servers up the real-CLI half failed a different Chat test on each of two
    runs. So the buckets are also the unit of iteration —
-   `bun run test:e2e:fast` (77 pure-UI tests, ~65 s — login / accounts /
+   `bun run test:e2e:fast` (81 pure-UI tests, ~65 s — login / accounts /
    sessions /
    dialogs / sidebar / sidebar pins / virtualized chat / attachments / etc.) and
    `bun run test:e2e:llm` (42 real-LLM tests, ~5 min, **one worker** — two
@@ -83,14 +83,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 1880 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, research, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback). No CLI, no network beyond loopback. ~95 s. |
-| Real-CLI tier | pytest | `pytest -m real` | 34 | The cases that must drive a live model: both backends end to end, delegation chains, an agent scheduling itself, memory read-back, fork copy, codex login. Needs a signed-in CLI. |
-| Frontend unit | vitest | `cd web && bun run test` | 364 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources. ~4 s. |
-| E2E | Playwright | `cd web && bun run test:e2e` | 119 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors, applications, the file preview, sidebar pins (drag + keyboard reorder), `/rewind`, `/research`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (77, ~65 s) skips the `@llm` half; `:llm` (42, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
+| Backend unit | pytest | `pytest -m "not real"` | 1924 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, research, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback). No CLI, no network beyond loopback. ~95 s. |
+| Real-CLI tier | pytest | `pytest -m real` | 36 | The cases that must drive a live model: both backends end to end, delegation chains, an agent scheduling itself, an agent linking a page in an app, memory read-back, fork copy, codex login. Needs a signed-in CLI. |
+| Frontend unit | vitest | `cd web && bun run test` | 401 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store. ~4 s. |
+| E2E | Playwright | `cd web && bun run test:e2e` | 123 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors, applications, the file preview, an app beside the conversation, sidebar pins (drag + keyboard reorder), `/rewind`, `/research`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (81, ~65 s) skips the `@llm` half; `:llm` (42, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 1,914 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 1,960 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure
@@ -144,6 +144,7 @@ Applications page's Archived section can restore an app exactly as it was;
 the name index is live-only, so an archived name frees up (same rule as
 agents, which gained `POST /api/agents/{id}/unarchive` for the same section).
 - `server/routers/applications.py` — `/api/applications` CRUD **plus** `/apps/{id}/{path}` — the app itself, streamed out of its directory with traversal + symlink guards, `Cache-Control: no-store`, and bearer / `?token=` / `octopus_app_token`-cookie auth (an iframe can't send an Authorization header)
+- `server/app_manifest.py` + `server/mcp_servers/apps.py` — Applications in the conversation (`docs/plans/apps-in-the-conversation.md` §4, §9). A link is `{app, target}`, opened at `/apps/{app}/{target}`; `normalize_target` keeps a target inside the app (no scheme, no absolute path, no `..` even percent-encoded, not `api/` or `agent/`). An app declares its pages in an `octopus.json` (`links`, `navigate: hash|message`), read live through the runtime and leniently — a broken manifest is the empty one. `mcp__apps__list` / `open` sit on the session-scoped `/api/sessions/{sid}/apps{,/open}`; `open` answers `{"link": …}` JSON that the conversation's `AppLinkCard` reads back from the call's own tool_result. `web/src/components/AppPanel.tsx` is the session page's split (chat | app, a sheet on a phone) and the `octopus:v1:*` postMessage protocol, accepted only from the frame it mounted; `stores/panelStore.ts` the per-session back stack, where `seq` (not `target`) is what moves the frame, so an app reporting its own location is never sent back there.
 - `server/agent_manager.py` — Agent CRUD (durable assistant definitions that own sessions/schedules)
 - `server/agent_memory.py` — Per-agent native memory (`docs/plans/memory.md`): one canonical markdown dir per agent (`<agents_dir>/<id>/memory/`), shared by both harnesses. Claude points its auto-memory at it via `CLAUDE_COWORK_MEMORY_PATH_OVERRIDE`; Codex via an injected `developer_instructions` blurb naming the dir (its native `features.memories` pipeline is unused — it doesn't run in headless `exec`). Memory is decoupled from both harnesses' config/auth dirs — `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are never touched, so auth and `--resume` transcripts are unaffected. Pure path helpers + idempotent provisioning.
 ### Accounts
