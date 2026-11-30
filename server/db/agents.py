@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from .base import DatabaseBase, _load_json_list
+from .base import DatabaseBase, _load_json_list, logger
 from .schema import _DEFAULT_MCP_SERVERS
 
 
@@ -251,6 +252,72 @@ class AgentsMixin(DatabaseBase):
         cursor = await self.conn.execute(sql + " LIMIT 1", params)
         row = await cursor.fetchone()
         return self._row_to_agent(row) if row else None
+
+    async def ensure_system_agent(self, user_id: str | None) -> dict[str, Any]:
+        """This account's Default Agent, created if it has none.
+
+        Every account has exactly one (multi-tenancy.md §5): it is where a
+        conversation goes when nobody named an agent, and it is the agent that
+        cannot be archived, deleted or unpinned. Only the install's migration
+        used to create one, so an account made by invitation or by an admin had
+        none — its "Octo" was an ordinary agent that one mis-tap could unpin,
+        and a session created without an agent had nowhere to go.
+
+        Idempotent, and safe against a concurrent call: the
+        `agents_system_unique` index allows one per account, so the loser of a
+        race reads the winner's row. The name is "Octo" unless the account
+        already has a live agent called that, which stays as it is.
+
+        `None` is the install before its first account, whose one Default Agent
+        the migration made; asked for it, this finds that one.
+        """
+        existing = await self.get_system_agent(user_id)
+        if existing is not None:
+            return existing
+        await self._ensure_connected()
+        name = "Octo"
+        n = 1
+        while await self.get_agent_by_name(name, user_id=user_id) is not None:
+            n += 1
+            name = "Octo (default)" if n == 2 else f"Octo (default) {n - 1}"
+        now = datetime.now(UTC).isoformat()
+        try:
+            await self.save_agent(
+                agent_id=uuid.uuid4().hex[:12],
+                name=name,
+                created_at=now,
+                updated_at=now,
+                is_system=True,
+                user_id=user_id,
+            )
+        except sqlite3.IntegrityError:
+            # A concurrent call made it first (the one-per-account index), or
+            # took the name; either way, what is there now is the answer.
+            pass
+        agent = await self.get_system_agent(user_id)
+        if agent is None:
+            raise RuntimeError(f"could not create the Default Agent for {user_id}")
+        return agent
+
+    async def _backfill_system_agents(self) -> None:
+        """Give every account that has none its Default Agent, then make "one
+        per account" a property of the schema rather than of the code paths
+        that happen to create accounts (`ensure_system_agent`)."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT u.id FROM users u WHERE NOT EXISTS ("
+            " SELECT 1 FROM agents a WHERE a.is_system = 1 AND a.user_id = u.id)"
+        )
+        missing = [row[0] for row in await cursor.fetchall()]
+        for user_id in missing:
+            await self.ensure_system_agent(user_id)
+        if missing:
+            logger.info("migration applied: Default Agent for %d account(s)", len(missing))
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS agents_system_unique "
+            "ON agents(COALESCE(user_id, '')) WHERE is_system = 1"
+        )
+        await self.conn.commit()
 
     async def update_agent(self, agent_id: str, **fields: Any) -> None:
         await self._ensure_connected()

@@ -248,8 +248,7 @@ class LifecycleMixin(SessionManagerBase):
         if agent_id is None and self.db:
             # The *owner's* Default Agent: unscoped, this is the first account's,
             # and the successor would be created in somebody else's account.
-            sys_agent = await self.db.get_system_agent(old.user_id)
-            agent_id = sys_agent["id"] if sys_agent else None
+            agent_id = (await self.db.ensure_system_agent(old.user_id))["id"]
         new = await self.create_session(
             agent_id=agent_id,
             name=old.name,

@@ -112,16 +112,24 @@ class UsersMixin(DatabaseBase):
         after it. Idempotent by that predicate rather than by a ledger stamp,
         because "adopt anything orphaned" stays correct if a later import or a
         restored backup ever produces one.
+
+        All or nothing: a row the account cannot take — a second Default
+        Agent, a name it already uses — refuses the whole adoption rather than
+        leaving the tables before it moved and the ones after it not.
         """
         await self._ensure_connected()
         moved: dict[str, int] = {}
-        for table in self.OWNED_TABLES:
-            cursor = await self.conn.execute(
-                f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL",  # noqa: S608
-                (user_id,),
-            )
-            if cursor.rowcount:
-                moved[table] = cursor.rowcount
+        try:
+            for table in self.OWNED_TABLES:
+                cursor = await self.conn.execute(
+                    f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL",  # noqa: S608
+                    (user_id,),
+                )
+                if cursor.rowcount:
+                    moved[table] = cursor.rowcount
+        except BaseException:
+            await self.conn.rollback()
+            raise
         await self.conn.commit()
         return moved
 

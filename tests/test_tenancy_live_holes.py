@@ -215,20 +215,16 @@ async def test_a_replacement_stays_in_its_owners_account(two_accounts):  # noqa:
     ctx = two_accounts
     db = ctx["db"]
     vera = ctx["vera"]
-    await db.save_agent(
-        agent_id="vera-default", name="Octo", created_at="t", updated_at="t",
-        is_system=True, user_id=vera["user"]["id"],
-    )
-    await db.save_agent(
-        agent_id="archer-default", name="Octo", created_at="t", updated_at="t",
-        is_system=True, user_id=ctx["archer"]["user"]["id"],
-    )
+    # Every account is created with its own (users.py `ensure_default_agent`).
+    vera_default = await db.get_system_agent(vera["user"]["id"])
+    archer_default = await db.get_system_agent(ctx["archer"]["user"]["id"])
+    assert vera_default["id"] != archer_default["id"]
     vera["session"].agent_id = None
 
     new = await session_manager.archive_session(vera["session"].id, replace=True)
 
     assert new is not None
-    assert new.agent_id == "vera-default"
+    assert new.agent_id == vera_default["id"]
     assert new.user_id == vera["user"]["id"]
 
 

@@ -186,7 +186,10 @@ async def bootstrap_first_account(
 
     try:
         user = await users.create_user(
-            username=username, password=password, is_admin=True
+            username=username, password=password, is_admin=True,
+            # Not yet: adopting the rows below brings the install's own
+            # Default Agent, and an account has exactly one.
+            default_agent=False,
         )
     except UserError as exc:
         raise BootstrapError(exc.message, status_code=exc.status_code) from exc
@@ -211,6 +214,10 @@ async def bootstrap_first_account(
             summary["live_sessions_adopted"] = session_manager.adopt_orphan_sessions(
                 user["id"]
             )
+
+    # The adopted agent when there was one; a fresh one when nothing was
+    # adopted (or the install never had one).
+    summary["default_agent"] = (await users.ensure_default_agent(user["id"]))["id"]
 
     logger.info("bootstrapped the first account: %s", summary)
     return summary

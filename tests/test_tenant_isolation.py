@@ -605,21 +605,43 @@ async def test_nobody_can_rename_pin_or_restore_someone_elses_agent(two_accounts
 
 
 @pytest.mark.asyncio
-async def test_two_accounts_can_both_have_an_agent_called_octo(two_accounts):
+async def test_two_accounts_can_both_have_an_agent_of_the_same_name(two_accounts):
     """Agent names are unique per account, like application names — the index
     says so, and `get_agent_by_name` has to agree or the second person to want
-    an agent called "Octo" is told somebody else already has one."""
+    an agent called "Helper" is told somebody else already has one. (Both
+    already have one called "Octo": their Default Agents.)"""
     ctx = two_accounts
     c = ctx["client"]
 
     for who in ("archer", "vera"):
         res = await c.post(
-            "/api/agents", json={"name": "Octo"}, headers=_as(ctx[who]["token"])
+            "/api/agents", json={"name": "Helper"}, headers=_as(ctx[who]["token"])
         )
         assert res.status_code == 201, f"{who}: {res.text}"
 
-    # Still taken within one account.
-    again = await c.post(
-        "/api/agents", json={"name": "Octo"}, headers=_as(ctx["vera"]["token"])
+    # Still taken within one account — and so is "Octo".
+    for name in ("Helper", "Octo"):
+        again = await c.post(
+            "/api/agents", json={"name": name}, headers=_as(ctx["vera"]["token"])
+        )
+        assert again.status_code >= 400, name
+
+
+@pytest.mark.asyncio
+async def test_a_session_without_an_agent_goes_to_the_callers_default_agent(two_accounts):
+    """Every account has its own Default Agent, so a session created without
+    naming one lands in the caller's — never in the first account's, and never
+    nowhere (multi-tenancy.md §5)."""
+    ctx = two_accounts
+    vera = ctx["vera"]
+    workspace = str(paths_for(vera["user"]["id"]).ensure().workspace)
+    r = await ctx["client"].post(
+        "/api/sessions",
+        json={"name": "no agent named", "working_dir": workspace},
+        headers=_as(vera["token"]),
     )
-    assert again.status_code >= 400
+    assert r.status_code == 201, r.text
+    created = session_manager.sessions[r.json()["id"]]
+    own = await ctx["db"].get_system_agent(vera["user"]["id"])
+    assert created.agent_id == own["id"]
+    assert created.user_id == vera["user"]["id"]

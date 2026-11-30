@@ -52,5 +52,11 @@ class Database(
     inherits it, so this only fixes the order, it does not add a base.
     """
 
+    async def initialize(self) -> None:
+        await super().initialize()
+        # After the migrations, which may have just created `users` or adopted
+        # rows: every account has its Default Agent (multi-tenancy.md §5).
+        await self._backfill_system_agents()
+
 
 __all__ = ["Database", "DatabaseBase"]

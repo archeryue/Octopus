@@ -374,7 +374,11 @@ class TestOwnership:
         orphans = await db.count_orphan_rows()
         assert orphans.get("agents", 0) >= 1 and orphans.get("sessions", 0) == 1
 
-        user = await mgr.create_user(username="archer", password="password1")
+        # As bootstrap does it: the install's own Default Agent is adopted
+        # rather than a second one being made.
+        user = await mgr.create_user(
+            username="archer", password="password1", default_agent=False
+        )
         moved = await db.adopt_orphan_rows(user["id"])
         assert moved.get("agents", 0) >= 1 and moved.get("sessions", 0) == 1
         assert await db.count_orphan_rows() == {}
@@ -391,15 +395,24 @@ class TestOwnership:
         """Adoption only ever touches *unowned* rows, so running it for a
         second user cannot quietly transfer the first user's install."""
         mgr, db = users
-        first = await mgr.create_user(username="archer", password="password1")
+        legacy = await db.get_system_agent(user_id=None)
+        first = await mgr.create_user(
+            username="archer", password="password1", default_agent=False
+        )
         await db.adopt_orphan_rows(first["id"])
 
         second = await mgr.create_user(username="vera", password="password2")
         assert await db.adopt_orphan_rows(second["id"]) == {}
 
-        cursor = await db.conn.execute("SELECT DISTINCT user_id FROM agents")
-        owners = {r[0] for r in await cursor.fetchall()}
-        assert owners == {first["id"]}
+        # The install's agent stayed with the first account; the second has
+        # only the Default Agent it was given at creation.
+        assert (await db.get_agent(legacy["id"], user_id=None))["user_id"] == first["id"]
+        cursor = await db.conn.execute(
+            "SELECT id FROM agents WHERE user_id = ?", (second["id"],)
+        )
+        assert [r[0] for r in await cursor.fetchall()] == [
+            (await db.get_system_agent(second["id"]))["id"]
+        ]
 
 
 @pytest.mark.asyncio
@@ -440,3 +453,146 @@ async def test_a_registered_account_gets_its_workspace_provisioned(users):
 
     ws = paths_for(nancy["id"]).workspace
     assert ws.is_dir(), "a registered account's workspace was not created"
+
+
+# ---------------------------------------------------------------------------
+# The Default Agent (multi-tenancy.md §5)
+# ---------------------------------------------------------------------------
+
+
+class TestDefaultAgent:
+    """Every account has exactly one protected Default Agent. Only the
+    install's migration used to make one, so an invited account's "Octo" was
+    an ordinary agent that a mis-tap could unpin, and a session created
+    without an agent had nowhere to go."""
+
+    @staticmethod
+    async def _system_agents(db, user_id):
+        cursor = await db.conn.execute(
+            "SELECT id, name, pinned FROM agents WHERE is_system = 1 AND user_id = ?",
+            (user_id,),
+        )
+        return await cursor.fetchall()
+
+    @pytest.mark.asyncio
+    async def test_an_invited_account_gets_its_own_protected_octo(self, users, tmp_path, monkeypatch):
+        from server.agent_manager import AgentError, AgentManager
+        from server.config import settings
+        from server.workspace import paths_for
+
+        monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+        mgr, db = users
+        admin = await mgr.create_user(username="owner", password="password1", is_admin=True)
+        invite = await mgr.create_invite(created_by=admin["id"])
+        nancy = await mgr.register(
+            invite_code=invite["code"], username="nancy", password="password2"
+        )
+
+        ((agent_id, name, pinned),) = await self._system_agents(db, nancy["id"])
+        assert name == "Octo" and pinned == 1
+        assert (paths_for(nancy["id"]).agents / agent_id / "memory").is_dir()
+
+        agents = AgentManager(db)
+        with pytest.raises(AgentError):
+            await agents.set_pinned(agent_id, False, nancy["id"])
+        with pytest.raises(AgentError):
+            await agents.archive_agent(agent_id, nancy["id"])
+
+    @pytest.mark.asyncio
+    async def test_an_admin_created_account_gets_one_too(self, users):
+        mgr, db = users
+        vera = await mgr.create_user(username="vera", password="password2")
+        assert len(await self._system_agents(db, vera["id"])) == 1
+
+    @pytest.mark.asyncio
+    async def test_ensuring_is_idempotent(self, users):
+        mgr, db = users
+        vera = await mgr.create_user(username="vera", password="password2")
+        first = await db.ensure_system_agent(vera["id"])
+        again = await db.ensure_system_agent(vera["id"])
+        assert first["id"] == again["id"]
+        assert len(await self._system_agents(db, vera["id"])) == 1
+
+    @pytest.mark.asyncio
+    async def test_concurrent_ensures_make_one(self, users):
+        mgr, db = users
+        vera = await mgr.create_user(
+            username="vera", password="password2", default_agent=False
+        )
+        results = await asyncio.gather(
+            *(db.ensure_system_agent(vera["id"]) for _ in range(5))
+        )
+        assert len({r["id"] for r in results}) == 1
+        assert len(await self._system_agents(db, vera["id"])) == 1
+
+    @pytest.mark.asyncio
+    async def test_the_schema_allows_one_per_account(self, users):
+        """Not just the code paths that happen to create accounts: a second
+        Default Agent for the same account is refused by the database."""
+        import sqlite3
+
+        mgr, db = users
+        vera = await mgr.create_user(username="vera", password="password2")
+        with pytest.raises(sqlite3.IntegrityError):
+            await db.save_agent(
+                agent_id="second-default", name="Another", created_at="t",
+                updated_at="t", is_system=True, user_id=vera["id"],
+            )
+
+    @pytest.mark.asyncio
+    async def test_an_existing_agent_called_octo_is_left_alone(self, users):
+        mgr, db = users
+        vera = await mgr.create_user(
+            username="vera", password="password2", default_agent=False
+        )
+        await db.save_agent(
+            agent_id="her-octo", name="Octo", created_at="t", updated_at="t",
+            user_id=vera["id"],
+        )
+        made = await db.ensure_system_agent(vera["id"])
+        assert made["name"] == "Octo (default)"
+        assert (await db.get_agent("her-octo", user_id=vera["id"]))["is_system"] is False
+
+    @pytest.mark.asyncio
+    async def test_startup_gives_every_account_without_one_its_default_agent(self, tmp_path):
+        """Accounts registered before this existed (nancyluo, on the live
+        install) get theirs on the next boot."""
+        path = str(tmp_path / "octopus.db")
+        db = Database(path)
+        await db.initialize()
+        mgr = UserManager(db)
+        vera = await mgr.create_user(username="vera", password="password2")
+        # As an account made before the Default Agent was: none, no index.
+        await db.conn.execute("DROP INDEX agents_system_unique")
+        await db.conn.execute("DELETE FROM agents WHERE user_id = ?", (vera["id"],))
+        await db.conn.commit()
+        await db.close()
+
+        db = Database(path)
+        await db.initialize()
+        try:
+            assert len(await self._system_agents(db, vera["id"])) == 1
+            cursor = await db.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'agents_system_unique'"
+            )
+            assert await cursor.fetchone() is not None
+        finally:
+            await db.close()
+
+    @pytest.mark.asyncio
+    async def test_adoption_is_all_or_nothing(self, users):
+        """An account that already has a Default Agent cannot take the
+        install's: the adoption is refused whole, not half-applied."""
+        import sqlite3
+
+        mgr, db = users
+        legacy = await db.get_system_agent(user_id=None)
+        await db.save_session(
+            session_id="s1", name="old", working_dir="/tmp",
+            created_at="2026-01-01T00:00:00Z", agent_id=legacy["id"], user_id=None,
+        )
+        vera = await mgr.create_user(username="vera", password="password2")
+        before = await db.count_orphan_rows()
+        with pytest.raises(sqlite3.IntegrityError):
+            await db.adopt_orphan_rows(vera["id"])
+        assert await db.count_orphan_rows() == before

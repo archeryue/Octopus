@@ -190,7 +190,7 @@ class UserManager:
     # -- accounts -----------------------------------------------------------
 
     async def _insert(
-        self, *, username: str, password: str, is_admin: bool
+        self, *, username: str, password: str, is_admin: bool, default_agent: bool
     ) -> dict[str, Any]:
         """The row, with its data key minted at the same moment.
 
@@ -216,16 +216,40 @@ class UserManager:
         # turn spawned the CLI with cwd=<workspace> and died on
         # FileNotFoundError. One place now covers every way an account is made.
         get_runtime().paths(user["id"]).ensure()
+        if default_agent:
+            await self.ensure_default_agent(user["id"])
         return user
 
+    async def ensure_default_agent(self, user_id: str) -> dict[str, Any]:
+        """The account's protected Default Agent, created with its memory
+        directory if it has none (multi-tenancy.md §5). Every way an account is
+        made ends here; the install's first account reaches it after adopting
+        the agent the install already had (`bootstrap.py`)."""
+        from . import agent_memory
+
+        agent = await self.db.ensure_system_agent(user_id)
+        agent_memory.ensure_agent_dirs(agent["id"], user_id)
+        return agent
+
     async def create_user(
-        self, *, username: str, password: str, is_admin: bool = False
+        self,
+        *,
+        username: str,
+        password: str,
+        is_admin: bool = False,
+        default_agent: bool = True,
     ) -> dict[str, Any]:
+        """A new account, with its Default Agent unless the caller is about to
+        hand it one — the install's first account adopts the install's own
+        (`bootstrap.py`), and a second would break "one per account"."""
         name = validate_username(username)
         validate_password(password, username=name)
         if await self.db.get_user_by_username(name) is not None:
             raise UserError("That username is taken", status_code=409)
-        return await self._insert(username=name, password=password, is_admin=is_admin)
+        return await self._insert(
+            username=name, password=password, is_admin=is_admin,
+            default_agent=default_agent,
+        )
 
     def data_key(self, user: dict[str, Any]) -> str:
         """The key this user's secrets are encrypted with.
@@ -406,4 +430,6 @@ class UserManager:
         if not await self.db.claim_invite(invite["code"]):
             # Lost a race for the last use.
             raise UserError("That invite code has been used", status_code=403)
-        return await self._insert(username=name, password=password, is_admin=False)
+        return await self._insert(
+            username=name, password=password, is_admin=False, default_agent=True
+        )

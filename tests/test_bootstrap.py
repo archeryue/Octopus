@@ -278,3 +278,29 @@ async def test_every_secret_still_opens_through_the_paths_that_read_it(legacy):
     assert resolved is not None, (
         "the credential resolved to nothing — the turn would have run without it"
     )
+
+
+@pytest.mark.asyncio
+async def test_the_first_account_keeps_the_installs_default_agent(legacy):
+    """Its Default Agent is the one the install already had — the one every
+    old session belongs to — not a second one made at account creation."""
+    db, agent = legacy
+    summary = await bootstrap_first_account(db, username="archer", password="password1")
+    assert summary["default_agent"] == agent["id"]
+    assert (await db.get_system_agent(summary["user_id"]))["id"] == agent["id"]
+    cursor = await db.conn.execute(
+        "SELECT COUNT(*) FROM agents WHERE is_system = 1 AND user_id = ?",
+        (summary["user_id"],),
+    )
+    assert (await cursor.fetchone())[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_without_adoption_the_first_account_gets_a_fresh_default_agent(legacy):
+    db, agent = legacy
+    summary = await bootstrap_first_account(
+        db, username="archer", password="password1", adopt=False
+    )
+    made = await db.get_system_agent(summary["user_id"])
+    assert made is not None and made["id"] != agent["id"]
+    assert summary["default_agent"] == made["id"]

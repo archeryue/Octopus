@@ -201,8 +201,7 @@ async def create_session(
     # (agent-refactor.md §5.4).
     agent_id = req.agent_id
     if agent_id is None:
-        sys_agent = await session_manager.db.get_system_agent(user_id)
-        agent_id = sys_agent["id"] if sys_agent else None
+        agent_id = (await session_manager.db.ensure_system_agent(user_id))["id"]
     # Inherit the owning agent's default backend when none is pinned. Scoped,
     # because a session takes its owner from its agent: an agent id belonging to
     # somebody else would otherwise create a session in their account.
@@ -237,8 +236,7 @@ async def import_session(
 ):
     agent_id = req.agent_id
     if agent_id is None:
-        sys_agent = await session_manager.db.get_system_agent(user_id)
-        agent_id = sys_agent["id"] if sys_agent else None
+        agent_id = (await session_manager.db.ensure_system_agent(user_id))["id"]
     elif await session_manager.db.get_agent(agent_id, user_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
     await _check_credential(session_manager, req.credential_id, req.backend.value, user_id)

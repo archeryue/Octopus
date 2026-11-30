@@ -412,9 +412,8 @@ class AppAgentManager:
                 (a for a in live if a["id"] == app_row.get("agent_id")), None
             )
             if own is None:
-                own = next((a for a in live if a.get("is_system")), None)
-            if own is None:
-                raise AppAgentError("no agent is available", status_code=409)
+                # The owner's Default Agent, which every account has.
+                own = await db.ensure_system_agent(app_row.get("user_id"))
             return own
         matches = [a for a in live if (a.get("name") or "").lower() == wanted]
         if not matches:
