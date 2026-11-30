@@ -3,15 +3,6 @@
 What to build when Archer is back in the US, in his order. Each item links to
 the plan that holds its design; this page is the list, not the design.
 
-What was here before and is finished: the multi-tenancy gaps
-([`plans/multi-tenancy-gaps.md`](plans/multi-tenancy-gaps.md), every item
-fixed), the Runtime architecture through `runtime-2.0`
-([`plans/runtime-providers.md`](plans/runtime-providers.md) — files, offline,
-history in the runtime and the wire protocol; the first remote provider,
-[Octopus-Runtime](https://github.com/archeryue/Octopus-Runtime), implements it
-in its own repository), and chat scroll
-([`plans/chat-scroll.md`](plans/chat-scroll.md)).
-
 Suggested sequencing, by dependency rather than by number:
 
 1. Item 2, step 1 first: it is step 0 of item 1.
