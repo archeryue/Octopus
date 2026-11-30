@@ -7,6 +7,7 @@ behaviour Octopus always had.
 
 from .base import (
     PROTOCOL_VERSION,
+    BaseEnv,
     ExecSpec,
     Execution,
     Exposed,
@@ -26,6 +27,7 @@ from .registry import (
 
 __all__ = [
     "PROTOCOL_VERSION",
+    "BaseEnv",
     "ExecSpec",
     "Execution",
     "Exposed",

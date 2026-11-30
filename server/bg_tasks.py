@@ -39,7 +39,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .aio import drain_cancelled, stopped_within
-from .child_env import agent_env
 from .database import Database
 from .runtime import ExecSpec, Execution, TenantId, get_runtime
 
@@ -243,16 +242,16 @@ class BgTaskManager:
         # Spawn through /bin/sh -c so the model can use shell syntax
         # (pipes, redirects, &&) — same trust model as the SDK's Bash
         # tool. working_dir confines blast radius the same way. It runs in the
-        # session owner's runtime, with this server's environment passed on
-        # explicitly — inheritance is the caller's act (runtime-providers.md §4).
+        # session owner's runtime, in its `agent` base environment: the shell an
+        # agent works in, without the server's own configuration — no
+        # OCTOPUS_AUTH_TOKEN, no master-key path (runtime-providers.md §4).
         try:
             proc = await get_runtime().exec(
                 ExecSpec(
                     tenant=tenant,
                     argv=["/bin/sh", "-c", command],
-                    # The agent's shell, minus the server's own configuration
-                    # (child_env): no OCTOPUS_AUTH_TOKEN, no master-key path.
-                    env=agent_env(),
+                    env={},
+                    base="agent",
                     cwd=working_dir,
                     stdin="devnull",
                     process_group=True,  # isolate process group so we can SIGTERM cleanly

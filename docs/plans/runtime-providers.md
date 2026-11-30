@@ -508,9 +508,13 @@ and the lifecycle tested against a recording provider (`tests/test_runtime.py`).
 The conformance suite is `server/runtime/conformance.py`, framework-free so an
 out-of-tree provider runs it under its own runner; `LocalRuntime` passes it
 both bare and wrapped. Step 9 remains; step 8 is superseded (below).
-§4's base-environment rule (decided 2026-11-28) is not in the code yet: the
-branch still passes `{**os.environ, ...}` and has no `ExecSpec.base`. It lands
-with the rebase onto `main`, where `child_env.agent_env()` already exists.
+§4's base-environment rule (decided 2026-11-28) landed with the rebase onto
+`main` (2026-11-30): `ExecSpec.base`, `LocalRuntime`'s two bases
+(`local.base_env`), every caller passing only its additions, and the
+conformance environment cases — functional (`environment_is_laid_over_the_base`,
+`no_server_configuration_in_any_base`, `minimal_base_is_minimal`) and the first
+isolation-tier case (`agent_base_is_the_runtimes_own`, held only by a target
+with `isolated=True`).
 
 Two steps were planned to change behaviour, and are listed separately because they are
 fixes rather than refactors — each ships on its own, with its own tests, after
@@ -550,6 +554,14 @@ breaking change needs a version, not a commit.
   deliberately: a provider that spans machines owns placement, and an interface
   that tried to express it would be guessing.
 * **Moving `tunnel.py`.** It is the install's, not a tenant's (§2).
+* **Resolving the CLI binary inside the runtime.** `prepare_spawn` finds
+  `claude` / `codex` with the server's `PATH` plus the per-user fallback dirs,
+  and `augmented_path` builds the child's `PATH` from the server's — on one box
+  that is the machine the CLI runs on, so `LocalRuntime` is exact. A remote
+  provider needs the binary and its `node` found on *its* machine, which is a
+  protocol question (a `which` on the interface, or a provider-owned argv
+  rewrite) that only a second provider can shape. Until one exists, the argv a
+  provider receives names the CLI by the absolute path it has on the server.
 * **Per-tenant databases.** `multi-tenancy.md` §11 already defers these to
   "when tenants move to their own containers". They become attractive at that
   point — a tenant with its own runtime and its own SQLite file is a tenant

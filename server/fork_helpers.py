@@ -80,7 +80,8 @@ async def _git(
             ExecSpec(
                 tenant=tenant,
                 argv=["git", *args],
-                env=dict(os.environ),
+                env={},
+                base="agent",
                 cwd=working_dir,
                 stdin="devnull",
                 # A short-lived child of ours, killed directly on timeout.

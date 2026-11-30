@@ -1136,7 +1136,8 @@ def test_a_backend_is_declared_by_an_executable_start_script(tmp_path):
 def test_script_environment_excludes_the_servers_own(monkeypatch):
     """The server's environment holds the Octopus token, credentials and tunnel
     config. A backend has no business seeing any of it, and inheriting it
-    wholesale is invisible until it isn't."""
+    wholesale is invisible until it isn't. `script_env` is what Octopus adds;
+    PATH/HOME/LANG are the runtime's `minimal` base (runtime-providers.md §4)."""
     from server.app_backends import script_env
 
     monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "super-secret")
@@ -1148,6 +1149,7 @@ def test_script_environment_excludes_the_servers_own(monkeypatch):
     assert env["APP_DATA_DIR"] == "/apps/demo.data"
     assert env["APP_RUNTIME_DIR"] == "/apps/demo.runtime"
     assert env["PORT"] == "4100"
+    assert not {"PATH", "HOME", "LANG"} & set(env)
 
 
 def test_data_and_runtime_are_siblings_not_subdirectories(tmp_path):

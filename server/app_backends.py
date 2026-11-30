@@ -82,21 +82,19 @@ def script_env(
     port: int | None = None,
     tenant: TenantId = None,
 ) -> dict[str, str]:
-    """The environment a backend script runs with.
+    """What Octopus adds to a backend script's environment.
 
-    Deliberately NOT `os.environ.copy()`. The server's environment holds the
-    Octopus auth token, credential material and tunnel config; a backend has no
-    business seeing any of it, and inheriting it wholesale is invisible until
-    it isn't (plan §4).
+    The script runs over the runtime's `minimal` base — PATH, HOME, LANG and
+    nothing else (runtime-providers.md §4) — never the server's environment,
+    which holds the Octopus auth token, credential material and tunnel config;
+    a backend has no business seeing any of it, and inheriting it wholesale is
+    invisible until it isn't (plan §4).
     """
     env = {
         "APP_ID": app_id,
         "APP_DIR": app_dir,
         "APP_DATA_DIR": data_dir_for(app_dir),
         "APP_RUNTIME_DIR": runtime_dir_for(app_dir),
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "HOME": os.environ.get("HOME", "/tmp"),
-        "LANG": os.environ.get("LANG", "C.UTF-8"),
         # How a backend talks to the Octopus agents (app-agent-access.md §4).
         # The token is scoped to this one application, so handing it to app
         # code doesn't hand over Octopus; the URL is the server as seen from
@@ -225,6 +223,7 @@ class BackendSupervisor:
                     tenant=tenant,
                     argv=[script],
                     env=script_env(app_id, app_dir, tenant=tenant),
+                    base="minimal",
                     cwd=app_dir,
                     stdin="inherit",
                     stderr="stdout",
@@ -324,6 +323,7 @@ class BackendSupervisor:
                     tenant=st.tenant,
                     argv=[script],
                     env=script_env(st.app_id, st.app_dir, port=port, tenant=st.tenant),
+                    base="minimal",
                     cwd=st.app_dir,
                     stdin="inherit",
                     stderr="stdout",

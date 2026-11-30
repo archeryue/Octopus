@@ -38,6 +38,16 @@ StdinMode = Literal["devnull", "pipe", "inherit"]
 # pump that wants one ordered stream: install.sh, start.sh, `codex login`).
 StderrMode = Literal["pipe", "stdout"]
 
+# The environment a child starts from, before `ExecSpec.env` (§4). The runtime
+# supplies it from the machine the work runs on; neither carries an `OCTOPUS_*`
+# variable from the server's environment.
+#   agent   — the shell an agent works in: a model CLI and everything it runs,
+#             `bg_run`, `git`, `codex login`. LocalRuntime: the operator's
+#             environment minus `OCTOPUS_*` (`child_env.agent_env`).
+#   minimal — code the operator did not write (an Application's install.sh /
+#             start.sh): PATH, HOME and LANG only.
+BaseEnv = Literal["agent", "minimal"]
+
 
 @dataclass(frozen=True)
 class ExecSpec:
@@ -45,12 +55,15 @@ class ExecSpec:
 
     tenant: TenantId
     argv: Sequence[str]
-    # The complete environment. A provider adds NOTHING from the server's own
-    # environment: for any provider but LocalRuntime that environment is the
-    # operator's — the install token, the master-key path, every secret the
-    # service was started with. Inheritance is the caller's explicit act
-    # (`{**os.environ, ...}`), never the runtime's implicit one.
+    # What Octopus adds to the child's environment, laid over the runtime's
+    # base (`env` wins). Never the server's own environment: for any provider
+    # but LocalRuntime that is the operator's — the install token, the
+    # master-key path, every secret the service was started with
+    # (runtime-providers.md §4). Octopus's own variables reach a child only
+    # here, named by the caller.
     env: Mapping[str, str]
+    # Which base `env` is laid over; see `BaseEnv`.
+    base: BaseEnv = "agent"
     cwd: str | None = None
     stdin: StdinMode = "devnull"
     stderr: StderrMode = "pipe"

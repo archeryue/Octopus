@@ -215,3 +215,33 @@ async def test_codex_login_cancel_route(client, monkeypatch):
     assert cancel.status_code == 204
     st = await c.get(f"/api/credentials/codex/{login_id}/status", headers=HEADERS)
     assert st.json()["state"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_login_adds_only_its_own_variables_over_the_agent_base(monkeypatch):
+    """`codex login` used to get `os.environ.copy()` — the server's
+    configuration included. It now names what it adds (`CODEX_HOME`, a PATH
+    that finds node) and runs over the runtime's `agent` base, which withholds
+    `OCTOPUS_*` (runtime-providers.md §4)."""
+    from server.runtime import ExecSpec, LocalRuntime, set_runtime
+
+    seen: list[ExecSpec] = []
+
+    class Recording(LocalRuntime):
+        async def exec(self, spec):
+            seen.append(spec)
+            return await super().exec(spec)
+
+    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "the-install-token")
+    previous = set_runtime(Recording())
+    try:
+        mgr = codex_login.CodexLoginManager()
+        session = await mgr.start("ok", user_id=None)
+        await session._task
+    finally:
+        set_runtime(previous)
+    assert session.state == codex_login.CodexLoginState.success
+    (spec,) = seen
+    assert spec.base == "agent"
+    assert set(spec.env) == {"CODEX_HOME", "PATH"}
+    assert spec.env["CODEX_HOME"] == session.codex_home

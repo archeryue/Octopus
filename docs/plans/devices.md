@@ -115,12 +115,14 @@ together in one commit, tested and released together.
 - **Its own small protocol**, not the Runtime protocol. It needs one-shot and
   long-running commands, files, forwards and capabilities. It does not need what
   only a session's home needs: held interactive processes, bidirectional stdin,
-  a caller-supplied complete environment, harness hosting.
+  caller-supplied environment additions (a tenant's credential, its MCP
+  bearer), harness hosting.
   - It shares the low-level process, signal and file primitives with Runtime
     implementations, as a library, not as a protocol.
-  - The environment rule is the opposite of a Runtime's. A command runs in the
-    **device's own environment** with the device's own credentials; the
-    caller's environment does not come in.
+  - The environment rule is stricter than a Runtime's. A Runtime lays what
+    Octopus adds over a base from its own machine (`runtime-providers.md` §4);
+    a device command runs in the **device's own environment** with the
+    device's own credentials, and nothing of the caller's comes in.
 - **`octod` is written in Go** (decided 2026-11-06).
   - It must be one static binary that runs on every kind of machine — Linux,
     macOS on Intel and Apple Silicon, Windows / WSL2, cloud hosts — with

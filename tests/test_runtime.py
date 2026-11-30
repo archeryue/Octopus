@@ -9,7 +9,10 @@ Three things are pinned here:
   the grace period has passed — exercised with a fake provider that records
   the calls, since LocalRuntime's are no-ops;
 * the spawn sites go through the runtime, with the owning tenant — a turn, a
-  one-shot, a background task, `git`, an Application backend.
+  one-shot, a background task, `git`, an Application backend — and with the
+  base environment §4 gives each (`agent`, or `minimal` for an app's scripts);
+* `LocalRuntime`'s two bases are what the single box always gave: the
+  operator's environment minus `OCTOPUS_*`, and the PATH/HOME/LANG allowlist.
 """
 
 from __future__ import annotations
@@ -32,7 +35,14 @@ from server.runtime import (
     load_provider,
     set_runtime,
 )
-from server.runtime.conformance import CASES, ConformanceTarget, run_all
+from server.runtime.conformance import (
+    CASES,
+    ISOLATION_CASES,
+    ConformanceTarget,
+    cases_for,
+    run_all,
+)
+from server.runtime.local import base_env
 
 TENANT = "conformance-tenant"
 
@@ -83,7 +93,6 @@ def target(request, monkeypatch) -> ConformanceTarget:
         tenant=TENANT,
         python=sys.executable,
         serve_callback=_local_callback_server(monkeypatch),
-        base_env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
     )
 
 
@@ -99,11 +108,20 @@ async def test_run_all_reports_every_case(monkeypatch):
         tenant=TENANT,
         python=sys.executable,
         serve_callback=_local_callback_server(monkeypatch),
-        base_env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
     )
     results = await run_all(target)
-    assert set(results) == {c.__name__ for c in CASES}
+    assert set(results) == {c.__name__ for c in CASES}  # LocalRuntime claims no isolation
     assert {k: v for k, v in results.items() if v is not None} == {}
+
+
+def _target(runtime, monkeypatch, **kw) -> ConformanceTarget:
+    return ConformanceTarget(
+        runtime=runtime,
+        tenant=TENANT,
+        python=sys.executable,
+        serve_callback=_local_callback_server(monkeypatch),
+        **kw,
+    )
 
 
 async def test_the_suite_catches_a_runtime_that_leaks_the_servers_environment(monkeypatch):
@@ -119,14 +137,121 @@ async def test_the_suite_catches_a_runtime_that_leaks_the_servers_environment(mo
 
     from server.runtime import conformance
 
-    target = ConformanceTarget(
-        runtime=Leaky(),
-        tenant=TENANT,
-        python=sys.executable,
-        serve_callback=_local_callback_server(monkeypatch),
-    )
     with pytest.raises(AssertionError):
-        await conformance.environment_is_exactly_what_was_passed(target)
+        await conformance.no_server_configuration_in_any_base(_target(Leaky(), monkeypatch))
+
+
+async def test_the_suite_catches_a_runtime_that_ignores_the_minimal_base(monkeypatch):
+    """An app's install.sh runs code the operator did not write; a provider
+    that hands it the agent's shell anyway fails."""
+
+    class AlwaysAgent(LocalRuntime):
+        async def exec(self, spec: ExecSpec):
+            return await super().exec(ExecSpec(**{**spec.__dict__, "base": "agent"}))
+
+    from server.runtime import conformance
+
+    monkeypatch.setenv("CONFORMANCE_OPERATOR_VARIABLE", "x")
+    with pytest.raises(AssertionError, match="beyond the minimal base"):
+        await conformance.minimal_base_is_minimal(_target(AlwaysAgent(), monkeypatch))
+
+
+async def test_the_suite_catches_a_runtime_whose_base_overrides_env(monkeypatch):
+    class BaseWins(LocalRuntime):
+        async def exec(self, spec: ExecSpec):
+            return await super().exec(
+                ExecSpec(**{**spec.__dict__, "env": {**spec.env, **base_env(spec.base)}})
+            )
+
+    from server.runtime import conformance
+
+    with pytest.raises(AssertionError):
+        await conformance.environment_is_laid_over_the_base(_target(BaseWins(), monkeypatch))
+
+
+async def test_local_runtime_claims_no_isolation_and_would_fail_its_tier(monkeypatch):
+    """LocalRuntime's `agent` base is the server's machine's environment, so a
+    LocalRuntime that claimed isolation would be caught — the isolation case
+    has teeth, and the functional tier is all LocalRuntime is held to."""
+    target = _target(LocalRuntime(), monkeypatch, isolated=True)
+    assert cases_for(target) == CASES + ISOLATION_CASES
+    assert cases_for(_target(LocalRuntime(), monkeypatch)) == CASES
+    with pytest.raises(AssertionError, match="reached the runtime"):
+        await ISOLATION_CASES[0](target)
+
+
+async def test_run_all_includes_the_isolation_tier_only_when_claimed(monkeypatch):
+    results = await run_all(_target(LocalRuntime(), monkeypatch, isolated=True))
+    assert set(results) == {c.__name__ for c in CASES + ISOLATION_CASES}
+    failed = {k for k, v in results.items() if v is not None}
+    assert failed == {c.__name__ for c in ISOLATION_CASES}
+
+
+# ------------------------------------------------ LocalRuntime's two bases
+
+
+def test_the_agent_base_is_the_operators_environment_minus_octopus(monkeypatch):
+    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "install-token")
+    monkeypatch.setenv("OCTOPUS_MASTER_KEY_FILE", "/secret/key")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:3128")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway")
+    env = base_env("agent")
+    assert not any(k.startswith("OCTOPUS_") for k in env)
+    assert env["HTTPS_PROXY"] == "http://proxy:3128"
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway"
+    assert env == {k: v for k, v in os.environ.items() if not k.startswith("OCTOPUS_")}
+
+
+def test_the_minimal_base_is_path_home_lang(monkeypatch):
+    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "install-token")
+    monkeypatch.setenv("PATH", "/opt/x/bin:/usr/bin")
+    monkeypatch.setenv("HOME", "/home/op")
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    assert base_env("minimal") == {"PATH": "/opt/x/bin:/usr/bin", "HOME": "/home/op", "LANG": "en_US.UTF-8"}
+
+
+def test_the_minimal_base_falls_back_when_the_server_lacks_a_variable(monkeypatch):
+    for name in ("PATH", "HOME", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    assert base_env("minimal") == {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": "/tmp",
+        "LANG": "C.UTF-8",
+    }
+
+
+def test_an_unknown_base_is_refused():
+    with pytest.raises(ValueError):
+        base_env("everything")  # type: ignore[arg-type]
+
+
+async def test_env_is_laid_over_the_base_and_wins(monkeypatch):
+    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "install-token")
+    monkeypatch.setenv("OPERATOR_TOOL_HOME", "/opt/tool")
+    code = "import os, json; print(json.dumps(dict(os.environ)))"
+    import json as _json
+
+    async def child(base):
+        ex = await LocalRuntime().exec(
+            ExecSpec(
+                tenant=None,
+                argv=[sys.executable, "-c", code],
+                env={"HOME": "/elsewhere", "OCTOPUS_APP_TOKEN": "scoped"},
+                base=base,
+            )
+        )
+        out, _ = await ex.communicate()
+        return _json.loads(out)
+
+    agent = await child("agent")
+    assert agent["OPERATOR_TOOL_HOME"] == "/opt/tool"
+    assert agent["HOME"] == "/elsewhere"
+    assert agent["OCTOPUS_APP_TOKEN"] == "scoped"
+    assert "OCTOPUS_AUTH_TOKEN" not in agent
+    minimal = await child("minimal")
+    assert "OPERATOR_TOOL_HOME" not in minimal
+    assert minimal["HOME"] == "/elsewhere"
+    assert "OCTOPUS_AUTH_TOKEN" not in minimal
 
 
 # --------------------------------------------------------------- lifecycle
@@ -139,6 +264,7 @@ class RecordingProvider(LocalRuntime):
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
+        self.specs: list[ExecSpec] = []
 
     async def ensure(self, tenant):
         self.calls.append(("ensure", tenant))
@@ -148,6 +274,7 @@ class RecordingProvider(LocalRuntime):
 
     async def exec(self, spec):
         self.calls.append(("exec", spec.tenant))
+        self.specs.append(spec)
         return await super().exec(spec)
 
 
@@ -313,6 +440,21 @@ def _execs(provider: RecordingProvider) -> list[object]:
     return [tenant for kind, tenant in provider.calls if kind == "exec"]
 
 
+def _bases(provider: RecordingProvider) -> list[str]:
+    return [spec.base for spec in provider.specs]
+
+
+def _no_server_configuration(provider: RecordingProvider) -> None:
+    """No spawn site put the server's environment into `env` itself (§4):
+    what a caller adds is its own, never a copy of `os.environ`."""
+    for spec in provider.specs:
+        leaked = {
+            k for k, v in spec.env.items()
+            if k in os.environ and os.environ[k] == v and k not in ("PATH",)
+        }
+        assert not leaked, (spec.argv[:1], sorted(leaked))
+
+
 async def test_a_turn_runs_in_its_owners_runtime(recording, tmp_path):
     from server.harness.profile import StdinMode
     from server.harness.run import HarnessRun, RunConfig
@@ -324,6 +466,8 @@ async def test_a_turn_runs_in_its_owners_runtime(recording, tmp_path):
     await run.start("hi", str(tmp_path))
     await run.stop()
     assert _execs(recording) == ["owner-1"]
+    assert _bases(recording) == ["agent"]
+    _no_server_configuration(recording)
 
 
 async def test_a_oneshot_runs_in_its_callers_runtime(recording):
@@ -369,6 +513,8 @@ async def test_a_background_task_runs_in_its_sessions_runtime(recording, tmp_pat
         )
         await asyncio.wait_for(done.wait(), 10)
         assert _execs(recording) == ["owner-3"]
+        assert _bases(recording) == ["agent"]
+        assert recording.specs[0].env == {}
     finally:
         await manager.shutdown()
         await db.close()
@@ -379,6 +525,8 @@ async def test_git_runs_in_the_tenants_runtime(recording, tmp_path):
 
     await fork_helpers.capture_git_anchor(str(tmp_path), tenant="owner-4")
     assert _execs(recording) == ["owner-4"]
+    assert set(_bases(recording)) == {"agent"}
+    assert all(spec.env == {} for spec in recording.specs)
 
 
 async def test_an_application_backend_runs_in_its_owners_runtime(recording, tmp_path):
@@ -397,6 +545,13 @@ async def test_an_application_backend_runs_in_its_owners_runtime(recording, tmp_
         assert st.state == RUNNING, st.error
         assert st.dial == f"127.0.0.1:{st.port}"
         assert _execs(recording) == ["owner-5"]
+        # Code the operator did not write runs over the minimal base, and what
+        # Octopus adds is the app's own variables — not PATH/HOME/LANG, which
+        # are the runtime's to supply.
+        assert _bases(recording) == ["minimal"]
+        env = recording.specs[0].env
+        assert {"APP_ID", "APP_DIR", "APP_DATA_DIR", "PORT", "OCTOPUS_APP_TOKEN"} <= set(env)
+        assert not {"PATH", "HOME", "LANG"} & set(env)
     finally:
         await supervisor.stop_all()
 

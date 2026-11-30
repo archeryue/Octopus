@@ -123,11 +123,13 @@ class CodexLoginManager:
         home = codex_home_for(credential_id)
         os.makedirs(home, exist_ok=True)
 
-        env = os.environ.copy()
-        env["CODEX_HOME"] = home
-        # codex is a `#!/usr/bin/env node` script; make sure the child finds
-        # node even when the service PATH omits the nvm bin (else exit 127).
-        env["PATH"] = augmented_path(env.get("PATH"), os.path.dirname(argv[0]))
+        env = {
+            "CODEX_HOME": home,
+            # codex is a `#!/usr/bin/env node` script; make sure the child
+            # finds node even when the service PATH omits the nvm bin (else
+            # exit 127).
+            "PATH": augmented_path(None, os.path.dirname(argv[0])),
+        }
 
         try:
             proc = await get_runtime().exec(
@@ -135,6 +137,7 @@ class CodexLoginManager:
                     tenant=user_id,
                     argv=argv,
                     env=env,
+                    base="agent",
                     cwd=home,
                     stdin="devnull",
                     stderr="stdout",

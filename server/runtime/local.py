@@ -14,9 +14,10 @@ import os
 import socket
 from typing import Any
 
+from ..child_env import agent_env
 from ..config import settings
 from ..workspace import UserPaths, confine, paths_for
-from .base import ExecSpec, Exposed, TenantId
+from .base import BaseEnv, ExecSpec, Exposed, TenantId
 
 _STDIN = {
     "devnull": asyncio.subprocess.DEVNULL,
@@ -27,6 +28,25 @@ _STDERR = {
     "pipe": asyncio.subprocess.PIPE,
     "stdout": asyncio.subprocess.STDOUT,
 }
+
+
+# The `minimal` base's variables, and what each falls back to when the server
+# was started without it (a bare systemd unit has no LANG).
+_MINIMAL_DEFAULTS = {
+    "PATH": "/usr/local/bin:/usr/bin:/bin",
+    "HOME": "/tmp",
+    "LANG": "C.UTF-8",
+}
+
+
+def base_env(base: BaseEnv) -> dict[str, str]:
+    """The environment a child on this box starts from (runtime-providers.md
+    §4): this machine's — the server's — minus everything `OCTOPUS_*`."""
+    if base == "agent":
+        return agent_env(os.environ)
+    if base == "minimal":
+        return {k: os.environ.get(k, d) for k, d in _MINIMAL_DEFAULTS.items()}
+    raise ValueError(f"unknown base environment {base!r}")
 
 
 def terminate_process_group(proc: asyncio.subprocess.Process, sig: int) -> bool:
@@ -133,7 +153,7 @@ class LocalRuntime:
             "stdin": _STDIN[spec.stdin],
             "stdout": asyncio.subprocess.PIPE,
             "stderr": _STDERR[spec.stderr],
-            "env": dict(spec.env),
+            "env": {**base_env(spec.base), **spec.env},
             "start_new_session": spec.process_group,
         }
         if spec.cwd is not None:

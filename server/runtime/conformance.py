@@ -11,6 +11,9 @@ out-of-tree provider can run it under whatever runner it uses:
     async def test_conforms(case, target: ConformanceTarget):
         await case(target)
 
+A provider that claims isolation from the server sets `isolated=True` and is
+held to `ISOLATION_CASES` as well (`cases_for`, which `run_all` uses).
+
 Each case raises `AssertionError` on a violation and returns None otherwise.
 The children it runs are Python one-liners, run by `target.python` — the
 interpreter as the runtime sees it — so the suite needs nothing inside the
@@ -32,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..workspace import WorkspaceError
-from .base import ExecSpec, Execution, Runtime, StderrMode, StdinMode
+from .base import BaseEnv, ExecSpec, Execution, Runtime, StderrMode, StdinMode
 
 # Every case finishes in well under this on a healthy provider; a hang is a
 # failure, not a reason to wait.
@@ -54,9 +57,12 @@ class ConformanceTarget:
     tenant: str
     python: str
     serve_callback: Callable[[bytes], AbstractAsyncContextManager[None]]
-    # The base environment a case's child runs with (PATH and the like, as
-    # the runtime needs them). Cases add to it; nothing else is inherited.
+    # Variables every case's child gets in `ExecSpec.env`, on top of the
+    # runtime's base (whatever the provider needs its test children to have).
     base_env: Mapping[str, str] = field(default_factory=dict)
+    # Whether the provider claims isolation from the server (§1): if it does,
+    # it is held to `ISOLATION_CASES` too. LocalRuntime claims none.
+    isolated: bool = False
 
 
 Case = Callable[[ConformanceTarget], Awaitable[None]]
@@ -70,6 +76,7 @@ def _spec(
     code: str,
     *,
     env: Mapping[str, str] | None = None,
+    base: BaseEnv = "agent",
     cwd: str | None = None,
     stdin: StdinMode = "devnull",
     stderr: StderrMode = "pipe",
@@ -80,6 +87,7 @@ def _spec(
         tenant=t.tenant,
         argv=[t.python, "-c", code],
         env={**t.base_env, **(env or {})},
+        base=base,
         cwd=cwd,
         stdin=stdin,
         stderr=stderr,
@@ -93,10 +101,11 @@ async def _run(
     code: str,
     *,
     env: Mapping[str, str] | None = None,
+    base: BaseEnv = "agent",
     cwd: str | None = None,
     stderr: StderrMode = "pipe",
 ) -> tuple[int, str, str]:
-    ex = await t.runtime.exec(_spec(t, code, env=env, cwd=cwd, stderr=stderr))
+    ex = await t.runtime.exec(_spec(t, code, env=env, base=base, cwd=cwd, stderr=stderr))
     out, err = await asyncio.wait_for(ex.communicate(), STEP_TIMEOUT_S)
     rc = await asyncio.wait_for(ex.wait(), STEP_TIMEOUT_S)
     return rc, out.decode(), err.decode()
@@ -268,23 +277,78 @@ async def detached_execution_outlives_its_caller(t: ConformanceTarget) -> None:
         await _reap(ex)
 
 
-async def environment_is_exactly_what_was_passed(t: ConformanceTarget) -> None:
-    """`ExecSpec.env` is the complete environment (runtime-providers.md §4):
-    a variable in the server's own environment that the spec does not carry
-    must not reach the child."""
-    canary = f"OCTOPUS_CONFORMANCE_CANARY_{uuid.uuid4().hex[:8].upper()}"
-    os.environ[canary] = "leaked"
+_BASES: tuple[BaseEnv, ...] = ("agent", "minimal")
+
+# The variables the `minimal` base may carry (runtime-providers.md §4).
+MINIMAL_BASE = frozenset({"PATH", "HOME", "LANG"})
+
+# What the child itself may add to its own environment before it looks:
+# CPython coerces a C locale by setting LC_CTYPE at startup (PEP 538).
+_INTERPRETER_ADDS = frozenset({"LC_CTYPE"})
+
+
+async def _child_environ(
+    t: ConformanceTarget, base: BaseEnv, env: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    rc, out, err = await _run(
+        t, "import os, json; print(json.dumps(dict(os.environ)))", env=env, base=base
+    )
+    assert rc == 0, err
+    return json.loads(out)
+
+
+@contextlib.contextmanager
+def _server_variable(name: str):
+    """`name` set in the server process's environment for the block."""
+    os.environ[name] = "leaked"
     try:
-        rc, out, _ = await _run(
-            t,
-            f"import os, json; print(json.dumps([os.environ.get({canary!r}), "
-            "os.environ.get('PASSED')]))",
-            env={"PASSED": "yes"},
-        )
+        yield
     finally:
-        del os.environ[canary]
-    assert rc == 0
-    assert json.loads(out) == [None, "yes"], out
+        del os.environ[name]
+
+
+async def environment_is_laid_over_the_base(t: ConformanceTarget) -> None:
+    """`ExecSpec.env` reaches the child under either base and wins over it
+    (runtime-providers.md §4) — including an `OCTOPUS_*` name, which is how
+    Octopus hands a child its scoped token."""
+    for base in _BASES:
+        child = await _child_environ(
+            t, base, {"PASSED": "yes", "HOME": "/conformance-home", "OCTOPUS_APP_TOKEN": "scoped"}
+        )
+        assert child.get("PASSED") == "yes", (base, child)
+        assert child.get("HOME") == "/conformance-home", (base, child)
+        assert child.get("OCTOPUS_APP_TOKEN") == "scoped", (base, child)
+
+
+async def no_server_configuration_in_any_base(t: ConformanceTarget) -> None:
+    """An `OCTOPUS_*` variable in the server's own environment — the install
+    token, the master-key path — reaches no child, under either base."""
+    canary = f"OCTOPUS_CONFORMANCE_CANARY_{uuid.uuid4().hex[:8].upper()}"
+    with _server_variable(canary):
+        for base in _BASES:
+            child = await _child_environ(t, base)
+            assert canary not in child, (base, sorted(child))
+
+
+async def minimal_base_is_minimal(t: ConformanceTarget) -> None:
+    """Under `minimal` the child has the minimal set and what `env` named —
+    nothing else, whatever the server or the runtime's machine holds."""
+    child = await _child_environ(t, "minimal", {"PASSED": "yes"})
+    allowed = MINIMAL_BASE | _INTERPRETER_ADDS | set(t.base_env) | {"PASSED"}
+    extra = set(child) - allowed
+    assert not extra, f"beyond the minimal base: {sorted(extra)}"
+    assert child.get("PASSED") == "yes", child
+
+
+async def agent_base_is_the_runtimes_own(t: ConformanceTarget) -> None:
+    """*(isolation tier)* The `agent` base comes from the machine the work runs
+    on, not the server: a variable set only in the server process — of any
+    name — does not reach the child. LocalRuntime's machine *is* the server's,
+    so it claims no isolation and is not held to this."""
+    canary = f"CONFORMANCE_SERVER_ONLY_{uuid.uuid4().hex[:8].upper()}"
+    with _server_variable(canary):
+        child = await _child_environ(t, "agent")
+    assert canary not in child, "the server's environment reached the runtime"
 
 
 # ------------------------------------------------------------------ network
@@ -403,7 +467,9 @@ CASES: list[Case] = [
     group_signal_reaches_grandchildren,
     signal_after_exit_is_harmless,
     detached_execution_outlives_its_caller,
-    environment_is_exactly_what_was_passed,
+    environment_is_laid_over_the_base,
+    no_server_configuration_in_any_base,
+    minimal_base_is_minimal,
     exposed_port_round_trip,
     callback_round_trip,
     confinement,
@@ -411,12 +477,24 @@ CASES: list[Case] = [
     lifecycle_is_idempotent,
 ]
 
+# Held only by a provider that claims isolation (`ConformanceTarget.isolated`,
+# runtime-providers.md §1).
+ISOLATION_CASES: list[Case] = [
+    agent_base_is_the_runtimes_own,
+]
+
+
+def cases_for(target: ConformanceTarget) -> list[Case]:
+    """The cases `target` is held to: every functional case, and the
+    isolation tier when it claims isolation."""
+    return CASES + (ISOLATION_CASES if target.isolated else [])
+
 
 async def run_all(target: ConformanceTarget) -> dict[str, BaseException | None]:
     """Every case against `target`; the failure per case name, None if it
     passed. Each case gets its own `ensure()` first, as the server would."""
     results: dict[str, BaseException | None] = {}
-    for case in CASES:
+    for case in cases_for(target):
         await target.runtime.ensure(target.tenant)
         try:
             await case(target)

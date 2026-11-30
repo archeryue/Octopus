@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 from ..aio import drain_cancelled
-from ..child_env import agent_env
 from ..runtime import (
     ExecSpec,
     Execution,
@@ -118,7 +117,9 @@ def prepare_spawn(
     cwd = kwargs.get("cwd")
     if cwd:
         os.makedirs(cwd, exist_ok=True)
-    env = kwargs.get("env") or agent_env()
+    # The profile's additions only; the runtime lays them over its base
+    # environment (runtime-providers.md §4).
+    env = dict(kwargs.get("env") or {})
     cli_dir = os.path.dirname(argv[0]) if argv and os.path.isabs(argv[0]) else None
     env["PATH"] = augmented_path(env.get("PATH"), cli_dir)
     # Own process group (session leader) so the whole tree the CLI spawns —
@@ -170,6 +171,7 @@ def spawn_spec(
         tenant=tenant,
         argv=argv,
         env=kwargs["env"],
+        base="agent",
         cwd=kwargs.get("cwd"),
         stdin=stdin,
         process_group=bool(kwargs.get("start_new_session", True)),
