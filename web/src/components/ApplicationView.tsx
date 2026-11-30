@@ -4,6 +4,7 @@ import {
   IconArchive,
   IconArrowUp,
   IconExternalLink,
+  IconGitFork,
   IconLayoutSidebarRight,
   IconMessage,
   IconMessages,
@@ -14,6 +15,7 @@ import {
   appTargetUrl,
   archiveApplication,
   buildApplication,
+  forkApplication,
   primeAppCookie,
 } from "../api/applications";
 import { selectSession } from "../lib/selectSession";
@@ -41,7 +43,11 @@ import { BackendPanel } from "./BackendPanel";
  * forever, for something you do rarely. It's now the **Iterate** popover,
  * which also carries the link into the build session, and the backend panel
  * and the app's own agent conversations are header menus for the same reason.
- * Below the header there is nothing but the app. */
+ * Below the header there is nothing but the app.
+ *
+ * An app that ships with Octopus (`app.bundled`, apps-in-the-conversation.md
+ * §7) is never built, so in place of Iterate it has **Fork**: copy it into an
+ * app of your own, which an agent can then change. */
 export function ApplicationView({
   onToggleSidebar,
 }: {
@@ -77,6 +83,9 @@ export function ApplicationView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [iterateOpen, setIterateOpen] = useState(false);
+  const [forkOpen, setForkOpen] = useState(false);
+  const [forkName, setForkName] = useState("");
+  const [forkAgentId, setForkAgentId] = useState("");
   // Bumped to force the iframe to re-navigate (a same-src assignment is a
   // no-op). Also bumped on every fresh `last_built_at`, so a finished rebuild
   // swaps in without the user reaching for reload.
@@ -169,7 +178,45 @@ export function ApplicationView({
     }
   };
 
-  const statusBadge = (
+  // Who changes the copy: the agent picked, else the Default Agent.
+  const forkAgent =
+    agents.find((a) => a.id === forkAgentId) ??
+    agents.find((a) => a.is_system) ??
+    agents[0] ??
+    null;
+
+  const toggleFork = () => {
+    if (!forkOpen) {
+      setForkName(`My ${app.name}`);
+      setError(null);
+    }
+    setForkOpen((v) => !v);
+  };
+
+  const fork = async () => {
+    const name = forkName.trim();
+    if (!name || !forkAgent || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const copy = await forkApplication(token, app.id, name, forkAgent.id);
+      upsertApplication(copy);
+      setForkOpen(false);
+      useSessionStore.getState().openApplication(copy.id, target);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to fork the application");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const statusBadge = app.bundled ? (
+    <span className="app-status-badge app-status-bundled pill pill-neutral">
+      <span className="dot" />
+      <span className="app-status-label">Ships with Octopus</span>
+      <span className="app-status-label-short">Octopus</span>
+    </span>
+  ) : (
     <span
       className={`app-status-badge app-status-${app.status} pill ${
         app.status === "building"
@@ -280,70 +327,144 @@ export function ApplicationView({
               </DropdownMenu>
             )}
 
-            <Popover
-              open={iterateOpen}
-              onClose={() => setIterateOpen(false)}
-              label={`Ask ${agent?.name ?? "the agent"} for a change`}
-              panelClassName="w-[320px]"
-              trigger={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="btn-application-iterate"
-                  onClick={() => setIterateOpen((v) => !v)}
-                  aria-expanded={iterateOpen}
-                  title={`Ask ${agent?.name ?? "the agent"} for a change`}
-                >
-                  <IconWand size={15} />
-                  <span className="hidden sm:inline">Iterate</span>
-                </Button>
-              }
-            >
-              {error && (
-                <div className="application-compose-error mb-2 rounded-lg border-[0.7px] border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-                  {error}
-                </div>
-              )}
-              <textarea
-                className="application-request-input w-full min-h-[72px] max-h-40 resize-none rounded-xl border-[0.7px] border-gray-400 bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-primary/70 focus:ring-[3px] focus:ring-primary/10"
-                value={request}
-                onChange={(e) => setRequest(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    askForChanges();
-                  }
-                }}
-                autoFocus
-                rows={3}
-                placeholder={`Ask ${agent?.name || "the agent"} for a change — "add a dark mode toggle"`}
-              />
-              <div className="mt-2 flex items-center justify-between gap-2">
-                {app.session_id ? (
-                  <button
-                    className="btn-application-open-session inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12.5px] text-gray-700 transition-colors hover:text-primary"
-                    onClick={openBuildSession}
-                    title={`Open the build session${agent ? ` with ${agent.name}` : ""}`}
+            {app.bundled ? (
+              <Popover
+                open={forkOpen}
+                onClose={() => setForkOpen(false)}
+                label={`Fork ${app.name}`}
+                panelClassName="w-[320px]"
+                trigger={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="btn-application-fork"
+                    onClick={toggleFork}
+                    aria-expanded={forkOpen}
+                    title={`Copy ${app.name} into an app of your own`}
                   >
-                    <IconMessage size={14} />
-                    Build session
-                  </button>
-                ) : (
-                  <span />
+                    <IconGitFork size={15} />
+                    <span className="hidden sm:inline">Fork</span>
+                  </Button>
+                }
+              >
+                <p className="mb-2 text-[12.5px] leading-relaxed text-muted-foreground">
+                  {app.name} ships with Octopus and changes when Octopus does. A
+                  fork is a copy of your own that an agent can change.
+                </p>
+                {error && (
+                  <div className="application-compose-error mb-2 rounded-lg border-[0.7px] border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+                    {error}
+                  </div>
                 )}
-                <Button
-                  className="btn-application-request"
-                  size="sm"
-                  onClick={askForChanges}
-                  disabled={busy || !request.trim()}
-                  title="Send the change request"
-                  aria-label="Send the change request"
+                <label className="block text-xs font-medium text-foreground" htmlFor="fork-name">
+                  Name
+                </label>
+                <input
+                  id="fork-name"
+                  className="application-fork-name mt-1 w-full rounded-lg border-[0.7px] border-gray-400 bg-card px-3 py-1.5 text-sm text-foreground outline-none transition-colors focus:border-primary/70 focus:ring-[3px] focus:ring-primary/10"
+                  value={forkName}
+                  onChange={(e) => setForkName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      fork();
+                    }
+                  }}
+                  autoFocus
+                />
+                <label className="mt-2 block text-xs font-medium text-foreground" htmlFor="fork-agent">
+                  Changed by
+                </label>
+                <select
+                  id="fork-agent"
+                  className="application-fork-agent mt-1 w-full rounded-lg border-[0.7px] border-gray-400 bg-card px-2 py-1.5 text-sm text-foreground outline-none focus:border-primary/70"
+                  value={forkAgent?.id ?? ""}
+                  onChange={(e) => setForkAgentId(e.target.value)}
                 >
-                  <IconArrowUp size={15} />
-                  Send
-                </Button>
-              </div>
-            </Popover>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-3 flex justify-end">
+                  <Button
+                    className="btn-application-fork-submit"
+                    size="sm"
+                    onClick={fork}
+                    disabled={busy || !forkName.trim() || !forkAgent}
+                  >
+                    <IconGitFork size={15} />
+                    Fork
+                  </Button>
+                </div>
+              </Popover>
+            ) : (
+              <Popover
+                open={iterateOpen}
+                onClose={() => setIterateOpen(false)}
+                label={`Ask ${agent?.name ?? "the agent"} for a change`}
+                panelClassName="w-[320px]"
+                trigger={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="btn-application-iterate"
+                    onClick={() => setIterateOpen((v) => !v)}
+                    aria-expanded={iterateOpen}
+                    title={`Ask ${agent?.name ?? "the agent"} for a change`}
+                  >
+                    <IconWand size={15} />
+                    <span className="hidden sm:inline">Iterate</span>
+                  </Button>
+                }
+              >
+                {error && (
+                  <div className="application-compose-error mb-2 rounded-lg border-[0.7px] border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+                    {error}
+                  </div>
+                )}
+                <textarea
+                  className="application-request-input w-full min-h-[72px] max-h-40 resize-none rounded-xl border-[0.7px] border-gray-400 bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-primary/70 focus:ring-[3px] focus:ring-primary/10"
+                  value={request}
+                  onChange={(e) => setRequest(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      askForChanges();
+                    }
+                  }}
+                  autoFocus
+                  rows={3}
+                  placeholder={`Ask ${agent?.name || "the agent"} for a change — "add a dark mode toggle"`}
+                />
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  {app.session_id ? (
+                    <button
+                      className="btn-application-open-session inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12.5px] text-gray-700 transition-colors hover:text-primary"
+                      onClick={openBuildSession}
+                      title={`Open the build session${agent ? ` with ${agent.name}` : ""}`}
+                    >
+                      <IconMessage size={14} />
+                      Build session
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <Button
+                    className="btn-application-request"
+                    size="sm"
+                    onClick={askForChanges}
+                    disabled={busy || !request.trim()}
+                    title="Send the change request"
+                    aria-label="Send the change request"
+                  >
+                    <IconArrowUp size={15} />
+                    Send
+                  </Button>
+                </div>
+              </Popover>
+            )}
           </>
         }
       />
@@ -387,15 +508,24 @@ export function ApplicationView({
           <div className="application-failed absolute inset-0 flex flex-col items-center justify-center gap-3 text-center px-6">
             <IconAlertTriangle size={22} className="text-destructive" />
             <p className="text-sm font-medium text-foreground">
-              This build didn't produce a page yet
+              {app.bundled
+                ? `${app.name} is missing from this install`
+                : "This build didn't produce a page yet"}
             </p>
             <p className="application-error text-xs text-muted-foreground max-w-md leading-relaxed">
               {app.error || `${app.entrypoint} is missing.`}
             </p>
-            <p className="text-xs text-muted-foreground">
-              Ask for a fix from <strong className="font-semibold">Iterate</strong>{" "}
-              up top — it runs in the same session.
-            </p>
+            {app.bundled ? (
+              <p className="text-xs text-muted-foreground">
+                It ships with Octopus, so reinstalling or upgrading Octopus is
+                what puts it back.
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Ask for a fix from <strong className="font-semibold">Iterate</strong>{" "}
+                up top — it runs in the same session.
+              </p>
+            )}
           </div>
         )}
       </div>

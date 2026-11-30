@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from .applications import data_dir_for
+from .applications import app_data_dir
 from .instance import TurnsRefused, instance
 from .runtime import get_runtime
 
@@ -378,7 +378,7 @@ class AppAgentManager:
         # The app's data directory, not its code directory: files the agent
         # writes belong to the app's state and must survive a rebuild, and
         # the app's source is off-limits from here by design (§5).
-        work_dir = data_dir_for(app_row["app_dir"])
+        work_dir = app_data_dir(app_row)
         await get_runtime().make_dirs(app_row.get("user_id"), work_dir)
 
         stamp = datetime.now(UTC).strftime("%H:%M")

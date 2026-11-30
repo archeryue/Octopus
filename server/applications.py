@@ -27,12 +27,14 @@ import logging
 import posixpath
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
+from . import bundled_apps
 from .instance import TurnsRefused, instance
-from .runtime import TenantId, get_runtime
+from .runtime import DirEntry, FileStat, TenantId, get_runtime
 from .scoping import UNSCOPED
 
 if TYPE_CHECKING:
@@ -137,6 +139,57 @@ async def allocate_app_dir(name: str, user_id: TenantId) -> str:
     return candidate
 
 
+class AppFileSource(Protocol):
+    """What reading an application's files needs: the runtime's read
+    operations, which `bundled_apps.InstallFiles` also offers for an app that
+    ships with Octopus."""
+
+    async def stat(self, tenant: TenantId, path: str) -> FileStat | None: ...
+
+    async def realpath(self, tenant: TenantId, path: str) -> str: ...
+
+    async def read_file(
+        self, tenant: TenantId, path: str, *, offset: int = 0, length: int = -1
+    ) -> bytes: ...
+
+    async def list_dir(self, tenant: TenantId, path: str) -> list[DirEntry]: ...
+
+
+@dataclass(frozen=True)
+class AppFiles:
+    """Where one application's files are, and how to read them: an ordinary
+    app's are in its owner's runtime at `app_dir`; a bundled one's are the
+    install's `apps/<slug>` (apps-in-the-conversation.md §7). Every read of an
+    app's files starts from here, so no route has to know which kind it is."""
+
+    source: AppFileSource
+    tenant: TenantId
+    root: str
+    bundled: bool
+
+
+def app_files(row: dict[str, Any]) -> AppFiles:
+    slug = row.get("bundled")
+    if slug:
+        return AppFiles(
+            bundled_apps.install_files, None, bundled_apps.bundled_dir(slug), True
+        )
+    return AppFiles(get_runtime(), row.get("user_id"), row["app_dir"], False)
+
+
+def app_data_dir(row: dict[str, Any]) -> str:
+    """The directory an app's own state lives in — what its agent
+    conversations run in (app-agent-access.md §5). A bundled app has no
+    directory of the account's to put one beside, so it gets one under the
+    account's applications root, out of the way of any app's slug."""
+    slug = row.get("bundled")
+    if slug:
+        return posixpath.join(
+            applications_root(row.get("user_id")), ".bundled", f"{slug}.data"
+        )
+    return data_dir_for(row["app_dir"])
+
+
 def data_dir_for(app_dir: str) -> str:
     """The app's own state, as a SIBLING of the code directory.
 
@@ -211,7 +264,13 @@ def is_safe_relative_path(rel_path: str) -> bool:
     return bool(parts) and ".." not in parts
 
 
-async def resolve_within(tenant: TenantId, app_dir: str, rel_path: str) -> str | None:
+async def resolve_within(
+    tenant: TenantId,
+    app_dir: str,
+    rel_path: str,
+    *,
+    files: AppFileSource | None = None,
+) -> str | None:
     """Resolve `rel_path` inside `app_dir`, on the owner's runtime, or None if
     it escapes.
 
@@ -222,7 +281,7 @@ async def resolve_within(tenant: TenantId, app_dir: str, rel_path: str) -> str |
     """
     if "\x00" in rel_path:
         return None
-    rt = get_runtime()
+    rt = files if files is not None else get_runtime()
     try:
         base = await rt.realpath(tenant, app_dir)
         target = await rt.realpath(tenant, posixpath.join(base, rel_path.lstrip("/")))
@@ -268,17 +327,19 @@ _ICON_LINK_RE = re.compile(
 _HREF_RE = re.compile(r"""\bhref\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
 
 
-async def _usable_icon_file(tenant: TenantId, app_dir: str, rel_path: str) -> str | None:
+async def _usable_icon_file(
+    tenant: TenantId, app_dir: str, rel_path: str, files: AppFileSource | None
+) -> str | None:
     """`rel_path` if it's a sane icon file inside `app_dir`, else None.
 
     Goes through `resolve_within`, so `..` and symlinks pointing outside are
     rejected exactly as they are for the static route — an icon is just another
     file the app asked us to serve.
     """
-    target = await resolve_within(tenant, app_dir, rel_path)
+    target = await resolve_within(tenant, app_dir, rel_path, files=files)
     if target is None:
         return None
-    st = await get_runtime().stat(tenant, target)
+    st = await (files or get_runtime()).stat(tenant, target)
     if st is None or st.kind != "file":
         return None
     if st.size > _MAX_ICON_BYTES:
@@ -287,7 +348,13 @@ async def _usable_icon_file(tenant: TenantId, app_dir: str, rel_path: str) -> st
     return rel_path.lstrip("/")
 
 
-async def discover_icon_src(tenant: TenantId, app_dir: str, entrypoint: str) -> str | None:
+async def discover_icon_src(
+    tenant: TenantId,
+    app_dir: str,
+    entrypoint: str,
+    *,
+    files: AppFileSource | None = None,
+) -> str | None:
     """What the UI should put in an `<img src>` for this app, or None.
 
     Returns either a path relative to the app directory (served through
@@ -296,18 +363,18 @@ async def discover_icon_src(tenant: TenantId, app_dir: str, entrypoint: str) -> 
     it, without ever touching the emoji a user typed.
     """
     for candidate in _ICON_CANDIDATES:
-        found = await _usable_icon_file(tenant, app_dir, candidate)
+        found = await _usable_icon_file(tenant, app_dir, candidate, files)
         if found:
             return found
 
     # Fall back to whatever the page itself declares.
-    entry = await resolve_within(tenant, app_dir, entrypoint)
+    entry = await resolve_within(tenant, app_dir, entrypoint, files=files)
     if entry is None:
         return None
     try:
         # The link lives in <head>; no need to read a large document.
         head = (
-            await get_runtime().read_file(tenant, entry, length=64 * 1024)
+            await (files or get_runtime()).read_file(tenant, entry, length=64 * 1024)
         ).decode("utf-8", errors="replace")
     except OSError:
         return None
@@ -331,7 +398,9 @@ async def discover_icon_src(tenant: TenantId, app_dir: str, entrypoint: str) -> 
             return href
         if "://" in low or low.startswith("//"):
             continue  # remote icon: not ours to serve, and not always reachable
-        found = await _usable_icon_file(tenant, app_dir, href.split("?")[0].split("#")[0])
+        found = await _usable_icon_file(
+            tenant, app_dir, href.split("?")[0].split("#")[0], files
+        )
         if found:
             return found
     return None
@@ -516,6 +585,12 @@ class ApplicationManager:
         if self.session_mgr is None:
             raise ApplicationError("ApplicationManager not bound", status_code=500)
         row = await self.get_application(app_id, user_id)
+        if row.get("bundled"):
+            raise ApplicationError(
+                f"{row['name']} ships with Octopus and changes when Octopus is "
+                f"upgraded — fork it to make a copy you can change",
+                status_code=409,
+            )
 
         prompt = (prompt or "").strip()
         if not prompt:
@@ -565,6 +640,85 @@ class ApplicationManager:
         assert updated is not None  # written immediately above
         return updated
 
+    # ------------------------------------------------------------------- fork
+
+    async def fork(
+        self, app_id: str, *, name: str, agent_id: str, user_id: str | None
+    ) -> dict[str, Any]:
+        """Copy a bundled application into an ordinary one the account owns
+        (apps-in-the-conversation.md §7) — the way to change an app that ships
+        with Octopus.
+
+        The copy is the install's files as they are now, written into a new
+        directory in the owner's runtime; from then on it is an app like any
+        other. `agent_id` is who builds it from here: there is no build
+        session yet, so the first Iterate opens one with the full brief
+        (`request_build`), against the files already there.
+        """
+        db = self._require_db()
+        row = await self.get_application(app_id, user_id)
+        slug = row.get("bundled")
+        if not slug:
+            raise ApplicationError(
+                "Only an application that ships with Octopus is forked — ask "
+                "for changes to change this one"
+            )
+        agent = await db.get_agent(agent_id, user_id=user_id) if agent_id else None
+        if agent is None:
+            raise ApplicationError("Agent not found", status_code=404)
+        owner_id = agent.get("user_id")
+
+        name = (name or "").strip()
+        if not name:
+            raise ApplicationError("Application name is required")
+        if await db.get_application_by_name(name, user_id=owner_id) is not None:
+            raise ApplicationError(
+                f"An application named {name!r} already exists", status_code=409
+            )
+        files = await bundled_apps.walk(bundled_apps.bundled_dir(slug))
+        if not files:
+            raise ApplicationError(
+                f"This install has no files for {row['name']} to copy", status_code=409
+            )
+
+        rt = get_runtime()
+        app_dir = await allocate_app_dir(name, owner_id)
+        source = bundled_apps.bundled_dir(slug)
+        try:
+            await rt.make_dirs(owner_id, app_dir)
+            for rel, st in files:
+                dest = posixpath.join(app_dir, rel)
+                await rt.make_dirs(owner_id, posixpath.dirname(dest))
+                data = await bundled_apps.install_files.read_file(
+                    None, posixpath.join(source, rel)
+                )
+                await rt.write_file(owner_id, dest, data, mode=st.mode)
+        except OSError as e:
+            await self._remove_tree(owner_id, app_dir)
+            raise ApplicationError(f"Could not copy {row['name']}: {e}", status_code=500) from e
+
+        new_id = uuid.uuid4().hex[:12]
+        now = _now()
+        await db.save_application(
+            app_id=new_id,
+            name=name,
+            description=row.get("description") or "",
+            icon=row.get("icon"),
+            agent_id=agent["id"],
+            session_id=None,
+            app_dir=app_dir,
+            entrypoint=row["entrypoint"],
+            status=STATUS_BUILDING,
+            created_at=now,
+            updated_at=now,
+            user_id=owner_id,
+        )
+        # Ready (or not) by the same rule as a build: the entry page is there.
+        forked = await self._evaluate(new_id, broadcast=False)
+        assert forked is not None  # written immediately above
+        await self._broadcast_application("application_created", forked)
+        return forked
+
     # ----------------------------------------------------------------- update
 
     async def update_application(
@@ -575,6 +729,20 @@ class ApplicationManager:
         db = self._require_db()
         row = await self.get_application(app_id, user_id)
         updates: dict[str, Any] = {}
+        if row.get("bundled"):
+            # The name, icon and pin are the account's; what the app *is* —
+            # its description and its entry page — is the install's, and the
+            # next startup would put it back anyway (`bundled_apps.sync`).
+            shipped_fields = [
+                f for f in ("description", "entrypoint") if fields.get(f) is not None
+            ]
+            if shipped_fields:
+                raise ApplicationError(
+                    f"{row['name']} ships with Octopus: its "
+                    f"{' and '.join(shipped_fields)} cannot be changed — fork it "
+                    f"to make a copy you can change",
+                    status_code=409,
+                )
 
         if "name" in fields and fields["name"] is not None:
             new_name = str(fields["name"]).strip()
@@ -630,6 +798,11 @@ class ApplicationManager:
         if bool(row["archived"]) == archived:
             assert row is not None  # just written above
             return row
+        if not archived and row.get("bundled") and not bundled_apps.shipped(row["bundled"]):
+            raise ApplicationError(
+                f"{row['name']} no longer ships with this version of Octopus",
+                status_code=409,
+            )
         if not archived:
             clash = await db.get_application_by_name(
                 row["name"], user_id=row["user_id"]
@@ -720,6 +893,16 @@ class ApplicationManager:
         """
         db = self._require_db()
         row = await self.get_application(app_id, user_id)
+        if row.get("bundled"):
+            if bundled_apps.shipped(row["bundled"]):
+                raise ApplicationError(
+                    f"{row['name']} ships with Octopus and cannot be deleted — "
+                    f"archive it to put it away",
+                    status_code=409,
+                )
+            # No longer shipped: the row may go, but its directory is the
+            # install's (or gone), never the account's to remove.
+            keep_files = True
 
         from .app_agent import app_agent_manager
 
@@ -772,13 +955,15 @@ class ApplicationManager:
 
     async def entrypoint_path(self, row: dict[str, Any]) -> str | None:
         """Absolute path of the app's entry file, or None if it escapes."""
-        return await resolve_within(row.get("user_id"), row["app_dir"], row["entrypoint"])
+        f = app_files(row)
+        return await resolve_within(f.tenant, f.root, row["entrypoint"], files=f.source)
 
     async def is_built(self, row: dict[str, Any]) -> bool:
         path = await self.entrypoint_path(row)
         if path is None:
             return False
-        st = await get_runtime().stat(row.get("user_id"), path)
+        f = app_files(row)
+        st = await f.source.stat(f.tenant, path)
         return st is not None and st.kind == "file"
 
     async def refresh_icons(self) -> int:
@@ -797,9 +982,10 @@ class ApplicationManager:
         db = self._require_db()
         changed = 0
         for row in await db.load_applications(include_archived=False, user_id=UNSCOPED):  # unscoped: refreshes every account's app icons at startup
+            f = app_files(row)
             try:
                 found = await discover_icon_src(
-                    row.get("user_id"), row["app_dir"], row["entrypoint"]
+                    f.tenant, f.root, row["entrypoint"], files=f.source
                 )
             except Exception:
                 logger.exception(
@@ -822,8 +1008,10 @@ class ApplicationManager:
         hit an error *after* writing a perfectly good app)."""
         db = self._require_db()
         row = await db.get_application(app_id, user_id=UNSCOPED)  # unscoped: re-derives status after any build turn, on the server's behalf
-        if row is None:
-            return None
+        if row is None or row.get("bundled"):
+            # A bundled app is never built here; its status is the install's
+            # (`bundled_apps.sync`).
+            return row
         built = await self.is_built(row)
         if built:
             fields = {

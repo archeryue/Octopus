@@ -85,6 +85,7 @@ class DatabaseBase:
             "pinned": bool(row[15]),
             "pin_order": row[16],
             "user_id": row[17],
+            "bundled": row[18],
         }
     @staticmethod
     def _row_to_bg_task(row: sqlite3.Row) -> dict[str, Any]:
@@ -201,7 +202,7 @@ class DatabaseBase:
         "id, name, description, icon, icon_src, agent_id, session_id, "
         "app_dir, entrypoint, status, error, archived, created_at, "
         # Appended, never inserted: `_row_to_application` maps by position.
-        "updated_at, last_built_at, pinned, pin_order, user_id"
+        "updated_at, last_built_at, pinned, pin_order, user_id, bundled"
     )
 
     # The position after every existing one, for a row being pinned now: it
@@ -327,6 +328,9 @@ class DatabaseBase:
         # existing row: nothing is owed.
         ("schedules", "deferred_fire_at",
          "ALTER TABLE schedules ADD COLUMN deferred_fire_at TEXT"),
+        # apps-in-the-conversation.md §7 — the slug of a bundled application.
+        # NULL on every existing row: every app so far was built by an agent.
+        ("applications", "bundled", "ALTER TABLE applications ADD COLUMN bundled TEXT"),
     )
 
     # The tables above, for the backfill and for anything else that has to
@@ -537,6 +541,16 @@ class DatabaseBase:
             "ON connector_installations(COALESCE(user_id, ''), kind,"
             " external_account_id) WHERE external_account_id IS NOT NULL",
         )
+
+        # One row per bundled app per account, archived or not — archiving is
+        # how a user puts one away, so the startup install must find the
+        # archived row and leave it there rather than install a second.
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS applications_bundled_unique"
+            " ON applications(COALESCE(user_id, ''), bundled)"
+            " WHERE bundled IS NOT NULL"
+        )
+        await self._stamp("index:applications_bundled_unique")
 
         await self._backfill_pin_order()
 

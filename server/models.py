@@ -915,6 +915,11 @@ class ApplicationRead(BaseModel):
     created_at: str
     updated_at: str
     last_built_at: str | None = None
+    # The slug of an application that ships with Octopus
+    # (apps-in-the-conversation.md §7): served from the install, changed by
+    # upgrading Octopus, forked rather than iterated on. None for an app an
+    # agent built.
+    bundled: str | None = None
     # A sidebar shortcut (sidebar-pins.md) and its place among the pinned.
     # An unpinned application still serves; the sidebar doesn't list it.
     pinned: bool = True
@@ -990,6 +995,14 @@ class ApplicationUpdate(BaseModel):
     description: str | None = None
     icon: str | None = None
     entrypoint: str | None = None
+
+
+class ApplicationFork(BaseModel):
+    """Copy a bundled application into one of the account's own (§7): what
+    to call the copy, and which agent changes it from here."""
+
+    name: str = Field(min_length=1)
+    agent_id: str = Field(min_length=1)
 
 
 class ApplicationBuildRequest(BaseModel):

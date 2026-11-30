@@ -30,6 +30,7 @@ from ..app_manifest import InvalidTarget, normalize_target, read_manifest
 from ..applications import (
     ApplicationError,
     ApplicationManager,
+    app_files,
     is_app_scope_token,
     resolve_within,
 )
@@ -44,6 +45,7 @@ from ..models import (
     ApplicationBackend,
     ApplicationBuildRequest,
     ApplicationCreate,
+    ApplicationFork,
     ApplicationRead,
     ApplicationUpdate,
     AppLink,
@@ -52,7 +54,6 @@ from ..models import (
     AppSummary,
     PinOrderRequest,
 )
-from ..runtime import get_runtime
 from ..sessions import SessionManager
 from .responses import runtime_file_response
 
@@ -89,6 +90,10 @@ async def _read(row: dict) -> ApplicationRead:
     copies of the same merge, because the one that gets forgotten is the one
     the UI reads.
     """
+    if row.get("bundled"):
+        # A bundled app is static by definition: it has no directory of the
+        # account's to run a `start.sh` from (apps-in-the-conversation.md §7).
+        return ApplicationRead(**row, backend=ApplicationBackend())
     return ApplicationRead(
         **row,
         backend=ApplicationBackend(
@@ -194,6 +199,26 @@ async def build_application(
     return await _read(row)
 
 
+@router.post(
+    "/{app_id}/fork", response_model=ApplicationRead, status_code=status.HTTP_201_CREATED
+)
+async def fork_application(
+    app_id: str,
+    req: ApplicationFork,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Copy an application that ships with Octopus into an ordinary one this
+    account owns and can change (apps-in-the-conversation.md §7)."""
+    try:
+        row = await _get_manager().fork(
+            app_id, name=req.name, agent_id=req.agent_id, user_id=user_id
+        )
+    except ApplicationError as e:
+        raise _http_error(e)
+    return await _read(row)
+
+
 @router.post("/{app_id}/archive", response_model=ApplicationRead)
 async def archive_application(
     app_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
@@ -261,7 +286,8 @@ async def application_manifest(
         row = await _get_manager().get_application(app_id, user_id)
     except ApplicationError as e:
         raise _http_error(e)
-    return await read_manifest(row.get("user_id"), row["app_dir"])
+    files = app_files(row)
+    return await read_manifest(files.tenant, files.root, files=files.source)
 
 
 # ------------------------------------------------- an agent's view (§9)
@@ -304,16 +330,20 @@ async def list_session_apps(
     declares — what `mcp__apps__list` shows the model."""
     _session_or_404(session_manager, session_id, user_id)
     rows = await _get_manager().list_applications(user_id=user_id)
-    return [
-        AppSummary(
-            id=r["id"],
-            name=r["name"],
-            description=r.get("description") or "",
-            status=r["status"],
-            links=(await read_manifest(r.get("user_id"), r["app_dir"])).links,
+    out: list[AppSummary] = []
+    for r in rows:
+        files = app_files(r)
+        manifest = await read_manifest(files.tenant, files.root, files=files.source)
+        out.append(
+            AppSummary(
+                id=r["id"],
+                name=r["name"],
+                description=r.get("description") or "",
+                status=r["status"],
+                links=manifest.links,
+            )
         )
-        for r in rows
-    ]
+    return out
 
 
 @session_router.post("/{session_id}/apps/open", response_model=AppLink)
@@ -408,17 +438,18 @@ async def _serve(request: Request, app_id: str, path: str) -> Response:
     except ApplicationError as e:
         raise _http_error(e)
 
-    # The app's files are in its owner's runtime (runtime-providers.md §12).
-    owner = row.get("user_id")
-    rt = get_runtime()
-    target = await resolve_within(owner, row["app_dir"], path or "")
+    # The app's files are in its owner's runtime (runtime-providers.md §12),
+    # or, for a bundled app, the install's (apps-in-the-conversation.md §7).
+    files = app_files(row)
+    owner, rt = files.tenant, files.source
+    target = await resolve_within(owner, files.root, path or "", files=rt)
     # A traversal attempt is a 404, not a 403: refusing differently would
     # confirm what exists outside the application directory.
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     st = await rt.stat(owner, target)
     if st is not None and st.kind == "dir":
-        target = await resolve_within(owner, target, row["entrypoint"])
+        target = await resolve_within(owner, target, row["entrypoint"], files=rt)
         if target is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
         st = await rt.stat(owner, target)
@@ -438,7 +469,7 @@ async def _serve(request: Request, app_id: str, path: str) -> Response:
         cache = "public, max-age=300"
     return await runtime_file_response(
         request, owner, target, media_type=media_type, stat=st,
-        headers={"Cache-Control": cache},
+        headers={"Cache-Control": cache}, files=rt,
     )
 
 
@@ -487,6 +518,11 @@ async def proxy_application_api(request: Request, app_id: str, path: str):
     except ApplicationError as e:
         raise _http_error(e)
 
+    if row.get("bundled"):
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "This application has no backend (it ships with Octopus)",
+        )
     state = await backend_supervisor.ensure_running(
         app_id, row["app_dir"], tenant=row.get("user_id")
     )

@@ -299,6 +299,11 @@ async def bootstrap_first_account(
     # The adopted agent when there was one; a fresh one when nothing was
     # adopted (or the install never had one).
     summary["default_agent"] = (await users.ensure_default_agent(user["id"]))["id"]
+    # The install's bundled apps came over with the orphan rows; anything it
+    # had none of (an install that never started this version) is made now.
+    from . import bundled_apps
+
+    summary["bundled_apps_installed"] = len(await bundled_apps.install_for(db, user["id"]))
 
     logger.info("bootstrapped the first account: %s", summary)
     return summary

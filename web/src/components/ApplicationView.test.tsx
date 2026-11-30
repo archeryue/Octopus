@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -344,6 +345,63 @@ describe("ApplicationView", () => {
     useSessionStore.setState({ sessions: [] });
     const { container } = mount(application());
     expect(container.querySelector(".btn-application-chats")).toBeNull();
+  });
+
+  it("a bundled app offers Fork, not Iterate, and says where it comes from", () => {
+    const { container } = mount(
+      application({ bundled: "artifacts", agent_id: null, session_id: null })
+    );
+    expect(container.querySelector(".btn-application-iterate")).toBeNull();
+    expect(container.querySelector(".btn-application-fork")).not.toBeNull();
+    expect(screen.getByText("Ships with Octopus")).toBeTruthy();
+    expect(screen.queryByText(/Built by/)).toBeNull();
+  });
+
+  it("Fork copies the app under the chosen agent and opens the copy", async () => {
+    const other = { ...agent, id: "ag2", name: "Builder" } as typeof agent;
+    const copy = application({ id: "a2", name: "My Habit Tracker" });
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify(copy), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        })
+    );
+    mount(application({ bundled: "habits", agent_id: null, session_id: null }));
+    act(() => useSessionStore.setState({ agents: [agent, other] }));
+    fireEvent.click(document.querySelector(".btn-application-fork")!);
+
+    const name = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(name.value).toBe("My Habit Tracker");
+    fireEvent.change(name, { target: { value: "Habits, mine" } });
+    fireEvent.change(screen.getByLabelText("Changed by"), { target: { value: "ag2" } });
+    fireEvent.click(document.querySelector(".btn-application-fork-submit")!);
+
+    await waitFor(() =>
+      expect(useSessionStore.getState().activeApplicationId).toBe("a2")
+    );
+    const [url, init] = fetchMock.mock.calls.find(([u]) => String(u).includes("/fork"))!;
+    expect(String(url)).toMatch(/\/api\/applications\/a1\/fork$/);
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+      name: "Habits, mine",
+      agent_id: "ag2",
+    });
+    expect(useSessionStore.getState().applications.map((a) => a.id)).toContain("a2");
+  });
+
+  it("Fork says why it was refused", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ detail: "An application named 'My Habit Tracker' already exists" }),
+          { status: 409, headers: { "Content-Type": "application/json" } }
+        )
+    );
+    mount(application({ bundled: "habits", agent_id: null, session_id: null }));
+    fireEvent.click(document.querySelector(".btn-application-fork")!);
+    fireEvent.keyDown(screen.getByLabelText("Name"), { key: "Enter" });
+    await waitFor(() => expect(screen.getByText(/already exists/)).toBeTruthy());
+    expect(useSessionStore.getState().activeApplicationId).toBe("a1");
   });
 
   it("degrades gracefully when the application is gone", () => {

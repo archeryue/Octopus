@@ -218,6 +218,13 @@ class UserManager:
         await get_runtime().provision(user["id"])
         if default_agent:
             await self.ensure_default_agent(user["id"])
+            # The applications that ship with Octopus, Artifacts among them
+            # (apps-in-the-conversation.md §7). Not for the install's first
+            # account: it adopts the install's rows, and `bootstrap` fills in
+            # whatever that leaves out.
+            from . import bundled_apps
+
+            await bundled_apps.install_for(self.db, user["id"])
         return user
 
     async def ensure_default_agent(self, user_id: str) -> dict[str, Any]:

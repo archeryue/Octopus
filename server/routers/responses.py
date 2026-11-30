@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator
 from email.utils import formatdate
+from typing import Protocol
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request, status
@@ -21,6 +22,18 @@ from fastapi.responses import Response, StreamingResponse
 from ..runtime import FileStat, TenantId, get_runtime
 
 CHUNK_BYTES = 1024 * 1024
+
+
+class FileReader(Protocol):
+    """The two reads a response needs. The owner's runtime by default; a
+    bundled application's files are read from the install instead
+    (`bundled_apps.InstallFiles`)."""
+
+    async def stat(self, tenant: TenantId, path: str) -> FileStat | None: ...
+
+    async def read_file(
+        self, tenant: TenantId, path: str, *, offset: int = 0, length: int = -1
+    ) -> bytes: ...
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
@@ -63,8 +76,10 @@ def _byte_range(header: str | None, size: int) -> tuple[int, int] | None:
     return start, end
 
 
-async def _chunks(tenant: TenantId, path: str, start: int, length: int) -> AsyncIterator[bytes]:
-    rt = get_runtime()
+async def _chunks(
+    tenant: TenantId, path: str, start: int, length: int, files: FileReader | None
+) -> AsyncIterator[bytes]:
+    rt = files if files is not None else get_runtime()
     offset, left = start, length
     while left > 0:
         data = await rt.read_file(tenant, path, offset=offset, length=min(CHUNK_BYTES, left))
@@ -85,6 +100,7 @@ async def runtime_file_response(
     filename: str | None = None,
     disposition: str = "attachment",
     headers: dict[str, str] | None = None,
+    files: FileReader | None = None,
 ) -> Response:
     """The file at `path` in `tenant`'s runtime, as `FileResponse` would have
     sent it from this disk. 404 when it is not a file.
@@ -96,7 +112,7 @@ async def runtime_file_response(
     exactly the type it was given. An image shown inline also gets a sandbox
     CSP, so even navigated to directly it is an inert document. (Not a PDF:
     a `sandbox` policy stops Chrome's viewer from drawing it at all.)"""
-    st = stat if stat is not None else await get_runtime().stat(tenant, path)
+    st = stat if stat is not None else await (files or get_runtime()).stat(tenant, path)
     if st is None or st.kind != "file":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     out = {
@@ -120,7 +136,7 @@ async def runtime_file_response(
     if request.method == "HEAD":
         return Response(status_code=code, media_type=media_type, headers=out)
     return StreamingResponse(
-        _chunks(tenant, path, start, length),
+        _chunks(tenant, path, start, length, files),
         status_code=code,
         media_type=media_type,
         headers=out,

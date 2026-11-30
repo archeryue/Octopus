@@ -145,6 +145,23 @@ export async function buildApplication(
   );
 }
 
+/** Copy an application that ships with Octopus into one of the account's
+ * own (apps-in-the-conversation.md §7): `agentId` is who changes it from here. */
+export async function forkApplication(
+  token: string,
+  id: string,
+  name: string,
+  agentId: string
+): Promise<ApplicationRead> {
+  return json(
+    await fetch(`${API}/api/applications/${id}/fork`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ name, agent_id: agentId }),
+    })
+  );
+}
+
 /** Publish the token to the `/apps` path so the iframe (and everything the
  * app itself loads) authenticates. Same-origin, so a plain document.cookie
  * write is all it takes; `Secure` only when the page is already https, or the

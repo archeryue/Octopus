@@ -411,7 +411,11 @@ CREATE TABLE IF NOT EXISTS applications (
     last_built_at TEXT,
     -- Sidebar shortcut + its place among the pinned (sidebar-pins.md).
     pinned INTEGER NOT NULL DEFAULT 1,
-    pin_order INTEGER
+    pin_order INTEGER,
+    -- A bundled application's slug (apps-in-the-conversation.md §7): its files
+    -- are the install's `apps/<slug>/`, not a directory of the account's, and
+    -- it has no build session. NULL for an ordinary, agent-built app.
+    bundled TEXT
 );
 
 -- Created in its pre-accounts form here and rebuilt per account by

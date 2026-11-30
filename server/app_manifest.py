@@ -27,7 +27,7 @@ import re
 from typing import Any
 from urllib.parse import unquote
 
-from .applications import is_safe_relative_path, resolve_within
+from .applications import AppFileSource, is_safe_relative_path, resolve_within
 from .models import AppLinkTemplate, AppManifest
 from .runtime import TenantId, get_runtime
 
@@ -116,13 +116,16 @@ def parse_manifest(raw: Any, *, where: str = "") -> AppManifest:
     return AppManifest(links=links, navigate=navigate if navigate in ("hash", "message") else None)
 
 
-async def read_manifest(tenant: TenantId, app_dir: str) -> AppManifest:
+async def read_manifest(
+    tenant: TenantId, app_dir: str, *, files: AppFileSource | None = None
+) -> AppManifest:
     """The app's `octopus.json`, or the empty manifest when it has none (or
-    one that cannot be read as one)."""
-    path = await resolve_within(tenant, app_dir, MANIFEST_NAME)
+    one that cannot be read as one). `files` is where the app's files are read
+    from — the owner's runtime unless the app is bundled (`app_files`)."""
+    path = await resolve_within(tenant, app_dir, MANIFEST_NAME, files=files)
     if path is None:
         return AppManifest()
-    rt = get_runtime()
+    rt = files if files is not None else get_runtime()
     st = await rt.stat(tenant, path)
     if st is None or st.kind != "file":
         return AppManifest()

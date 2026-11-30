@@ -165,6 +165,9 @@ COPY --from=gates /tmp/gates-passed /opt/octopus/.gates-passed
 COPY --from=deps /opt/octopus/.venv ./.venv
 COPY --from=deps /opt/octopus/pyproject.toml ./
 COPY server ./server
+# The applications that ship with Octopus, served read-only from here
+# (apps-in-the-conversation.md §7; server/bundled_apps.py).
+COPY apps ./apps
 COPY --from=web /opt/octopus/web/dist ./web/dist
 RUN printf '{"sha": "%s", "release": "%s"}\n' "$GIT_SHA" "$RELEASE" > release.json \
  && python3 -c "import json; json.load(open('release.json'))"

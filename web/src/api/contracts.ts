@@ -321,6 +321,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{app_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Application
+         * @description Copy an application that ships with Octopus into an ordinary one this
+         *     account owns and can change (apps-in-the-conversation.md §7).
+         */
+        post: operations["fork_application_api_applications__app_id__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/applications/{app_id}/archive": {
         parameters: {
             query?: never;
@@ -2656,6 +2677,17 @@ export interface components {
              */
             entrypoint: string;
         };
+        /**
+         * ApplicationFork
+         * @description Copy a bundled application into one of the account's own (§7): what
+         *     to call the copy, and which agent changes it from here.
+         */
+        ApplicationFork: {
+            /** Name */
+            name: string;
+            /** Agent Id */
+            agent_id: string;
+        };
         /** ApplicationRead */
         ApplicationRead: {
             /** Id */
@@ -2698,6 +2730,8 @@ export interface components {
             updated_at: string;
             /** Last Built At */
             last_built_at?: string | null;
+            /** Bundled */
+            bundled?: string | null;
             /**
              * Pinned
              * @default true
@@ -4758,6 +4792,43 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_application_api_applications__app_id__fork_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationFork"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

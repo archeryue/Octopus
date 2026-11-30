@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import deps, log_redaction
+from . import bundled_apps, deps, log_redaction
 from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
 from .app_agent import app_agent_manager
@@ -142,6 +142,10 @@ async def lifespan(app: FastAPI):
     # so a build session's turns drive each application's building/ready/failed
     # status.
     application_manager.bind(session_mgr=session_manager, db=db)
+    # The applications that ship with Octopus (apps-in-the-conversation.md
+    # §7): every account gets a row for each, and the rows follow what this
+    # install ships — before any icon is looked for or any app is served.
+    await bundled_apps.sync(db)
     # Pick up icons for applications that already exist. Discovery otherwise
     # only runs after a build, so an app that already ships a logo would keep
     # showing the generic fallback until someone rebuilt it.

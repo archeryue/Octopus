@@ -31,15 +31,22 @@ class ApplicationsMixin(DatabaseBase):
         session_id: str | None = None,
         entrypoint: str = "index.html",
         status: str = "building",
+        bundled: str | None = None,
+        pinned: bool = True,
+        last_built_at: str | None = None,
     ) -> None:
+        """A new application row. Pinned at the bottom of the sidebar unless
+        told otherwise — a bundled app other than Artifacts ships unpinned
+        (apps-in-the-conversation.md §7), and an unpinned row has no place
+        in the order to hold."""
         await self._ensure_connected()
+        order = self._NEXT_PIN_ORDER.format(table="applications") if pinned else "NULL"
         await self.conn.execute(
             "INSERT INTO applications "
             "(id, name, description, icon, agent_id, session_id, app_dir, "
             " entrypoint, status, created_at, updated_at, user_id, "
-            " pinned, pin_order) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, "
-            f" {self._NEXT_PIN_ORDER.format(table='applications')})",
+            " bundled, last_built_at, pinned, pin_order) "
+            f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {order})",
             (
                 app_id,
                 name,
@@ -53,6 +60,9 @@ class ApplicationsMixin(DatabaseBase):
                 created_at,
                 updated_at,
                 user_id,
+                bundled,
+                last_built_at,
+                1 if pinned else 0,
             ),
         )
         await self.conn.commit()
@@ -126,7 +136,8 @@ class ApplicationsMixin(DatabaseBase):
 
     async def update_application(self, app_id: str, **fields: Any) -> None:
         """Patch any of: name, description, icon, icon_src, agent_id,
-        session_id, entrypoint, status, error, updated_at, last_built_at.
+        session_id, app_dir, entrypoint, status, error, updated_at,
+        last_built_at.
 
         Anything not on the list is an error rather than silently dropped — a
         field written and never saved is how `/model` once went unsaved
@@ -137,7 +148,7 @@ class ApplicationsMixin(DatabaseBase):
         await self._ensure_connected()
         allowed = {
             "name", "description", "icon", "icon_src", "agent_id",
-            "session_id", "entrypoint", "status", "error", "archived",
+            "session_id", "app_dir", "entrypoint", "status", "error", "archived",
             "updated_at", "last_built_at",
         }
         unknown = set(fields) - allowed
