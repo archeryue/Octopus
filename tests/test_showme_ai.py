@@ -30,6 +30,7 @@ async def _run(harness: FakeHarness, text: str = "this file", messages=None, **k
         working_dir=kwargs.pop("working_dir", "/tmp/wd"),
         messages=messages if messages is not None else [],
         session_name=kwargs.pop("session_name", "Demo"),
+        user_id=kwargs.pop("user_id", None),
         **kwargs,
     )
 

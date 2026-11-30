@@ -149,7 +149,7 @@ async def resolve_showme_reference(
     working_dir: str,
     messages: list[dict[str, Any]],
     session_name: str | None = None,
-    user_id: str | None = None,
+    user_id: str | None,
 ) -> ShowMeResolution:
     """Resolve a human file reference to a concrete path. See module docstring
     for the three layers (exact-path short-circuit, model call, path-shaped

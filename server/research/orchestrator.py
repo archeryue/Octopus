@@ -81,7 +81,7 @@ async def run_research(
     on_progress: ProgressCallback | None = None,
     search: LeafCallable | None = None,
     reason: LeafCallable | None = None,
-    user_id: str | None = None,
+    user_id: str | None,
 ) -> ResearchReport:
     """Run the full pipeline. Provide `search`/`reason` to inject leaf behavior
     (tests); otherwise they default to the real executors bound to `harness` +

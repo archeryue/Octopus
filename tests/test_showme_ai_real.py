@@ -40,6 +40,7 @@ async def test_real_exact_path_resolves_without_calling_model(tmp_path):
         working_dir=str(tmp_path),
         messages=[],
         session_name="Showme Real Exact",
+        user_id=None,
     )
     assert result.path == "README.md"
 
@@ -60,6 +61,7 @@ async def test_real_fuzzy_the_readme_resolves(tmp_path):
         working_dir=str(tmp_path),
         messages=[],
         session_name="Showme Real Fuzzy",
+        user_id=None,
     )
     # Case-insensitive on the resolution — Claude may reply README.md or
     # readme.md depending on its mood; either is correct.
@@ -90,6 +92,7 @@ async def test_real_fuzzy_with_conversation_context(tmp_path):
             },
         ],
         session_name="Showme Real Context",
+        user_id=None,
     )
     assert result.path is not None, f"resolver fell through; message={result.message!r}"
     assert "plan" in result.path.lower(), result

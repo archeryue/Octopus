@@ -91,6 +91,7 @@ async def test_run_research_happy_path_phases_and_verification():
         on_progress=on_progress,
         search=fake_search,
         reason=fake_reason,
+        user_id=None,
     )
 
     assert phases == ["scope", "search", "verify", "synthesize", "done"]
@@ -125,6 +126,7 @@ async def test_run_research_respects_concurrency_cap():
         "q", working_dir="/tmp",
         limits=ResearchLimits(max_angles=5, votes_per_claim=1, concurrency=2),
         search=fake_search, reason=fake_reason,
+        user_id=None,
     )
     assert peak <= 2, f"concurrency cap exceeded: peak={peak}"
 
@@ -143,6 +145,7 @@ async def test_run_research_survives_leaf_errors():
         "my question", working_dir="/tmp",
         limits=ResearchLimits(votes_per_claim=1),
         search=fake_search, reason=fake_reason,
+        user_id=None,
     )
     # No findings (all searches errored), but the job completes with a report.
     assert report.findings == []

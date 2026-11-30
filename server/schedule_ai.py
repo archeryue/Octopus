@@ -624,7 +624,7 @@ async def parse_schedule_text(
     model: str | None = None,
     credential: HarnessCredential | None = None,
     working_dir: str | None = None,
-    user_id: str | None = None,
+    user_id: str | None,
     runner=None,
 ) -> ParsedSchedule:
     """Turn free text into a ParsedSchedule. Tries the rigid form first (no

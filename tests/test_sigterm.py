@@ -87,9 +87,14 @@ def test_sigterm_stops_the_server_its_children_and_closes_the_database(tmp_path)
         OCTOPUS_PORT=str(port),
         OCTOPUS_AUTH_TOKEN=TOKEN,
     )
+    # Not `cwd=ROOT`: Settings reads `.env` from the working directory, and a
+    # developer checkout's `.env` names that install's own database and key
+    # paths — which would point this server at them instead of `data`. The
+    # package is found through PYTHONPATH instead.
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (str(ROOT), env.get("PYTHONPATH")) if p)
     server = subprocess.Popen(
         [sys.executable, "-m", "server.cli", "serve"],
-        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
     try:

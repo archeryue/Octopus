@@ -246,7 +246,7 @@ async def test_parse_schedule_text_rigid_skips_ai():
         called = True
         return "{}"
 
-    p = await parse_schedule_text("30m check build", runner=fake_runner)
+    p = await parse_schedule_text("30m check build", runner=fake_runner, user_id=None)
     assert p.interval_seconds == 1800
     assert called is False  # rigid path took it, no AI call
 
@@ -267,6 +267,7 @@ async def test_parse_schedule_text_ai_cron():
         timezone="America/Los_Angeles",
         now_iso="2026-05-21T14:00:00",
         runner=fake_runner,
+        user_id=None,
     )
     assert p.cron == "0 9 * * *"
     assert p.timezone == "America/Los_Angeles"
@@ -279,13 +280,13 @@ async def test_parse_schedule_text_ai_error_propagates():
         return "the model rambled with no json"
 
     with pytest.raises(ScheduleParseError):
-        await parse_schedule_text("do something clever sometime", runner=fake_runner)
+        await parse_schedule_text("do something clever sometime", runner=fake_runner, user_id=None)
 
 
 @pytest.mark.asyncio
 async def test_parse_schedule_text_empty_raises():
     with pytest.raises(ScheduleParseError):
-        await parse_schedule_text("   ")
+        await parse_schedule_text("   ", user_id=None)
 
 
 @pytest.mark.asyncio
@@ -303,7 +304,7 @@ async def test_harness_run_oneshot_is_the_default_runner():
                 '{"kind":"interval","interval_seconds":300},"recurrence_label":"every 5m"}'
             )
 
-    p = await parse_schedule_text("something useful every 5 minutes", harness=FakeHarness())
+    p = await parse_schedule_text("something useful every 5 minutes", harness=FakeHarness(), user_id=None)
     assert p.interval_seconds == 300
     assert FakeHarness.called_with is not None  # the harness one-shot ran
 
@@ -313,7 +314,7 @@ async def test_parse_schedule_text_no_harness_no_runner_raises():
     """A free-text (non-rigid) parse with no harness and no runner is an
     explicit error, not a silent fallback to some hardcoded CLI."""
     with pytest.raises(ScheduleParseError):
-        await parse_schedule_text("do something clever sometime")
+        await parse_schedule_text("do something clever sometime", user_id=None)
 
 
 # --- explicit (structured) recurrence: the agent-facing path ---------------- #

@@ -51,7 +51,7 @@ async def run_web_leaf(
     credential: HarnessCredential | None,
     model: str | None,
     timeout: float = 120.0,
-    user_id: str | None = None,
+    user_id: str | None,
 ) -> LeafResult:
     """Run one isolated, web-enabled, read-only-ish sub-turn and return its
     final text. Side-effect-contained: empty MCP set, no connectors/memory,
@@ -113,7 +113,7 @@ async def run_reason_leaf(
     model: str | None,
     working_dir: str | None,
     timeout: float = 90.0,
-    user_id: str | None = None,
+    user_id: str | None,
 ) -> LeafResult:
     """Run one tool-free reasoning call (`run_oneshot`) — scope decompose /
     synthesize. Backend-agnostic; never raises."""

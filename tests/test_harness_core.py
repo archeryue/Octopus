@@ -202,15 +202,15 @@ async def test_engine_resolves_binary_from_fallback_dir(tmp_path, monkeypatch):
 
 
 def test_callback_env_has_session_id_when_present():
-    env = assembly.build_callback_env("sess-123")
+    env = assembly.build_callback_env("sess-123", None)
     assert env["OCTOPUS_SESSION_ID"] == "sess-123"
     assert env["OCTOPUS_API_BASE"].startswith("http://127.0.0.1:")
     assert "OCTOPUS_AUTH_TOKEN" in env
-    assert "OCTOPUS_SESSION_ID" not in assembly.build_callback_env(None)
+    assert "OCTOPUS_SESSION_ID" not in assembly.build_callback_env(None, None)
 
 
 def test_select_mcp_servers_all_by_default():
-    env = assembly.build_callback_env("s")
+    env = assembly.build_callback_env("s", None)
     entries = assembly.select_mcp_servers(None, [], env, user_id=None)
     assert [e.key for e in entries] == ["bg", "ask", "ask_agent", "research", "schedule"]
     bg = next(e for e in entries if e.key == "bg")
@@ -221,7 +221,7 @@ def test_select_mcp_servers_all_by_default():
 
 
 def test_select_mcp_servers_subset():
-    env = assembly.build_callback_env("s")
+    env = assembly.build_callback_env("s", None)
     entries = assembly.select_mcp_servers(["ask"], [], env, user_id=None)
     assert [e.key for e in entries] == ["ask"]
 
@@ -230,7 +230,7 @@ def test_select_mcp_servers_silently_drops_unknown_legacy_names():
     # Existing agents may still carry "viewer" in their stored mcp_servers list
     # from before it became a client-only flow. Assembly should treat unknown
     # names as no-ops rather than failing, so old rows keep working.
-    env = assembly.build_callback_env("s")
+    env = assembly.build_callback_env("s", None)
     entries = assembly.select_mcp_servers(["viewer", "bg"], [], env, user_id=None)
     assert [e.key for e in entries] == ["bg"]
 
@@ -246,7 +246,7 @@ def test_connectors_need_a_session_scoped_bearer():
             return f"github_{inst}"
 
     inst = type("I", (), {"id": "abc123"})()
-    env = assembly.build_callback_env("s")
+    env = assembly.build_callback_env("s", None)
     entries = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), "abc123")], env, user_id=None)
     assert [e.key for e in entries] == ["bg"]
     scoped = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), inst)], env, session_id="s", user_id=None)

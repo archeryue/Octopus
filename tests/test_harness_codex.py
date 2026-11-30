@@ -22,7 +22,7 @@ from server.harness.profile import OneShotContext, TurnContext
 
 def _assemble_ctx(*, prompt, wd, resume, credential, model=None, mcp_servers=None, persona=None, session_id=None, web_research=False):
     abs_wd = str(Path(wd).resolve())
-    cb = assembly.build_callback_env(session_id)
+    cb = assembly.build_callback_env(session_id, None)
     entries = assembly.select_mcp_servers(mcp_servers, [], cb, user_id=None)
     sysp = assembly.compose_system_prompt(persona, _OCTOPUS_SYSTEM_PROMPT_CODEX, [])
     return TurnContext(

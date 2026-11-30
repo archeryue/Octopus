@@ -44,7 +44,7 @@ def repo_root() -> str:
     return _REPO_ROOT
 
 
-def build_callback_env(session_id: str | None, user_id: str | None = None) -> dict[str, str]:
+def build_callback_env(session_id: str | None, user_id: str | None) -> dict[str, str]:
     """The env our bg/ask MCP servers use to call back into FastAPI — at this
     server as seen from the runtime the turn runs in (runtime-providers.md §7)."""
     from ..config import settings as _settings  # local import: avoid cycle at load

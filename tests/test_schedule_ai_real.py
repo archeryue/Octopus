@@ -20,6 +20,7 @@ async def test_real_ai_parses_morning_into_cron():
         harness=get_harness("claude-code"),
         timezone="America/Los_Angeles",
         now_iso="2026-05-21T14:00:00",
+        user_id=None,
     )
     # "every morning at 9am" → a daily cron at hour 9 in the local tz.
     assert parsed.cron is not None, parsed
@@ -38,6 +39,7 @@ async def test_real_ai_parses_interval():
         harness=get_harness("claude-code"),
         timezone="UTC",
         now_iso="2026-05-21T14:00:00",
+        user_id=None,
     )
     # Either a 15-minute interval or a */15 cron is acceptable.
     if parsed.interval_seconds is not None:
