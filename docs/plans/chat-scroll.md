@@ -175,11 +175,22 @@ so that snapping to the bottom never fights a finger still on the screen.
 
 ### 3.3 Observing height
 
-One `ResizeObserver` on the element that holds the list's full height — the
-first child of Virtuoso's scroller (taken from `scrollerRef`) — **and** one on
-the footer, because streamed text and the running indicator live in the footer
-(`ChatView`'s `footer`), outside the item list. Both feed "content height
-changed".
+A `ResizeObserver` on each part of the scrolled height: Virtuoso's item list
+(`ChatView` supplies Virtuoso's `List` component, so it can attach the
+anchor's `listRef`), and the header and footer, which sit outside the list —
+streamed text and the running indicator live in the footer (`ChatView`'s
+`footer`), the "earlier messages" notice in the header. All three feed
+"content height changed".
+
+The observer reports after layout and before paint, so the view is back at the
+bottom in the very frame the content grew in. Virtuoso's own
+`totalListHeightChanged` is not used, and must not be: it reports a new total
+*before* its spacers are in the DOM, so the gap read there is still the old
+one — 0 — and nothing scrolls. The list then grows with no further event, and
+the view stays a row short until the next streamed delta resizes the footer.
+That is what a streamed turn's "keeps the view at the bottom" e2e caught on
+2026-12-03 (a painted 17 px gap), after an earlier version of the same test
+had been reading the gap between a delta and its correction.
 
 Scrolling to the bottom goes through the list — `scrollToIndex({ index:
 "LAST", align: "end" })`, §3.5. The first scroll lands on estimated sizes;

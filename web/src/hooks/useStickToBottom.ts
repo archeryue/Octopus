@@ -21,8 +21,12 @@ const SCROLL_KEYS = new Set([
 export interface StickToBottom {
   /** Pass to Virtuoso's `scrollerRef`. */
   scrollerRef: (el: HTMLElement | Window | null) => void;
-  /** Pass to Virtuoso's `totalListHeightChanged`. */
-  onListHeightChanged: () => void;
+  /** Attach to Virtuoso's item list (its `List` component). Its height is
+   * the list's total height *as rendered*. Not `totalListHeightChanged`:
+   * Virtuoso reports a new total before its spacers are in the DOM, so the
+   * gap read there is the old one — 0 — and the view is left a row short
+   * until something else moves (chat-scroll.md §3.3). */
+  listRef: (el: HTMLElement | null) => void;
   /** Attach to the footer's root element (streamed text grows there). */
   footerRef: (el: HTMLElement | null) => void;
   /** Attach to the header's root element. It sits above the list, so when it
@@ -203,12 +207,14 @@ export function useStickToBottom(
     return () => document.removeEventListener("selectionchange", onSelection);
   }, [dispatch]);
 
-  const onListHeightChanged = useCallback(() => dispatch({ type: "heightChanged", gap: gap() }), [dispatch]);
-
-  // The header and footer sit outside the list's own height: streamed text and
+  // What makes up the scrolled height, each watched for size changes once it
+  // is rendered — a ResizeObserver reports after layout and before paint, so
+  // the view is back at the bottom in the frame the content grew in. The item
+  // list; and the header and footer, which sit outside it: streamed text and
   // the running indicator in the footer, the "earlier messages" notice in the
-  // header. Each is watched for size changes on its own.
+  // header.
   const onResize = useCallback(() => dispatch({ type: "heightChanged", gap: gap() }), [dispatch]);
+  const listRef = useObservedRef(onResize);
   const footerRef = useObservedRef(onResize);
   const headerRef = useObservedRef(onResize);
 
@@ -231,7 +237,7 @@ export function useStickToBottom(
 
   const jumpToLatest = useCallback(() => dispatch({ type: "jumpToLatest" }), [dispatch]);
 
-  return { scrollerRef, onListHeightChanged, footerRef, headerRef, ...view, jumpToLatest };
+  return { scrollerRef, listRef, footerRef, headerRef, ...view, jumpToLatest };
 }
 
 /** A callback ref that calls `onResize` whenever the element changes size. */

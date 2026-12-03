@@ -157,6 +157,10 @@ test("an app link opens the app beside the chat, and the panel follows it", asyn
   const cards = page.getByTestId("app-link-card");
   await expect(cards).toHaveCount(2);
   await expect(page.getByTestId("app-link-refused")).toContainText("No app 'Notion'");
+  // Each card says all its call's result does, the refusal included, so the
+  // raw result rows are not shown under them (lib/cardedTools).
+  await expect(page.locator(".msg-tool-result")).toHaveCount(0);
+  await expect(page.locator(".msg-tool")).toHaveCount(3);
   const heights = await page
     .locator("[data-testid^=app-link]")
     .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));

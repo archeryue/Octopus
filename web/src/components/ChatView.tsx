@@ -7,7 +7,7 @@ import {
   IconPlayerStop,
   IconX,
 } from "@tabler/icons-react";
-import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, type ListProps, type VirtuosoHandle } from "react-virtuoso";
 import {
   useSessionStore,
   type AttachmentMetadata,
@@ -43,6 +43,7 @@ import {
 import { Button } from "./ui/button";
 import { isSessionBusy } from "../lib/deferredFork";
 import { loadOlderMessages } from "../lib/transcript";
+import { prependShift, shownMessages } from "../lib/cardedTools";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -142,6 +143,9 @@ export function ChatView({
   const messagesMap = useSessionStore((s) => s.messages);
   const streamingMap = useSessionStore((s) => s.streamingText);
   const messages = activeSessionId ? (messagesMap[activeSessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
+  // What the list shows: a result its call's card already says, in full, is
+  // left to the card (`lib/cardedTools`).
+  const shown = useMemo(() => shownMessages(messages), [messages]);
   const streamingText = activeSessionId ? (streamingMap[activeSessionId] ?? "") : "";
   const sessions = useSessionStore((s) => s.sessions);
   const archivedSessions = useSessionStore((s) => s.archivedSessions);
@@ -228,12 +232,16 @@ export function ChatView({
     const sid = activeSessionId;
     if (!sid) return;
     setLoadingOlder(true);
+    const before = shownMessages(useSessionStore.getState().messages[sid] || []);
     void loadOlderMessages(sid).then((added) => {
       setLoadingOlder(false);
-      // Exactly the number added, in the same tick the longer list lands in,
-      // or the list jumps by however far the two disagree.
-      if (added > 0) setFirstItemIndex((i) => i - added);
-      else setOlderStalled(true);
+      // Exactly how far the shown rows moved, in the same tick the longer
+      // list lands in, or the list jumps by however far the two disagree.
+      // Not `added`: the page can also take a row away (`prependShift`).
+      if (added > 0) {
+        const after = shownMessages(useSessionStore.getState().messages[sid] || []);
+        setFirstItemIndex((i) => i - prependShift(before, after));
+      } else setOlderStalled(true);
     });
   }, [activeSessionId]);
 
@@ -527,6 +535,26 @@ export function ChatView({
       </div>
     );
   }, [hasOlder, loadingOlder, loadOlder, headerRef]);
+
+  // Virtuoso's item list, as Virtuoso renders it, with the anchor watching its
+  // height too (`useStickToBottom` — `listRef`). Its identity changes only
+  // with `listRef`, which is stable, so the list is never remounted.
+  const listRef = stick.listRef;
+  const observedList = useMemo(() => {
+    function ObservedList({ ref, context, ...props }: ListProps & { context?: unknown }) {
+      void context; // Virtuoso's, for its own components; not a DOM attribute
+      const attach = useCallback(
+        (el: HTMLDivElement | null) => {
+          if (typeof ref === "function") ref(el);
+          else if (ref) ref.current = el;
+          listRef(el);
+        },
+        [ref]
+      );
+      return <div {...props} ref={attach} />;
+    }
+    return ObservedList;
+  }, [listRef]);
 
   const footerRef = stick.footerRef;
   const footer = useCallback(() => {
@@ -1632,9 +1660,9 @@ export function ChatView({
         <Virtuoso
           ref={virtuosoRef}
           className="chat-messages flex-1 min-h-0"
-          data={messages}
+          data={shown}
           itemContent={renderMessage}
-          initialTopMostItemIndex={messages.length ? messages.length - 1 : 0}
+          initialTopMostItemIndex={shown.length ? shown.length - 1 : 0}
           firstItemIndex={firstItemIndex}
           // Estimate for messages not yet measured. Without it Virtuoso sizes
           // every unmeasured message from the first one it renders, and a
@@ -1654,9 +1682,8 @@ export function ChatView({
           // writers fight (chat-scroll.md §2.1).
           followOutput={false}
           scrollerRef={stick.scrollerRef}
-          totalListHeightChanged={stick.onListHeightChanged}
           increaseViewportBy={{ top: 400, bottom: 400 }}
-          components={{ Header: olderHeader, Footer: footer }}
+          components={{ Header: olderHeader, Footer: footer, List: observedList }}
         />
         {!stick.stuck && (
           <button

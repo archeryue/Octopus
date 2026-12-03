@@ -32,6 +32,7 @@ import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
 import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "../lib/appLink";
+import { BG_RUN_TOOL } from "../lib/cardedTools";
 
 // Marker the backend prepends to the synthesized user message it
 // injects when a bg task completes. Used to render those messages
@@ -388,7 +389,7 @@ function ToolUseBlock({
   // A bg run's chip follows the task the call started; which task that is,
   // or that it started none, is read from the call's own tool_result
   // (`BgChipForToolUse`).
-  const isBgRun = message.tool_name === "mcp__bg__run";
+  const isBgRun = message.tool_name === BG_RUN_TOOL;
   // Agent-to-agent delegation kick-off (agent-collaboration.md §6).
   // The MCP tool's full name is `mcp__<config-key>__<tool-name>`; the
   // ask_agent server is config-key `ask_agent` and exposes its start

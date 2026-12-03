@@ -1,0 +1,70 @@
+import type { Message } from "../stores/sessionStore";
+import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "./appLink";
+
+export const BG_RUN_TOOL = "mcp__bg__run";
+
+/**
+ * Tools whose call draws a card from its own tool_result — and whose card
+ * says *every* thing that result can say, a refusal included: the bg chip
+ * ("not started: …", `bgRunOutcome`), the app link and the artifact card
+ * (`appLinkOutcome` / `artifactOutcome`). For these the raw result row under
+ * the card repeats it as JSON, so the transcript shows the card alone.
+ *
+ * A tool belongs here only when its card covers the refusal. The delegation
+ * card does not — a "No agent named …" answer leaves it at "starting" — so
+ * `mcp__ask_agent__ask` keeps its result row: hiding it would hide the only
+ * place the failure is written.
+ */
+export const CARDED_TOOLS: ReadonlySet<string> = new Set([
+  BG_RUN_TOOL,
+  APPS_OPEN_TOOL,
+  ARTIFACTS_PUBLISH_TOOL,
+]);
+
+/** The tool_use ids, among `messages`, of calls to a carded tool — whose
+ *  results are therefore shown by the card, not as a row of their own. A
+ *  result whose call is not among the messages held (it is on an older page
+ *  not yet loaded) is not in the set, so it shows as a row until its call
+ *  arrives with its card. */
+export function cardedResultIds(messages: readonly Message[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const m of messages) {
+    if (m.type === "tool_use" && m.tool_use_id && m.tool_name && CARDED_TOOLS.has(m.tool_name)) {
+      ids.add(m.tool_use_id);
+    }
+  }
+  return ids;
+}
+
+/** The messages the transcript shows: all of them but the results a card
+ *  already says. Returns `messages` itself when nothing is hidden, so a
+ *  memo on it does not churn. Filtering the list, rather than rendering such
+ *  a result as nothing, keeps every item in the virtualized list a real row
+ *  — a zero-height item throws off its measuring. */
+export function shownMessages(messages: readonly Message[]): readonly Message[] {
+  const carded = cardedResultIds(messages);
+  if (carded.size === 0) return messages;
+  return messages.filter(
+    (m) => !(m.type === "tool_result" && m.tool_use_id && carded.has(m.tool_use_id))
+  );
+}
+
+/** How far a page of older messages moved the rows already shown, as the
+ *  list's `firstItemIndex` must move to keep the reader where they were.
+ *
+ *  Not the number of messages the page added: a page can bring the call of a
+ *  result that until then showed as a row of its own (its call was on the
+ *  page), and that row leaves in the same update. Results follow their
+ *  calls, so it is at the top of what was shown; what counts is where the
+ *  first row that stays has gone. `before` and `after` are `shownMessages`
+ *  of the transcript before and after the page landed; rows are compared by
+ *  identity, which the store keeps across a prepend. */
+export function prependShift(before: readonly Message[], after: readonly Message[]): number {
+  const index = new Map<Message, number>();
+  after.forEach((m, i) => index.set(m, i));
+  for (let k = 0; k < before.length; k++) {
+    const i = index.get(before[k]);
+    if (i !== undefined) return i - k;
+  }
+  return after.length - before.length;
+}

@@ -210,6 +210,16 @@ full height before anything loads ([`chat-scroll.md`](chat-scroll.md) §5): a
 card is one fixed shape. A link whose app is archived or gone renders the same
 card, disabled, saying so — a transcript never shows a broken spinner.
 
+The card *is* the result. A call whose card says everything its tool_result
+can — the app link, the artifact, the bg chip, each including the refusal —
+is shown as the call and its card, without the raw result row repeating it as
+JSON (`web/src/lib/cardedTools.ts`). The row is filtered out of the list, not
+rendered empty: a zero-height row throws off the virtualized list's
+measuring, and paging back moves the list by how far the rows that stay have
+moved, since a page can bring the call of a result that was showing alone. A
+tool whose card does not show a refusal keeps its row — the delegation card,
+for one, would hide a "No agent named …" answer.
+
 ## 6. Artifacts
 
 ### 6.1 What an artifact is
