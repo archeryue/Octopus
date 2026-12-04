@@ -124,7 +124,7 @@ async def test_disabling_stops_the_accounts_processes_and_queue_only(two_account
 @pytest.mark.asyncio
 async def test_no_turn_starts_for_a_disabled_account(two_accounts):  # noqa: F811
     """Every turn passes `start_message` / `send_message`: a delegation reply,
-    a bg result or a research report cannot start one either."""
+    or a bg result cannot start one either."""
     ctx = two_accounts
     await _disable(ctx, "vera")
     vera = ctx["vera"]["session"]

@@ -95,7 +95,7 @@ class Instance:
         would act on the world with the live install's credentials. Draining
         refuses only *new* work — a person's message, an application's request,
         a build. A continuation of work already in flight (a bg result, a
-        delegation reply, a research report) is let through, because that work
+        delegation reply) is let through, because that work
         is what the drain is waiting for, and refusing its next step would
         drop it rather than let it finish.
         """

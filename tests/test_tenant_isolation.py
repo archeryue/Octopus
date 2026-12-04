@@ -443,7 +443,7 @@ async def test_vera_cannot_reach_archers_work_through_any_surface(two_accounts):
         f"/api/sessions/{sid}/files/meta?path=README.md",
         f"/api/sessions/{sid}/bg-tasks",
         f"/api/sessions/{sid}/delegations",
-        f"/api/sessions/{sid}/research",
+        f"/api/sessions/{sid}/artifacts",
         f"/api/sessions/{sid}/schedules",
         f"/api/agents/{aid}",
         f"/api/agents/{aid}/sessions",
@@ -463,7 +463,7 @@ async def test_vera_cannot_reach_archers_work_through_any_surface(two_accounts):
         ("post", f"/api/sessions/{sid}/fork", {"rewind_to_msg_seq": 0}),
         ("post", f"/api/sessions/{sid}/bg-tasks", {"command": "echo hi"}),
         ("post", f"/api/sessions/{sid}/questions", {"questions": [{"question": "?"}]}),
-        ("post", f"/api/sessions/{sid}/research", {"question": "what"}),
+        ("post", f"/api/sessions/{sid}/artifacts", {"path": "README.md"}),
         (
             "post",
             f"/api/sessions/{sid}/schedules",

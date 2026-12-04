@@ -34,15 +34,15 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,012 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (1,994 tests; all of them
    run on a dev box with both CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 1,974 tests, ~110 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 1,957 tests, ~110 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
-   - `pytest -m real` — the 38 tests that drive a live model. `real_claude`
-     (26) and `real_codex` (10) want a CLI that is installed *and signed in*;
+   - `pytest -m real` — the 37 tests that drive a live model. `real_claude`
+     (26) and `real_codex` (9) want a CLI that is installed *and signed in*;
      one two-hop case carries both. `claude_bin` (1) and `codex_bin` (2) want
      only the binary, because a test of `codex login` must not require already
      being logged in.
@@ -52,19 +52,19 @@ You MUST verify your changes before considering them done:
    import is what used to make a plain `--collect-only` spawn a real `claude`
    call (16.44 s vs 0.80 s). Run with the nvm bin prepended so `codex`
    resolves (see Conventions).
-2. **Frontend unit tests**: `cd web && bun run test` (435 tests)
+2. **Frontend unit tests**: `cd web && bun run test` (429 tests)
 3. **TypeScript check**: `cd web && bun run typecheck` (`tsc -b --force`).
    Not `tsc --noEmit`: `web/tsconfig.json` is a solution file — `"files": []`
    plus two references — so `--noEmit` on it checks *zero* files and exits 0
    whatever is broken. It passed for months while `bun run build` failed.
-4. **E2E tests**: `cd web && bun run test:e2e` (127 tests, no skips, ~6 min,
+4. **E2E tests**: `cd web && bun run test:e2e` (126 tests, no skips, ~6 min,
    Playwright auto-starts servers). It *is* the two buckets, run as two
    invocations — not one run that covers both. The accounts spec needs a second
    backend and dev server of its own (`playwright.config.ts`: claiming an
    install retires the token every other spec signs in with), and with those two
    idle servers up the real-CLI half failed a different Chat test on each of two
    runs. So the buckets are also the unit of iteration —
-   `bun run test:e2e:fast` (85 pure-UI tests, ~65 s — login / accounts /
+   `bun run test:e2e:fast` (84 pure-UI tests, ~65 s — login / accounts /
    sessions /
    dialogs / sidebar / sidebar pins / virtualized chat / attachments / etc.) and
    `bun run test:e2e:llm` (42 real-LLM tests, ~5 min, **one worker** — two
@@ -83,14 +83,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 1974 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, research, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback). No CLI, no network beyond loopback. ~110 s. |
-| Real-CLI tier | pytest | `pytest -m real` | 38 | The cases that must drive a live model: both backends end to end, delegation chains, an agent scheduling itself, an agent linking a page in an app, an agent publishing an artifact, memory read-back, fork copy, codex login. Needs a signed-in CLI. |
-| Frontend unit | vitest | `cd web && bun run test` | 435 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card and Save as artifact, the Artifacts app's Markdown renderer. ~4 s. |
-| E2E | Playwright | `cd web && bun run test:e2e` | 127 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors, applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page), sidebar pins (drag + keyboard reorder), `/rewind`, `/research`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (85, ~70 s) skips the `@llm` half; `:llm` (42, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
+| Backend unit | pytest | `pytest -m "not real"` | 1957 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors, delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback). No CLI, no network beyond loopback. ~110 s. |
+| Real-CLI tier | pytest | `pytest -m real` | 37 | The cases that must drive a live model: both backends end to end, delegation chains, an agent scheduling itself, an agent linking a page in an app, an agent publishing an artifact, memory read-back, fork copy, codex login. Needs a signed-in CLI. |
+| Frontend unit | vitest | `cd web && bun run test` | 429 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card and Save as artifact, the Artifacts app's Markdown renderer. ~4 s. |
+| E2E | Playwright | `cd web && bun run test:e2e` | 126 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors, applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (84, ~70 s) skips the `@llm` half; `:llm` (42, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 2,012 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 1,994 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure
@@ -103,10 +103,8 @@ every session's context to try.
 - `server/scheduler.py` — APScheduler-based recurring task runner
 - `server/jsonl_parser.py` — Claude Code JSONL session parser
 - `server/jsonl_writer.py` — JSONL writer for session export
-- `server/routers/` — REST + WebSocket routers (`sessions`, `schedules`, `agents`, `applications`, `credentials`, `connectors`, `delegations`, `research`, `ws`)
+- `server/routers/` — REST + WebSocket routers (`sessions`, `schedules`, `agents`, `applications`, `credentials`, `connectors`, `delegations`, `ws`)
 - `server/fork_helpers.py` — Pure helpers for session tree-rewind (`/rewind`): git-anchor capture at turn-start, side-effect classification over parent rows, safe-revert preflight + git-stash execution. Backend-agnostic and side-effect-contained.
-- `server/research/` — Native deep research orchestration (`docs/plans/native-deep-research.md`): `ResearchManager` (async job lifecycle, phase pipeline, concurrency cap, cancel + reap), `orchestrator` (scope → search → dedup → verify → synthesize phases), `leaf` (throwaway `HarnessRun` sub-turns for web-search leaves and `run_oneshot` for reasoning leaves), `schemas` (JSON schemas for scope/findings/synthesis). Agent-invoked via `mcp__research__deep_research`; user-invoked via `/research <question>`. Result injected as a follow-up turn; a `ResearchCard` tracks progress in the UI.
-- `server/mcp_servers/research.py` — MCP namespace exposing `mcp__research__deep_research(question)` to agents; thin HTTP shim to `/api/sessions/{sid}/research`. Returns `research_id` immediately so the model's turn ends cleanly.
 - `docs/plans/token-rotation.md` — `OCTOPUS_AUTH_TOKEN` is both the
   credential clients send and the key `crypto.py` derives to encrypt every
   stored secret, so changing it is one server-side operation (`POST

@@ -48,17 +48,17 @@ that turn.
 | dir | what it is | needed in a restore? |
 |---|---|---|
 | `master.key` | wraps every account's data key — **without it, no account's credentials or connectors can be decrypted** | **yes, critically** (unless `OCTOPUS_MASTER_KEY` is set from a secret manager) |
-| `users/<id>/` | one tree per account: its `workspace/`, agent memory, applications, attachments, codex home, research | **yes** — this is where each account's state lives (multi-tenancy) |
+| `users/<id>/` | one tree per account: its `workspace/`, agent memory, applications, attachments, codex home | **yes** — this is where each account's state lives (multi-tenancy) |
 | `agents/` | per-agent memory dirs (install-era / no-account owner) | **yes** — it's the agent's long-term memory |
 | `applications/` | agent-built web apps (install-era owner), plain static files | **yes** — nothing else has a copy (§5) |
 | `attachments/` | files you uploaded, one subdir per session | yes, if you want old messages' files to resolve |
 | `codex/` | per-credential `CODEX_HOME` (Codex auth + state) | yes, or re-run the Codex device login after |
 | `large-prompts/` | spill files for prompts too big for argv | no — transient |
-| `research/` | deep-research artefacts | only if you want old reports |
+| `research/` | reports from native deep research (removed 2026-12-04); nothing writes here any more | only if you want those old reports |
 | `fork/` | full working-directory copies made by `/fork` | usually **no** — see §5 |
 
-With accounts, `agents/`, `applications/`, `attachments/`, `codex/` and
-`research/` also appear per-account under `users/<id>/`; the top-level copies
+With accounts, `agents/`, `applications/`, `attachments/` and `codex/`
+also appear per-account under `users/<id>/`; the top-level copies
 serve the install-era (pre-account) owner. A full `~/.octopus/` backup captures
 both, plus `master.key` — which is exactly why you back up the directory, not a
 hand-picked subset.

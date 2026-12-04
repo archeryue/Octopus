@@ -147,7 +147,6 @@ One install serves several people, each fully isolated (design:
 | `tunnel.py` | `cloudflared tunnel --url` subprocess manager; parses the public URL, monitors, stops gracefully. |
 | `notifiers/` | Notification destinations (webhook), pluggable. |
 | `fork_helpers.py` | Pure helpers for `/rewind`: git-anchor capture at turn-start, side-effect classification over parent rows, safe-revert preflight + git-stash execution. |
-| `research/` | Native deep research orchestration (see below). |
 | `cli.py` | `octopus serve` (`--tunnel`), `octopus handoff`, `octopus pull`. |
 
 ### Harness layer (`server/harness/`)
@@ -183,7 +182,6 @@ Every turn injects a small set of stdio MCP servers into the CLI's
 | `connectors/github.py`, `gmail.py` | typed API tools | Built-in connector tools (see Connectors). |
 | `connectors/custom.py` | generic `request(method, path, …)` | One tool for any user-defined OAuth2 API. |
 | `connectors/_shared.py` | — | Token fetch+cache, 401→reconnect, 32 KB truncation. |
-| `research.py` | `mcp__research__deep_research(question)` | Start a native deep-research job. Thin HTTP shim to `/api/sessions/{sid}/research`; returns `research_id` immediately so the model's turn ends cleanly. See Native Deep Research below. |
 
 ### Connector system (`server/connectors/` + `connector_manager.py`)
 
@@ -211,8 +209,8 @@ React 19 + TypeScript (strict) + Vite + zustand + Tailwind v4 + Radix.
 | Shell & accounts | `App.tsx`, `SignIn.tsx` (sign-in / create-first-account), `SidebarAccount.tsx` (account row + menu), `AccountPage.tsx` (workspace roots, password, invites, people), `OctopusLogo.tsx`, `SettingsDialog.tsx` |
 | Sidebar (two-level) | `SidebarAgents.tsx` (agents → their sessions), `SidebarApplications.tsx`, `SidebarManage.tsx` (Schedules / Connectors / Harness summary rows), `SidebarSectionHeader.tsx`, `SidebarEdgeToggle.tsx` (collapse), `SortablePins.tsx` (`@dnd-kit` pin reorder). Design: [`plans/console-redesign.md`](plans/console-redesign.md), [`plans/sidebar-pins.md`](plans/sidebar-pins.md) |
 | Main-area pages (store `mainView`) | `AgentFormPage.tsx` (create/edit agent — prompt/model/backend/credential/tools/connectors/avatar via `EmojiPicker.tsx`), `ApplicationFormPage.tsx`, `SchedulesPage.tsx`, `ConnectorsPage.tsx`, `HarnessPage.tsx`, `MonitorPage.tsx`, `ItemLibrary.tsx` (the **All** tab — every agent/app: pin / open / archive / restore), `PageHeader.tsx` (shared breadcrumb) |
-| Chat | `ChatView.tsx` (virtualized via `react-virtuoso`; Enter-to-send, Esc-interrupt, queued-message badge, per-message "Fork from here"), `MessageBubble.tsx`, `MessageTime.tsx` (hover-for-time), `SlashCommandMenu.tsx` (`/schedule`, `/remember`, `/research`, `/showme`, `/rewind`, `/fork`, `/archive`, `/model`, `/reset`), `ModelPickerDialog.tsx` (`/model`), `ForkDialog.tsx` (message picker + side-effect confirm + optional git-revert), `ArchivedSessionsDialog.tsx` |
-| In-turn cards & tools | `FileViewerDialog.tsx` (`/showme`), `BgTaskChip.tsx` (bg task status), `QuestionPrompt.tsx` (ask form), `ToolApproval.tsx` (approval prompt), `AgentDelegationRequestCard.tsx` + `AgentDelegationEventCard.tsx` (delegation status + injected reply/question/error turns), `SubagentCard.tsx` (native sub-agents), `ResearchCard.tsx` (deep-research phase progress) |
+| Chat | `ChatView.tsx` (virtualized via `react-virtuoso`; Enter-to-send, Esc-interrupt, queued-message badge, per-message "Fork from here"), `MessageBubble.tsx`, `MessageTime.tsx` (hover-for-time), `SlashCommandMenu.tsx` (`/schedule`, `/remember`, `/showme`, `/rewind`, `/fork`, `/archive`, `/model`, `/reset`), `ModelPickerDialog.tsx` (`/model`), `ForkDialog.tsx` (message picker + side-effect confirm + optional git-revert), `ArchivedSessionsDialog.tsx` |
+| In-turn cards & tools | `FileViewerDialog.tsx` (`/showme`), `BgTaskChip.tsx` (bg task status), `QuestionPrompt.tsx` (ask form), `ToolApproval.tsx` (approval prompt), `AgentDelegationRequestCard.tsx` + `AgentDelegationEventCard.tsx` (delegation status + injected reply/question/error turns), `SubagentCard.tsx` (native sub-agents) |
 | Backends / creds / apps | `BackendPanel.tsx` (backend pick), `CredentialPicker.tsx`, `AppIcon.tsx`, `ApplicationView.tsx` (app iframe pane) |
 | State | `stores/sessionStore.ts`, `hooks/useWebSocket.ts`, `hooks/useViewportHeight.ts` |
 
@@ -265,41 +263,6 @@ gate sensitive actions through `ask`/connector confirms instead.)
 turns; when it exits, Octopus injects a follow-up turn carrying the captured
 output (spilled to a file first if large). An idle watchdog SIGTERMs tasks that
 go silent after producing output. Details: [`post-mortems/2026-05-18-bg-pipeline-hardening.md`](post-mortems/2026-05-18-bg-pipeline-hardening.md).
-
-### Native Deep Research (`server/research/`)
-
-`/research <question>` (or the `mcp__research__deep_research` MCP tool) starts a
-multi-phase orchestrated research job managed entirely by Octopus — no dependence
-on the Claude Code `/deep-research` workflow skill (which hangs inside a headless
-turn). Design: [`plans/native-deep-research.md`](plans/native-deep-research.md).
-
-**Pipeline phases (asyncio, all within Octopus):**
-
-1. **Scope** — `run_oneshot` (tool-free) decomposes the question into 3–6 angles.
-2. **Search + gather** — one scoped harness sub-turn per angle (parallel,
-   semaphore-bounded), allowed only the harness's native web tools. The leaf
-   executor (`research/leaf.py`) resolves the agent's credential, runs a throwaway
-   `HarnessRun` with a minimal config (no MCP servers, no connectors, no memory dir),
-   captures the final text as JSON findings, and discards the sub-turn.
-3. **Dedup + rank** — pure Python over the returned `{claim, url}` findings.
-4. **Verify** — top-ranked claims each get K independent web sub-turns
-   (adversarial "try to refute"; majority-refute kills the claim).
-5. **Synthesize** — `run_oneshot` merges survivors into a cited report.
-
-**Concurrency and safety:** a per-job semaphore (configurable, default ~4–6) plus
-a global cross-job cap (`research_max_concurrent_jobs`) bound all sub-turns. A
-hard overall timeout and idle heartbeat prevent the hanging that plagued the CLI
-Workflow. Cancellation reaps all in-flight `HarnessRun` subprocesses. A boot sweep
-marks any `running` job `interrupted`.
-
-**Delivery:** the report is written to `<working_dir>/research/<id>.md` and
-injected into the session as a follow-up turn (`[deep-research:<id>] …report…`),
-the same path bg-task delivery uses. A `ResearchCard` in the UI tracks phase
-progress and exposes a cancel button.
-
-**Backend-agnostic:** both Claude Code (`WebSearch`/`WebFetch`) and Codex
-(`web_search`, enabled via `-c tools.web_search=true`) support research leaves.
-A backend without web tools simply returns an "unavailable" message.
 
 ## WebSocket protocol (`/ws`)
 
@@ -372,10 +335,6 @@ POST               /api/sessions/{id}/delegations/{did}/cancel  # stop a delegat
 POST               /api/sessions/{id}/delegations/{did}/answer   # answer a child's question
 POST               /api/sessions/{id}/fork                       # /rewind: fork conversation to a prior message
 POST               /api/sessions/{id}/duplicate                  # /fork: filesystem copy onto a new working dir
-POST               /api/sessions/{id}/research                   # /research: start a deep-research job
-GET                /api/sessions/{id}/research                   # list jobs for this session
-GET                /api/sessions/{id}/research/{rid}             # job detail + phase progress
-POST               /api/sessions/{id}/research/{rid}/cancel      # cancel in-flight job
 
 # Schedules (interval + cron), credentials, connectors, notifiers
 GET/POST           /api/schedules
@@ -436,7 +395,6 @@ migrations (never re-create or duplicate the schema in docs).
 - **`notifiers`** — notification destinations.
 - **`bg_tasks`** — cross-turn background task state (`status`, `exit_code`,
   captured stdio, timestamps).
-- **`research_jobs`** — native deep-research job state: `question`, `status` (`running`|`completed`|`cancelled`|`failed`|`interrupted`), `phase`, `completed_at`, `injection_status` / `injected_at` / `delivery_error` (delivery tracked separately from completion so a job can be "done but report queued"), `report_path`, and per-phase progress counters. A boot sweep marks any `running` row `interrupted`.
 
 ## Memory
 
@@ -469,7 +427,6 @@ provisioned on agent create, kept on archive, removed on hard delete.
 | `ask_user_question_timeout_seconds` | `1800` | Auto-answer an unanswered question (so headless sessions don't wedge). |
 | `public_base_url` | computed | Stable public host for connector OAuth redirect URIs (tunnel). |
 | `gmail_/github_oauth_client_id`/`_secret` | — | Optional env fallback for connector OAuth clients (in-app config takes precedence). |
-| `research_max_concurrent_jobs` | `2` | Max simultaneous deep-research jobs across all sessions. |
 
 ## Key design decisions
 

@@ -25,7 +25,7 @@ Phone / Browser
   → REST + WebSocket → FastAPI (web UI + API on one port)
       → Agent  (durable: prompt · model · credential · tool policy · connectors)
           → backend:  Claude Code   or   Codex      (local CLI subprocess, stream-json)
-          → MCP tools: bg · ask · ask_agent · schedule · research · connectors
+          → MCP tools: bg · ask · ask_agent · schedule · apps · artifacts · connectors
                        (served in-process at /mcp/<name>, not spawned per session)
 ```
 
@@ -123,16 +123,6 @@ Phone / Browser
     resumes the real conversation history (native transcript copy), so the model
     sees full context. Design:
     [`docs/plans/session-fork.md`](docs/plans/session-fork.md).
-- **Native deep research** — `/research <question>` (or the
-  `mcp__research__deep_research` MCP tool, which agents can call themselves)
-  starts a multi-phase Octopus-orchestrated research job: scope decompose →
-  parallel web-search sub-turns per angle → dedup + rank → adversarial verify →
-  final synthesis into a cited report. Octopus owns the fan-out,
-  concurrency limits, cancellation, and persistence; web access comes from the
-  harness's own native tools (`WebSearch`/`WebFetch` for Claude; `web_search` for
-  Codex). A `ResearchCard` in the chat tracks phase progress and exposes a cancel
-  button; the final report arrives as a follow-up turn the agent can act on.
-  Design: [`docs/plans/native-deep-research.md`](docs/plans/native-deep-research.md).
 - **Applications** — Ask an agent to build you a web app and it lands in the
   sidebar. Describe what you want, pick the agent, and it writes a
   self-contained static site into a directory Octopus owns inside your account's

@@ -99,12 +99,11 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
 
     Every directory setting defaults into `~/.octopus` — which, on a box that
     runs a deployed install with default paths, *is* that install's state.
-    Three were found the hard way: `master_key_file`, which
-    `crypto.master_key()` *creates* when it is missing; `users_root`, under
-    which `paths_for(user_id).ensure()` makes an account's directories; and
-    `research_dir`, where a research job writes its scratch cwd and report — a
-    plain `pytest` run left a 0600 key file, a `users/` tree and hundreds of
-    research directories in the deployed install's state directory.
+    Two were found the hard way: `master_key_file`, which
+    `crypto.master_key()` *creates* when it is missing, and `users_root`, under
+    which `paths_for(user_id).ensure()` makes an account's directories — a
+    plain `pytest` run left a 0600 key file and a `users/` tree in the deployed
+    install's state directory.
 
     The rest are redirected for the same reason, before a test finds them:
     `attachments_dir` (uploads), `large_prompts_dir` (prompt spills),
@@ -125,7 +124,6 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.mktemp("octopus-state")
     monkeypatch.setattr(settings, "master_key_file", str(root / "master.key"))
     monkeypatch.setattr(settings, "users_root", str(root / "users"))
-    monkeypatch.setattr(settings, "research_dir", str(root / "research"))
     monkeypatch.setattr(settings, "attachments_dir", str(root / "attachments"))
     monkeypatch.setattr(settings, "large_prompts_dir", str(root / "large-prompts"))
     monkeypatch.setattr(settings, "codex_home_dir", str(root / "codex"))

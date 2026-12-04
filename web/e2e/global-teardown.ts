@@ -21,8 +21,8 @@ export default function globalTeardown(): void {
   for (const suffix of ["", "-wal", "-shm"]) {
     rmSync(`${E2E_METRICS_DB}${suffix}`, { force: true });
   }
-  // The master key, the per-account directories and the research output the
-  // run produced — none of which belong in a developer's real ~/.octopus.
+  // The master key and the per-account directories the run produced — none
+  // of which belong in a developer's real ~/.octopus.
   rmSync(E2E_STATE_DIR, { recursive: true, force: true });
   // Everything the accounts backend wrote: its own agents, applications,
   // workspace, master key and per-account directories.

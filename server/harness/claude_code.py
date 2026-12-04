@@ -39,7 +39,6 @@ from .profile import (
     RuntimeProfile,
     StdinMode,
     TurnContext,
-    WebCapability,
 )
 from .registry import register
 from .run import oneshot_cwd
@@ -244,14 +243,6 @@ _STDIN_MODE = StdinMode.STREAM_JSON
 # ------------------------------------------------------------------ turn argv
 
 
-# Tools a deep-research web leaf must NOT have: anything that writes/executes
-# on the host, or spawns nested subagents (which would recurse the very fan-out
-# we're orchestrating). native-deep-research.md §4.
-_CLAUDE_WEB_LEAF_DENY = (
-    "Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "Task",
-)
-
-
 def _mcp_entry(e: McpServerEntry) -> dict[str, Any]:
     """One `mcpServers` value, in whichever shape the entry's transport needs.
 
@@ -279,15 +270,6 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
     `--allowedTools`/`--model`/`--resume`; `--` then the prompt."""
     mcp_config = json.dumps({"mcpServers": {e.key: _mcp_entry(e) for e in ctx.mcp_servers}})
     disallowed = ["AskUserQuestion", *(ctx.tool_deny or [])]
-    if ctx.web_research:
-        # A research leaf may search/read the web but must not touch the box or
-        # fan out its own subagents (native-deep-research.md §4). Deny the
-        # destructive/exec + subagent tools; WebSearch/WebFetch/Read/etc. stay
-        # available. (--allowedTools semantics vary with skip-permissions, so we
-        # use a denylist, which is unambiguous.)
-        disallowed += [
-            t for t in _CLAUDE_WEB_LEAF_DENY if t not in disallowed
-        ]
 
     argv = [
         "claude",
@@ -961,7 +943,6 @@ CLAUDE_CODE = RuntimeProfile(
     stale_session_patterns=_CLAUDE_STALE_SESSION_PATTERNS,
     transient_error_patterns=_CLAUDE_TRANSIENT_ERROR_PATTERNS,
     permanent_error_patterns=_CLAUDE_PERMANENT_ERROR_PATTERNS,
-    web=WebCapability(tool_names=("WebSearch", "WebFetch"), combined=False),
     # The prompt is a JSON frame on stdin, which therefore stays open for the
     # life of the process — that open pipe is what lets one process serve
     # several turns, and (S3) take a steer mid-turn.

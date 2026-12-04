@@ -251,9 +251,6 @@ class RunConfig:
     # appended to the system addendum on a fork's first turn only. None
     # otherwise. NOT the replay transcript (that lives in the user channel).
     fork_note: str | None = None
-    # Native-deep-research web leaf (native-deep-research.md §4): render a
-    # scoped, web-enabled, read-only-ish turn (no destructive/fan-out tools).
-    web_research: bool = False
     # Sub-agents the owning agent brings with it (native-subagents.md §6).
     # Rendered by the profile if it has a surface for them; ignored otherwise,
     # so an agent that defines some still works on a harness that can't take
@@ -341,7 +338,6 @@ class HarnessRun:
             mcp_servers=mcp_servers,
             credential=credential,
             memory_dir=self._config.memory_dir,
-            web_research=self._config.web_research,
             subagents=self._config.subagents,
         )
 
@@ -486,7 +482,6 @@ class HarnessRun:
             ",".join(sorted(self._config.tool_deny or [])),
             self._config.memory_dir or "",
             self._config.fork_note or "",
-            str(self._config.web_research),
             # (kind, installation id) — content, not object identity. A
             # connector object's default repr carries its memory address, which
             # changes between turns and would make every signature differ, so

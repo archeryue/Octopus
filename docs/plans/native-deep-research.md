@@ -1,15 +1,30 @@
 # Octopus-native deep research
 
-> **Status:** shipped — Octopus-orchestrated deep research: scoped fan-out of web-search sub-turns, adversarially verified, then synthesized.
+> **Status:** removed — Shipped, then removed on 2026-12-04: both harnesses research the web natively now; kept as the record of the design and why it went.
 
-> **Implementation status: SHIPPED.** The full pipeline described in this plan
-> is implemented and running: `server/research/` (manager, orchestrator, leaf
-> executor, schemas), `server/routers/research.py`, `server/mcp_servers/research.py`,
-> and the `ResearchCard` frontend component. The `research_jobs` table is in the
-> schema. The §1a prerequisites (process-group reaping, tool-policy renderer) were
-> resolved as part of the turn-safety and harness work. This doc now serves as
-> design reference; the §9 test suite is in `tests/test_research*.py` and
-> `web/e2e/research.spec.ts`.
+> **Removed, 2026-12-04.** Everything this plan built is gone: `/research`, the
+> `ResearchCard`, `mcp__research__deep_research`, `server/research/`, the
+> `/api/sessions/{id}/research` routes, the `research_*` settings and the
+> `research_jobs` table.
+>
+> **Why.** §1's premise was that the harness had no research path a headless
+> turn could use. That stopped being true. Claude Code's `WebSearch`/`WebFetch`
+> and Codex's `web_search` now run in an ordinary turn, so the agent can
+> research the web without a pipeline of its own. That left the pipeline's own
+> costs with nothing to pay for them. It was a second, parallel way to start
+> work, with its own concurrency cap, recovery sweep, drain accounting and
+> delivery path. Its card was a database row re-rendered on every reconnect,
+> with no way to dismiss it, so a finished job stayed on screen in its session
+> for good. The fix that card needed was to stop having it.
+>
+> **What an upgrade does.** A startup migration (`drop:research` in the ledger)
+> takes `research` out of every agent's tool list and drops `research_jobs`;
+> `tests/test_research_removal.py` pins it. A `.env` that still names
+> `OCTOPUS_RESEARCH_DIR` or one of the job settings starts with a warning
+> instead of failing validation (`server/config.py` `RETIRED_SETTINGS`).
+> Reports already written to disk (`research/<id>.md`) are left where they are.
+>
+> The rest of this document is the design as it shipped.
 
 ## 1. Why native (not the harness skill)
 

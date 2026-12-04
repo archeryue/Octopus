@@ -54,7 +54,6 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [Multi-tenancy, second pass: Connectors, Schedules, Harness](plans/multi-tenancy-gaps.md) | shipped | Every gap a read-only review found where accounts could reach each other's work through the Manage surfaces is closed, and each class of gap is structurally impossible. |
 | [Native sub-agents, surfaced](plans/native-subagents.md) | shipped | The CLIs' own sub-agents surfaced as one event and one card — including the ones that finish after the turn that started them. |
 | [Octopus on a phone](plans/mobile.md) | shipped | Octopus on a phone — the drawer that puts itself away, 16px fields, touch targets, and safe-area insets. |
-| [Octopus-native deep research](plans/native-deep-research.md) | shipped | Octopus-orchestrated deep research: scoped fan-out of web-search sub-turns, adversarially verified, then synthesized. |
 | [Polish pass, September 2026](plans/polish-2026-09.md) | shipped | The September 2026 polish pass: size debt, migration safety, the MCP sidecar footprint, gates, docs, and monitoring. All eleven items in §10 landed; what changed, and the four defects the pass found, is in [`../2026-09-25-polish-pass.md`](../2026-09-25-polish-pass.md). |
 | [Rotating the access token without breaking anything](plans/token-rotation.md) | shipped | Rotating `OCTOPUS_AUTH_TOKEN`: re-key every stored secret, rewrite the env files, and keep open tabs working. |
 | [Runtime providers (`runtime-2.0`)](plans/runtime-providers.md) | shipped | The execution layer is an interface (`runtime-2.0`): `LocalRuntime` is the default, a wire protocol carries it over the network, and providers live out of tree. |
@@ -67,6 +66,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [Three small affordances: message time, composer history, `/model`](plans/composer-and-time.md) | shipped | hover a message for its time, ArrowUp for what you sent, `/model` to switch model for one session. |
 | [Turn safety (Layer 1): timeout + process-group reaping](plans/turn-safety.md) | shipped | The per-turn watchdog (idle + overall) and process-group reaping, so a wedged tool cannot hang a session forever. |
 | [What a failed turn is, and what the user is told](plans/harness-errors.md) | shipped | A turn is judged by its terminal event, every failure carries the provider's words, a credential that works again is unflagged, and each harness CLI's install is checked. |
+| [Octopus-native deep research](plans/native-deep-research.md) | removed | Shipped, then removed on 2026-12-04: both harnesses research the web natively now; kept as the record of the design and why it went. |
 
 <!-- END plans-index -->
 

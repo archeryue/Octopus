@@ -2,7 +2,7 @@
 
 `Database` was a single 2,600-line class with 94 methods covering ten
 unrelated subjects — sessions, agents, schedules, credentials, connectors,
-background tasks, research jobs, applications, notifiers, and its own
+background tasks, applications, artifacts, notifiers, accounts, and its own
 connection lifecycle. It is now one file per subject
 (docs/plans/polish-2026-09.md §3 A4).
 
@@ -27,7 +27,6 @@ from .bg_tasks import BgTasksMixin
 from .connectors import ConnectorsMixin
 from .credentials import CredentialsMixin
 from .notifiers import NotifiersMixin
-from .research import ResearchMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
 from .users import UsersMixin
@@ -40,7 +39,6 @@ class Database(
     CredentialsMixin,
     ConnectorsMixin,
     BgTasksMixin,
-    ResearchMixin,
     ApplicationsMixin,
     ArtifactsMixin,
     NotifiersMixin,

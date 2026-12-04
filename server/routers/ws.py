@@ -134,7 +134,7 @@ async def handle_client_message(
         try:
             # The only steerable caller: this is a person typing.
             # Everything else that injects a turn (bg results,
-            # delegation replies, schedules, research) needs its own
+            # delegation replies, schedules) needs its own
             # turn, not to land inside an unrelated one.
             await session_manager.start_message(
                 session_id,

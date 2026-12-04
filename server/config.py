@@ -1,7 +1,22 @@
+import logging
 import os
+from typing import Any
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
+
+logger = logging.getLogger(__name__)
+
+# Settings that existed and were removed with the feature they configured.
+# Still accepted — and ignored, with a warning — because an install's `.env`
+# may name one, and pydantic-settings refuses an unknown key from a `.env`
+# file outright: an upgrade would otherwise not start over a line that no
+# longer means anything. Name -> what removed it.
+RETIRED_SETTINGS: dict[str, str] = {
+    "research_dir": "native deep research, removed 2026-12-04",
+    "research_max_concurrent_jobs": "native deep research, removed 2026-12-04",
+    "research_job_timeout_seconds": "native deep research, removed 2026-12-04",
+}
 
 # Where each path setting lands under `OCTOPUS_DATA_DIR` (deploy-pipeline.md
 # §5.3). The names are the layout a deployed install already uses, so pointing
@@ -18,7 +33,6 @@ DATA_DIR_LAYOUT: dict[str, str] = {
     "attachments_dir": "attachments",
     "large_prompts_dir": "large-prompts",
     "codex_home_dir": "codex",
-    "research_dir": "research",
     "agents_dir": "agents",
     "applications_dir": "applications",
     "fork_dir": "fork",
@@ -97,13 +111,6 @@ class Settings(BaseSettings):
     # in-app Codex login gets `<codex_home_dir>/<credential_id>/`, which holds
     # the `auth.json` Codex writes + manages. `~` expanded at use time.
     codex_home_dir: str = "~/.octopus/codex"
-    # A deep-research job's scratch cwd and its report. It was hardcoded to
-    # `~/.octopus/research`, which put every test run's output into whichever
-    # install happened to be deployed on the box, and — once accounts exist —
-    # would have pooled every account's research in one directory no
-    # confinement check covers. A setting for the pre-accounts install, and
-    # `<users_root>/<id>/research` after (multi-tenancy.md §6).
-    research_dir: str = "~/.octopus/research"
     # Per-agent durable state root (docs/plans/memory.md §2). Each agent gets
     # `<agents_dir>/<agent_id>/memory/` — the canonical native, agent-written
     # markdown memory both harnesses point at (Claude via
@@ -186,12 +193,6 @@ class Settings(BaseSettings):
     # working without anybody having to notice.
     mcp_scope_ttl_seconds: int = 12 * 3600
 
-    # Native deep research (native-deep-research.md §6/§8). Max jobs running
-    # concurrently across all sessions (per-job leaf fan-out is bounded inside
-    # the pipeline); and a hard per-job wall-clock cap.
-    research_max_concurrent_jobs: int = 2
-    research_job_timeout_seconds: int = 1200
-
     # Connectors (connectors.md §7). The public base URL is what connector
     # OAuth redirect URIs are built against; behind a tunnel it must be set
     # to the stable public host. Unset → computed as http://127.0.0.1:{port}.
@@ -204,6 +205,26 @@ class Settings(BaseSettings):
     github_oauth_client_secret: str | None = None
 
     model_config = {"env_prefix": "OCTOPUS_", "env_file": ".env"}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired(cls, data: Any) -> Any:
+        """Ignore a retired setting rather than refuse to start (see
+        `RETIRED_SETTINGS`). A key arrives as the field name when passed
+        directly, and prefixed (`octopus_research_dir`) from a `.env` file."""
+        if not isinstance(data, dict):
+            return data
+        for key in list(data):
+            name = key.lower().removeprefix("octopus_")
+            if name in RETIRED_SETTINGS:
+                data.pop(key)
+                logger.warning(
+                    "OCTOPUS_%s is no longer a setting (%s); it is ignored — "
+                    "remove it from your configuration",
+                    name.upper(),
+                    RETIRED_SETTINGS[name],
+                )
+        return data
 
     @model_validator(mode="after")
     def _paths_under_data_dir(self) -> "Settings":

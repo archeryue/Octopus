@@ -311,7 +311,7 @@ class ManagedRuntime:
         paths = self.paths(tenant)
         for d in (
             paths.workspace, paths.agents, paths.applications, paths.attachments,
-            paths.large_prompts, paths.codex_home, paths.research, paths.forks,
+            paths.large_prompts, paths.codex_home, paths.forks,
             paths.history.parent,
         ):
             await self.make_dirs(tenant, str(d))

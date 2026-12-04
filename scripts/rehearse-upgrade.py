@@ -88,7 +88,6 @@ os.environ["OCTOPUS_MASTER_KEY_FILE"] = f"{ROOT}/master.key"
 os.environ["OCTOPUS_USERS_ROOT"] = f"{ROOT}/users"
 os.environ["OCTOPUS_AGENTS_DIR"] = f"{ROOT}/agents"            # copies of the
 os.environ["OCTOPUS_APPLICATIONS_DIR"] = f"{ROOT}/applications"  # real ones
-os.environ["OCTOPUS_RESEARCH_DIR"] = f"{ROOT}/research"
 os.environ["OCTOPUS_DEFAULT_WORKING_DIR"] = f"{ROOT}/workspace"
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))

@@ -33,7 +33,6 @@ COMPONENTS = (
     "notifiers",
     "bg_tasks",
     "app_backend_reaper",
-    "research_recovery",
     "tunnel",
     "metrics_sampler",
     "session_reaper",
@@ -56,10 +55,6 @@ def started(monkeypatch) -> list[str]:
 
     def backend_reaper(*_a: Any, **_k: Any) -> None:
         seen.append("app_backend_reaper")
-
-    async def research_recover(*_a: Any, **_k: Any) -> int:
-        seen.append("research_recovery")
-        return 0
 
     class Tunnel:
         def __init__(self, port: int) -> None:
@@ -85,7 +80,6 @@ def started(monkeypatch) -> list[str]:
     monkeypatch.setattr(main.notifier_manager, "load", notifiers_load)
     monkeypatch.setattr(main.bg_task_manager, "start", bg_start)
     monkeypatch.setattr(main.backend_supervisor, "start_reaper", backend_reaper)
-    monkeypatch.setattr(main.research_manager, "recover_interrupted", research_recover)
     monkeypatch.setattr(main, "CloudflareTunnel", Tunnel)
     monkeypatch.setattr(main.metrics_sampler, "run", sampler)
     monkeypatch.setattr(main.session_manager, "start_reaper", session_reaper)
@@ -184,7 +178,7 @@ async def test_passive_refuses_a_turn_however_it_arrives(tmp_path, monkeypatch, 
             session_manager, None,
             {"type": "send_message", "session_id": session.id, "content": "hello"}, send,
         )
-        # An injection — a bg result, a delegation reply, a research report.
+        # An injection — a bg result, a delegation reply.
         with pytest.raises(TurnsRefused):
             await session_manager.start_message(session.id, "[bg-task-result] done")
         # A schedule's fire into a fresh session drives send_message directly.

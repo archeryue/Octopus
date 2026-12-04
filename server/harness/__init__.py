@@ -32,7 +32,6 @@ from .profile import (
     StdinMode,
     TranscriptCodec,
     TurnContext,
-    WebCapability,
 )
 from .registry import (
     DEFAULT_BACKEND,
@@ -55,7 +54,6 @@ __all__ = [
     "RuntimeProfile",
     "StdinMode",
     "TurnContext",
-    "WebCapability",
     "OneShotContext",
     "McpServerEntry",
     "EventParser",

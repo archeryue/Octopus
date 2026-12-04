@@ -64,7 +64,7 @@ class CredentialsMixin(SessionManagerBase):
         """The session's effective credential, resolved for `harness` — and
         only if it belongs to the session's owner (multi-tenancy-gaps.md H2).
 
-        The one place a turn, a research job, a fork and the file viewer get
+        The one place a turn, a fork and the file viewer get
         their credential, so the owner check cannot be skipped by one of them.
         The harness's profile `credential_style` picks the shape: `env_secret`
         decrypts the secret (refreshing an OAuth bundle if near expiry);

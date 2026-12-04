@@ -419,13 +419,10 @@ def _broadcast_calls_without_an_owner() -> list[str]:
 
 # Forwarders, each checked by hand. The turn and question senders forward an
 # event built with "session_id" (`_event_to_ws_message`'s every shape, and the
-# dicts a few lines above each call); the research manager's `_broadcast` is a
-# shim whose every caller passes a dict literal with "session_id";
-# `auth_token_rotated` is an install frame meant only for pre-accounts browsers
+# dicts a few lines above each call); `auth_token_rotated` is an install frame meant only for pre-accounts browsers
 # (once accounts exist the install token opens nothing), which is exactly what
 # the fail-closed rule gives it.
 _REVIEWED_FORWARDERS = {
-    "server/research/manager.py:_broadcast",
     "server/routers/auth.py:rotate_token",
     "server/sessions/questions.py:_deliver_question_answer",
     "server/sessions/questions.py:create_pending_question",

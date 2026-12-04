@@ -1546,7 +1546,6 @@ test.describe("slash-command autocomplete", () => {
     const ALL_COMMANDS = [
       "/schedule",
       "/remember",
-      "/research",
       "/showme",
       "/model",
       "/rewind",

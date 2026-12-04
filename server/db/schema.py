@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "research", "schedule", "apps", "artifacts"]
+_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "schedule", "apps", "artifacts"]
 _DEFAULT_MCP_SERVERS_JSON = json.dumps(_DEFAULT_MCP_SERVERS)
 
 _SCHEMA = """
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT,                             -- e.g. "claude-opus-4-7"; null = backend default
     credential_id TEXT REFERENCES backend_credentials(id) ON DELETE SET NULL,
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
-    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","research","schedule","apps","artifacts"]',
+    mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","schedule","apps","artifacts"]',
                                             -- JSON array of built-in Octopus MCP server ids.
     tool_allow TEXT NOT NULL DEFAULT '',    -- newline-separated tool/MCP names; empty = allow all
     tool_deny  TEXT NOT NULL DEFAULT '',    -- newline-separated; deny takes precedence over allow
@@ -355,30 +355,6 @@ CREATE TABLE IF NOT EXISTS bg_tasks (
 
 CREATE INDEX IF NOT EXISTS idx_bg_tasks_session
   ON bg_tasks(session_id, started_at);
-
--- Native deep-research jobs (native-deep-research.md §6). A job runs the
--- fan-out pipeline as a tracked async task; completion and delivery are
--- tracked SEPARATELY (a job can be `completed` while its report is still
--- queued behind an active turn). New-table-only — CREATE IF NOT EXISTS is a
--- no-op migration on existing DBs.
-CREATE TABLE IF NOT EXISTS research_jobs (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    question TEXT NOT NULL,
-    status TEXT NOT NULL,                  -- running|completed|failed|cancelled|interrupted
-    phase TEXT,                            -- scope|search|verify|synthesize|done
-    error TEXT,
-    report_path TEXT,
-    cost REAL,
-    created_at TEXT NOT NULL,
-    completed_at TEXT,
-    injection_status TEXT NOT NULL DEFAULT 'pending',  -- pending|delivered|failed
-    injected_at TEXT,
-    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_research_jobs_session
-  ON research_jobs(session_id, created_at);
 
 -- Agent-built web applications (applications.md §2). An application is a
 -- directory of static files an agent wrote, served under /apps/{id}/ and

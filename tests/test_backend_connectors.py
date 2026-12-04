@@ -93,9 +93,9 @@ def test_claude_no_connectors_unchanged():
     run = get_harness("claude-code").create_run(RunConfig(session_id="s1"))
     argv, _ = run.build_argv("hi", "/tmp", None)
     cfg = json.loads(_arg_after(argv, "--mcp-config"))["mcpServers"]
-    # Default built-in MCP set: bg + ask + ask_agent + research
-    # (agent-collaboration.md §5.1; native-deep-research.md §7).
-    assert set(cfg) == {"bg", "ask", "ask_agent", "research", "schedule", "apps", "artifacts"}
+    # The default built-in MCP set (agent-collaboration.md §5.1,
+    # schedule-tool.md §4, apps-in-the-conversation.md §6.3 and §9).
+    assert set(cfg) == {"bg", "ask", "ask_agent", "schedule", "apps", "artifacts"}
     assert "== Connectors ==" not in _arg_after(argv, "--append-system-prompt")
 
 

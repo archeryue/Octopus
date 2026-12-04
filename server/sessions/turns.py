@@ -261,8 +261,8 @@ class TurnsMixin(SessionManagerBase):
 
     async def _require_active_owner(self, session: Session) -> None:
         """Refuse a turn for a disabled account — the one point every turn
-        passes, so a schedule, a delegation reply, a bg result or a research
-        report cannot start one either."""
+        passes, so a schedule, a delegation reply or a bg result cannot start
+        one either."""
         from ..deps import account_active
 
         if not await account_active(session.user_id):
@@ -392,7 +392,7 @@ class TurnsMixin(SessionManagerBase):
     def gated(self, harness: Any, owner: str | None) -> Any:
         """`harness` with its one-shots and runs counted against `owner`'s
         turns — for the callers that drive a harness directly rather than
-        through `send_message` (research leaves, schedule parsing, `/showme`)."""
+        through `send_message` (schedule parsing, `/showme`)."""
         from .turn_gate import GatedHarness
 
         return GatedHarness(harness, self.turn_gate, owner)
@@ -417,8 +417,8 @@ class TurnsMixin(SessionManagerBase):
         `steerable` says this message may be handed to a turn already running
         instead of queueing behind it (inline-steering.md §8). It defaults to
         **False** and only the WebSocket composer passes True, because this is
-        the injection path for bg-task results, delegation replies, schedules,
-        application builds and research reports — each of which is a turn in
+        the injection path for bg-task results, delegation replies, schedules
+        and application builds — each of which is a turn in
         its own right, with a marker prefix the model is expected to read as a
         fresh instruction. Steering one of those into the middle of an
         unrelated turn delivers it somewhere it was never meant to land.

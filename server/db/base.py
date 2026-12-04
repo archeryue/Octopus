@@ -25,14 +25,17 @@ logger = logging.getLogger(__name__)
 _FLUSH_AFTER_SECONDS = 0.5
 _FLUSH_EVERY_APPENDS = 32
 
-# Built-in MCP servers attached to the Default Agent (and the default for
-# any newly-created agent). Kept here so the migration backfill and the
-# CREATE TABLE default stay in lock-step.
+# The built-ins that joined the default set after agents existed, oldest
+# first. `research` was one; it was removed (native-deep-research.md).
+_BACKFILLED_BUILTINS = ("ask_agent", "schedule", "apps", "artifacts")
 
-
-
-
-
+# What each stamp of the earlier backfill — one step for every built-in, re-run
+# on every start — had delivered by the time it was written.
+_LEGACY_BUILTIN_STAMPS: dict[str, tuple[str, ...]] = {
+    "backfill:builtin_mcp_servers_v3": ("ask_agent", "schedule"),
+    "backfill:builtin_mcp_servers_v4": ("ask_agent", "schedule", "apps"),
+    "backfill:builtin_mcp_servers_v5": ("ask_agent", "schedule", "apps", "artifacts"),
+}
 
 
 def _load_json_list(raw: Any) -> list[Any]:
@@ -124,30 +127,14 @@ class DatabaseBase:
             "created_at": row[10],
             "user_id": row[11],
         }
-    @staticmethod
-    def _row_to_research_job(row: sqlite3.Row) -> dict[str, Any]:
-        return {
-            "id": row[0],
-            "session_id": row[1],
-            "question": row[2],
-            "status": row[3],
-            "phase": row[4],
-            "error": row[5],
-            "report_path": row[6],
-            "cost": row[7],
-            "created_at": row[8],
-            "completed_at": row[9],
-            "injection_status": row[10],
-            "injected_at": row[11],
-        }
 
     # Column lists and canned SQL shared by the domain mixins.
     #
     # They live on the base rather than each mixin because several genuinely
-    # cross domains: deleting a session has to clear its background tasks,
-    # research jobs and application threads, so `sessions` needs those column
-    # lists too. Putting them here states that overlap once instead of
-    # duplicating three tuples, and every mixin inherits this class anyway.
+    # cross domains: deleting a session has to clear its background tasks
+    # and application threads, so `sessions` needs those column lists too.
+    # Putting them here states that overlap once instead of duplicating the
+    # tuples, and every mixin inherits this class anyway.
     _CREDENTIAL_COLS = (
         "c.id",
         "c.backend",
@@ -193,10 +180,6 @@ class DatabaseBase:
     _BG_TASK_COLS = (
         "id, session_id, command, description, working_dir, status, "
         "exit_code, stdout, stderr, truncated, started_at, completed_at"
-    )
-    _RESEARCH_COLS = (
-        "id, session_id, question, status, phase, error, report_path, cost, "
-        "created_at, completed_at, injection_status, injected_at"
     )
     _APPLICATION_COLS = (
         "id, name, description, icon, icon_src, agent_id, session_id, "
@@ -561,17 +544,25 @@ class DatabaseBase:
         )
         await self._stamp("index:idx_sessions_forked_from")
 
-        # Backfill default built-in MCP servers into every existing agent as new
-        # ones land (`ask_agent` — agent-collaboration.md §5.1; `research` —
-        # native-deep-research.md §7; `schedule` — schedule-tool.md §4; `apps`
-        # — apps-in-the-conversation.md §9; `artifacts` — §6.3). The
-        # CREATE TABLE default only reaches brand-new rows on fresh databases;
-        # pre-existing rows already hold a value and need this catch-up.
-        # Set-membership makes re-running a no-op.
-        await self._backfill_builtin_mcp_servers(
-            ("ask_agent", "research", "schedule", "apps", "artifacts")
-        )
-        await self._stamp("backfill:builtin_mcp_servers_v5")
+        # A default built-in MCP server that ships after an agent was made
+        # reaches that agent once (`ask_agent` — agent-collaboration.md §5.1;
+        # `schedule` — schedule-tool.md §4; `apps` — apps-in-the-conversation.md
+        # §9; `artifacts` — §6.3): an agent created later gets it from the
+        # default list it is created with.
+        for name in _BACKFILLED_BUILTINS:
+            await self._backfill_builtin_once(name)
+
+        # Native deep research was removed (2026-12-04): both harnesses search
+        # and read the web in an ordinary turn, so a separate fan-out pipeline
+        # (and its ~$3 a run) bought nothing a turn doesn't already do
+        # (native-deep-research.md, "Removed"). Its tool comes off every
+        # agent — a name in `mcp_servers` with no server behind it would be
+        # offered to a model and fail — and its job table goes: the rows were
+        # progress records for runs that are over. The report files written
+        # under each account's `research/` directory are the user's, and stay.
+        await self._remove_builtin_mcp_server("research")
+        await self.conn.execute("DROP TABLE IF EXISTS research_jobs")
+        await self._stamp("drop:research")
 
         # The Telegram bridge was removed (2026-09-25). Octopus is usable from a
         # phone browser directly, which is what the bridge existed to provide;
@@ -656,6 +647,30 @@ class DatabaseBase:
             )
             await self._stamp(f"backfill:{table}_pin_order")
 
+    async def _stamped(self, version: str) -> bool:
+        cursor = await self.conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
+        )
+        return await cursor.fetchone() is not None
+
+    async def _backfill_builtin_once(self, name: str) -> None:
+        """Add built-in `name` to every agent that predates it, the first time
+        this install starts with it, and never again.
+
+        Once, not on every start: the tool list is the owner's to edit, and a
+        backfill that re-ran on every start put back each tool they had taken
+        off. A tool the earlier all-at-once backfill already delivered counts
+        as delivered (`_LEGACY_BUILTIN_STAMPS`)."""
+        version = f"backfill:builtin_mcp_server:{name}"
+        if await self._stamped(version):
+            return
+        for legacy, names in _LEGACY_BUILTIN_STAMPS.items():
+            if name in names and await self._stamped(legacy):
+                await self._stamp(version)
+                return
+        await self._backfill_builtin_mcp_servers((name,))
+        await self._stamp(version)
+
     async def _backfill_builtin_mcp_servers(self, names: tuple[str, ...]) -> None:
         cursor = await self.conn.execute("SELECT id, mcp_servers FROM agents")
         rows = list(await cursor.fetchall())
@@ -678,6 +693,24 @@ class DatabaseBase:
                     "UPDATE agents SET mcp_servers = ? WHERE id = ?",
                     (json.dumps(current), agent_id),
                 )
+
+    async def _remove_builtin_mcp_server(self, name: str) -> None:
+        """Take a built-in that no longer exists off every agent — the inverse
+        of `_backfill_builtin_mcp_servers`, with the same tolerance for a
+        blob that isn't a list. Removing what isn't there is a no-op, so this
+        is safe on every start."""
+        cursor = await self.conn.execute("SELECT id, mcp_servers FROM agents")
+        for agent_id, raw in list(await cursor.fetchall()):
+            try:
+                current = json.loads(raw) if raw else []
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(current, list) or name not in current:
+                continue
+            await self.conn.execute(
+                "UPDATE agents SET mcp_servers = ? WHERE id = ?",
+                (json.dumps([n for n in current if n != name]), agent_id),
+            )
 
     async def _migrate_schedule_recurrence(self) -> None:
         """Schedules gained cron/timezone/recurrence_label and `interval_seconds`

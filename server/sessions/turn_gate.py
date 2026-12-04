@@ -2,10 +2,10 @@
 (multi-tenancy-gaps.md §7.5, H4/S4).
 
 The cap used to be checked in one place — `start_message`, for a message that
-started a turn — so a schedule's throwaway fire, a research leaf and a one-shot
-were never counted, and there was no global cap at all (multi-tenancy.md §8
+started a turn — so a schedule's throwaway fire and a one-shot were never
+counted, and there was no global cap at all (multi-tenancy.md §8
 promises one). And it *raised*: every system injection (a bg result, a
-delegation reply, a research report, a schedule's fire into its session) caught
+delegation reply, a schedule's fire into its session) caught
 the error as a generic failure and dropped the payload.
 
 Now every turn takes a slot here before it runs, and waits for one instead of
@@ -86,46 +86,11 @@ class TurnGate:
                 self._cond.notify_all()
 
 
-class GatedRun:
-    """A harness run that holds a turn slot from `start` until `stop` — how a
-    research web leaf counts against the account's turns."""
-
-    def __init__(self, run: Any, gate: TurnGate, owner: str | None) -> None:
-        self._run = run
-        self._gate = gate
-        self._owner = owner
-        self._slot: contextlib.AbstractAsyncContextManager[None] | None = None
-
-    async def start(self, *args: Any, **kwargs: Any) -> Any:
-        self._slot = self._gate.slot(self._owner)
-        await self._slot.__aenter__()
-        try:
-            return await self._run.start(*args, **kwargs)
-        except BaseException:
-            await self._release()
-            raise
-
-    async def stop(self, *args: Any, **kwargs: Any) -> Any:
-        try:
-            return await self._run.stop(*args, **kwargs)
-        finally:
-            await self._release()
-
-    async def _release(self) -> None:
-        slot, self._slot = self._slot, None
-        if slot is not None:
-            await slot.__aexit__(None, None, None)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._run, name)
-
-
 class GatedHarness:
-    """A harness whose one-shots and runs take a turn slot for `owner`.
+    """A harness whose one-shots take a turn slot for `owner`.
 
-    Research leaves, schedule parsing and `/showme` resolution call the
-    harness directly rather than through `send_message`, so they were never
-    counted (H4). Wrapping the harness they are given counts them without
+    Schedule parsing and `/showme` resolution call the harness directly
+    rather than through `send_message`, so they were never counted (H4). Wrapping the harness they are given counts them without
     those callers — or the harness layer, which knows nothing of accounts —
     changing.
     """
@@ -139,9 +104,6 @@ class GatedHarness:
         async with self._gate.slot(self._owner):
             result: str = await self._harness.run_oneshot(ctx, **kwargs)
             return result
-
-    def create_run(self, config: Any) -> GatedRun:
-        return GatedRun(self._harness.create_run(config), self._gate, self._owner)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._harness, name)

@@ -2473,8 +2473,8 @@ async def test_declining_reuse_stops_the_old_process(manager, monkeypatch):
 
 
 async def test_injected_turns_are_never_steered(manager):
-    """bg-task results, delegation replies, schedules, application builds and
-    research reports all arrive through `start_message`. Each is a turn in its
+    """bg-task results, delegation replies, schedules and application builds
+    all arrive through `start_message`. Each is a turn in its
     own right, carrying a marker prefix the model reads as a fresh instruction
     — steering one into the middle of an unrelated turn delivers it somewhere
     it was never meant to land. Only the composer opts in."""

@@ -30,7 +30,6 @@ from ..config import settings
 from ..delegations import delegation_manager
 from ..deps import SessionMgr
 from ..instance import instance
-from ..research import research_manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -79,21 +78,19 @@ async def activity(
     session_manager: SessionMgr, request: Request, _: DeployCaller
 ) -> dict[str, Any]:
     """What is running. `active` is the one number a deploy waits on: every
-    turn, bg task, research job and delegation in flight. `schedules_due` is
+    turn, bg task and delegation in flight. `schedules_due` is
     for the person watching — a drain defers those rather than waiting for
     them, so they are not counted."""
     turns = session_manager.turns_in_flight()
     bg = bg_task_manager.in_flight()
-    research = research_manager.in_flight()
     delegations = delegation_manager.in_flight()
     runner = getattr(request.app.state, "schedule_runner", None)
     due = runner.due_within(SCHEDULES_DUE_WINDOW_S) if runner is not None else []
     return {
-        "active": len(turns) + len(bg) + len(research) + len(delegations),
+        "active": len(turns) + len(bg) + len(delegations),
         "draining": instance.draining,
         "turns": turns,
         "bg_tasks": bg,
-        "research": research,
         "delegations": delegations,
         "schedules_due": due,
     }

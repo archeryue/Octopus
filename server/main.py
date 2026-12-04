@@ -37,7 +37,6 @@ from .monitor import MetricsStore
 from .monitor import record as _mon_record
 from .monitor import sampler as metrics_sampler
 from .notifiers import notifier_manager
-from .research import research_manager
 from .routers import admin as admin_router
 from .routers import (
     agents,
@@ -57,7 +56,6 @@ from .routers import auth as auth_router
 from .routers import bg_tasks as bg_tasks_router
 from .routers import delegations as delegations_router
 from .routers import monitor as monitor_router
-from .routers import research as research_router
 from .runtime import RuntimeOffline
 from .scheduler import ScheduleRunner
 from .session_manager import session_manager
@@ -161,12 +159,6 @@ async def lifespan(app: FastAPI):
     app_agent_manager.bind(
         session_mgr=session_manager, db=db, app_mgr=application_manager
     )
-
-    # Native deep research (native-deep-research.md). Tracks research jobs as
-    # async tasks; injects the final report back into the session.
-    research_manager.bind(session_mgr=session_manager, db=db)
-    if not passive:
-        await research_manager.recover_interrupted()
 
     # An install that gained accounts before uploads, prompt spills and Codex
     # homes were per-account still has its accounts' in the shared
@@ -445,7 +437,6 @@ app.include_router(artifacts.session_router)
 app.include_router(files.router)
 app.include_router(bg_tasks_router.router)
 app.include_router(delegations_router.router)
-app.include_router(research_router.router)
 app.include_router(questions.router)
 app.include_router(schedules.router)
 app.include_router(schedules.session_router)

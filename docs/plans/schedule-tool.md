@@ -141,7 +141,10 @@ per-agent MCP set, in the `CREATE TABLE` default for new databases, in the
 UI's `BUILTIN_MCP` list for newly created agents, and in the startup
 backfill that adds new built-ins to agents that already exist. A capability
 every agent should have is not a per-agent setting anyone should have to
-find.
+find. (`research` has since been removed — `native-deep-research.md`. And the
+backfill now reaches an existing agent once per tool, on the first start that
+knows the tool, rather than on every start — re-running it put back each tool
+an owner had taken off.)
 
 ## 8. Tests
 

@@ -32,7 +32,6 @@ from .profile import (
     RuntimeProfile,
     StdinMode,
     TurnContext,
-    WebCapability,
 )
 from .registry import register
 from .run import oneshot_cwd
@@ -204,15 +203,8 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
         "-c",
         f"developer_instructions={_toml_basic_string(ctx.system_prompt)}",
     ]
-    if ctx.web_research:
-        # A research leaf: enable codex's native web_search and run READ-ONLY so
-        # it can search the web but can't write/exec on the host — codex's
-        # honest equivalent of Claude's web-leaf denylist (no per-tool allowlist
-        # exists). native-deep-research.md §4.
-        argv += ["--sandbox", "read-only", "-c", "tools.web_search=true"]
-    else:
-        # Analog of Claude's --dangerously-skip-permissions for a full turn.
-        argv += ["--dangerously-bypass-approvals-and-sandbox"]
+    # Analog of Claude's --dangerously-skip-permissions.
+    argv += ["--dangerously-bypass-approvals-and-sandbox"]
     argv += _mcp_config_args(ctx)
     if ctx.model:
         argv += ["-m", ctx.model]
@@ -920,9 +912,6 @@ CODEX = RuntimeProfile(
     auth_error_patterns=_CODEX_AUTH_ERROR_PATTERNS,
     transient_error_patterns=_CODEX_TRANSIENT_ERROR_PATTERNS,
     permanent_error_patterns=_CODEX_PERMANENT_ERROR_PATTERNS,
-    # Single combined search-and-read tool, enabled per-leaf via the
-    # web_research render path (-c tools.web_search=true). native-deep-research.md §4.
-    web=WebCapability(tool_names=("web_search",), combined=True),
     stdin_mode=StdinMode.CLOSE_AFTER_SPAWN,
     build_turn_argv=build_turn_argv,
     new_event_parser=CodexEventParser,

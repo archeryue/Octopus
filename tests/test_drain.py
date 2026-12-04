@@ -29,7 +29,6 @@ from server.database import Database
 from server.delegations import delegation_manager
 from server.instance import instance
 from server.main import app
-from server.research import research_manager
 from server.routers.ws import handle_client_message
 from server.scheduler import ScheduleRunner
 from server.session_manager import SessionManager, session_manager
@@ -108,7 +107,7 @@ async def test_an_idle_install_reports_nothing_active(tmp_path, monkeypatch, tok
         body = (await client.get("/api/admin/activity", headers=_auth())).json()
     assert body["active"] == 0
     assert body["draining"] is False
-    assert body == {**body, "turns": [], "bg_tasks": [], "research": [], "delegations": []}
+    assert body == {**body, "turns": [], "bg_tasks": [], "delegations": []}
 
 
 async def test_active_counts_everything_in_flight(tmp_path, monkeypatch, token_file):
@@ -122,7 +121,6 @@ async def test_active_counts_everything_in_flight(tmp_path, monkeypatch, token_f
         # A schedule's fire into a fresh session drives send_message directly.
         direct._turn_running = True
         monkeypatch.setattr(bg_task_manager, "in_flight", lambda: [{"id": "bg1"}])
-        monkeypatch.setattr(research_manager, "in_flight", lambda: [{"id": "r1"}])
         monkeypatch.setattr(
             delegation_manager, "in_flight", lambda: [{"delegation_id": "d1"}, {"delegation_id": "d2"}]
         )
@@ -132,7 +130,7 @@ async def test_active_counts_everything_in_flight(tmp_path, monkeypatch, token_f
             queued._active_task.cancel()
             direct._turn_running = False
     assert {t["session_id"] for t in body["turns"]} == {queued.id, direct.id}
-    assert body["active"] == 2 + 1 + 1 + 2
+    assert body["active"] == 2 + 1 + 2
 
 
 async def test_schedules_due_soon_are_listed_but_not_counted(tmp_path, monkeypatch, token_file):
@@ -240,36 +238,6 @@ async def test_a_drain_refuses_an_application_asking_an_agent(tmp_path, monkeypa
         with pytest.raises(AppAgentError) as refused:
             await app_agent_manager.begin_turn({"id": "app1"}, message="hello")
     assert refused.value.status_code == 503
-
-
-async def test_research_during_a_drain_only_from_inside_a_running_turn(
-    tmp_path, monkeypatch, token_file
-):
-    launched: list[str] = []
-
-    async def start(session_id: str, question: str, user_id: Any) -> dict:
-        launched.append(session_id)
-        return {"id": "r1"}
-
-    monkeypatch.setattr(research_manager, "start", start)
-    headers = {"Authorization": f"Bearer {settings.auth_token}"}
-    async with running(tmp_path, monkeypatch) as client:
-        idle = await _session(tmp_path)
-        busy = await _session(tmp_path)
-        busy._turn_running = True
-        await client.post("/api/admin/drain", json={"on": True}, headers=_auth())
-        try:
-            refused = await client.post(
-                f"/api/sessions/{idle.id}/research", json={"question": "q"}, headers=headers
-            )
-            allowed = await client.post(
-                f"/api/sessions/{busy.id}/research", json={"question": "q"}, headers=headers
-            )
-        finally:
-            busy._turn_running = False
-    assert refused.status_code == 503
-    assert allowed.status_code == 201
-    assert launched == [busy.id]
 
 
 async def test_ending_a_drain_runs_the_fires_it_held_back(tmp_path, monkeypatch, token_file):

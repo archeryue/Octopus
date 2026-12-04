@@ -321,18 +321,6 @@ class SessionsMixin(HistoryMixin):
         rows = await cursor.fetchall()
         return [self._row_to_bg_task(r) for r in rows]
 
-    async def list_research_jobs_for_session(
-        self, session_id: str, *, limit: int = 200
-    ) -> list[dict[str, Any]]:
-        await self._ensure_connected()
-        cursor = await self.conn.execute(
-            f"SELECT {self._RESEARCH_COLS} FROM research_jobs "
-            "WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
-            (session_id, limit),
-        )
-        rows = await cursor.fetchall()
-        return [self._row_to_research_job(r) for r in rows]
-
     async def get_applications_for_session(
         self, session_id: str
     ) -> list[dict[str, Any]]:

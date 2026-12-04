@@ -1,7 +1,7 @@
 """One gate for every turn (multi-tenancy-gaps.md §9 step 6: H4, S4; §7.5).
 
 The cap was checked in one place, for one kind of turn, and it raised: a
-schedule's throwaway fire, a research leaf and a one-shot were never counted,
+schedule's throwaway fire and a one-shot were never counted,
 there was no global cap, and every system injection that met the cap lost its
 payload. Now every turn takes a slot, waits for one instead of failing, and a
 person typing into a full account is told so at once.
@@ -131,7 +131,7 @@ def test_before_accounts_only_the_box_caps(caps):
 
 @pytest.mark.asyncio
 async def test_an_injection_into_a_full_account_waits_and_is_not_lost(two_accounts, caps, monkeypatch):  # noqa: F811
-    """A bg result, a delegation reply, a research report, a schedule's fire:
+    """A bg result, a delegation reply, a schedule's fire:
     they raised at the cap and were dropped. Now the turn waits — nothing is
     persisted while it does — and runs when a slot frees."""
     caps(per_user=1, total=10)
@@ -180,17 +180,6 @@ async def test_a_person_typing_into_a_full_account_is_told_at_once(two_accounts,
 # -------------------------------- what bypassed send_message is counted too
 
 
-class _FakeRun:
-    def __init__(self) -> None:
-        self.started = self.stopped = False
-
-    async def start(self, *a: Any, **k: Any) -> None:
-        self.started = True
-
-    async def stop(self) -> None:
-        self.stopped = True
-
-
 class _FakeHarness:
     profile = "p"
 
@@ -201,14 +190,11 @@ class _FakeHarness:
         self.seen.append(self.gate.held_by(self.owner))
         return "ok"
 
-    def create_run(self, config: Any) -> _FakeRun:
-        return _FakeRun()
-
 
 @pytest.mark.asyncio
-async def test_one_shots_and_leaf_runs_hold_a_slot(caps):
-    """Research leaves, schedule parsing and `/showme` call the harness
-    directly; they were never counted (H4)."""
+async def test_one_shots_hold_a_slot(caps):
+    """Schedule parsing and `/showme` call the harness directly; they were
+    never counted (H4)."""
     caps(per_user=4, total=10)
     gate = TurnGate()
     inner = _FakeHarness(gate, "archer")
@@ -218,11 +204,6 @@ async def test_one_shots_and_leaf_runs_hold_a_slot(caps):
     assert inner.seen == [1], "a one-shot ran without a slot"
     assert gate.held_by("archer") == 0
 
-    run = gated.create_run(object())
-    await run.start("p", "/w", None)
-    assert gate.held_by("archer") == 1
-    await run.stop()
-    assert gate.held_by("archer") == 0
     assert gated.profile == "p"  # everything else passes through
 
 
@@ -252,15 +233,6 @@ class SimpleNamespaceMgr:
 
 
 # ---------------------------------------------- per-account, not per-box
-
-
-@pytest.mark.asyncio
-async def test_research_concurrency_is_per_account():
-    from server.research.manager import ResearchManager
-
-    rm = ResearchManager()
-    assert rm._job_sem("archer") is rm._job_sem("archer")
-    assert rm._job_sem("archer") is not rm._job_sem("vera")
 
 
 @pytest.mark.asyncio
