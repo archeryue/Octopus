@@ -220,6 +220,13 @@ moved, since a page can bring the call of a result that was showing alone. A
 tool whose card does not show a refusal keeps its row — the delegation card,
 for one, would hide a "No agent named …" answer.
 
+The card is also live, and an app can draw cards of its own:
+[`app-tools-and-cards.md`](app-tools-and-cards.md) §7.1 has the link card
+follow its app's current status and the artifact card say "missing" or
+"edited" as the file changes; §7.2 draws an artifact by its kind (a picture,
+a document's opening lines, code, a table's corner, a page's title); and §6
+is the `DataCard` an app's own tools answer with.
+
 ## 6. Artifacts
 
 ### 6.1 What an artifact is

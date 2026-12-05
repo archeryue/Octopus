@@ -198,11 +198,13 @@ async def test_the_panel_reads_an_apps_manifest(client):
     assert r.json() == {
         "links": [{"target": "#/note/{path}", "describe": "A note, by vault path"}],
         "navigate": "hash",
+        "tools": [],
     }
     plain = await _create(client, "Plain")
     assert (await client.get(f"/api/applications/{plain['id']}/manifest", headers=HEADERS)).json() == {
         "links": [],
         "navigate": None,
+        "tools": [],
     }
     assert (await client.get("/api/applications/nope/manifest", headers=HEADERS)).status_code == 404
 

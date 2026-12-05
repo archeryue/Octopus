@@ -23,9 +23,10 @@ export async function selectSession(
 
   const headers = { Authorization: `Bearer ${token}` };
   try {
-    const [detailRes, bgRes] = await Promise.all([
+    const [detailRes, bgRes, cardsRes] = await Promise.all([
       fetch(`${API}/api/sessions/${sessionId}`, { headers }),
       fetch(`${API}/api/sessions/${sessionId}/bg-tasks`, { headers }),
+      fetch(`${API}/api/sessions/${sessionId}/cards`, { headers }),
     ]);
     if (detailRes.ok) {
       const data = await detailRes.json();
@@ -43,6 +44,12 @@ export async function selectSession(
     }
     if (bgRes.ok) {
       useSessionStore.getState().setBgTasks(sessionId, await bgRes.json());
+    }
+    // App cards at their latest version (app-tools-and-cards.md §7) — the
+    // tool_result holds the version the call ended at.
+    if (cardsRes.ok) {
+      const cards = await cardsRes.json();
+      if (Array.isArray(cards)) useSessionStore.getState().setCards(cards);
     }
   } catch {
     // A failed snapshot load leaves the session selected but empty; the WS

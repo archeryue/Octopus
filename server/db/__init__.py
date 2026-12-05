@@ -2,7 +2,7 @@
 
 `Database` was a single 2,600-line class with 94 methods covering ten
 unrelated subjects — sessions, agents, schedules, credentials, connectors,
-background tasks, applications, artifacts, notifiers, accounts, and its own
+background tasks, applications, app cards, artifacts, notifiers, accounts, and its own
 connection lifecycle. It is now one file per subject
 (docs/plans/polish-2026-09.md §3 A4).
 
@@ -20,6 +20,7 @@ is an error rather than an AttributeError at runtime.
 from __future__ import annotations
 
 from .agents import AgentsMixin
+from .app_cards import AppCardsMixin
 from .applications import ApplicationsMixin
 from .artifacts import ArtifactsMixin
 from .base import DatabaseBase
@@ -40,6 +41,7 @@ class Database(
     ConnectorsMixin,
     BgTasksMixin,
     ApplicationsMixin,
+    AppCardsMixin,
     ArtifactsMixin,
     NotifiersMixin,
     UsersMixin,

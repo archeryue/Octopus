@@ -323,6 +323,7 @@ class DatabaseBase:
         "sessions",
         "applications",
         "artifacts",
+        "app_cards",
         "backend_credentials",
         "connector_installations",
         "notifiers",

@@ -6,6 +6,8 @@ import {
 } from "../lib/hydrateSession";
 import { refreshSchedules } from "../lib/refreshSchedules";
 import { applyTranscript } from "../lib/transcript";
+import type { AppCardRecord } from "../lib/appCard";
+import type { ArtifactRead } from "../api";
 import {
   useSessionStore,
   type Agent,
@@ -388,6 +390,21 @@ export function handleWsMessage(data: Record<string, unknown>) {
       break;
     }
 
+    case "app_card_updated": {
+      // A new version of a card an app drew (app-tools-and-cards.md §7).
+      const card = data.card as AppCardRecord | undefined;
+      if (card && typeof card.id === "string") getState().upsertCard(card);
+      break;
+    }
+
+    case "artifact_saved": {
+      // An artifact made or written again (§7.1): its card redraws its
+      // missing / edited state from this.
+      const artifact = data.artifact as ArtifactRead | undefined;
+      if (artifact && typeof artifact.id === "string") getState().upsertArtifact(artifact);
+      break;
+    }
+
     case "session_archived": {
       // Another client (or this tab's archive POST) hid the old
       // session and replaced it with new_session_id. Update the
@@ -534,6 +551,16 @@ export function useWebSocket() {
               .then((r) => (r.ok ? r.json() : null))
               .then((tasks) => {
                 if (tasks) getState().setBgTasks(activeSessionId, tasks);
+              })
+              .catch(() => {});
+            // App cards: a version written while we were away.
+            fetch(
+              `${window.location.origin}/api/sessions/${activeSessionId}/cards`,
+              { headers: { Authorization: `Bearer ${t}` } }
+            )
+              .then((r) => (r.ok ? r.json() : null))
+              .then((cards) => {
+                if (Array.isArray(cards)) getState().setCards(cards);
               })
               .catch(() => {});
           }

@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SessionStatus(str, Enum):
@@ -936,6 +936,17 @@ class AppLinkTemplate(BaseModel):
     describe: str = ""
 
 
+class AppToolSpec(BaseModel):
+    """One tool an application declares in its `octopus.json`
+    (app-tools-and-cards.md §3): the agent calls it by name, and the app's
+    backend answers at `endpoint`, which is always under `api/`."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    endpoint: str
+
+
 class AppManifest(BaseModel):
     """An application's `octopus.json`, as read (§4.2). Every field has the
     answer an app with no manifest gets: no declared links, and a reload to
@@ -946,6 +957,163 @@ class AppManifest(BaseModel):
     # reload: Octopus sets `location.hash`, or posts `octopus:v1:navigate`.
     # None = reload the frame at the new URL (always correct, merely slower).
     navigate: Literal["hash", "message"] | None = None
+    # The tools its backend runs (app-tools-and-cards.md §3). Declared by any
+    # app; offered only when the app has a backend to run them.
+    tools: list[AppToolSpec] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- cards
+#
+# A card is data in a closed vocabulary that Octopus draws
+# (app-tools-and-cards.md §6). Strict on purpose: a misspelt slot is an
+# error the app is told about, not a card that silently draws less.
+
+
+class _CardPart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CardStatus(_CardPart):
+    label: str = Field(min_length=1, max_length=40)
+    tone: Literal["ok", "warn", "error", "busy"] = "ok"
+
+
+class CardField(_CardPart):
+    label: str = Field(min_length=1, max_length=60)
+    value: str = Field(max_length=200)
+
+
+class CardItem(_CardPart):
+    title: str = Field(min_length=1, max_length=200)
+    subtitle: str | None = Field(default=None, max_length=200)
+    # A page in the app; clicking the item opens it beside the chat.
+    target: str | None = Field(default=None, max_length=2048)
+
+
+class CardProgress(_CardPart):
+    # 0–1, or None while the end is unknown.
+    value: float | None = Field(default=None, ge=0.0, le=1.0)
+    label: str = Field(default="", max_length=120)
+
+
+class CardAction(_CardPart):
+    """A button. Exactly one of `open` (a page beside the chat), `full` (the
+    same at full width) or `send` (the user's next message)."""
+
+    label: str = Field(min_length=1, max_length=40)
+    open: str | None = Field(default=None, max_length=2048)
+    full: str | None = Field(default=None, max_length=2048)
+    send: str | None = Field(default=None, min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> CardAction:
+        given = [k for k in ("open", "full", "send") if getattr(self, k) is not None]
+        if len(given) != 1:
+            raise ValueError("an action needs exactly one of open, full or send")
+        return self
+
+
+CARD_LAYOUT_LIMITS: dict[str, dict[str, int]] = {
+    "summary": {"fields": 6, "items": 0},
+    "list": {"fields": 0, "items": 5},
+    "media": {"fields": 0, "items": 0},
+    "progress": {"fields": 3, "items": 0},
+}
+
+
+class AppCard(_CardPart):
+    """What an app says its card shows (§6). One `layout`, its slots, the
+    header every layout has, and up to three actions."""
+
+    layout: Literal["summary", "list", "media", "progress"]
+    title: str = Field(min_length=1, max_length=120)
+    subtitle: str | None = Field(default=None, max_length=200)
+    status: CardStatus | None = None
+    fields: list[CardField] = Field(default_factory=list)
+    items: list[CardItem] = Field(default_factory=list)
+    # media: an image among the app's own files, app-relative.
+    image: str | None = Field(default=None, max_length=2048)
+    caption: str | None = Field(default=None, max_length=200)
+    progress: CardProgress | None = None
+    actions: list[CardAction] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def _slots_fit_layout(self) -> AppCard:
+        limits = CARD_LAYOUT_LIMITS[self.layout]
+        for slot in ("fields", "items"):
+            n, cap = len(getattr(self, slot)), limits[slot]
+            if n > cap:
+                raise ValueError(
+                    f"a {self.layout} card takes at most {cap} {slot}, not {n}"
+                    if cap else f"a {self.layout} card has no {slot}"
+                )
+        if self.layout == "media" and not self.image:
+            raise ValueError("a media card needs an image")
+        if self.layout != "media" and (self.image or self.caption):
+            raise ValueError(f"a {self.layout} card has no image or caption")
+        if self.layout == "progress" and self.progress is None:
+            raise ValueError("a progress card needs progress")
+        if self.layout != "progress" and self.progress is not None:
+            raise ValueError(f"a {self.layout} card has no progress")
+        return self
+
+
+class AppCardShape(BaseModel):
+    """What fixes a card's height (§7), read from its first version: the
+    layout, the rows a list reserved, how many fields, whether it has an
+    actions row. Every later version must fit it."""
+
+    layout: Literal["summary", "list", "media", "progress"]
+    rows: int
+    fields: int
+    actions: bool
+
+
+class AppCardRecord(BaseModel):
+    """A card as Octopus keeps it (§7): the latest version of what one tool
+    call showed, which the app may update after the call."""
+
+    id: str
+    app: str
+    session_id: str
+    tool: str
+    state: Literal["pending", "ready", "error"]
+    version: int
+    card: AppCard | None = None
+    # What the first version fixed (§7): the height the conversation reserves
+    # for every later one. None only while nothing has been drawn.
+    shape: AppCardShape | None = None
+    updated_at: str
+
+
+class AppToolSummary(BaseModel):
+    """One of an app's tools as an agent sees it (§4): `name` is the app's
+    own, `qualified` the name it has in the `apps` namespace."""
+
+    name: str
+    qualified: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+class AppToolCallRequest(BaseModel):
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class AppToolCallResult(BaseModel):
+    """What one app-tool call answers (§5): the text the model reads, and the
+    card the user sees, when the app drew one."""
+
+    text: str
+    card: AppCardRecord | None = None
+
+
+class AppCardUpdate(BaseModel):
+    """A new version of a card (§7): the version must be the current one
+    plus one, and the card must keep the shape the first one fixed."""
+
+    card: AppCard
+    version: int = Field(ge=1)
 
 
 class AppLink(BaseModel):
@@ -967,6 +1135,9 @@ class AppSummary(BaseModel):
     description: str = ""
     status: ApplicationStatus
     links: list[AppLinkTemplate] = Field(default_factory=list)
+    # The tools the agent can call (app-tools-and-cards.md §4), offered only
+    # when the app has a backend to run them.
+    tools: list[AppToolSummary] = Field(default_factory=list)
 
 
 class AppOpenRequest(BaseModel):

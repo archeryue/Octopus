@@ -214,6 +214,45 @@ describe("agent and application events", () => {
   });
 });
 
+describe("live cards (app-tools-and-cards.md §7)", () => {
+  const card = (version: number, title: string) => ({
+    id: "c_1",
+    app: "a1",
+    session_id: "s1",
+    tool: "pull",
+    state: "ready",
+    version,
+    card: { layout: "progress", title },
+    shape: { layout: "progress", rows: 1, fields: 0, actions: false },
+    updated_at: "2026-12-05T00:00:00Z",
+  });
+
+  beforeEach(() => useSessionStore.setState({ cards: {}, artifacts: {} }));
+
+  it("app_card_updated keeps the newest version of each card", () => {
+    handleWsMessage({ type: "app_card_updated", session_id: "s1", card: card(2, "Pulling") });
+    handleWsMessage({ type: "app_card_updated", session_id: "s1", card: card(1, "Starting") });
+    expect(useSessionStore.getState().cards.c_1).toMatchObject({ version: 2, card: { title: "Pulling" } });
+    handleWsMessage({ type: "app_card_updated", session_id: "s1", card: card(3, "Done") });
+    expect(useSessionStore.getState().cards.c_1.version).toBe(3);
+    // A frame without a card is ignored, not stored as one.
+    handleWsMessage({ type: "app_card_updated", session_id: "s1" });
+    expect(Object.keys(useSessionStore.getState().cards)).toEqual(["c_1"]);
+  });
+
+  it("a snapshot never takes a card back to an older version", () => {
+    handleWsMessage({ type: "app_card_updated", session_id: "s1", card: card(3, "Done") });
+    useSessionStore.getState().setCards([card(2, "Pulling") as never]);
+    expect(useSessionStore.getState().cards.c_1.version).toBe(3);
+  });
+
+  it("artifact_saved is what the artifact's file says now", () => {
+    const a = { id: "x1", exists: true, modified_at: "2026-12-05T11:00:00Z", updated_at: "2026-12-05T10:00:00Z" };
+    handleWsMessage({ type: "artifact_saved", session_id: "s1", artifact: a });
+    expect(useSessionStore.getState().artifacts.x1).toEqual(a);
+  });
+});
+
 describe("server_state", () => {
   it("records where the install stands, defaulting anything malformed", () => {
     handleWsMessage({

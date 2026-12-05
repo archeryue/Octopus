@@ -418,6 +418,27 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_user ON artifacts(user_id, updated_at);
 
+-- The card one app-tool call drew, at its latest version
+-- (app-tools-and-cards.md §7). The app updates it after the call; the shape
+-- its first version had (layout, rows, fields, actions row) is kept so an
+-- update can be held to it. No FK to the app: a deleted app's cards stay,
+-- drawn disabled, as its links do.
+CREATE TABLE IF NOT EXISTS app_cards (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id TEXT,                          -- the session's owner
+    tool TEXT NOT NULL,
+    state TEXT NOT NULL,                   -- pending | ready | error
+    shape TEXT,                            -- JSON, fixed by version 1
+    data TEXT,                             -- the card JSON
+    version INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_cards_session ON app_cards(session_id);
+
 -- Created in its pre-accounts form here and rebuilt per account by
 -- `_apply_migrations` on the same boot. It cannot name `user_id` at this
 -- point: on a database that predates accounts the CREATE TABLE above is a

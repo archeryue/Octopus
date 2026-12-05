@@ -29,6 +29,9 @@ dependencies = [
     "cryptography>=44",
     "starlette>=0.40",
     "anyio>=4.5",
+    # Validates an app tool's input_schema and the arguments a model passes it
+    # (app-tools-and-cards.md §3, §5). It was arriving through mcp.
+    "jsonschema>=4.20",
 ]
 
 [project.optional-dependencies]

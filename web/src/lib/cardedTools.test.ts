@@ -32,6 +32,27 @@ describe("cardedResultIds", () => {
   });
 });
 
+describe("app tools (app-tools-and-cards.md §6)", () => {
+  const TOOL = "mcp__apps__sapphire__search_notes";
+  const card = { id: "c_1", app: "a1", version: 1, card: { layout: "list", title: "x" }, shape: { layout: "list", rows: 1, fields: 0, actions: false } };
+
+  it("leaves the result to the card only when there is one, or the call failed", () => {
+    const msgs = [
+      call("drew", TOOL),
+      result("drew", JSON.stringify({ text: "3 notes", card })),
+      call("said", TOOL),
+      result("said", JSON.stringify({ text: "nothing found", card: null })),
+      call("failed", TOOL),
+      result("failed", "Error (502) trying to run sapphire__search_notes: down"),
+      call("running", TOOL),
+      call("own", "mcp__apps__list"),
+    ];
+    expect([...cardedResultIds(msgs)].sort()).toEqual(["drew", "failed"]);
+    // The text-only answer is the one row of the three that stays.
+    expect(shownMessages(msgs).filter((m) => m.type === "tool_result").map((m) => m.tool_use_id)).toEqual(["said"]);
+  });
+});
+
 describe("shownMessages", () => {
   it("leaves a carded call's result to its card, and every other result as a row", () => {
     const msgs = [

@@ -31,6 +31,8 @@ import {
 import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
+import { AppToolCard } from "./DataCard";
+import { appToolName } from "../lib/appCard";
 import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "../lib/appLink";
 import { BG_RUN_TOOL } from "../lib/cardedTools";
 
@@ -43,6 +45,10 @@ const BG_TASK_RESULT_PREFIX = "[bg-task-result]";
 interface MessageBubbleProps {
   message: Message;
   sessionId: string;
+  // Send text as the user's next message — an app card's `send` action
+  // (app-tools-and-cards.md §6). Absent where nothing can be sent (a
+  // partial answer, a read-only view), which disables those actions.
+  onSend?: (text: string) => void;
   // Name + avatar of the agent that owns this session, used to label
   // assistant turns. Falls back to a harness-neutral "Assistant" when the
   // session has no owning agent.
@@ -193,6 +199,7 @@ export function MessageBubble({
   agentAvatar,
   plain = false,
   onFork,
+  onSend,
 }: MessageBubbleProps) {
   const assistantLabel = agentName || "Assistant";
   // Mirror the header's avatar treatment: show the agent's emoji, falling
@@ -301,7 +308,7 @@ export function MessageBubble({
       );
 
     case "tool_use":
-      return <ToolUseBlock message={message} sessionId={sessionId} />;
+      return <ToolUseBlock message={message} sessionId={sessionId} onSend={onSend} />;
 
     case "tool_result":
       return <ToolResultBlock message={message} />;
@@ -371,9 +378,11 @@ export function MessageBubble({
 function ToolUseBlock({
   message,
   sessionId,
+  onSend,
 }: {
   message: Message;
   sessionId: string;
+  onSend?: (text: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const inputStr = message.tool_input
@@ -450,6 +459,9 @@ function ToolUseBlock({
       )}
       {message.tool_name === ARTIFACTS_PUBLISH_TOOL && (
         <ArtifactForToolUse sessionId={sessionId} message={message} />
+      )}
+      {appToolName(message.tool_name) && (
+        <AppToolCard sessionId={sessionId} message={message} onSend={onSend} />
       )}
       {/* Native sub-agents (native-subagents.md). Deliberately NOT matched on
         * the tool's name: Claude Code has called it `Task` and now `Agent`,

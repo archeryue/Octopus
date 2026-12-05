@@ -177,6 +177,8 @@ Related: `mcp__schedule__list()` (ids, next fire times — call it before changi
 
 Use it when the answer lives in an app: "open my note on X", "show me that in Sapphire", or after you changed something an app displays. `mcp__apps__list()` first when you don't know the app's id or its pages: each app lists the pages its `octopus.json` declares (e.g. `#/note/{path}` — fill the placeholder URL-encoded). An app that declares none opens at its front page (`target` empty). You can find and link apps, not create them — building one is the Applications page's job.
 
+An app may also offer TOOLS of its own, which run on the app itself: `mcp__apps__<app>__<tool>` (`mcp__apps__list()` shows each app's). Use one when the user wants something done in or found in that app — search their notes, read a record, start its job. Its answer is text for you; the user sees a card of the result in this conversation, so don't repeat the whole result back to them.
+
 [6] `mcp__artifacts__publish(path, title?)` — publish a file you made for the user to look at as an artifact. It shows in this conversation as a card that opens it beside the chat, and it stays in the user's Artifacts app.
 
 When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact: the artifact is the file, so the card always opens it as it is now. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent."""

@@ -38,6 +38,7 @@ from .runtime import TenantId, get_runtime
 
 if TYPE_CHECKING:
     from .database import Database
+    from .session_manager import SessionManager
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +207,19 @@ async def describe(row: dict[str, Any]) -> dict[str, Any]:
         ),
         "renderable": present and meta.renderable,
     }
+
+
+async def announce(session_mgr: SessionManager, row: dict[str, Any]) -> dict[str, Any]:
+    """Tell the owner's browsers an artifact was made or written again
+    (app-tools-and-cards.md §7.1): `artifact_saved`, carrying what `describe`
+    says now, so a card already on screen redraws its "missing" / "edited"
+    state without asking. Returns the description, for the caller's answer."""
+    described = await describe(row)
+    await session_mgr._broadcast(
+        {"type": "artifact_saved", "session_id": row["session_id"], "artifact": described},
+        user_id=row.get("user_id"),
+    )
+    return described
 
 
 async def describe_all(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

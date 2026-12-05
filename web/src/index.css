@@ -815,3 +815,22 @@ summary {
     display: none;
   }
 }
+
+/* An app card's progress bar with no value yet (app-tools-and-cards.md §6):
+   a third of the track sweeping across. It moves inside the bar's fixed box,
+   so nothing around it does; reduced motion parks it at the start. */
+@keyframes card-progress-sweep {
+  from { left: -33%; }
+  to { left: 100%; }
+}
+
+.card-progress-indeterminate {
+  animation: card-progress-sweep 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-progress-indeterminate {
+    animation: none;
+    left: 0;
+  }
+}

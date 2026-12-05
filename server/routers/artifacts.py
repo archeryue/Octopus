@@ -48,10 +48,12 @@ async def _own(db: Database, artifact_id: str, user_id: str | None) -> dict:
     return row
 
 
-async def _published(db: Database, row: dict) -> ArtifactPublished:
-    link = await art.app_link(db, row)
+async def _published(session_manager: SessionManager, row: dict) -> ArtifactPublished:
+    """The answer to a publish or a save, after telling the owner's browsers."""
+    described = await art.announce(session_manager, row)
+    link = await art.app_link(session_manager.db, row)
     return ArtifactPublished(
-        artifact=ArtifactRead(**await art.describe(row)),
+        artifact=ArtifactRead(**described),
         link=AppLink(**link) if link else None,
     )
 
@@ -92,7 +94,7 @@ async def save_artifact(
         row = await art.publish(db, session=session, path=req.path, title=req.title, origin="user")
     except art.ArtifactError as e:
         raise _error(e)
-    return await _published(db, row)
+    return await _published(session_manager, row)
 
 
 @router.get("/{artifact_id}", response_model=ArtifactRead)
@@ -185,7 +187,7 @@ async def publish_session_artifact(
         )
     except art.ArtifactError as e:
         raise _error(e)
-    return await _published(db, row)
+    return await _published(session_manager, row)
 
 
 @session_router.get("/{session_id}/artifacts", response_model=list[ArtifactRead])

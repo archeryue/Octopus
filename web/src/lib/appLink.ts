@@ -14,7 +14,7 @@
  *    shapes are accepted; anything else an app posts is ignored.
  */
 
-import type { AppLink } from "../api";
+import type { AppLink, ArtifactRead } from "../api";
 import type { Message } from "../stores/sessionStore";
 
 export type { AppLink };
@@ -27,12 +27,14 @@ export type AppLinkOutcome =
   | { kind: "opened"; link: AppLink }
   | { kind: "refused"; reason: string };
 
-/** The tool's text, out of the JSON envelope a CLI may wrap it in
- * (`{"result": "…"}`) — or the tool's own JSON object when it is not
- * wrapped. */
-function unwrap(text: string): unknown {
+/** The tool's text, out of whichever envelope a CLI stored it in — a
+ * structured result (`{"result": "…"}`), or the MCP content list a tool
+ * that answers with plain content leaves (`[{"type": "text", "text": "…"}]`,
+ * what Claude Code records for an app's tool) — or the tool's own JSON
+ * object when it is not wrapped. */
+export function unwrap(text: string): unknown {
   let body: unknown = text.trim();
-  for (let i = 0; i < 2 && typeof body === "string"; i++) {
+  for (let i = 0; i < 3 && typeof body === "string"; i++) {
     try {
       body = JSON.parse(body);
     } catch {
@@ -40,9 +42,19 @@ function unwrap(text: string): unknown {
     }
     if (body && typeof body === "object" && "result" in body && typeof (body as { result: unknown }).result === "string") {
       body = (body as { result: string }).result;
+    } else if (isTextBlocks(body)) {
+      body = body.map((b) => b.text).join("");
     }
   }
   return body;
+}
+
+function isTextBlocks(v: unknown): v is { type: "text"; text: string }[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.every((b) => b && typeof b === "object" && (b as { type?: unknown }).type === "text" && typeof (b as { text?: unknown }).text === "string")
+  );
 }
 
 function isLink(v: unknown): v is AppLink {
@@ -74,7 +86,7 @@ export type ArtifactOutcome =
   | { kind: "pending" }
   /** `link` is null when the account's Artifacts app is archived: the file
    * was published, there is just nowhere to open it from. */
-  | { kind: "published"; title: string; path: string; link: AppLink | null }
+  | { kind: "published"; title: string; path: string; link: AppLink | null; artifact: ArtifactRead | null }
   | { kind: "refused"; reason: string };
 
 export function artifactOutcome(result: Message | undefined): ArtifactOutcome {
@@ -90,6 +102,9 @@ export function artifactOutcome(result: Message | undefined): ArtifactOutcome {
         title: a.title,
         path: a.path,
         link: isLink(link) ? { ...link, target: link.target ?? "" } : null,
+        // The whole description when the answer carries one (every answer
+        // since the artifact had an id): what the card draws its kind from.
+        artifact: typeof a.id === "string" && typeof a.kind === "string" ? (a as unknown as ArtifactRead) : null,
       };
     }
   }

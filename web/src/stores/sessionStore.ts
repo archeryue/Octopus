@@ -14,6 +14,8 @@ import type {
   SessionStatus as ApiSessionStatus,
 } from "../api";
 import type { ViewerSource } from "../lib/viewerSource";
+import type { AppCardRecord } from "../lib/appCard";
+import type { ArtifactRead } from "../api";
 
 // Re-export contract types under the names the rest of the frontend
 // already uses. Source of truth is `web/src/api/contracts.ts`, regenerated
@@ -355,6 +357,20 @@ interface SessionStore {
   bgTasks: Record<string, BgTask[]>;
   upsertBgTask: (sessionId: string, task: BgTask) => void;
   setBgTasks: (sessionId: string, tasks: BgTask[]) => void;
+
+  // App cards (app-tools-and-cards.md §7), by card id: the latest version
+  // of each, kept by `app_card_updated` and the session snapshot. A card in
+  // the transcript draws this one when it is newer than its tool_result's.
+  cards: Record<string, AppCardRecord>;
+  /** Keep `card` unless the store already has a later version. */
+  upsertCard: (card: AppCardRecord) => void;
+  setCards: (cards: AppCardRecord[]) => void;
+
+  // Artifacts as their files are now (§7.1), by id — what an artifact card
+  // draws "missing" / "edited" from. Filled when a card mounts and by
+  // `artifact_saved`.
+  artifacts: Record<string, ArtifactRead>;
+  upsertArtifact: (artifact: ArtifactRead) => void;
 
   // Agent-to-agent delegations spawned by a parent session.
   // Keyed by parent sessionId → list of delegation records. The
@@ -817,6 +833,27 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     }),
   setBgTasks: (sessionId, tasks) =>
     set((s) => ({ bgTasks: { ...s.bgTasks, [sessionId]: tasks } })),
+
+  cards: {},
+  upsertCard: (card) =>
+    set((s) => {
+      const have = s.cards[card.id];
+      if (have && have.version >= card.version) return {};
+      return { cards: { ...s.cards, [card.id]: card } };
+    }),
+  setCards: (cards) =>
+    set((s) => {
+      const next = { ...s.cards };
+      for (const c of cards) {
+        const have = next[c.id];
+        if (!have || c.version > have.version) next[c.id] = c;
+      }
+      return { cards: next };
+    }),
+
+  artifacts: {},
+  upsertArtifact: (artifact) =>
+    set((s) => ({ artifacts: { ...s.artifacts, [artifact.id]: artifact } })),
 
   delegations: {},
   upsertDelegation: (parentSessionId, d) =>

@@ -10,7 +10,9 @@ a manifest at its root:
      "navigate": "hash"}
 
 `links` is read by the agent (`mcp__apps__list`), not enforced by Octopus;
-`navigate` tells the side panel how to move an app that is already open.
+`navigate` tells the side panel how to move an app that is already open;
+`tools` are what the agent can call on the app's backend
+(docs/plans/app-tools-and-cards.md §3).
 
 Read live, through the owner's runtime like every other file of an app's, and
 never cached on the row: a manifest an agent edits in the build session — or a
@@ -27,8 +29,11 @@ import re
 from typing import Any
 from urllib.parse import unquote
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
 from .applications import AppFileSource, is_safe_relative_path, resolve_within
-from .models import AppLinkTemplate, AppManifest
+from .models import AppLinkTemplate, AppManifest, AppToolSpec
 from .runtime import TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
@@ -40,9 +45,18 @@ MANIFEST_NAME = "octopus.json"
 MAX_MANIFEST_BYTES = 64 * 1024
 
 # Prefixes the app's own server owns (`/apps/{id}/api/*` is its backend,
-# `agent/*` its conversations with an agent — app-agent-access.md). Neither is
+# `agent/*` its conversations with an agent — app-agent-access.md, `octopus/*`
+# what Octopus serves the app, its cards — app-tools-and-cards.md §7). None is
 # a page a person can be shown.
-RESERVED_PREFIXES = ("api/", "agent/")
+RESERVED_PREFIXES = ("api/", "agent/", "octopus/")
+_RESERVED_NAMES = ("api", "agent", "octopus")
+
+# A tool (app-tools-and-cards.md §3): a name the model can type, a description
+# it reads, and a schema small enough to sit in every turn's tool list.
+TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+MAX_TOOLS = 8
+MAX_TOOL_DESCRIPTION = 1024
+MAX_TOOL_SCHEMA_BYTES = 8 * 1024
 
 # A link's target is shown in the conversation and becomes an iframe URL; a
 # control character in it is never intended and could disguise what it opens.
@@ -83,11 +97,61 @@ def normalize_target(target: str) -> str:
         path = unquote(path)
         if not is_safe_relative_path(path):
             raise InvalidTarget("target's path must stay inside the app (no '..')")
-        if path.startswith(RESERVED_PREFIXES) or path in ("api", "agent"):
+        if path.startswith(RESERVED_PREFIXES) or path in _RESERVED_NAMES:
             raise InvalidTarget(
-                "api/ and agent/ are the app's own server, not pages; link to a page"
+                "api/, agent/ and octopus/ are servers, not pages; link to a page"
             )
     return t
+
+
+def normalize_endpoint(endpoint: str) -> str:
+    """A tool's `endpoint`, or `InvalidTarget`: a path under the app's `api/`
+    (its own backend — `/apps/{id}/api/*`), with no query or fragment, that
+    stays inside it. A tool is never a page and never another server."""
+    e = (endpoint or "").strip()
+    if not e:
+        raise InvalidTarget("a tool needs an endpoint under api/")
+    if any(ch in _FORBIDDEN_CHARS for ch in e) or "?" in e or "#" in e:
+        raise InvalidTarget("an endpoint is a plain path, without a query or fragment")
+    if e.startswith("/") or _SCHEME.match(e):
+        raise InvalidTarget("an endpoint is relative to the app, e.g. 'api/tools/search'")
+    path = unquote(e)
+    if not path.startswith("api/") or path == "api/" or not is_safe_relative_path(path):
+        raise InvalidTarget("an endpoint must be a path under api/ (the app's backend)")
+    return e
+
+
+def parse_tool(entry: Any) -> AppToolSpec:
+    """One `tools` entry, or `ValueError` saying what is wrong with it."""
+    if not isinstance(entry, dict):
+        raise ValueError("not an object")
+    name = entry.get("name")
+    if not isinstance(name, str) or not TOOL_NAME.match(name):
+        raise ValueError(f"name {name!r} is not [a-z][a-z0-9_]{{0,31}}")
+    description = entry.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError("needs a description")
+    if len(description) > MAX_TOOL_DESCRIPTION:
+        raise ValueError(f"description is over {MAX_TOOL_DESCRIPTION} characters")
+    schema = entry.get("input_schema", {"type": "object", "properties": {}})
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        raise ValueError('input_schema must be a JSON Schema with "type": "object"')
+    if len(json.dumps(schema)) > MAX_TOOL_SCHEMA_BYTES:
+        raise ValueError(f"input_schema is over {MAX_TOOL_SCHEMA_BYTES} bytes")
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as e:
+        raise ValueError(f"input_schema is not a valid JSON Schema: {e.message}") from None
+    endpoint = entry.get("endpoint")
+    if not isinstance(endpoint, str):
+        raise ValueError("needs an endpoint under api/")
+    try:
+        endpoint = normalize_endpoint(endpoint)
+    except InvalidTarget as e:
+        raise ValueError(str(e)) from None
+    return AppToolSpec(
+        name=name, description=description.strip(), input_schema=schema, endpoint=endpoint
+    )
 
 
 def parse_manifest(raw: Any, *, where: str = "") -> AppManifest:
@@ -112,8 +176,27 @@ def parse_manifest(raw: Any, *, where: str = "") -> AppManifest:
         links.append(
             AppLinkTemplate(target=target, describe=describe if isinstance(describe, str) else "")
         )
+    tools: list[AppToolSpec] = []
+    for entry in raw.get("tools") or []:
+        try:
+            tool = parse_tool(entry)
+        except ValueError as e:
+            label = entry.get("name") if isinstance(entry, dict) else entry
+            logger.info("ignoring tool %r in %s %s: %s", label, MANIFEST_NAME, where, e)
+            continue
+        if any(t.name == tool.name for t in tools):
+            logger.info("ignoring a second tool named %r in %s %s", tool.name, MANIFEST_NAME, where)
+            continue
+        if len(tools) == MAX_TOOLS:
+            logger.info("ignoring tools past the first %d in %s %s", MAX_TOOLS, MANIFEST_NAME, where)
+            break
+        tools.append(tool)
     navigate = raw.get("navigate")
-    return AppManifest(links=links, navigate=navigate if navigate in ("hash", "message") else None)
+    return AppManifest(
+        links=links,
+        navigate=navigate if navigate in ("hash", "message") else None,
+        tools=tools,
+    )
 
 
 async def read_manifest(

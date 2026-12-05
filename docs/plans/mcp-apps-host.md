@@ -1,0 +1,266 @@
+# Octopus as an MCP Apps host
+
+> **Status:** in-progress — Octopus renders MCP Apps (the MCP UI extension, `io.modelcontextprotocol/ui`) the way Claude does: a connector's interactive view inline in the conversation, expandable beside it, on a sandboxed origin of its own.
+
+Designed 2026-12-05; built last on the roadmap (item 4). Follows
+[`app-tools-and-cards.md`](app-tools-and-cards.md), whose declarative cards are
+the light path this plan's views sit beside.
+
+## 1. Why
+
+MCP Apps is the open standard for a tool that comes with its own interface. A
+server marks a tool with `_meta.ui.resourceUri: "ui://…"`. A host that speaks
+the extension renders that HTML in a sandboxed iframe, pushes it the tool's
+input and result, and lets it call the server's tools, post a message into
+the chat, or ask to be shown larger. Claude, ChatGPT and others host it, and
+connectors such as Higgsfield ship views for it.
+
+Octopus can't show any of them. Its agents can call a remote MCP server only
+if the user configured it inside a CLI by hand. Even then, the view the server
+offers is thrown away and the user sees JSON. Hosting the extension does two
+things: every MCP Apps connector works in Octopus as it does in Claude, and
+Octopus's own Applications get an interactive-view path that is a standard
+rather than a protocol of our own.
+
+Spec read for this plan: `specification/2026-01-26/apps.mdx`
+(modelcontextprotocol/ext-apps), and Claude's host notes
+(claude.com/docs/connectors/building/mcp-apps/*).
+
+## 2. The shape
+
+```
+ CLI turn ──streamable HTTP──▶ Octopus /mcp/remote/<conn>  ──▶  remote MCP server
+                                   │  (proxy: holds the token,        ▲
+                                   │   filters app-only tools,        │ tools/call,
+                                   │   records each call's result)    │ resources/read
+                                   ▼                                  │
+                          transcript: the call's view  ◀─postMessage─▶ sandbox origin
+                          (inline, then the side panel)     (double iframe)
+```
+
+Four pieces, built in this order:
+
+1. **Remote MCP connectors** (§3). A user adds a server by URL and signs in.
+   Octopus holds the credential.
+2. **The proxy** (§4). A CLI reaches the server only through Octopus, which is
+   how Octopus sees each call and its result, and can answer for the view.
+3. **The sandbox** (§5). A second origin serves the view, with the CSP the
+   server declared.
+4. **The view in the conversation** (§6, §7). This covers lifecycle, the
+   protocol, display modes, and fitting into the virtualized transcript.
+
+## 3. Remote MCP connectors
+
+Connectors today are Octopus's own MCP namespaces over OAuth APIs (GitHub,
+Gmail, custom kinds). A new connector kind, `mcp`, is a remote MCP server:
+
+- **Adding one:** a URL (streamable HTTP; legacy SSE is not supported, as in
+  Claude), a name, and per-account installation like every connector.
+- **Auth** follows the MCP authorization spec: protected-resource metadata, then
+  the authorization server's metadata, then dynamic client registration (or a
+  client id the user pastes), then PKCE. It is driven by the existing redirect
+  login manager (`connectors/oauth.py`), with a provider built from discovery
+  instead of a fixed table. Tokens are stored as every connector secret is,
+  encrypted under the account's key, and refreshed by the connector manager's
+  existing lifecycle. Servers that need no auth skip all of this.
+- **Agents** attach it like any connector, so it appears in an agent's form,
+  and a turn assembles it through `assembly` like the others.
+
+## 4. The proxy
+
+A turn never connects to the remote server. Its MCP entry is
+`/mcp/remote/<installation>`, served in-process next to the built-in namespaces
+(`mcp_http.py`), with the per-session bearer that already proves who is
+calling. The proxy is a streamable-HTTP MCP server on one side and an MCP
+client to the remote server on the other.
+
+- **Initialize.** The proxy's client advertises the extension to the remote
+  server: `capabilities.extensions["io.modelcontextprotocol/ui"] =
+  {mimeTypes: ["text/html;profile=mcp-app"]}`. A server that offers views only
+  to hosts that support them then offers them.
+- **`tools/list`** is forwarded with two changes. Tools whose
+  `_meta.ui.visibility` lacks `"model"` are removed, because the spec forbids
+  showing app-only tools to the agent. And the proxy records name →
+  `resourceUri` for the tools that have a view.
+- **`tools/call`** is forwarded, and its whole `CallToolResult`
+  (`content`, `structuredContent`, `_meta`) is recorded against the turn's
+  tool-use id. The CLI gets the result as it would have, so the model reads
+  `content` and nothing changes for it.
+- **Tokens stay in Octopus.** The CLI holds the session bearer only, so no
+  third-party credential is ever in a CLI's config, environment or process
+  list. This is the same rule the runtime keeps for server variables
+  (`runtime-providers.md`).
+- **Harness-neutral.** Both CLIs speak streamable-HTTP MCP, so neither
+  profile learns anything new. The tool-use id the CLI reports is how the
+  transcript row finds its recorded result.
+- **Linking a call to its view.** The proxy sees the request but not the CLI's
+  tool-use id. It records `(session, tool, arguments hash, sequence)`, and the
+  transcript matches the `tool_use` event to it in order. The plan's first
+  step proves this on both CLIs before anything is built on it. If a CLI
+  passes its call id in `_meta` (Claude Code passes `progressToken`), that id
+  is used instead.
+
+## 5. The sandbox origin
+
+A view never runs on Octopus's origin. A second origin serves the spec's
+double iframe:
+
+- **Where.** `OCTOPUS_SANDBOX_ORIGIN` is a setting. Given a wildcard domain
+  (`*.octo-sandbox.example`), each connector gets its own subdomain,
+  `<sha256(url)[:32]>.<domain>`, the way Claude derives
+  `*.claudemcpcontent.com`, so no two connectors share storage. Without one,
+  Octopus listens on a second port (a different port is a different origin)
+  and every view shares that origin; the Harness page says so as a weaker
+  isolation. A deployment behind EndlexAPI configures the domain.
+- **The outer frame** is a static proxy page on that origin
+  (`allow-scripts allow-same-origin`). It announces
+  `ui/notifications/sandbox-proxy-ready`, receives
+  `sandbox-resource-ready {html, csp, permissions}`, and creates the inner
+  iframe. It forwards every message except the `sandbox-*` ones, in both
+  directions.
+- **CSP** comes from the resource's `_meta.ui.csp` (`connectDomains`,
+  `resourceDomains`, `frameDomains`, `baseUriDomains`) and is set on the
+  inner document. With none declared, the spec's restrictive default applies.
+  An undeclared domain is never allowed. Entries without a scheme are dropped.
+- **Permissions** (`camera`, `microphone`, `geolocation`, `clipboardWrite`)
+  map to the iframe's `allow` attribute only after the user grants them for
+  that connector. What was granted is reported in `hostCapabilities.sandbox`.
+- **First display** asks the user, once per connector, with **Allow once** and
+  **Always allow**, before any of the connector's views loads.
+
+## 6. The protocol
+
+JSON-RPC 2.0 over `postMessage`, through the outer frame. The SPA side is one
+module (`web/src/lib/mcpAppsHost.ts`), and it accepts messages only from the
+frame it mounted, as `AppPanel` does today.
+
+**Handshake.** The view sends `ui/initialize`, and Octopus answers with
+`hostInfo`, `hostCapabilities` (`openLinks`, `serverTools`,
+`serverResources`, `logging`, `sandbox`) and `hostContext`. Octopus sends
+nothing until `ui/notifications/initialized`.
+
+**Host context:**
+- `theme` and `styles.variables`, mapped from `tokens.css` onto the spec's
+  `--color-*`, `--font-*`, `--border-radius-*` and `--shadow-*` names.
+- `displayMode`, `availableDisplayModes` and `containerDimensions`.
+- `locale`, `timeZone` and `platform` (`web`, or `mobile` at mobile width).
+- `deviceCapabilities` and `safeAreaInsets`.
+- `toolInfo {id, tool}`.
+
+Changes go out as `host-context-changed`.
+
+**Host → view:**
+- `tool-input-partial`, while the model is still writing the call, if the
+  stream carries partial input.
+- `tool-input`, once.
+- `tool-result` or `tool-cancelled`.
+- `ui/resource-teardown`, before an unmount Octopus chooses (§7).
+
+**View → host:**
+
+| Request | What Octopus does |
+|---|---|
+| `tools/call` | Proxied to the same connection only. Allowed for tools whose visibility includes `"app"`, or omits visibility. Runs without a prompt, as in Claude, because the user already allowed the view. |
+| `resources/read` | Proxied to the same connection. |
+| `ui/message` | Posts a user message into the session, marked as from the connector, and starts a turn. The first time per connector it asks first. |
+| `ui/open-link` | Opens in a new tab after a confirmation naming the host. |
+| `ui/request-display-mode` | `inline` ↔ `fullscreen`. Needs a recent click or key press in the view. Answers with the mode actually set. |
+| `ui/update-model-context` | Keeps the latest per view, overwriting the previous one. It goes into the session's next turn as a context block naming the connector, delivered through assembly, so both harnesses get it the same way. |
+| `ui/notifications/size-changed` | Resizes the inline frame within its cap (§7). |
+| `notifications/message` | The connector's log, on the Harness page. |
+
+## 7. In the conversation
+
+**Display modes:** `inline` (a frame under the tool call) and `fullscreen`,
+which is `AppPanel`, the side panel `apps-in-the-conversation.md` built. The
+panel's own **full width** works too. That is what you click in Claude, and
+Octopus already has the panel. `pip` is not offered. A view that declares only
+`fullscreen` draws as a card that opens the panel.
+
+**The transcript is virtualized,** and chat-scroll promises that nothing
+changes height under a reader. A live iframe per tool call breaks both unless:
+
+- **The height is known before mount.** A view's last reported height is
+  stored with its record and is the placeholder's height when the row next
+  renders. A first render uses a default (240 px). Inline height is capped at
+  480 px. Claude also clips inline views, and asks them to fit without nested
+  scrolling.
+- **A growth the reader didn't cause is held.** A `size-changed` while the row
+  is above the viewport is applied only when it scrolls into view, or kept for
+  the next mount. At the bottom, stick-to-bottom follows it, as it follows any
+  row.
+- **It mounts lazily.** The iframe exists while its row is within about one
+  screen of the viewport (IntersectionObserver), and is torn down
+  (`ui/resource-teardown`) when it leaves. A remount replays `tool-input`
+  and `tool-result` from the record, which is what Claude does when it
+  lazy-mounts a stored conversation. A view keeps no state of its own across
+  mounts; the spec says to keep state on the server, and Claude says the same.
+- **Instances:** one per call. When the panel shows a view, a new view from
+  the same connector replaces it, and the old one returns inline, as in Claude.
+
+**Text fallback:** the tool's `content` is always in the transcript as the
+call's result. A view that never loads (sandbox unreachable, permission
+declined, the record lost) leaves that result readable, so nothing is lost
+that the model saw.
+
+## 8. Octopus Applications as MCP Apps
+
+After §3–§7, an Octopus Application could serve its tools over an MCP endpoint
+of its own and attach `ui://` views to them. The declarative card of
+`app-tools-and-cards.md` stays the default, because it costs no iframe. A view
+is for what a card can't express. The app tools' route keeps working, so
+apps built before don't change. This section is the direction, and nothing in
+it is built by this plan beyond what §3–§7 need.
+
+## 9. Trust, stated plainly
+
+- A view is third-party code. It runs on another origin, under the CSP its
+  server declared, with no Octopus cookie or bearer in reach, and it can act
+  only through the messages in §6.
+- What a view can do without asking: call its own server's app-visible tools,
+  and resize. What it can't do without the user: post a message (first time per
+  connector), open a link, go fullscreen without a gesture, or use a device.
+- The remote server's token never leaves Octopus (§4).
+
+## 10. Tests
+
+- **Hermetic:**
+  - a fake remote MCP server with a view: one stateless test server, run
+    in-process;
+  - the proxy's list filtering, call recording and token isolation;
+  - the auth discovery chain against fakes;
+  - the per-account connector rows, and tenant isolation of `/mcp/remote/*`.
+- **Frontend unit:** the host protocol module, message by message; the
+  context mapping; the height and lazy-mount rules.
+- **E2E:** a fixture MCP App (the ext-apps reference examples) rendered
+  inline:
+  - handshake, input and result;
+  - a `tools/call` from the view;
+  - expanding to the panel;
+  - a remount replaying;
+  - CSP blocking an undeclared fetch;
+  - the sandbox origin unable to read Octopus's cookie.
+- **Real tier:** both CLIs call a tool through the proxy, and the record
+  links to their tool-use ids.
+- **Real connector:** one public MCP Apps server, end to end. Which one is the
+  user's choice (Higgsfield needs their account).
+
+## 11. Order of work
+
+1. Prove call ↔ tool-use linking through a proxy on both CLIs (§4); write the
+   result into this plan.
+2. Remote MCP connectors with discovery-based OAuth.
+3. The proxy.
+4. The sandbox origin and its outer frame.
+5. The host protocol, inline views, lazy mount and heights.
+6. Display modes through `AppPanel`; consent and permissions.
+7. `ui/update-model-context` into assembly.
+8. Every tier; docs.
+
+## 12. What this defers
+
+- `pip` display mode and app-provided tools (`tools/list` from a view into the
+  agent's tool set, Claude's "app tools"). Both are optional in the spec. They
+  can come once a real connector uses them.
+- Octopus Applications serving MCP themselves (§8), until a real app needs a
+  view a card can't be.

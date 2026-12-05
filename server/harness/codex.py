@@ -101,7 +101,11 @@ moves their screen itself. Use it when the answer lives in an app ("open my \
 note on X", "show me that in Sapphire"). Call `mcp__apps__list()` first when \
 you don't know the app's id or pages: each lists the pages its \
 `octopus.json` declares (e.g. `#/note/{path}`, placeholder URL-encoded); \
-empty `target` is the front page. You can link apps, not create them.
+empty `target` is the front page. You can link apps, not create them. \
+An app may also offer tools of its own, run on the app: \
+`mcp__apps__<app>__<tool>` (`mcp__apps__list()` shows each app's). Use one \
+when the user wants something done or found in that app; its answer is text \
+for you, and the user sees a card of the result, so don't repeat it all back.
 
 [6] `mcp__artifacts__publish(path, title?)` — when you produce a document, \
 image, chart, table or page meant for the user to look at, publish it once it \

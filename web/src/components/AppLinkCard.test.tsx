@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { MessageBubble } from "./MessageBubble";
 import { usePanelStore } from "../stores/panelStore";
@@ -87,6 +87,16 @@ describe("an app link in the conversation", () => {
     const card = screen.getByTestId("app-link-refused");
     expect(card).toHaveClass("h-16");
     expect(card).toHaveTextContent("No app 'Notion'");
+  });
+
+  it("says how the app is now, not how it was when it was linked", () => {
+    show(answer(JSON.stringify({ link: LINK })));
+    expect(screen.queryByTestId("app-link-status")).toBeNull();
+    act(() => useSessionStore.setState({ applications: [{ ...APP, status: "building" } as Application] }));
+    expect(screen.getByTestId("app-link-status")).toHaveTextContent("Building");
+    act(() => useSessionStore.setState({ applications: [{ ...APP, status: "failed" } as Application] }));
+    expect(screen.getByTestId("app-link-status")).toHaveTextContent("Build failed");
+    expect(screen.getByTestId("app-link-card")).toHaveClass("h-16");
   });
 
   it("stays, disabled, when its app is gone", () => {

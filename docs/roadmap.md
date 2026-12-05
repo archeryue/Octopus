@@ -3,16 +3,72 @@
 What to build when Archer is back in the US, in his order. Each item links to
 the plan that holds its design; this page is the list, not the design.
 
-Suggested sequencing, by dependency rather than by number:
+1. `octo` first. Its step 1 (`/api/v1`, bearers, scopes) is the ground the
+   Router's Ledger and Board routes are built on.
+2. Antigravity next. It sits behind the harness contract and depends on
+   neither of the others.
+3. Then the Router, on `octo`'s interface layer.
+4. MCP Apps hosting last. It stands on the app tools and live cards, which
+   ship first, on the current branch.
 
-1. Item 2, step 1 first: it is step 0 of item 1.
-2. Then item 1.
-3. Item 3 after item 2, step 1: device control is part of `octo` and stands on
-   its interface layer, bearers and scopes.
+Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
+Archer's call on 2026-12-05. The plan stays as written.
 
 ---
 
-## 1. The Router architecture
+## 1. `octo` — the CLI and its interface layer
+
+Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
+
+1. `/api/v1` for what exists (sessions, agents, schedules, bg, monitor), with
+   scopes and tenant checks; `octo` over it; the session bearer and base URL in
+   every turn's environment.
+   *Done when* the nightly SRE check runs on `octo` alone.
+2. Ledger and Board routes, built on it from day one.
+3. Application permissions: manifest scopes, confirmation, scoped app tokens.
+4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
+   retire.
+5. Ontology routes.
+6. A static binary, when a VM image wants it.
+
+## 2. Antigravity as a third harness backend
+
+Plan: `plans/antigravity-backend.md`, written in step 1. What is established
+so far comes from Google's docs and from probing `agy` 1.5.24 in the sandbox
+container (2026-12-04).
+
+- **Transport: ACP, not `-p`.** `agy acp` (JSON-RPC over stdio) lets a second
+  prompt steer a running turn, takes MCP servers per session (HTTP needs
+  `--process-per-session`), appends a system prompt
+  (`_meta.antigravity.systemPrompt.append`), sends permission requests and
+  questions to the client, and loads, resumes and forks sessions. `-p` with
+  `stream-json` can do none of the first five, and its `ask_question` answers
+  itself with blanks (google-antigravity/antigravity-cli#1896).
+- **Isolation:** `--gemini-dir <abs>` (undocumented) moves all of agy's state
+  into one directory. With no D-Bus, agy stores the sign-in token in a file
+  that follows `XDG_CONFIG_HOME`. Each credential therefore gets its own
+  directory, as `CODEX_HOME` does for Codex, without changing `HOME`.
+- **Terms:** wrapping the unmodified CLI headless or over ACP is permitted.
+  Pooling one entitlement across users is not, so every account signs in with
+  its own Google login.
+
+1. Sign in once (`agy acp --login`, or a Gemini API key), then confirm what only
+   a real turn shows: the `session/update` kinds, MCP HTTP `headers`
+   pass-through, system-prompt append, the web-search tool's name, and resume.
+   Write the plan.
+2. ACP in the harness engine: a third `StdinMode`, a JSON-RPC driver that
+   answers the agent's requests (permission → policy or Octopus's approval UI,
+   question → the ask form), all inside `server/harness/`.
+3. The `antigravity` `RuntimeProfile`: turn assembly, event mapping onto
+   `HarnessEvent`, steering, resume, models, error patterns, memory through the
+   system-prompt append.
+4. Credentials and sign-in: a `LoginDriver` for the paste-the-code flow, a
+   per-credential home, and API-key / ADC as alternatives. Then the Harness
+   page and the agent form's backend picker.
+5. Every tier: hermetic tests against a scripted ACP peer, and a `real_agy`
+   marker with real-CLI and e2e cases alongside `real_claude` / `real_codex`.
+
+## 3. The Router architecture
 
 Plan: [`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md) §7.
 
@@ -29,32 +85,23 @@ Plan: [`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md)
 Invariant at every step: a hand-made session's time-to-first-token and per-turn
 tokens do not change, enforced by a regression test.
 
-## 2. `octo` — the CLI and its interface layer
+## 4. Octopus as an MCP Apps host
 
-Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
+Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
+Archer's call on 2026-12-05. It builds on the app tools and live cards of
+[`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md), which ship
+before it, on the apps-in-the-conversation branch.
 
-1. `/api/v1` for what exists (sessions, agents, schedules, bg, monitor), with
-   scopes and tenant checks; `octo` over it; the session bearer and base URL in
-   every turn's environment.
-   *Done when* the nightly SRE check runs on `octo` alone.
-2. Ledger and Board routes, built on it from day one.
-3. Application permissions: manifest scopes, confirmation, scoped app tokens.
-4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
-   retire.
-5. Ontology routes.
-6. A static binary, when a VM image wants it.
-
-## 3. Devices
-
-Plan: [`plans/devices.md`](plans/devices.md) §6. Starts after `octo` step 1 (item 2).
-
-1. Shell devices: the `octod` daemon (pairing, outbound connection, `exec`,
-   files, forward), the device registry and per-Agent grants, `octo device …`,
-   Ledger records.
-2. Long jobs on devices (`octo bg run --device`), queueing for offline devices,
-   phone approvals for sensitive actions.
-3. Phones as capability devices.
-4. Cloud device providers, Lambda first.
-
-A Device is never a Runtime: a Runtime is always online, a Device may go
-offline at any time, and the two get different designs.
+1. Prove that a call through an Octopus proxy links to its tool-use id on
+   both CLIs.
+2. Remote MCP connectors: add by URL, MCP-spec OAuth (discovery, DCR, PKCE),
+   tokens held by Octopus.
+3. The proxy: `/mcp/remote/<conn>`, app-only tools filtered, every call's
+   result recorded.
+4. The sandbox origin (a wildcard domain per connector, or a second port) and
+   its double iframe with the server's CSP.
+5. Views in the conversation: the host protocol, lazy mount, heights the
+   transcript can keep.
+6. Expand into the side panel; consent; device permissions.
+7. `ui/update-model-context` into the next turn.
+8. Every tier, with one real connector end to end.

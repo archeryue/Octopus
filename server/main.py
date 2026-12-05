@@ -22,6 +22,7 @@ from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
 from .app_agent import app_agent_manager
 from .app_backends import backend_supervisor
+from .app_tools import app_tool_manager
 from .applications import application_manager
 from .auth import verify_token
 from .bg_tasks import bg_task_manager
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI):
     # so a build session's turns drive each application's building/ready/failed
     # status.
     application_manager.bind(session_mgr=session_manager, db=db)
+    app_tool_manager.bind(db=db, session_mgr=session_manager)
     # The applications that ship with Octopus (apps-in-the-conversation.md
     # §7): every account gets a row for each, and the rows follow what this
     # install ships — before any icon is looked for or any app is served.

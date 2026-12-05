@@ -18,6 +18,7 @@ import { cn } from "../lib/utils";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore, type Message } from "../stores/sessionStore";
 import { AppIcon } from "./AppIcon";
+import { ArtifactCard } from "./ArtifactCard";
 
 const CARD = "app-link-card flex h-16 w-full max-w-md items-center gap-3 rounded-xl border px-3";
 
@@ -85,6 +86,11 @@ export function ArtifactForToolUse({ sessionId, message }: { sessionId: string; 
       </div>
     );
   }
+  if (outcome.artifact) {
+    return <ArtifactCard sessionId={sessionId} artifact={outcome.artifact} link={outcome.link} />;
+  }
+  // An answer from before an artifact's description was in it: the link
+  // card, captioned with the path.
   if (!outcome.link) {
     return (
       <div className={cn(CARD, "border-gray-300 bg-gray-50 text-muted-foreground")} data-testid="artifact-unlinked">
@@ -149,7 +155,7 @@ export function AppLinkCard({
         aria-label={`Open ${link.title} beside the conversation`}
       >
         <AppIcon app={app} className="shrink-0" />
-        <span className="min-w-0 leading-snug">
+        <span className="min-w-0 flex-1 leading-snug">
           <span className="block truncate text-[13.5px] font-semibold text-gray-950">{link.title}</span>
           <span className="block truncate text-[12px] text-muted-foreground">
             {link.subtitle || app.name}
@@ -157,6 +163,26 @@ export function AppLinkCard({
           </span>
         </span>
       </button>
+      {/* The app as it is now (app-tools-and-cards.md §7.1), not as it was
+          when the link was made: the applications store follows every
+          build and failure. A ready app needs no word. */}
+      {app.status !== "ready" && (
+        <span
+          className={cn(
+            "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium",
+            app.status === "failed"
+              ? "border-danger-border bg-danger-bg text-destructive"
+              : "border-running-border bg-running-bg text-primary"
+          )}
+          data-testid="app-link-status"
+          title={app.status === "failed" ? "The app's last build failed" : "The app is being built"}
+        >
+          {app.status === "building" && (
+            <span className="inline-block size-2.5 animate-spin rounded-full border-[1.5px] border-primary/30 border-t-primary" />
+          )}
+          {app.status === "failed" ? "Build failed" : "Building"}
+        </span>
+      )}
       <button
         type="button"
         onClick={openFull}

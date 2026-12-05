@@ -27,6 +27,7 @@ from .. import deps
 from ..app_agent import AppAgentError, app_agent_manager
 from ..app_backends import ABSENT, RUNNING, backend_supervisor
 from ..app_manifest import InvalidTarget, normalize_target, read_manifest
+from ..app_tools import AppToolError, app_tool_manager
 from ..applications import (
     ApplicationError,
     ApplicationManager,
@@ -40,6 +41,8 @@ from ..models import (
     AppAgentInfo,
     AppAgentReply,
     AppAgentTurnRequest,
+    AppCardRecord,
+    AppCardUpdate,
     AppConversation,
     AppConversationDetail,
     ApplicationBackend,
@@ -52,6 +55,8 @@ from ..models import (
     AppManifest,
     AppOpenRequest,
     AppSummary,
+    AppToolCallRequest,
+    AppToolCallResult,
     PinOrderRequest,
 )
 from ..sessions import SessionManager
@@ -327,9 +332,11 @@ async def list_session_apps(
     _: str = Depends(verify_token),
 ):
     """The account's live applications, each with the pages its manifest
-    declares — what `mcp__apps__list` shows the model."""
+    declares and the tools its backend runs — what `mcp__apps__list` shows
+    the model, and what the namespace offers as `mcp__apps__<app>__<tool>`."""
     _session_or_404(session_manager, session_id, user_id)
     rows = await _get_manager().list_applications(user_id=user_id)
+    offered = await app_tool_manager.offered(rows)
     out: list[AppSummary] = []
     for r in rows:
         files = app_files(r)
@@ -341,9 +348,73 @@ async def list_session_apps(
                 description=r.get("description") or "",
                 status=r["status"],
                 links=manifest.links,
+                tools=app_tool_manager.summaries(offered, r["id"]),
             )
         )
     return out
+
+
+@session_router.post(
+    "/{session_id}/apps/{app_ref}/tools/{tool}", response_model=AppToolCallResult
+)
+async def call_session_app_tool(
+    session_manager: SessionMgr,
+    session_id: str,
+    app_ref: str,
+    tool: str,
+    req: AppToolCallRequest,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Run one of an app's tools on its backend (app-tools-and-cards.md §5):
+    text for the model, and the card the app drew, if it drew one. `app_ref`
+    is the app's id, its name, or the `<app>` part of a qualified tool name;
+    `tool` is the bare name or the qualified one."""
+    _session_or_404(session_manager, session_id, user_id)
+    rows = await _get_manager().list_applications(user_id=user_id)
+    offered = await app_tool_manager.offered(rows)
+    match = next(
+        (
+            t
+            for t in offered
+            if t.qualified == tool
+            or (
+                t.spec.name == tool
+                and (
+                    t.app["id"] == app_ref
+                    or t.app["name"].strip().lower() == app_ref.strip().lower()
+                    or t.qualified.startswith(f"{app_ref}__")
+                )
+            )
+        ),
+        None,
+    )
+    if match is None:
+        names = ", ".join(t.qualified for t in offered) or "none"
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            f"No tool {tool!r} in app {app_ref!r}. The app tools there are: {names}",
+        )
+    try:
+        return await app_tool_manager.call(
+            match, req.arguments, session_id=session_id, user_id=user_id
+        )
+    except AppToolError as e:
+        raise HTTPException(e.status_code, str(e))
+
+
+@session_router.get("/{session_id}/cards", response_model=list[AppCardRecord])
+async def list_session_cards(
+    session_manager: SessionMgr,
+    session_id: str,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Every drawn card in the session, at its current version — what a
+    browser reads on load and after a reconnect, between which it follows
+    `app_card_updated`."""
+    _session_or_404(session_manager, session_id, user_id)
+    return await app_tool_manager.cards(session_id)
 
 
 @session_router.post("/{session_id}/apps/open", response_model=AppLink)
@@ -603,6 +674,31 @@ async def _app_for_agent_api(request: Request, app_id: str) -> dict:
         )
     except ApplicationError as e:
         raise _http_error(e)
+
+
+@static_router.put("/apps/{app_id}/octopus/cards/{card_id}", response_model=AppCardRecord)
+async def update_app_card(request: Request, app_id: str, card_id: str, req: AppCardUpdate):
+    """A new version of one of this app's cards (app-tools-and-cards.md §7),
+    from its backend with the scoped token it was started with. `octopus/` is
+    a reserved prefix inside an app, so no page of the app's is shadowed."""
+    viewer = await _viewer(request, app_id)
+    try:
+        row = await _get_manager().get_application(
+            app_id, None if viewer == _APP_ITSELF else viewer
+        )
+    except ApplicationError as e:
+        raise _http_error(e)
+    try:
+        return await app_tool_manager.update(
+            card_id,
+            row["id"],
+            req.card.model_dump(exclude_none=True),
+            req.version,
+            owner=None if viewer == _APP_ITSELF else viewer,
+            any_owner=viewer == _APP_ITSELF,
+        )
+    except AppToolError as e:
+        raise HTTPException(e.status_code, str(e))
 
 
 def _agent_error(e: AppAgentError) -> HTTPException:

@@ -31,6 +31,14 @@ describe("appLinkOutcome", () => {
     expect(appLinkOutcome(result(wrapped))).toEqual({ kind: "opened", link: LINK });
   });
 
+  it("reads it through an MCP content list, and a content list inside the envelope", () => {
+    const blocks = JSON.stringify([{ type: "text", text: JSON.stringify({ link: LINK }) }]);
+    expect(appLinkOutcome(result(blocks))).toEqual({ kind: "opened", link: LINK });
+    expect(appLinkOutcome(result(JSON.stringify({ result: blocks })))).toEqual({ kind: "opened", link: LINK });
+    // A list that is not text blocks is the tool's own answer, not an envelope.
+    expect(appLinkOutcome(result(JSON.stringify([{ type: "image", data: "x" }]))).kind).toBe("refused");
+  });
+
   it("gives a link with no target the front page", () => {
     const { target: _t, ...front } = LINK;
     const out = appLinkOutcome(result(JSON.stringify({ link: front })));
@@ -65,7 +73,7 @@ describe("artifactOutcome", () => {
 
   it("reads the artifact and its link, through a CLI's envelope too", () => {
     const body = JSON.stringify({ artifact: ARTIFACT, link: ALINK, note: "…" });
-    const want = { kind: "published", title: "Q3 memo", path: "out/q3.md", link: ALINK };
+    const want = { kind: "published", title: "Q3 memo", path: "out/q3.md", link: ALINK, artifact: ARTIFACT };
     expect(artifactOutcome(result(body))).toEqual(want);
     expect(artifactOutcome(result(JSON.stringify({ result: body })))).toEqual(want);
   });
@@ -76,7 +84,13 @@ describe("artifactOutcome", () => {
       title: "Q3 memo",
       path: "out/q3.md",
       link: null,
+      artifact: ARTIFACT,
     });
+  });
+
+  it("carries no description when the answer's artifact has no id or kind", () => {
+    const body = JSON.stringify({ artifact: { title: "Q3 memo", path: "out/q3.md" }, link: ALINK });
+    expect(artifactOutcome(result(body))).toMatchObject({ kind: "published", artifact: null });
   });
 
   it("is refused in the tool's own words, and never trusts an error", () => {

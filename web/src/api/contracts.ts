@@ -437,6 +437,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/apps/{app_id}/octopus/cards/{card_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update App Card
+         * @description A new version of one of this app's cards (app-tools-and-cards.md §7),
+         *     from its backend with the scoped token it was started with. `octopus/` is
+         *     a reserved prefix inside an app, so no page of the app's is shadowed.
+         */
+        put: operations["update_app_card_apps__app_id__octopus_cards__card_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apps/{app_id}/agent/agents": {
         parameters: {
             query?: never;
@@ -564,9 +586,55 @@ export interface paths {
         /**
          * List Session Apps
          * @description The account's live applications, each with the pages its manifest
-         *     declares — what `mcp__apps__list` shows the model.
+         *     declares and the tools its backend runs — what `mcp__apps__list` shows
+         *     the model, and what the namespace offers as `mcp__apps__<app>__<tool>`.
          */
         get: operations["list_session_apps_api_sessions__session_id__apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/apps/{app_ref}/tools/{tool}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Call Session App Tool
+         * @description Run one of an app's tools on its backend (app-tools-and-cards.md §5):
+         *     text for the model, and the card the app drew, if it drew one. `app_ref`
+         *     is the app's id, its name, or the `<app>` part of a qualified tool name;
+         *     `tool` is the bare name or the qualified one.
+         */
+        post: operations["call_session_app_tool_api_sessions__session_id__apps__app_ref__tools__tool__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Session Cards
+         * @description Every drawn card in the session, at its current version — what a
+         *     browser reads on load and after a reconnect, between which it follows
+         *     `app_card_updated`.
+         */
+        get: operations["list_session_cards_api_sessions__session_id__cards_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2526,6 +2594,89 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /**
+         * AppCard
+         * @description What an app says its card shows (§6). One `layout`, its slots, the
+         *     header every layout has, and up to three actions.
+         */
+        AppCard: {
+            /**
+             * Layout
+             * @enum {string}
+             */
+            layout: "summary" | "list" | "media" | "progress";
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            status?: components["schemas"]["CardStatus"] | null;
+            /** Fields */
+            fields?: components["schemas"]["CardField"][];
+            /** Items */
+            items?: components["schemas"]["CardItem"][];
+            /** Image */
+            image?: string | null;
+            /** Caption */
+            caption?: string | null;
+            progress?: components["schemas"]["CardProgress"] | null;
+            /** Actions */
+            actions?: components["schemas"]["CardAction"][];
+        };
+        /**
+         * AppCardRecord
+         * @description A card as Octopus keeps it (§7): the latest version of what one tool
+         *     call showed, which the app may update after the call.
+         */
+        AppCardRecord: {
+            /** Id */
+            id: string;
+            /** App */
+            app: string;
+            /** Session Id */
+            session_id: string;
+            /** Tool */
+            tool: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "ready" | "error";
+            /** Version */
+            version: number;
+            card?: components["schemas"]["AppCard"] | null;
+            shape?: components["schemas"]["AppCardShape"] | null;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * AppCardShape
+         * @description What fixes a card's height (§7), read from its first version: the
+         *     layout, the rows a list reserved, how many fields, whether it has an
+         *     actions row. Every later version must fit it.
+         */
+        AppCardShape: {
+            /**
+             * Layout
+             * @enum {string}
+             */
+            layout: "summary" | "list" | "media" | "progress";
+            /** Rows */
+            rows: number;
+            /** Fields */
+            fields: number;
+            /** Actions */
+            actions: boolean;
+        };
+        /**
+         * AppCardUpdate
+         * @description A new version of a card (§7): the version must be the current one
+         *     plus one, and the card must keep the shape the first one fixed.
+         */
+        AppCardUpdate: {
+            card: components["schemas"]["AppCard"];
+            /** Version */
+            version: number;
+        };
         /** AppConversation */
         AppConversation: {
             /** Id */
@@ -2628,6 +2779,8 @@ export interface components {
             links?: components["schemas"]["AppLinkTemplate"][];
             /** Navigate */
             navigate?: ("hash" | "message") | null;
+            /** Tools */
+            tools?: components["schemas"]["AppToolSpec"][];
         };
         /**
          * AppOpenRequest
@@ -2661,6 +2814,60 @@ export interface components {
             status: components["schemas"]["ApplicationStatus"];
             /** Links */
             links?: components["schemas"]["AppLinkTemplate"][];
+            /** Tools */
+            tools?: components["schemas"]["AppToolSummary"][];
+        };
+        /** AppToolCallRequest */
+        AppToolCallRequest: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * AppToolCallResult
+         * @description What one app-tool call answers (§5): the text the model reads, and the
+         *     card the user sees, when the app drew one.
+         */
+        AppToolCallResult: {
+            /** Text */
+            text: string;
+            card?: components["schemas"]["AppCardRecord"] | null;
+        };
+        /**
+         * AppToolSpec
+         * @description One tool an application declares in its `octopus.json`
+         *     (app-tools-and-cards.md §3): the agent calls it by name, and the app's
+         *     backend answers at `endpoint`, which is always under `api/`.
+         */
+        AppToolSpec: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+            /** Endpoint */
+            endpoint: string;
+        };
+        /**
+         * AppToolSummary
+         * @description One of an app's tools as an agent sees it (§4): `name` is the app's
+         *     own, `qualified` the name it has in the `apps` namespace.
+         */
+        AppToolSummary: {
+            /** Name */
+            name: string;
+            /** Qualified */
+            qualified: string;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
         };
         /**
          * ApplicationBackend
@@ -2935,6 +3142,58 @@ export interface components {
         CancelDelegationRequest: {
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * CardAction
+         * @description A button. Exactly one of `open` (a page beside the chat), `full` (the
+         *     same at full width) or `send` (the user's next message).
+         */
+        CardAction: {
+            /** Label */
+            label: string;
+            /** Open */
+            open?: string | null;
+            /** Full */
+            full?: string | null;
+            /** Send */
+            send?: string | null;
+        };
+        /** CardField */
+        CardField: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** CardItem */
+        CardItem: {
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Target */
+            target?: string | null;
+        };
+        /** CardProgress */
+        CardProgress: {
+            /** Value */
+            value?: number | null;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+        };
+        /** CardStatus */
+        CardStatus: {
+            /** Label */
+            label: string;
+            /**
+             * Tone
+             * @default ok
+             * @enum {string}
+             */
+            tone: "ok" | "warn" | "error" | "busy";
         };
         /** CodexLoginCancelRequest */
         CodexLoginCancelRequest: {
@@ -5119,6 +5378,42 @@ export interface operations {
             };
         };
     };
+    update_app_card_apps__app_id__octopus_cards__card_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppCardUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppCardRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_app_agents_apps__app_id__agent_agents_get: {
         parameters: {
             query?: never;
@@ -5361,6 +5656,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_session_app_tool_api_sessions__session_id__apps__app_ref__tools__tool__post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+                app_ref: string;
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppToolCallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppToolCallResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_cards_api_sessions__session_id__cards_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppCardRecord"][];
                 };
             };
             /** @description Validation Error */

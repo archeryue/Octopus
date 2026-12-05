@@ -7,6 +7,14 @@
     in the conversation as a card. The user's click opens it beside the chat;
     the agent never moves the user's screen.
 
+  - `<app>__<tool>(...)` — one per tool an app declares in its
+    `octopus.json` and runs on its backend (app-tools-and-cards.md §4). These
+    are not decorated functions: the namespace lists them per call from the
+    session's account, so a tool appears the turn after its app declares it
+    and is never offered to another account. The answer is JSON `{"text",
+    "card"}` — the text is for the model, the card is what the conversation
+    draws and the app may update after the call.
+
 An agent can find and point at apps, not make them: building one is the
 Applications page's job (applications.md), with its own session and brief.
 
@@ -34,6 +42,8 @@ if str(_REPO_ROOT) not in sys.path:
 
 import httpx  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
+from mcp.types import TextContent  # noqa: E402
+from mcp.types import Tool as MCPTool  # noqa: E402
 
 from . import _host  # noqa: E402
 
@@ -44,9 +54,37 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("octopus-apps")
-
 _TIMEOUT = 15.0
+# A tool call waits for the app's backend to start (once) and then up to 60 s
+# for the tool itself (app_tools.CALL_TIMEOUT); this is that, with room.
+_CALL_READ_TIMEOUT = 150.0
+
+
+class _AppsMCP(FastMCP):
+    """`list` and `open`, plus the tools of the account's apps, which are
+    data rather than decorated functions — so listing and calling them are
+    the two places this differs from every other namespace."""
+
+    async def list_tools(self) -> list[MCPTool]:
+        tools = await super().list_tools()
+        for app in await _apps_async():
+            for t in app.get("tools") or []:
+                tools.append(
+                    MCPTool(
+                        name=t["qualified"],
+                        description=f"[{app['name']} app] {t['description']}",
+                        inputSchema=t["input_schema"],
+                    )
+                )
+        return tools
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        if self._tool_manager.get_tool(name) is not None or "__" not in name:
+            return await super().call_tool(name, arguments)
+        return [TextContent(type="text", text=await _call_app_tool(name, arguments or {}))]
+
+
+mcp = _AppsMCP("octopus-apps")
 
 
 def _context() -> tuple[str, str, dict[str, str]] | None:
@@ -75,6 +113,48 @@ def _error(resp: httpx.Response, what: str) -> str:
     return f"Error ({resp.status_code}) trying to {what}: {detail}"
 
 
+async def _apps_async() -> list[dict[str, Any]]:
+    """The session's apps, for listing their tools; none when this call has
+    no session or Octopus can't say — a namespace that can still `list` and
+    `open` is better than one that fails to list at all."""
+    if not _host.resolve("OCTOPUS_SESSION_ID"):
+        return []  # a listing outside any turn: nothing to scope apps to
+    ctx = _context()
+    if ctx is None:
+        return []
+    api, sid, hdrs = ctx
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            r = await client.get(f"{api}/api/sessions/{sid}/apps", headers=hdrs)
+    except httpx.HTTPError as e:
+        logger.warning("listing app tools failed: %s", e)
+        return []
+    if r.status_code != 200:
+        logger.warning("listing app tools: %s %s", r.status_code, r.text[:200])
+        return []
+    return r.json()
+
+
+async def _call_app_tool(name: str, arguments: dict[str, Any]) -> str:
+    ctx = _context()
+    if ctx is None:
+        return _host.NO_SCOPE
+    api, sid, hdrs = ctx
+    app_ref = name.split("__", 1)[0]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(_TIMEOUT, read=_CALL_READ_TIMEOUT)) as client:
+            r = await client.post(
+                f"{api}/api/sessions/{sid}/apps/{app_ref}/tools/{name}",
+                json={"arguments": arguments},
+                headers=hdrs,
+            )
+    except httpx.HTTPError as e:
+        return f"Error: failed to reach Octopus to run {name}: {e}"
+    if r.status_code != 200:
+        return _error(r, f"run {name}")
+    return json.dumps(r.json(), ensure_ascii=False)
+
+
 def _describe(app: dict[str, Any]) -> str:
     head = f"[{app['id']}] {app['name']}"
     if app.get("status") != "ready":
@@ -89,6 +169,9 @@ def _describe(app: dict[str, Any]) -> str:
             lines.append(f"    page: {link['target']}{describe}")
     else:
         lines.append("    pages: front page only (it declares no others)")
+    for t in app.get("tools") or []:
+        summary = (t.get("description") or "").strip().splitlines()
+        lines.append(f"    tool: mcp__apps__{t['qualified']}" + (f" — {summary[0][:160]}" if summary else ""))
     return "\n".join(lines)
 
 
@@ -102,7 +185,8 @@ def list_apps() -> str:
     (e.g. `#/note/{path}` → `#/note/projects%2Foctopus.md`).
 
     Returns:
-        One block per app: `[id] name`, its description, and its pages.
+        One block per app: `[id] name`, its description, its pages, and the
+        tools it offers (each callable directly as `mcp__apps__<app>__<tool>`).
     """
     ctx = _context()
     if ctx is None:

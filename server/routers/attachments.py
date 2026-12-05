@@ -30,7 +30,7 @@ from fastapi import (
 )
 from fastapi.responses import Response
 
-from ..artifacts import record_upload
+from ..artifacts import announce, record_upload
 from ..attachments import (
     MAX_FILE_BYTES,
     AttachmentError,
@@ -103,7 +103,7 @@ async def upload_attachment(
     # Every upload is an artifact (apps-in-the-conversation.md §6.2), made in
     # the request that saves the file so the two cannot disagree.
     session = session_manager.get_session(session_id, user_id)
-    await record_upload(
+    artifact = await record_upload(
         session_manager.db,
         owner=owner,
         session_id=session_id,
@@ -112,6 +112,7 @@ async def upload_attachment(
         filename=record.filename,
         path=record.path,
     )
+    await announce(session_manager, artifact)
 
     width, height = dimensions_of(content[:HEADER_BYTES], record.mime_type)
     return AttachmentMetadata(

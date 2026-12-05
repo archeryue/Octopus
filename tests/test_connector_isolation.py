@@ -298,8 +298,11 @@ def _state_in(module) -> list[str]:
             continue
         if name == "annotations" and type(value).__name__ == "_Feature":
             continue
-        if name == "mcp" and type(value).__name__ == "FastMCP":
-            continue  # the server itself: registered tools, no per-call data
+        if name == "mcp" and any(c.__name__ == "FastMCP" for c in type(value).__mro__):
+            # The server itself: registered tools, no per-call data. A
+            # subclass counts (`apps` lists an app's tools per call, holding
+            # nothing between calls).
+            continue
         if hasattr(value, "cache_info"):
             # A cached function is state of the module that defines it; one
             # imported from elsewhere (urllib's `urlsplit`) is not this one's.

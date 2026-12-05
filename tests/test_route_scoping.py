@@ -98,6 +98,10 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ),
     ("POST", "/apps/{app_id}/agent/ask"): "scoped by `_viewer`",
     ("POST", "/apps/{app_id}/agent/chat"): "scoped by `_viewer`",
+    ("PUT", "/apps/{app_id}/octopus/cards/{card_id}"): (
+        "scoped by `_viewer`; the card must also be this app's, and the "
+        "viewer's unless the caller is the app's own scoped token"
+    ),
     # The deploy pipeline's two (deploy-pipeline.md §7.3). They belong to the
     # instance, not to an account, and answer only the deploy token — which
     # `test_admin_routes_answer_only_the_deploy_token` below holds every

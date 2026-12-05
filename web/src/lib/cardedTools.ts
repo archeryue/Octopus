@@ -1,4 +1,5 @@
 import type { Message } from "../stores/sessionStore";
+import { appToolName, resultShownByCard } from "./appCard";
 import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "./appLink";
 
 export const BG_RUN_TOOL = "mcp__bg__run";
@@ -21,16 +22,29 @@ export const CARDED_TOOLS: ReadonlySet<string> = new Set([
   ARTIFACTS_PUBLISH_TOOL,
 ]);
 
-/** The tool_use ids, among `messages`, of calls to a carded tool — whose
- *  results are therefore shown by the card, not as a row of their own. A
- *  result whose call is not among the messages held (it is on an older page
- *  not yet loaded) is not in the set, so it shows as a row until its call
- *  arrives with its card. */
+/** The tool_use ids, among `messages`, of calls whose results are shown by
+ *  their card, not as a row of their own: every call to a carded tool, and
+ *  a call to an app's tool (`mcp__apps__<app>__<tool>`,
+ *  app-tools-and-cards.md §6) whose result drew a card or failed — one
+ *  answered with text alone keeps its row, because then the text is the
+ *  only thing showing what happened. A result whose call is not among the
+ *  messages held (it is on an older page not yet loaded) is not in the set,
+ *  so it shows as a row until its call arrives with its card. */
 export function cardedResultIds(messages: readonly Message[]): ReadonlySet<string> {
   const ids = new Set<string>();
+  let results: Map<string, Message> | null = null;
   for (const m of messages) {
-    if (m.type === "tool_use" && m.tool_use_id && m.tool_name && CARDED_TOOLS.has(m.tool_name)) {
+    if (m.type !== "tool_use" || !m.tool_use_id || !m.tool_name) continue;
+    if (CARDED_TOOLS.has(m.tool_name)) {
       ids.add(m.tool_use_id);
+    } else if (appToolName(m.tool_name)) {
+      if (results === null) {
+        results = new Map();
+        for (const r of messages) {
+          if (r.type === "tool_result" && r.tool_use_id) results.set(r.tool_use_id, r);
+        }
+      }
+      if (resultShownByCard(results.get(m.tool_use_id))) ids.add(m.tool_use_id);
     }
   }
   return ids;
