@@ -98,6 +98,14 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ),
     ("POST", "/apps/{app_id}/agent/ask"): "scoped by `_viewer`",
     ("POST", "/apps/{app_id}/agent/chat"): "scoped by `_viewer`",
+    ("GET", "/apps/{app_id}/connectors"): (
+        "scoped by `_viewer`; lists only the installations of the app's owner "
+        "that are enabled for it"
+    ),
+    ("POST", "/apps/{app_id}/connectors/{installation_id}/actions/{name}"): (
+        "scoped by `_viewer`; the installation must be enabled for the app, and "
+        "the action runs as the app's owner"
+    ),
     ("PUT", "/apps/{app_id}/octopus/cards/{card_id}"): (
         "scoped by `_viewer`; the card must also be this app's, and the "
         "viewer's unless the caller is the app's own scoped token"

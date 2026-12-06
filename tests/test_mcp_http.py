@@ -231,6 +231,13 @@ class TestServedToolCalls:
         """
         for name, server in mcp_http.build_servers(fresh=True).items():
             tools = server._tool_manager._tools
+            if name == "actions":
+                # Every tool is data, listed and dispatched per call by its
+                # own async `list_tools` / `call_tool` (endlexapi-connector.md
+                # §4) — nothing registered, so nothing to run on the loop.
+                assert not tools
+                assert type(server).call_tool is not type(server).__mro__[1].call_tool
+                continue
             assert tools, f"{name} registered no tools"
             for tool_name, tool in tools.items():
                 assert tool.is_async, f"mcp__{name}__{tool_name} runs on the loop"

@@ -181,7 +181,10 @@ async def handle_client_message(
         question_id = data.get("question_id")
         answers = data.get("answers")
         if question_id and isinstance(answers, list):
-            ok = await session_manager.answer_question(session_id, question_id, answers)
+            # Only a person's bearer opens the socket (`browser_user_for`).
+            ok = await session_manager.answer_question(
+                session_id, question_id, answers, by_person=True
+            )
             if not ok:
                 await send({
                     "type": "error",

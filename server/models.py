@@ -712,16 +712,110 @@ class UpdateCredentialRequest(BaseModel):
 # returned.
 
 
+class ConnectorCredentialField(BaseModel):
+    """One value a `fields` connector asks for (endlexapi-connector.md §3)."""
+
+    name: str
+    label: str
+    secret: bool = False  # stored encrypted, never sent back
+    default: str | None = None
+    url: bool = False  # https://, or http:// on a loopback host
+    help: str | None = None
+
+
+class ConnectorActionInfo(BaseModel):
+    """A host-executed action of a connector kind (§2)."""
+
+    name: str
+    description: str
+    confirm: bool = False  # runs only on a person's explicit yes
+
+
 class ConnectorCatalogEntry(BaseModel):
     kind: str
     display_name: str
     category: str
     allows_multiple: bool
-    available: bool  # OAuth client id + secret configured (in-app or env)
+    # Connectable: an OAuth kind with its client configured (in-app or env),
+    # or a `fields` kind, which needs nothing install-wide.
+    available: bool
     scopes: list[str] = []  # OAuth scopes requested at sign-in
     custom: bool = False  # user-defined (deletable) vs built-in
     setup_url: str | None = None  # provider's app-registration page
     setup_steps: list[str] = []  # in-app "how to register" guidance
+    auth: Literal["oauth", "fields"] = "oauth"
+    credential_fields: list[ConnectorCredentialField] = []
+    actions: list[ConnectorActionInfo] = []
+
+
+class ConnectorFieldsInstallRequest(BaseModel):
+    """Install a `fields` connector: its values, checked before they are
+    stored."""
+
+    kind: str = Field(min_length=1)
+    label: str | None = None
+    fields: dict[str, str]
+
+
+class ConnectorFieldsUpdateRequest(BaseModel):
+    """Replace an installation's values. A field left empty keeps its stored
+    value, which is how a secret is kept without being sent back."""
+
+    fields: dict[str, str]
+
+
+class ConnectorFieldsResponse(BaseModel):
+    """An installation's non-secret values, to prefill the replace form."""
+
+    fields: dict[str, str]
+
+
+class ConnectorActionSpec(BaseModel):
+    """An action as a caller needs it to call it: with its input schema."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    confirm: bool = False
+
+
+class AppConnectorsResponse(BaseModel):
+    """The installations an application may use (endlexapi-connector.md §6)."""
+
+    installation_ids: list[str]
+
+
+class SetAppConnectorsRequest(BaseModel):
+    installation_ids: list[str]
+
+
+class AppConnectorInfo(BaseModel):
+    """One installation as an application sees it: what it is and what it can
+    run. No credential, ever."""
+
+    id: str
+    kind: str
+    label: str
+    needs_reconnect: bool = False
+    actions: list[ConnectorActionSpec] = []
+
+
+class ConnectorActionRequest(BaseModel):
+    args: dict[str, Any] = {}
+    # The question id of a confirmation, for an agent's `confirm` action.
+    confirmation: str | None = None
+
+
+class ConnectorActionResponse(BaseModel):
+    text: str
+
+
+class ConnectorConfirmationRequest(BaseModel):
+    args: dict[str, Any] = {}
+
+
+class ConnectorConfirmationResponse(BaseModel):
+    question_id: str
 
 
 class CustomConnectorCreateRequest(BaseModel):

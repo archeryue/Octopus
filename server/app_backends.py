@@ -104,6 +104,9 @@ def script_env(
         # Where the app sends a new version of a card it drew
         # (app-tools-and-cards.md §7): `PUT $OCTOPUS_CARDS_API/<card_id>`.
         "OCTOPUS_CARDS_API": f"{get_runtime().callback_base(tenant)}/apps/{app_id}/octopus/cards",
+        # Where it runs its enabled connectors' actions
+        # (endlexapi-connector.md §6), with the same token.
+        "OCTOPUS_CONNECTORS_API": f"{get_runtime().callback_base(tenant)}/apps/{app_id}/connectors",
         "OCTOPUS_APP_TOKEN": app_scope_token(app_id),
     }
     if port is not None:

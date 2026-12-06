@@ -1,7 +1,7 @@
 # Connectors — setup
 
-Connectors let an agent call third-party accounts (GitHub, Gmail, or any
-OAuth2 API you define) as tools. Everything here is doable **from the browser**
+Connectors let an agent call third-party accounts (GitHub, Gmail, EndlexAPI,
+or any OAuth2 API you define) as tools. Everything here is doable **from the browser**
 — no server shell, env, or filesystem access required — so it works when you
 reach Octopus remotely (e.g. via a tunnel).
 
@@ -71,6 +71,42 @@ The agent gets one tool, `mcp__<kind>_<id>__request(method, path, query?,
 body?)`, that calls `{api_base}{path}` with the stored token attached. Remove a
 custom connector anytime with the **×** in the catalog (this also deletes its
 installations + stored creds).
+
+## EndlexAPI (a service token, not OAuth)
+
+EndlexAPI — the deploy and rollback console for the Endlex sites — is a
+connector whose installation is typed into a form rather than signed into
+(design: [`plans/endlexapi-connector.md`](plans/endlexapi-connector.md)). It
+sits behind Cloudflare Access, so Octopus presents an Access **service token**:
+
+1. Cloudflare Zero Trust → Access → Service Auth → **Create service token**.
+   Copy the Client ID and Client Secret (the secret is shown once).
+2. On the Access application that protects the console, add a policy with the
+   action **Service Auth** whose rule includes exactly that token.
+3. Catalog → EndlexAPI → **Connect**: the console URL (default
+   `https://api.endlex.ai`), the Client ID and the Client Secret. Octopus calls
+   `GET /apps` with them before saving; a 403 means the policy does not admit
+   the token yet. The values are stored encrypted for your account; the secret
+   is never shown again.
+4. Enable it on an agent (Agent settings → Connectors) and/or on an
+   application (the plug button in the app's header).
+
+What an agent gets: `list_apps`, `versions`, `logs`, `deploy`, `switch`,
+`rollback` (as `mcp__endlexapi_<id>__<action>`). They run **in Octopus**, not
+in the tool: the credentials never reach a tool or an app. `switch` and
+`rollback` ask you first, in the conversation, in words Octopus writes from
+the arguments — only your click on **Confirm** runs them; Cancel, typing
+"Confirm", the auto-answer, or another agent answering does nothing. A
+scheduled run therefore never switches anything.
+
+An application uses the same actions at `connectors/…` relative to its page
+(or `$OCTOPUS_CONNECTORS_API` from its backend). Its page may run `switch` and
+`rollback`; its backend may not, because an agent can reach a backend through
+the app's tools.
+
+To rotate the token, hover the installation and use the key button (or
+**Reconnect** once it is refused): enter the new values; an empty secret keeps
+the stored one.
 
 ## Env-var fallback (operators with server access)
 

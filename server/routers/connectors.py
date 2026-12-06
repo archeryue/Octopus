@@ -21,13 +21,22 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import HTMLResponse
 
 from ..auth import verify_token
+from ..connector_actions import ActionRefused, get_actions
 from ..connector_manager import ConnectorError, ConnectorManager, ConnectorUnavailable
 from ..connectors.oauth import ConnectorLoginError, ConnectorLoginManager
-from ..deps import OperatorUser, ScopeUser, SessionMgr
+from ..deps import CallerScope, OperatorUser, ScopeUser, SessionMgr
 from ..models import (
     AgentConnectorsResponse,
+    ConnectorActionRequest,
+    ConnectorActionResponse,
+    ConnectorActionSpec,
     ConnectorCatalogEntry,
+    ConnectorConfirmationRequest,
+    ConnectorConfirmationResponse,
     ConnectorDisconnectResponse,
+    ConnectorFieldsInstallRequest,
+    ConnectorFieldsResponse,
+    ConnectorFieldsUpdateRequest,
     ConnectorInstallationInfo,
     ConnectorOAuthCancelRequest,
     ConnectorOAuthClientInfo,
@@ -235,6 +244,11 @@ async def oauth_start(
     connector = await mgr.get(req.kind)
     if connector is None:
         raise HTTPException(status_code=404, detail=f"unknown connector: {req.kind}")
+    if connector.auth != "oauth":
+        raise HTTPException(
+            status_code=400,
+            detail=f"{req.kind} connects with typed credentials, not a sign-in",
+        )
     creds = await mgr.resolve_client_creds(req.kind)
     if creds is None:
         raise HTTPException(
@@ -350,6 +364,181 @@ async def oauth_cancel(
     pl = _login_mgr.get(req.login_id)
     if pl is not None and pl.user_id == user_id:
         _login_mgr.cancel(req.login_id)
+
+
+# --- installs with typed credentials (endlexapi-connector.md §3) ----------
+
+
+@router.post(
+    "/install",
+    response_model=ConnectorInstallationInfo,
+    status_code=status.HTTP_201_CREATED,
+)
+async def install_fields(
+    req: ConnectorFieldsInstallRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Connect a `fields` kind: the values are checked against the service,
+    then stored encrypted for this account. A person's to do — an agent's tool
+    call cannot install credentials."""
+    if caller is not None:
+        raise HTTPException(status_code=403, detail="installing a connector is the user's to do")
+    try:
+        row = await _require_manager().install_fields(
+            kind=req.kind, fields=req.fields, label=req.label, user_id=user_id
+        )
+    except ConnectorError as e:
+        raise _http_error(e)
+    return _to_info(row)
+
+
+@router.get("/{installation_id}/fields", response_model=ConnectorFieldsResponse)
+async def get_fields(
+    installation_id: str,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """The installation's non-secret values, to prefill the form that replaces
+    them. Secrets are never returned."""
+    if caller is not None:
+        raise HTTPException(status_code=403, detail="the user's, not an agent's")
+    mgr = _require_manager()
+    try:
+        inst = await mgr.get_installation(installation_id, user_id)
+        if inst is None:
+            raise ConnectorError("connector installation not found")
+        connector = await mgr.get(inst["kind"])
+        if connector is None:
+            raise ConnectorError(f"unknown connector kind: {inst['kind']}")
+        values = await mgr.get_fields(installation_id, user_id)
+    except ConnectorError as e:
+        raise _http_error(e)
+    return ConnectorFieldsResponse(fields=mgr.public_fields(connector, values))
+
+
+@router.put("/{installation_id}/fields", response_model=ConnectorInstallationInfo)
+async def update_fields(
+    installation_id: str,
+    req: ConnectorFieldsUpdateRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Replace the values (a rotated token) after the same check."""
+    if caller is not None:
+        raise HTTPException(status_code=403, detail="the user's, not an agent's")
+    try:
+        row = await _require_manager().update_fields(installation_id, req.fields, user_id)
+    except ConnectorError as e:
+        raise _http_error(e)
+    return _to_info(row)
+
+
+# --- host-executed actions (endlexapi-connector.md §2, §5) ------------------
+
+
+def action_spec(action) -> ConnectorActionSpec:
+    return ConnectorActionSpec(
+        name=action.name,
+        description=action.description,
+        input_schema=action.input_schema,
+        confirm=action.confirm,
+    )
+
+
+def _agent_scope(caller, installation_id: str):
+    """An agent may act only through the installation its tool entry was
+    minted for — an id is not enough to use another of its owner's."""
+    if caller.installation_id != installation_id:
+        raise HTTPException(
+            status_code=403, detail="this tool call is not for that connector installation"
+        )
+
+
+@router.get(
+    "/{installation_id}/actions", response_model=list[ConnectorActionSpec]
+)
+async def list_actions(
+    installation_id: str,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """What this installation's kind can do — the `actions` MCP namespace
+    lists an agent's tools from it."""
+    if caller is not None:
+        _agent_scope(caller, installation_id)
+    mgr = _require_manager()
+    inst = await mgr.get_installation(installation_id, user_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail="connector installation not found")
+    connector = await mgr.get(inst["kind"])
+    return [action_spec(a) for a in (connector.actions if connector else ())]
+
+
+@router.post(
+    "/{installation_id}/actions/{name}/confirmations",
+    response_model=ConnectorConfirmationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def request_confirmation(
+    installation_id: str,
+    name: str,
+    req: ConnectorConfirmationRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Ask the user, in the calling turn's session, whether to run this call.
+    The question is worded here, from the action and its arguments. Only an
+    agent's call needs one; a person's own call is its own confirmation."""
+    if caller is None:
+        raise HTTPException(status_code=400, detail="only an agent's call needs a confirmation")
+    _agent_scope(caller, installation_id)
+    try:
+        qid = await get_actions().request_confirmation(
+            installation_id=installation_id,
+            name=name,
+            args=req.args,
+            session_id=caller.session_id,
+            user_id=user_id,
+        )
+    except ActionRefused as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return ConnectorConfirmationResponse(question_id=qid)
+
+
+@router.post(
+    "/{installation_id}/actions/{name}", response_model=ConnectorActionResponse
+)
+async def run_action(
+    installation_id: str,
+    name: str,
+    req: ConnectorActionRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Run one action. An agent's `confirm` action needs `confirmation`: the
+    question id of a confirmation its user answered with Confirm."""
+    if caller is not None:
+        _agent_scope(caller, installation_id)
+    try:
+        text = await get_actions().run(
+            installation_id=installation_id,
+            name=name,
+            args=req.args,
+            user_id=user_id,
+            caller="agent" if caller is not None else "person",
+            session_id=caller.session_id if caller is not None else None,
+            confirmation=req.confirmation,
+        )
+    except ActionRefused as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return ConnectorActionResponse(text=text)
 
 
 # --- installation management ----------------------------------------------

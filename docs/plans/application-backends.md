@@ -100,6 +100,7 @@ Both scripts run with `cwd` = the code directory and this environment:
 | `APP_DATA_DIR` | the data directory; create it if you need it |
 | `APP_RUNTIME_DIR` | where to install dependencies |
 | `PORT` | **start.sh only** — the port to bind on 127.0.0.1 |
+| `OCTOPUS_CONNECTORS_API` | where the backend runs its enabled connectors' actions, with `X-Octopus-App-Token` ([`endlexapi-connector.md`](endlexapi-connector.md) §6) |
 
 Plus a minimal inherited environment: `PATH`, `HOME`, `LANG`, and nothing else
 from the server process. The server's own environment holds the Octopus auth

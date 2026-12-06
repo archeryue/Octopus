@@ -9,10 +9,19 @@ from __future__ import annotations
 
 # Kind modules self-register on import.
 from . import (
+    endlexapi,  # noqa: E402,F401  (endlexapi-connector.md)
     github,  # noqa: E402,F401  (Phase B)
     gmail,  # noqa: E402,F401  (Phase C)
 )
-from .base import MAX_TOOL_NAME_LEN, ConnectorBase, ConnectorInstallation, HealthStatus
+from .base import (
+    MAX_TOOL_NAME_LEN,
+    ActionError,
+    ConnectorAction,
+    ConnectorBase,
+    ConnectorInstallation,
+    CredentialField,
+    HealthStatus,
+)
 from .oauth import (
     ConnectorLoginError,
     ConnectorLoginManager,
@@ -23,7 +32,10 @@ from .oauth import (
 from .registry import KIND_REGISTRY, all_connectors, get_connector, register
 
 __all__ = [
+    "ActionError",
+    "ConnectorAction",
     "ConnectorBase",
+    "CredentialField",
     "ConnectorInstallation",
     "HealthStatus",
     "MAX_TOOL_NAME_LEN",

@@ -200,6 +200,26 @@ class PendingQuestion:
     questions: list[dict[str, Any]]
 
 
+@dataclass(frozen=True)
+class QuestionOutcome:
+    """How a question was answered, beside the text the model reads.
+
+    The text cannot tell a click on "Confirm" from someone typing the word,
+    nor the user from the auto-answer, nor a person from a parent agent
+    answering its delegate's question. A host-side confirmation has to
+    (endlexapi-connector.md §5), so the answer is recorded structurally too.
+    """
+
+    # Per question: the option labels selected, or None when it was answered
+    # with free text (or not at all).
+    selected: tuple[tuple[str, ...] | None, ...]
+    # The session-level timeout answered, not anybody.
+    auto: bool
+    # A person's bearer submitted it — the browser, by REST or the socket. An
+    # agent (an MCP scope bearer, or a parent answering its delegate) is not.
+    by_person: bool
+
+
 @dataclass
 class Session:
     id: str
@@ -295,6 +315,9 @@ class Session:
     # hack that exposed us to the CLI's premature-exit bug.
     _pending_question_events: dict[str, asyncio.Event] = field(default_factory=dict, repr=False)
     _pending_question_answers: dict[str, str] = field(default_factory=dict, repr=False)
+    # question_id -> how it was answered (QuestionOutcome), for host-side
+    # confirmations. Cleared with the answers.
+    _question_outcomes: dict[str, QuestionOutcome] = field(default_factory=dict, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _pending_queue: list[QueuedPrompt] = field(default_factory=list, repr=False)
     # Steers: messages typed while THIS turn is running, to be handed to the

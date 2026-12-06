@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS connector_installations (
     id TEXT PRIMARY KEY,                   -- 12-char hex
     kind TEXT NOT NULL,                    -- 'gmail' | 'github' | …
     label TEXT NOT NULL,                   -- 'archeryue7@gmail.com'
-    auth_type TEXT NOT NULL,               -- 'oauth' | 'api_key'
+    auth_type TEXT NOT NULL,               -- 'oauth' | 'api_key' (typed fields)
     external_account_id TEXT,              -- email / github "login:id" / workspace id
     scopes TEXT,                           -- JSON list of granted OAuth scopes
     enable_by_default INTEGER NOT NULL DEFAULT 0,  -- unused: never applied, removed from the API (multi-tenancy-gaps.md C8)
@@ -392,6 +392,18 @@ CREATE TABLE IF NOT EXISTS applications (
     -- are the install's `apps/<slug>/`, not a directory of the account's, and
     -- it has no build session. NULL for an ordinary, agent-built app.
     bundled TEXT
+);
+
+-- APPLICATION-scoped connector enablement (endlexapi-connector.md §6): a row
+-- means "this application may run this installation's actions". The owner
+-- enables it, as for an agent; both sides cascade.
+CREATE TABLE IF NOT EXISTS app_connectors (
+    app_id TEXT NOT NULL,
+    installation_id TEXT NOT NULL,
+    PRIMARY KEY (app_id, installation_id),
+    FOREIGN KEY (app_id) REFERENCES applications(id) ON DELETE CASCADE,
+    FOREIGN KEY (installation_id) REFERENCES connector_installations(id)
+        ON DELETE CASCADE
 );
 
 -- Artifacts (apps-in-the-conversation.md §6): a named reference to a file a

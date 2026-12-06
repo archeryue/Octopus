@@ -171,9 +171,46 @@ class ConnectorsMixin(DatabaseBase):
         if meta_updates or secret_value is not None:
             await self.conn.commit()
 
+    # --- application-scoped enablement (endlexapi-connector.md §6) ---------
+
+    async def get_app_connector_ids(self, app_id: str) -> list[str]:
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT installation_id FROM app_connectors WHERE app_id = ? "
+            "ORDER BY installation_id",
+            (app_id,),
+        )
+        return [row[0] for row in await cursor.fetchall()]
+
+    async def set_app_connector_ids(self, app_id: str, installation_ids: list[str]) -> None:
+        """Replace an application's enabled installations, in one commit."""
+        await self._ensure_connected()
+        await self.conn.execute("DELETE FROM app_connectors WHERE app_id = ?", (app_id,))
+        await self.conn.executemany(
+            "INSERT OR IGNORE INTO app_connectors (app_id, installation_id) VALUES (?, ?)",
+            [(app_id, iid) for iid in installation_ids],
+        )
+        await self.conn.commit()
+
+    async def get_enabled_connectors_for_app(self, app_id: str) -> list[dict[str, Any]]:
+        """An application's enabled installations — only its owner's, checked
+        again on use as for agents (`ci.user_id IS a.user_id`)."""
+        await self._ensure_connected()
+        cols = ", ".join(f"ci.{c}" for c in self._CONNECTOR_COLS.split(", "))
+        cursor = await self.conn.execute(
+            f"SELECT {cols} FROM connector_installations ci "
+            "JOIN app_connectors ac ON ac.installation_id = ci.id "
+            "JOIN applications a ON a.id = ac.app_id "
+            "WHERE ac.app_id = ? AND ci.user_id IS a.user_id "
+            "ORDER BY ci.created_at",
+            (app_id,),
+        )
+        return [self._row_to_connector(row) for row in await cursor.fetchall()]
+
     async def delete_connector_installation(self, installation_id: str) -> bool:
         await self._ensure_connected()
-        # ON DELETE CASCADE drops the secret row and any agent_connectors links.
+        # ON DELETE CASCADE drops the secret row and any agent_connectors and
+        # app_connectors links.
         cursor = await self.conn.execute(
             "DELETE FROM connector_installations WHERE id = ?", (installation_id,)
         )

@@ -49,6 +49,8 @@ _CONNECTOR_MODULES: dict[str, str] = {
     "github": "server.mcp_servers.connectors.github",
     "gmail": "server.mcp_servers.connectors.gmail",
     "custom": "server.mcp_servers.connectors.custom",
+    # Every kind with host-executed actions (endlexapi-connector.md §4).
+    "actions": "server.mcp_servers.connectors.actions",
 }
 
 # Where a namespace is served. Kept in one place because the harness profiles

@@ -304,6 +304,22 @@ async def viewer_user_id(
 ViewerUser = Annotated[str | None, Depends(viewer_user_id)]
 
 
+async def caller_scope(
+    request: Request,
+    creds: _BearerCreds,
+    token: _QueryToken = None,
+) -> McpScope | None:
+    """The MCP scope this request's bearer proves — a tool call from inside a
+    turn — or None when the bearer is a person's (or, before accounts, the
+    install's). It is how a route tells an agent from the person whose agent
+    it is: answering a confirmation, or running an action that needs one,
+    is the person's to do (endlexapi-connector.md §5)."""
+    return await verified_scope(_presented(request, creds, token))
+
+
+CallerScope = Annotated[McpScope | None, Depends(caller_scope)]
+
+
 async def require_admin(user: CurrentUser) -> dict[str, Any]:
     if not user.get("is_admin"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")

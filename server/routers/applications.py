@@ -36,13 +36,16 @@ from ..applications import (
     resolve_within,
 )
 from ..auth import verify_token
-from ..deps import ScopeUser, SessionMgr
+from ..connector_actions import ActionRefused, get_actions
+from ..deps import CallerScope, ScopeUser, SessionMgr
 from ..models import (
     AppAgentInfo,
     AppAgentReply,
     AppAgentTurnRequest,
     AppCardRecord,
     AppCardUpdate,
+    AppConnectorInfo,
+    AppConnectorsResponse,
     AppConversation,
     AppConversationDetail,
     ApplicationBackend,
@@ -57,7 +60,11 @@ from ..models import (
     AppSummary,
     AppToolCallRequest,
     AppToolCallResult,
+    ConnectorActionRequest,
+    ConnectorActionResponse,
+    ConnectorActionSpec,
     PinOrderRequest,
+    SetAppConnectorsRequest,
 )
 from ..sessions import SessionManager
 from .responses import runtime_file_response
@@ -279,6 +286,64 @@ async def delete_application(
         )
     except ApplicationError as e:
         raise _http_error(e)
+
+
+# ------------------------------------------------------------- connectors
+#
+# Which of its owner's connector installations an application may run actions
+# of (endlexapi-connector.md §6). Enabling is the owner's, like an agent's.
+
+
+@router.get("/{app_id}/connectors", response_model=AppConnectorsResponse)
+async def list_application_connectors(
+    session_manager: SessionMgr,
+    app_id: str,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    try:
+        row = await _get_manager().get_application(app_id, user_id)
+    except ApplicationError as e:
+        raise _http_error(e)
+    return AppConnectorsResponse(
+        installation_ids=await session_manager.db.get_app_connector_ids(row["id"])
+    )
+
+
+@router.put("/{app_id}/connectors", response_model=AppConnectorsResponse)
+async def set_application_connectors(
+    session_manager: SessionMgr,
+    app_id: str,
+    req: SetAppConnectorsRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Replace the app's enabled installations. Each must be the app owner's
+    and of a kind with actions — the only way an app uses a connector. The
+    user's to do: an agent's tool call cannot grant an app a connector."""
+    if caller is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "enabling a connector is the user's to do")
+    db = session_manager.db
+    try:
+        row = await _get_manager().get_application(app_id, user_id)
+    except ApplicationError as e:
+        raise _http_error(e)
+    from ..connectors.custom import resolve_connector
+
+    ids = sorted(set(req.installation_ids))
+    for iid in ids:
+        inst = await db.get_connector_installation(iid, row.get("user_id"))
+        if inst is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"connector installation not found: {iid}")
+        connector = await resolve_connector(db, inst["kind"])
+        if connector is None or not connector.actions:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"{inst['label']} has no actions an application can run",
+            )
+    await db.set_app_connector_ids(row["id"], ids)
+    return AppConnectorsResponse(installation_ids=ids)
 
 
 @router.get("/{app_id}/manifest", response_model=AppManifest)
@@ -812,6 +877,100 @@ async def app_agent_chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ------------------------------------------------------- connector actions
+#
+# An application running its enabled connectors' actions
+# (endlexapi-connector.md §6). Under the app's own path, like `agent/`, so the
+# page reaches it relatively; `connectors/` is a reserved prefix inside an app.
+# Above the catch-all, which would otherwise swallow the GET.
+
+
+async def _connector_caller(request: Request, app_id: str) -> tuple[str, dict]:
+    """("app_backend" | "app_page", the app's row).
+
+    An agent's MCP scope bearer is not a page: it opens `/apps/*` as its owner
+    for other reasons, but here it would turn an agent's call into the owner's
+    own click and skip the confirmation. Agents use their own connector tools.
+    """
+    presented = _presented_token(request)
+    if await deps.verified_scope(presented) is not None and not is_app_scope_token(
+        app_id, request.headers.get("x-octopus-app-token") or presented
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "an agent runs connector actions through its own connector tools",
+        )
+    viewer = await _viewer(request, app_id)
+    try:
+        row = await _get_manager().get_application(
+            app_id, None if viewer == _APP_ITSELF else viewer
+        )
+    except ApplicationError as e:
+        raise _http_error(e)
+    return ("app_backend" if viewer == _APP_ITSELF else "app_page"), row
+
+
+@static_router.get("/apps/{app_id}/connectors", response_model=list[AppConnectorInfo])
+async def list_app_connectors(request: Request, app_id: str):
+    """The installations this app may use, with what each can run."""
+    _caller, row = await _connector_caller(request, app_id)
+    from ..connectors.custom import resolve_connector
+
+    db = deps.get_session_manager().db
+    out: list[AppConnectorInfo] = []
+    for inst in await db.get_enabled_connectors_for_app(row["id"]):
+        connector = await resolve_connector(db, inst["kind"])
+        if connector is None:
+            continue
+        out.append(
+            AppConnectorInfo(
+                id=inst["id"],
+                kind=inst["kind"],
+                label=inst["label"],
+                needs_reconnect=bool(inst.get("needs_reconnect")),
+                actions=[
+                    ConnectorActionSpec(
+                        name=a.name,
+                        description=a.description,
+                        input_schema=a.input_schema,
+                        confirm=a.confirm,
+                    )
+                    for a in connector.actions
+                ],
+            )
+        )
+    return out
+
+
+@static_router.post(
+    "/apps/{app_id}/connectors/{installation_id}/actions/{name}",
+    response_model=ConnectorActionResponse,
+)
+async def run_app_connector_action(
+    request: Request, app_id: str, installation_id: str, name: str, req: ConnectorActionRequest
+):
+    """Run one action of an enabled installation. From the page (the owner),
+    any action; from the backend, not one marked `confirm` — an agent can
+    reach a backend through the app's tools."""
+    caller, row = await _connector_caller(request, app_id)
+    db = deps.get_session_manager().db
+    if installation_id not in await db.get_app_connector_ids(row["id"]):
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "that connector is not enabled for this application"
+        )
+    try:
+        text = await get_actions().run(
+            installation_id=installation_id,
+            name=name,
+            args=req.args,
+            user_id=row.get("user_id"),
+            caller=caller,
+        )
+    except ActionRefused as e:
+        raise HTTPException(e.status_code, e.message)
+    return ConnectorActionResponse(text=text)
 
 
 @static_router.get("/apps/{app_id}")

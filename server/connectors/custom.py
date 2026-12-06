@@ -147,6 +147,11 @@ class CustomConnector(ConnectorBase):
     tools = ("request",)
     is_custom = True
 
+    @property
+    def mcp_namespace(self) -> str:
+        """Every user-defined kind shares the generic `request` module."""
+        return "custom"
+
     def __init__(self, row: dict[str, Any]) -> None:
         self.kind = row["kind"]
         self.display_name = row["display_name"]

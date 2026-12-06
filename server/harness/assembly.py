@@ -201,10 +201,11 @@ def _installation_id(installation: Any) -> str | None:
 
 
 def _connector_namespace(connector: Any) -> str:
-    """Which mount serves this connector. Built-ins have their own module;
-    every user-defined kind is served by the generic one."""
-    kind = getattr(connector, "kind", "") or ""
-    return kind if kind in ("github", "gmail") else "custom"
+    """Which mount serves this connector — the kind says (`mcp_namespace`):
+    a built-in's own module, the generic `actions` one for a kind with
+    host-executed actions, or the generic `request` one for every user-defined
+    kind (endlexapi-connector.md §4)."""
+    return getattr(connector, "mcp_namespace", None) or "custom"
 
 
 def render_memory_blurb(memory_dir: str) -> str:

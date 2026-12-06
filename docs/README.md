@@ -50,6 +50,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [Codex Backend — Tech Plan](plans/codex-backend.md) | shipped | The Codex backend — the second harness, and what having a second one had to prove. |
 | [Connectors — Tech Plan](plans/connectors.md) | shipped | The connector framework: OAuth, per-agent enablement, one MCP namespace per kind. |
 | [Console redesign — the blue workspace UI](plans/console-redesign.md) | shipped | The blue workspace UI — design tokens, the two-level sidebar, and every manage surface as a page rather than a dialog. |
+| [EndlexAPI as a connector — releases from inside Octopus](plans/endlexapi-connector.md) | shipped | EndlexAPI as a connector: typed credentials, host-executed actions, a host-worded confirmation for switch and rollback, and applications using it. |
 | [Harness credential re-authorization (reactive 401 detection)](plans/harness-credential-reauth.md) | shipped | Reactive 401 detection: flag a credential that died mid-turn as `needs_reconnect` and offer re-authorization. |
 | [Harness transient-error retry](plans/harness-transient-retry.md) | shipped | Bounded retry on transient provider failures, kept distinct from auth failures and quota errors. |
 | [Inline steering — and the turn latency that pays for it](plans/inline-steering.md) | shipped | A message typed mid-turn reaches the agent already running, and the held CLI process that makes a turn cheap to start. |

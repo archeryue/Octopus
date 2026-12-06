@@ -4,6 +4,7 @@
  * a popup + status-poll flow (the callback lands on the server, not here). */
 
 import type {
+  AppConnectorsResponse,
   ConnectorCatalogEntry,
   ConnectorInstallationInfo,
   ConnectorOAuthClientInfo,
@@ -75,6 +76,75 @@ export async function cancelConnectorOAuth(
     headers: authHeaders(token),
     body: JSON.stringify({ login_id: loginId }),
   }).catch(() => {});
+}
+
+/** Connect a kind that takes typed credentials (`auth: "fields"`). The server
+ * checks them against the service before it stores them. */
+export async function installFieldsConnector(
+  token: string,
+  kind: string,
+  fields: Record<string, string>,
+  label?: string
+): Promise<ConnectorInstallationInfo> {
+  return json(
+    await fetch(`${API}/api/connectors/install`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ kind, fields, label: label || null }),
+    })
+  );
+}
+
+/** An installation's non-secret values, to prefill the replace form. */
+export async function fetchConnectorFields(
+  token: string,
+  id: string
+): Promise<Record<string, string>> {
+  const r = await json<{ fields: Record<string, string> }>(
+    await fetch(`${API}/api/connectors/${id}/fields`, { headers: authHeaders(token) })
+  );
+  return r.fields;
+}
+
+/** Replace an installation's values. A field left empty keeps what is stored —
+ * which is how a secret is kept without ever being sent back to the form. */
+export async function updateConnectorFields(
+  token: string,
+  id: string,
+  fields: Record<string, string>
+): Promise<ConnectorInstallationInfo> {
+  return json(
+    await fetch(`${API}/api/connectors/${id}/fields`, {
+      method: "PUT",
+      headers: authHeaders(token),
+      body: JSON.stringify({ fields }),
+    })
+  );
+}
+
+/** The installations an application may run actions of. */
+export async function fetchAppConnectors(token: string, appId: string): Promise<string[]> {
+  const r = await json<AppConnectorsResponse>(
+    await fetch(`${API}/api/applications/${appId}/connectors`, {
+      headers: authHeaders(token),
+    })
+  );
+  return r.installation_ids;
+}
+
+export async function setAppConnectors(
+  token: string,
+  appId: string,
+  installationIds: string[]
+): Promise<string[]> {
+  const r = await json<AppConnectorsResponse>(
+    await fetch(`${API}/api/applications/${appId}/connectors`, {
+      method: "PUT",
+      headers: authHeaders(token),
+      body: JSON.stringify({ installation_ids: installationIds }),
+    })
+  );
+  return r.installation_ids;
 }
 
 export async function updateInstallation(

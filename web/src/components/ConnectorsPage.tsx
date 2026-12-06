@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconBolt, IconPlus, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconBolt, IconKey, IconPlus, IconX } from "@tabler/icons-react";
 import {
   cancelConnectorOAuth,
   createCustomConnector,
   deleteCustomConnector,
   deleteInstallation,
   fetchCatalog,
+  fetchConnectorFields,
   fetchInstallations,
   getOAuthClient,
+  installFieldsConnector,
   pollConnectorOAuth,
   setOAuthClient,
   startConnectorOAuth,
+  updateConnectorFields,
 } from "../api/connectors";
+import type { ConnectorInstallationInfo } from "../api";
 import { useSessionStore } from "../stores/sessionStore";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
@@ -31,7 +35,7 @@ type Flow =
   | { kind: "waiting"; loginId: string }
   | { kind: "error"; message: string };
 
-type View = "catalog" | "setup" | "custom";
+type View = "catalog" | "setup" | "custom" | "fields";
 
 const REDIRECT_PATH = "/api/connectors/oauth/callback";
 
@@ -54,6 +58,7 @@ export function ConnectorsPage({
   const installations = useSessionStore((s) => s.connectorInstallations);
   const setInstallations = useSessionStore((s) => s.setConnectorInstallations);
   const removeInstallation = useSessionStore((s) => s.removeConnectorInstallation);
+  const upsertInstallation = useSessionStore((s) => s.upsertConnectorInstallation);
 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("catalog");
@@ -69,6 +74,14 @@ export function ConnectorsPage({
   const [formError, setFormError] = useState<string | null>(null);
   // Shown when a disconnect could not withdraw the grant at the provider.
   const [revokeNotice, setRevokeNotice] = useState<string | null>(null);
+
+  // Typed-credentials form (endlexapi-connector.md §3): a new installation of
+  // `fieldsKind`, or — with `fieldsFor` — replacing an installation's values.
+  const [fieldsKind, setFieldsKind] = useState("");
+  const [fieldsFor, setFieldsFor] = useState<ConnectorInstallationInfo | null>(null);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [fieldsLabel, setFieldsLabel] = useState("");
+  const fieldsEntry = catalog.find((c) => c.kind === fieldsKind);
 
   // Add-custom-connector form.
   const blankCustom = {
@@ -109,6 +122,66 @@ export function ConnectorsPage({
     setClientId("");
     setClientSecret("");
     setCustom({ ...blankCustom });
+    setFieldsFor(null);
+    setFieldValues({});
+    setFieldsLabel("");
+  };
+
+  // --- typed credentials (a service token, an API key) --------------------
+
+  const openFields = (kind: string) => {
+    const entry = catalog.find((c) => c.kind === kind);
+    const defaults: Record<string, string> = {};
+    for (const f of entry?.credential_fields ?? []) {
+      defaults[f.name] = f.secret ? "" : (f.default ?? "");
+    }
+    setFieldsKind(kind);
+    setFieldsFor(null);
+    setFieldValues(defaults);
+    setFieldsLabel("");
+    setFormError(null);
+    setView("fields");
+  };
+
+  const openReplace = async (inst: ConnectorInstallationInfo) => {
+    resetDialog();
+    setFieldsKind(inst.kind);
+    setFieldsFor(inst);
+    setView("fields");
+    setOpen(true);
+    try {
+      setFieldValues(await fetchConnectorFields(token, inst.id));
+    } catch (e) {
+      setFormError((e as Error).message);
+    }
+  };
+
+  const fieldsComplete = (fieldsEntry?.credential_fields ?? []).every(
+    (f) =>
+      // Replacing: an empty secret keeps the stored one.
+      (fieldsFor !== null && f.secret) || (fieldValues[f.name] ?? "").trim() !== ""
+  );
+
+  const saveFields = async () => {
+    setBusy(true);
+    setFormError(null);
+    const values = Object.fromEntries(
+      Object.entries(fieldValues).map(([k, v]) => [k, v.trim()])
+    );
+    try {
+      if (fieldsFor) {
+        upsertInstallation(await updateConnectorFields(token, fieldsFor.id, values));
+      } else {
+        await installFieldsConnector(token, fieldsKind, values, fieldsLabel.trim());
+        setInstallations(await fetchInstallations(token));
+      }
+      resetDialog();
+      setOpen(false);
+    } catch (e) {
+      setFormError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   // --- OAuth install (popup + poll) ---------------------------------------
@@ -339,6 +412,10 @@ export function ConnectorsPage({
                     <button
                       className="btn-connector-reconnect pill bg-warn text-[10.5px] text-white"
                       onClick={() => {
+                        if (inst.auth_type === "api_key") {
+                          openReplace(inst);
+                          return;
+                        }
                         resetDialog();
                         setOpen(true);
                         connect(inst.kind);
@@ -353,8 +430,18 @@ export function ConnectorsPage({
                     connected
                   </span>
                 )}
+                {inst.auth_type === "api_key" && (
+                  <button
+                    className="btn-connector-credentials ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus:opacity-100"
+                    onClick={() => openReplace(inst)}
+                    title="Replace credentials"
+                    aria-label={`Replace the credentials of ${inst.label}`}
+                  >
+                    <IconKey size={15} />
+                  </button>
+                )}
                 <button
-                  className="btn-connector-delete ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100"
+                  className={`btn-connector-delete ${inst.auth_type === "api_key" ? "" : "ml-auto "} inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100`}
                   onClick={() => disconnect(inst.id)}
                   title="Disconnect"
                   aria-label={`Disconnect ${inst.label}`}
@@ -451,7 +538,9 @@ export function ConnectorsPage({
                         size="sm"
                         className="btn-connector-connect"
                         disabled={flow.kind === "waiting" || flow.kind === "starting"}
-                        onClick={() => connect(c.kind)}
+                        onClick={() =>
+                          c.auth === "fields" ? openFields(c.kind) : connect(c.kind)
+                        }
                       >
                         Connect
                       </Button>
@@ -542,6 +631,84 @@ export function ConnectorsPage({
                   onClick={saveSetup}
                 >
                   {busy ? "Saving…" : "Save"}
+                </Button>
+              </div>
+            </>
+          )}
+
+          {view === "fields" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {fieldsFor
+                    ? `Replace the credentials of ${fieldsFor.label}`
+                    : `Connect ${fieldsEntry?.display_name ?? fieldsKind}`}
+                </DialogTitle>
+                <DialogDescription>
+                  Checked against the service before they are saved, then stored
+                  encrypted. A secret is never shown again
+                  {fieldsFor ? " — leave it empty to keep the stored one." : "."}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="connector-fields-form space-y-3">
+                {!fieldsFor &&
+                  fieldsEntry?.setup_steps &&
+                  fieldsEntry.setup_steps.length > 0 && (
+                    <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+                      {fieldsEntry.setup_steps.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                  )}
+                {(fieldsEntry?.credential_fields ?? []).map((f) => (
+                  <div key={f.name} className="space-y-1.5">
+                    <Label htmlFor={`cf-${f.name}`}>{f.label}</Label>
+                    <Input
+                      id={`cf-${f.name}`}
+                      name={f.name}
+                      type={f.secret ? "password" : f.url ? "url" : "text"}
+                      autoComplete={f.secret ? "new-password" : "off"}
+                      placeholder={
+                        f.secret && fieldsFor ? "Leave empty to keep the stored one" : (f.default ?? "")
+                      }
+                      value={fieldValues[f.name] ?? ""}
+                      onChange={(e) =>
+                        setFieldValues((v) => ({ ...v, [f.name]: e.target.value }))
+                      }
+                    />
+                    {f.help && <p className="text-xs text-muted-foreground">{f.help}</p>}
+                  </div>
+                ))}
+                {!fieldsFor && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cf-label">Name (optional)</Label>
+                    <Input
+                      id="cf-label"
+                      placeholder="Defaults to the service's host"
+                      value={fieldsLabel}
+                      onChange={(e) => setFieldsLabel(e.target.value)}
+                    />
+                  </div>
+                )}
+                {formError && (
+                  <p className="connector-fields-error text-sm text-destructive">{formError}</p>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                {fieldsFor ? (
+                  <span />
+                ) : (
+                  <Button variant="ghost" size="sm" onClick={() => setView("catalog")}>
+                    <IconArrowLeft size={14} /> Back
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  className="btn-connector-save-fields"
+                  disabled={busy || !fieldsComplete}
+                  onClick={saveFields}
+                >
+                  {busy ? "Checking…" : fieldsFor ? "Save" : "Connect"}
                 </Button>
               </div>
             </>

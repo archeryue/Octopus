@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
 from ..auth import verify_token
-from ..deps import ScopeUser, SessionMgr
+from ..deps import CallerScope, ScopeUser, SessionMgr
 
 router = APIRouter(prefix="/api/sessions", tags=["questions"])
 
@@ -125,6 +125,7 @@ async def submit_answer(
     session_id: str,
     question_id: str,
     req: SubmitAnswerRequest,
+    caller: CallerScope,
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ) -> dict[str, Any]:
@@ -138,6 +139,10 @@ async def submit_answer(
         session_id,
         question_id,
         [a.model_dump() for a in req.answers],
+        # A person's bearer, not an agent's tool call: an agent answering its
+        # own question must not count as its owner's confirmation (§5 of
+        # endlexapi-connector.md).
+        by_person=caller is None,
     )
     if not ok:
         raise HTTPException(

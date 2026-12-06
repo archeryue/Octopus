@@ -13,8 +13,11 @@ render it into their own MCP config shape (Claude `--mcp-config` JSON, Codex
 from __future__ import annotations
 
 import abc
+import ipaddress
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..oauth_providers import OAuthTokenSet
 from .oauth import ConnectorOAuthProvider
@@ -64,6 +67,77 @@ def render_connectors_blurb(
     )
 
 
+@dataclass(frozen=True)
+class CredentialField:
+    """One value a `fields` kind asks for at install (endlexapi-connector.md
+    §3). `secret` values are stored encrypted with the rest and never come
+    back over the wire; the others are shown in the form when it is reopened."""
+
+    name: str
+    label: str
+    secret: bool = False
+    default: str | None = None
+    # A URL field: `https://`, or `http://` only on a loopback host.
+    url: bool = False
+    help: str | None = None
+
+
+def valid_credential_url(value: str) -> bool:
+    """A URL field's rule: `https://`, or `http://` on a loopback host — a
+    credential sent with it would travel in the clear anywhere else
+    (endlexapi-connector.md §3). No userinfo."""
+    u = urlsplit(value.strip())
+    if not u.hostname or u.username or u.password:
+        return False
+    if u.scheme == "https":
+        return True
+    if u.scheme != "http":
+        return False
+    if u.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(u.hostname).is_loopback
+    except ValueError:
+        return False
+
+
+class ActionError(Exception):
+    """An action that could not run, in words for whoever called it.
+
+    `status` is the HTTP status the host route answers with. `needs_reconnect`
+    marks the installation's credentials as no longer admitted, so the UI asks
+    for new ones (§8)."""
+
+    def __init__(self, message: str, *, status: int = 502, needs_reconnect: bool = False) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.needs_reconnect = needs_reconnect
+
+
+ActionHandler = Callable[[dict[str, str], dict[str, Any]], Awaitable[str]]
+ConfirmText = Callable[[dict[str, str], dict[str, Any]], str]
+
+
+@dataclass(frozen=True)
+class ConnectorAction:
+    """A host-executed operation of a connector kind (endlexapi-connector.md
+    §2). The handler runs in the Octopus process with the installation's
+    decrypted credentials and returns text for the caller. Agents reach it
+    through the `actions` MCP namespace, applications through their own
+    surface; both go through the one host route, which is where the
+    confirmation policy (§5) and ownership are enforced."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    handler: ActionHandler
+    # Runs only on a person's explicit yes for this call.
+    confirm: bool = False
+    # The confirmation question, worded by the host from the arguments.
+    confirm_text: ConfirmText | None = None
+
+
 # Tool names hit the model's 64-char limit; `mcp__<kind>_<6>__` already eats
 # ~13. Keep verbs short, snake_case. Enforced by a test.
 MAX_TOOL_NAME_LEN = 60
@@ -90,6 +164,33 @@ class ConnectorBase(abc.ABC):
     # built-in kinds, whose base is fixed in their MCP module. Handed to the
     # tool by `/token` with the call's own token (multi-tenancy-gaps.md C2).
     api_base: str | None = None
+    # How an installation authenticates: "oauth" (a sign-in popup) or "fields"
+    # (values typed into a form — `credential_fields`; endlexapi-connector.md §3).
+    auth: str = "oauth"
+    credential_fields: tuple[CredentialField, ...] = ()
+    # Host-executed actions (§2). A kind that declares them is served by the
+    # generic `actions` MCP namespace, and its `tools` are these names.
+    actions: tuple[ConnectorAction, ...] = ()
+
+    def action(self, name: str) -> ConnectorAction | None:
+        return next((a for a in self.actions if a.name == name), None)
+
+    @property
+    def mcp_namespace(self) -> str:
+        """Which in-process MCP mount serves this kind: the generic `actions`
+        one for a kind with host-executed actions, the kind's own module when
+        one is mounted (github, gmail), else the generic `request` one."""
+        if self.actions:
+            return "actions"
+        from ..mcp_http import _CONNECTOR_MODULES
+
+        return self.kind if self.kind in _CONNECTOR_MODULES else "custom"
+
+    async def verify_credentials(self, fields: dict[str, str]) -> tuple[str, str]:
+        """A `fields` kind checks its values against the service before they
+        are stored, and returns (external_account_id, label) — the same pair
+        `fetch_external_identity` gives an OAuth kind. Raises ActionError."""
+        raise NotImplementedError
 
     def mcp_key(self, installation: ConnectorInstallation) -> str:
         """The `mcpServers` key for one installation. Includes a short id

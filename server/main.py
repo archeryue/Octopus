@@ -27,6 +27,8 @@ from .applications import application_manager
 from .auth import verify_token
 from .bg_tasks import bg_task_manager
 from .config import settings
+from .connector_actions import ConnectorActions
+from .connector_actions import set_actions as set_connector_actions
 from .connector_manager import ConnectorManager
 from .database import Database
 from .delegations import delegation_manager
@@ -108,7 +110,11 @@ async def lifespan(app: FastAPI):
     schedules._db = db
     schedules._runner = schedule_runner
     agents.set_manager(AgentManager(db))
-    connectors.set_manager(ConnectorManager(db))
+    connector_manager = ConnectorManager(db)
+    connectors.set_manager(connector_manager)
+    # Host-executed connector actions (endlexapi-connector.md §2): the one
+    # place their confirmation policy is enforced, for agents and apps alike.
+    set_connector_actions(ConnectorActions(connector_manager, session_manager))
     applications_router.set_manager(application_manager)
     auth_router.set_db(db)
     # Accounts. Bound like the other managers; `deps.current_user` resolves

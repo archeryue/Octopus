@@ -182,6 +182,7 @@ Every turn injects a small set of stdio MCP servers into the CLI's
 | `ask_agent.py` | `mcp__ask_agent__ask` / `cancel` / `answer` / `list` | Agent-to-agent delegation. `ask(request, name=…, delegation_id=…, files=…)` is bimodal: pass `name` to spawn a fresh child session under the named agent, or pass `delegation_id` to continue a prior delegation in the same child session so the target keeps her transcript across rounds; exactly one id is required. `answer` drains a child's pending question with the parent's chosen label; `cancel` stops a delegation (cascade-cancels descendants); `list` enumerates this session's delegations. Same env-injection + bg-task-style follow-up-turn pattern as `bg`. Design: [`plans/agent-collaboration.md`](plans/agent-collaboration.md). |
 | `connectors/github.py`, `gmail.py` | typed API tools | Built-in connector tools (see Connectors). |
 | `connectors/custom.py` | generic `request(method, path, …)` | One tool for any user-defined OAuth2 API. |
+| `connectors/actions.py` | one tool per action of the installation's kind | Every kind with host-executed actions (EndlexAPI). Lists and runs them through the host route; for a `confirm` action, asks the user first ([`plans/endlexapi-connector.md`](plans/endlexapi-connector.md)). |
 | `connectors/_shared.py` | — | Token fetch+cache, 401→reconnect, 32 KB truncation. |
 
 ### Connector system (`server/connectors/` + `connector_manager.py`)
@@ -200,6 +201,15 @@ Per-kind OAuth client creds live in `connector_oauth_clients`; installations in
 the agent↔installation join is `agent_connectors`; custom kinds in
 `custom_connectors`. The manager handles install upsert, DB→env client-config
 resolution, and server-side token refresh-on-near-expiry behind a per-install lock.
+
+A kind may instead take **typed credentials** (`auth = "fields"`, stored as
+`auth_type='api_key'`) and declare **host-executed actions**
+(`ConnectorBase.actions`; EndlexAPI is the one so far). `connector_actions.py`
+runs them with the decrypted credentials and holds the confirmation policy:
+an agent's `confirm` action needs a host-worded question its user answered with
+a click on Confirm; an application's page (`app_connectors`, enabled by the
+owner) may run any action, its backend none that need confirming
+([`plans/endlexapi-connector.md`](plans/endlexapi-connector.md)).
 
 ### Frontend (`web/src/`)
 

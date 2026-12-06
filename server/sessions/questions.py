@@ -16,6 +16,7 @@ from ..config import settings
 from ..models import MessageContent, MessageRole
 from .base import (
     PendingQuestion,
+    QuestionOutcome,
     Session,
     SessionManagerBase,
     logger,
@@ -101,11 +102,18 @@ class QuestionsMixin(SessionManagerBase):
         session_id: str,
         question_id: str,
         answers: list[dict[str, Any]],
+        *,
+        by_person: bool = False,
     ) -> bool:
         """Called by the frontend (REST or legacy WS) when the user
-        submits answers to the form. Formats them, stores the text,
+        submits answers to the form, and by a parent agent answering its
+        delegate. Formats them, stores the text,
         wakes any waiting MCP-server long-poll via the asyncio.Event,
         persists the chat history entry, and broadcasts the WS event.
+
+        `by_person` is the caller's to assert, and only the routes a person's
+        bearer reaches do (`QuestionOutcome`). It defaults to False so a new
+        caller is an agent until it says otherwise.
         """
         session = self.sessions.get(session_id)
         if not session:
@@ -114,9 +122,36 @@ class QuestionsMixin(SessionManagerBase):
         if pending is None:
             return False
         answer_text = self._format_answers(pending.questions, answers)
-        return await self._deliver_question_answer(
-            session, question_id, answer_text, auto=False
+        outcome = QuestionOutcome(
+            selected=tuple(
+                self._selected_labels(answers[i] if i < len(answers) else {})
+                for i in range(len(pending.questions))
+            ),
+            auto=False,
+            by_person=by_person,
         )
+        return await self._deliver_question_answer(
+            session, question_id, answer_text, auto=False, outcome=outcome
+        )
+
+    @staticmethod
+    def _selected_labels(answer: dict[str, Any]) -> tuple[str, ...] | None:
+        """The labels one answer selected; None when it was free text, which
+        reads the same to the model but is not a click on an option."""
+        if answer.get("text"):
+            return None
+        selected = answer.get("selected") or []
+        if isinstance(selected, str):
+            selected = [selected]
+        return tuple(str(s) for s in selected)
+
+    def question_outcome(self, session_id: str, question_id: str) -> QuestionOutcome | None:
+        """How a question of this session was answered, or None while it is
+        unanswered (or was never this session's)."""
+        session = self.sessions.get(session_id)
+        if session is None:
+            return None
+        return session._question_outcomes.get(question_id)
 
     async def _deliver_question_answer(
         self,
@@ -125,6 +160,7 @@ class QuestionsMixin(SessionManagerBase):
         answer_text: str,
         *,
         auto: bool,
+        outcome: QuestionOutcome | None = None,
     ) -> bool:
         """Common path for both human and timeout-driven answers.
 
@@ -139,6 +175,9 @@ class QuestionsMixin(SessionManagerBase):
         # is currently waiting (e.g. the MCP request retried just now),
         # the answer sits in the answers dict for the next poll.
         session._pending_question_answers[question_id] = answer_text
+        session._question_outcomes[question_id] = outcome or QuestionOutcome(
+            selected=(), auto=auto, by_person=False
+        )
         ev = session._pending_question_events.get(question_id)
         if ev is not None:
             ev.set()

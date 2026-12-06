@@ -416,6 +416,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{app_id}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Application Connectors */
+        get: operations["list_application_connectors_api_applications__app_id__connectors_get"];
+        /**
+         * Set Application Connectors
+         * @description Replace the app's enabled installations. Each must be the app owner's
+         *     and of a kind with actions — the only way an app uses a connector. The
+         *     user's to do: an agent's tool call cannot grant an app a connector.
+         */
+        put: operations["set_application_connectors_api_applications__app_id__connectors_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/applications/{app_id}/manifest": {
         parameters: {
             query?: never;
@@ -531,6 +554,48 @@ export interface paths {
          * @description One question, one answer. The shape a backend script wants.
          */
         post: operations["app_agent_ask_apps__app_id__agent_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/{app_id}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List App Connectors
+         * @description The installations this app may use, with what each can run.
+         */
+        get: operations["list_app_connectors_apps__app_id__connectors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/{app_id}/connectors/{installation_id}/actions/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run App Connector Action
+         * @description Run one action of an enabled installation. From the page (the owner),
+         *     any action; from the backend, not one marked `confirm` — an agent can
+         *     reach a backend through the app's tools.
+         */
+        post: operations["run_app_connector_action_apps__app_id__connectors__installation_id__actions__name__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2197,6 +2262,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connectors/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Fields
+         * @description Connect a `fields` kind: the values are checked against the service,
+         *     then stored encrypted for this account. A person's to do — an agent's tool
+         *     call cannot install credentials.
+         */
+        post: operations["install_fields_api_connectors_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Fields
+         * @description The installation's non-secret values, to prefill the form that replaces
+         *     them. Secrets are never returned.
+         */
+        get: operations["get_fields_api_connectors__installation_id__fields_get"];
+        /**
+         * Update Fields
+         * @description Replace the values (a rotated token) after the same check.
+         */
+        put: operations["update_fields_api_connectors__installation_id__fields_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Actions
+         * @description What this installation's kind can do — the `actions` MCP namespace
+         *     lists an agent's tools from it.
+         */
+        get: operations["list_actions_api_connectors__installation_id__actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/actions/{name}/confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Confirmation
+         * @description Ask the user, in the calling turn's session, whether to run this call.
+         *     The question is worded here, from the action and its arguments. Only an
+         *     agent's call needs one; a person's own call is its own confirmation.
+         */
+        post: operations["request_confirmation_api_connectors__installation_id__actions__name__confirmations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/actions/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Action
+         * @description Run one action. An agent's `confirm` action needs `confirmation`: the
+         *     question id of a confirmation its user answered with Confirm.
+         */
+        post: operations["run_action_api_connectors__installation_id__actions__name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connectors/{installation_id}": {
         parameters: {
             query?: never;
@@ -2782,6 +2958,37 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * AppConnectorInfo
+         * @description One installation as an application sees it: what it is and what it can
+         *     run. No credential, ever.
+         */
+        AppConnectorInfo: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /**
+             * Needs Reconnect
+             * @default false
+             */
+            needs_reconnect: boolean;
+            /**
+             * Actions
+             * @default []
+             */
+            actions: components["schemas"]["ConnectorActionSpec"][];
+        };
+        /**
+         * AppConnectorsResponse
+         * @description The installations an application may use (endlexapi-connector.md §6).
+         */
+        AppConnectorsResponse: {
+            /** Installation Ids */
+            installation_ids: string[];
+        };
         /** AppConversation */
         AppConversation: {
             /** Id */
@@ -3366,6 +3573,57 @@ export interface components {
             message?: string | null;
             credential?: components["schemas"]["CredentialInfo"] | null;
         };
+        /**
+         * ConnectorActionInfo
+         * @description A host-executed action of a connector kind (§2).
+         */
+        ConnectorActionInfo: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
+        /** ConnectorActionRequest */
+        ConnectorActionRequest: {
+            /**
+             * Args
+             * @default {}
+             */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Confirmation */
+            confirmation?: string | null;
+        };
+        /** ConnectorActionResponse */
+        ConnectorActionResponse: {
+            /** Text */
+            text: string;
+        };
+        /**
+         * ConnectorActionSpec
+         * @description An action as a caller needs it to call it: with its input schema.
+         */
+        ConnectorActionSpec: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: unknown;
+            };
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+        };
         /** ConnectorCatalogEntry */
         ConnectorCatalogEntry: {
             /** Kind */
@@ -3395,6 +3653,61 @@ export interface components {
              * @default []
              */
             setup_steps: string[];
+            /**
+             * Auth
+             * @default oauth
+             * @enum {string}
+             */
+            auth: "oauth" | "fields";
+            /**
+             * Credential Fields
+             * @default []
+             */
+            credential_fields: components["schemas"]["ConnectorCredentialField"][];
+            /**
+             * Actions
+             * @default []
+             */
+            actions: components["schemas"]["ConnectorActionInfo"][];
+        };
+        /** ConnectorConfirmationRequest */
+        ConnectorConfirmationRequest: {
+            /**
+             * Args
+             * @default {}
+             */
+            args: {
+                [key: string]: unknown;
+            };
+        };
+        /** ConnectorConfirmationResponse */
+        ConnectorConfirmationResponse: {
+            /** Question Id */
+            question_id: string;
+        };
+        /**
+         * ConnectorCredentialField
+         * @description One value a `fields` connector asks for (endlexapi-connector.md §3).
+         */
+        ConnectorCredentialField: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /**
+             * Secret
+             * @default false
+             */
+            secret: boolean;
+            /** Default */
+            default?: string | null;
+            /**
+             * Url
+             * @default false
+             */
+            url: boolean;
+            /** Help */
+            help?: string | null;
         };
         /**
          * ConnectorDisconnectResponse
@@ -3403,6 +3716,42 @@ export interface components {
         ConnectorDisconnectResponse: {
             /** Revoked */
             revoked: boolean | null;
+        };
+        /**
+         * ConnectorFieldsInstallRequest
+         * @description Install a `fields` connector: its values, checked before they are
+         *     stored.
+         */
+        ConnectorFieldsInstallRequest: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label?: string | null;
+            /** Fields */
+            fields: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * ConnectorFieldsResponse
+         * @description An installation's non-secret values, to prefill the replace form.
+         */
+        ConnectorFieldsResponse: {
+            /** Fields */
+            fields: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * ConnectorFieldsUpdateRequest
+         * @description Replace an installation's values. A field left empty keeps its stored
+         *     value, which is how a secret is kept without being sent back.
+         */
+        ConnectorFieldsUpdateRequest: {
+            /** Fields */
+            fields: {
+                [key: string]: string;
+            };
         };
         /** ConnectorInstallationInfo */
         ConnectorInstallationInfo: {
@@ -4230,6 +4579,11 @@ export interface components {
         };
         /** SetAgentConnectorsRequest */
         SetAgentConnectorsRequest: {
+            /** Installation Ids */
+            installation_ids: string[];
+        };
+        /** SetAppConnectorsRequest */
+        SetAppConnectorsRequest: {
             /** Installation Ids */
             installation_ids: string[];
         };
@@ -5487,6 +5841,76 @@ export interface operations {
             };
         };
     };
+    list_application_connectors_api_applications__app_id__connectors_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnectorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_application_connectors_api_applications__app_id__connectors_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAppConnectorsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnectorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     application_manifest_api_applications__app_id__manifest_get: {
         parameters: {
             query?: {
@@ -5702,6 +6126,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppAgentReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_app_connectors_apps__app_id__connectors_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnectorInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_app_connector_action_apps__app_id__connectors__installation_id__actions__name__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+                installation_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorActionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8875,6 +9367,220 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    install_fields_api_connectors_install_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorFieldsInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorInstallationInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_fields_api_connectors__installation_id__fields_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFieldsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_fields_api_connectors__installation_id__fields_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorFieldsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorInstallationInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_actions_api_connectors__installation_id__actions_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorActionSpec"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_confirmation_api_connectors__installation_id__actions__name__confirmations_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorConfirmationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorConfirmationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_action_api_connectors__installation_id__actions__name__post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorActionResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

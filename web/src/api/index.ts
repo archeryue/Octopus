@@ -41,6 +41,10 @@ export type ConnectorOAuthClientInfo = components["schemas"]["ConnectorOAuthClie
 export type CustomConnectorCreateRequest = components["schemas"]["CustomConnectorCreateRequest"];
 export type UpdateConnectorRequest = components["schemas"]["UpdateConnectorRequest"];
 export type AgentConnectorsResponse = components["schemas"]["AgentConnectorsResponse"];
+// Typed credentials and host-executed actions (endlexapi-connector.md).
+export type ConnectorCredentialField = components["schemas"]["ConnectorCredentialField"];
+export type ConnectorFieldsInstallRequest = components["schemas"]["ConnectorFieldsInstallRequest"];
+export type AppConnectorsResponse = components["schemas"]["AppConnectorsResponse"];
 // Native sub-agents (native-subagents.md): a live run on a session, and a
 // definition an agent carries.
 export type SubagentRun = components["schemas"]["SubagentRun"];

@@ -19,7 +19,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .config import settings
-from .connectors.base import ConnectorInstallation
+from .connectors.base import (
+    ActionError,
+    ConnectorBase,
+    ConnectorInstallation,
+    valid_credential_url,
+)
 from .connectors.custom import CustomConnector, resolve_connector
 from .connectors.oauth import ConnectorRefreshError
 from .connectors.registry import all_connectors, get_connector
@@ -33,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # Slugs reserved by routes / built-ins; a custom kind can't take these.
 _KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
-_RESERVED_KINDS = {"oauth", "catalog", "custom"}
+_RESERVED_KINDS = {"oauth", "catalog", "custom", "install", "actions"}
 
 # Refresh when the access token expires within this window.
 _REFRESH_SKEW_SECONDS = 300
@@ -169,8 +174,11 @@ class ConnectorManager:
     async def set_client_creds(
         self, kind: str, client_id: str, client_secret: str
     ) -> None:
-        if await resolve_connector(self.db, kind) is None:
+        connector = await resolve_connector(self.db, kind)
+        if connector is None:
             raise ConnectorError(f"unknown connector kind: {kind}")
+        if connector.auth != "oauth":
+            raise ConnectorError(f"{kind} has no OAuth client: it connects with typed credentials")
         now = datetime.now(UTC).isoformat()
         await self.db.set_connector_oauth_client(
             kind, client_id, encrypt(client_secret, master_key()), now
@@ -216,9 +224,27 @@ class ConnectorManager:
                     "display_name": c.display_name,
                     "category": c.category,
                     "allows_multiple": c.allows_multiple,
-                    "available": (await self.resolve_client_creds(c.kind))
-                    is not None,
-                    "scopes": list(getattr(c.oauth, "default_scopes", [])),
+                    # A `fields` kind needs nothing install-wide: each
+                    # installation brings its own credentials.
+                    "available": c.auth == "fields"
+                    or (await self.resolve_client_creds(c.kind)) is not None,
+                    "auth": c.auth,
+                    "credential_fields": [
+                        {
+                            "name": f.name,
+                            "label": f.label,
+                            "secret": f.secret,
+                            "default": f.default,
+                            "url": f.url,
+                            "help": f.help,
+                        }
+                        for f in c.credential_fields
+                    ],
+                    "actions": [
+                        {"name": a.name, "description": a.description, "confirm": a.confirm}
+                        for a in c.actions
+                    ],
+                    "scopes": list(getattr(getattr(c, "oauth", None), "default_scopes", [])),
                     "custom": getattr(c, "is_custom", False),
                     "setup_url": getattr(c, "setup_url", "") or None,
                     "setup_steps": list(getattr(c, "setup_steps", [])),
@@ -381,6 +407,172 @@ class ConnectorManager:
             detail={"installation_id": installation_id},
         ))
 
+    # --- installations authenticated by typed fields ---------------------
+    # (endlexapi-connector.md §3). Stored where an OAuth token set goes, as one
+    # JSON blob under the owner's data key; only an action handler, in this
+    # process, ever sees them decrypted.
+
+    async def _fields_connector(self, kind: str) -> ConnectorBase:
+        connector = await resolve_connector(self.db, kind)
+        if connector is None:
+            raise ConnectorError(f"unknown connector kind: {kind}")
+        if connector.auth != "fields":
+            raise ConnectorError(f"{kind} connects by signing in, not with typed credentials")
+        return connector
+
+    def _clean_fields(
+        self,
+        connector: ConnectorBase,
+        given: dict[str, str],
+        previous: dict[str, str] | None = None,
+    ) -> dict[str, str]:
+        """The kind's fields, validated: every declared one present (a field
+        left empty on an update keeps its stored value — a secret is never sent
+        back to the form to be resubmitted), URLs safe to send a credential to,
+        and nothing undeclared."""
+        declared = {f.name: f for f in connector.credential_fields}
+        unknown = set(given) - set(declared)
+        if unknown:
+            raise ConnectorError(f"unexpected field(s): {', '.join(sorted(unknown))}")
+        out: dict[str, str] = {}
+        for name, f in declared.items():
+            value = str(given.get(name) or "").strip()
+            if not value and previous is not None:
+                value = previous.get(name, "")
+            if not value and f.default and not f.secret:
+                value = f.default
+            if not value:
+                raise ConnectorError(f"{f.label} is required")
+            if f.url:
+                if not valid_credential_url(value):
+                    raise ConnectorError(
+                        f"{f.label} must be an https:// URL (or http:// on this machine)"
+                    )
+                value = value.rstrip("/")
+            out[name] = value
+        return out
+
+    async def _verify(self, connector: ConnectorBase, fields: dict[str, str]) -> tuple[str, str]:
+        try:
+            return await connector.verify_credentials(fields)
+        except ActionError as e:
+            raise ConnectorError(f"could not verify the credentials: {e.message}") from e
+
+    async def install_fields(
+        self,
+        *,
+        kind: str,
+        fields: dict[str, str],
+        label: str | None,
+        user_id: str | None,
+    ) -> dict[str, Any]:
+        """Check the values against the service, then store them. The same
+        credentials installed again update the existing installation (the
+        dedup key is the kind's external id), as re-authorizing does for OAuth.
+        """
+        connector = await self._fields_connector(kind)
+        clean = self._clean_fields(connector, fields)
+        external_id, identity_label = await self._verify(connector, clean)
+        from . import deps
+
+        blob = encrypt(json.dumps(clean, separators=(",", ":")), await deps.data_key_for(user_id))
+        existing = (
+            await self.db.get_connector_installation_by_account(kind, external_id, user_id)
+            if external_id
+            else None
+        )
+        if existing is not None:
+            iid = existing["id"]
+            await self.db.update_connector_installation(
+                iid,
+                label=(label or "").strip() or existing["label"],
+                needs_reconnect=False,
+                last_refresh_error_code=None,
+                secret_encrypted=blob,
+            )
+        else:
+            iid = uuid.uuid4().hex[:12]
+            await self.db.save_connector_installation(
+                installation_id=iid,
+                kind=kind,
+                label=(label or "").strip() or identity_label,
+                auth_type="api_key",
+                secret_encrypted=blob,
+                created_at=datetime.now(UTC).isoformat(),
+                external_account_id=external_id or None,
+                user_id=user_id,
+            )
+        inst = await self.db.get_connector_installation(iid, user_id=user_id)
+        assert inst is not None
+        return inst
+
+    async def update_fields(
+        self, installation_id: str, fields: dict[str, str], user_id: str | None
+    ) -> dict[str, Any]:
+        """Replace an installation's values — a rotated service token — after
+        the same check. A field left empty keeps its stored value."""
+        inst = await self.db.get_connector_installation(installation_id, user_id)
+        if inst is None:
+            raise ConnectorError("connector installation not found")
+        connector = await self._fields_connector(inst["kind"])
+        previous = await self.get_fields(installation_id, user_id)
+        clean = self._clean_fields(connector, fields, previous)
+        external_id, _ = await self._verify(connector, clean)
+        from . import deps
+
+        other = (
+            await self.db.get_connector_installation_by_account(
+                inst["kind"], external_id, user_id
+            )
+            if external_id
+            else None
+        )
+        if other is not None and other["id"] != installation_id:
+            raise ConnectorError(
+                f"these credentials are already installed as {other['label']!r}"
+            )
+        await self.db.update_connector_installation(
+            installation_id,
+            external_account_id=external_id or None,
+            needs_reconnect=False,
+            last_refresh_error_code=None,
+            secret_encrypted=encrypt(
+                json.dumps(clean, separators=(",", ":")),
+                await deps.data_key_for(inst.get("user_id")),
+            ),
+        )
+        updated = await self.db.get_connector_installation(installation_id, user_id)
+        assert updated is not None
+        return updated
+
+    async def get_fields(
+        self, installation_id: str, user_id: str | None
+    ) -> dict[str, str]:
+        """An installation's decrypted values, for an action handler in this
+        process. Never returned over the wire."""
+        inst = await self.db.get_connector_installation(installation_id, user_id)
+        if inst is None:
+            raise ConnectorError("connector installation not found")
+        if inst.get("auth_type") != "api_key":
+            raise ConnectorError("this installation has no typed credentials")
+        from . import deps
+
+        if not await deps.account_active(inst.get("user_id")):
+            raise ConnectorError("connector installation not found")
+        blob = await self.db.get_connector_secret(installation_id)
+        if blob is None:
+            raise ConnectorError("connector secret missing")
+        return json.loads(decrypt(blob, await deps.data_key_for(inst.get("user_id"))))
+
+    def public_fields(self, connector: ConnectorBase, fields: dict[str, str]) -> dict[str, str]:
+        """The non-secret values, to prefill the form when credentials are
+        replaced."""
+        return {
+            f.name: fields.get(f.name, "")
+            for f in connector.credential_fields
+            if not f.secret
+        }
+
     # --- token access (the internal /token route) ------------------------
 
     def _lock(self, installation_id: str) -> asyncio.Lock:
@@ -406,6 +598,10 @@ class ConnectorManager:
         inst = await self.db.get_connector_installation(installation_id, user_id)
         if inst is None:
             raise ConnectorError("connector installation not found")
+        if inst.get("auth_type") == "api_key":
+            # Typed credentials never leave the host: only an action handler
+            # uses them (endlexapi-connector.md §3).
+            raise ConnectorError("this connector has no access token; it runs actions")
 
         from . import deps
 

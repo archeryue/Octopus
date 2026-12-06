@@ -33,6 +33,7 @@ import {
 } from "./ui/dropdown-menu";
 import { Popover } from "./ui/popover";
 import { AppIcon } from "./AppIcon";
+import { AppConnectorsPanel } from "./AppConnectorsPanel";
 import { BackendPanel } from "./BackendPanel";
 
 /** The main pane for one application (applications.md §7) — the browser-tab
@@ -332,6 +333,7 @@ export function ApplicationView({
               <IconArchive size={16} />
             </button>
             {app.backend && <BackendPanel backend={app.backend} />}
+            <AppConnectorsPanel appId={app.id} />
 
             {conversations.length > 0 && (
               <DropdownMenu>
