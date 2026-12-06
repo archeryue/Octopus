@@ -14,7 +14,8 @@ from .base import DatabaseBase
 _COLS = (
     "a.id, a.user_id, a.session_id, a.agent_id, a.origin, a.title, a.path, "
     "a.kind, a.mime_type, a.attachment_id, a.created_at, a.updated_at, "
-    "s.name, s.working_dir, g.name"
+    "s.name, s.working_dir, g.name, "
+    "COALESCE(vc.n, 0), COALESCE(vc.cnt, 0), lv.size, lv.mtime"
 )
 # `artifacts.display_path`, in SQL: relative to the working directory when
 # the file is inside it; nothing for an upload, whose title is its name.
@@ -25,11 +26,18 @@ _SHOWN_PATH = (
     "THEN SUBSTR(a.path, LENGTH(RTRIM(s.working_dir, '/')) + 2) "
     "ELSE a.path END"
 )
+# The newest version's number, how many there are, and what the working file
+# was when the newest was kept (artifacts-gallery-and-versions.md §3.2).
 _FROM = (
     "FROM artifacts a "
     "LEFT JOIN sessions s ON s.id = a.session_id "
-    "LEFT JOIN agents g ON g.id = a.agent_id"
+    "LEFT JOIN agents g ON g.id = a.agent_id "
+    "LEFT JOIN (SELECT artifact_id, MAX(n) AS n, COUNT(*) AS cnt "
+    "           FROM artifact_versions GROUP BY artifact_id) vc ON vc.artifact_id = a.id "
+    "LEFT JOIN artifact_versions lv ON lv.artifact_id = a.id AND lv.n = vc.n"
 )
+
+_VERSION_COLS = "artifact_id, n, user_id, origin, sha256, size, mtime, stored_path, created_at"
 
 
 def _row(r: Any) -> dict[str, Any]:
@@ -49,6 +57,24 @@ def _row(r: Any) -> dict[str, Any]:
         "session_name": r[12],
         "working_dir": r[13],
         "agent_name": r[14],
+        "version": r[15],
+        "versions": r[16],
+        "version_size": r[17],
+        "version_mtime": r[18],
+    }
+
+
+def _version(r: Any) -> dict[str, Any]:
+    return {
+        "artifact_id": r[0],
+        "n": r[1],
+        "user_id": r[2],
+        "origin": r[3],
+        "sha256": r[4],
+        "size": r[5],
+        "mtime": r[6],
+        "stored_path": r[7],
+        "created_at": r[8],
     }
 
 
@@ -158,6 +184,109 @@ class ArtifactsMixin(DatabaseBase):
             params,
         )
         return [_row(r) for r in await cursor.fetchall()]
+
+    # ------------------------------------------------------------ versions
+
+    async def add_artifact_version(
+        self,
+        *,
+        artifact_id: str,
+        user_id: str | None,
+        origin: str,
+        sha256: str,
+        size: int,
+        mtime: float,
+        stored_path: str | None,
+        created_at: str,
+    ) -> int:
+        """Version n+1 of the artifact (§3.1), its number chosen inside the
+        INSERT so two publishes at once cannot take the same one. Moves the
+        artifact to the top of the list, as a publish does."""
+        await self._ensure_connected()
+        # Read to the end and closed before anything commits: an INSERT …
+        # RETURNING is a statement still in progress until its rows are
+        # consumed, and a commit on this shared connection in between (another
+        # request's) fails with "SQL statements in progress".
+        async with self.conn.execute(
+            "INSERT INTO artifact_versions "
+            " (artifact_id, n, user_id, origin, sha256, size, mtime, stored_path, created_at) "
+            "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ?, ?, ?, ? "
+            "FROM artifact_versions WHERE artifact_id = ? "
+            "RETURNING n",
+            (artifact_id, user_id, origin, sha256, size, mtime, stored_path, created_at, artifact_id),
+        ) as cursor:
+            rows = list(await cursor.fetchall())
+        assert len(rows) == 1  # INSERT … RETURNING answers the one row it made
+        row = rows[0]
+        await self.conn.execute(
+            "UPDATE artifacts SET updated_at = ? WHERE id = ? AND updated_at < ?",
+            (created_at, artifact_id, created_at),
+        )
+        await self.conn.commit()
+        return int(row[0])
+
+    async def set_artifact_version_path(
+        self, artifact_id: str, n: int, stored_path: str | None
+    ) -> None:
+        """Where version n's bytes are — set once they are written, or cleared
+        when they age out (§3.2)."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE artifact_versions SET stored_path = ? WHERE artifact_id = ? AND n = ?",
+            (stored_path, artifact_id, n),
+        )
+        await self.conn.commit()
+
+    async def set_artifact_version_stat(
+        self, artifact_id: str, n: int, size: int, mtime: float
+    ) -> None:
+        """What the working file was when version n was last confirmed to hold
+        its bytes — a re-publish of the same bytes (§3.2)."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE artifact_versions SET size = ?, mtime = ? WHERE artifact_id = ? AND n = ?",
+            (size, mtime, artifact_id, n),
+        )
+        await self.conn.commit()
+
+    async def list_artifact_versions(self, artifact_id: str) -> list[dict[str, Any]]:
+        """Every version of one artifact, newest first."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            f"SELECT {_VERSION_COLS} FROM artifact_versions "  # noqa: S608
+            "WHERE artifact_id = ? ORDER BY n DESC",
+            (artifact_id,),
+        )
+        return [_version(r) for r in await cursor.fetchall()]
+
+    async def get_artifact_version(self, artifact_id: str, n: int) -> dict[str, Any] | None:
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            f"SELECT {_VERSION_COLS} FROM artifact_versions "  # noqa: S608
+            "WHERE artifact_id = ? AND n = ?",
+            (artifact_id, n),
+        )
+        r = await cursor.fetchone()
+        return _version(r) if r else None
+
+    async def artifacts_without_versions(self) -> list[dict[str, Any]]:
+        """Every artifact, in every account, that has no version yet — what
+        the one-time step of §3.2 gives a version 1."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            f"SELECT {_COLS} {_FROM} WHERE vc.n IS NULL ORDER BY a.created_at"  # noqa: S608
+        )
+        return [_row(r) for r in await cursor.fetchall()]
+
+    async def set_artifact_times(self, artifact_id: str, created_at: str, updated_at: str) -> None:
+        """The dates repair of §6 — an upload dated by its file, not by the
+        moment it was backfilled."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE artifacts SET created_at = ?, updated_at = ? WHERE id = ?",
+            (created_at, updated_at, artifact_id),
+        )
+        await self.conn.commit()
 
     async def delete_artifact(self, artifact_id: str) -> bool:
         """The reference only; the file is the session's (§6.2)."""

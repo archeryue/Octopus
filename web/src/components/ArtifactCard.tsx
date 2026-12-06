@@ -10,12 +10,14 @@
  * when the file has gone or been written since it was published, from the
  * artifact's description, which `artifact_saved` keeps current.
  *
- * Bytes come through the artifact's own route as a blob with the bearer, as
- * the Artifacts app reads them — never a token in a URL — and only the first
- * 8 KB of a file whose card shows an excerpt.
+ * Bytes come through the artifact's own routes as a blob with the bearer, as
+ * the Artifacts app reads them — never a token in a URL: a picture's
+ * thumbnail rather than the picture (artifacts-gallery-and-versions.md §4),
+ * only the first 8 KB of a file whose card shows an excerpt, and only the
+ * ranges of a PDF its first page needs (§5.4).
  */
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   IconCode,
   IconDownload,
@@ -42,6 +44,7 @@ import {
   tableSummary,
   type ArtifactState,
 } from "../lib/artifactPreview";
+import { renderFirstPage } from "../lib/pdfjs";
 import { cn } from "../lib/utils";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
@@ -56,7 +59,12 @@ export const PREVIEW_PX: Record<string, number> = {
   text: 74,
   code: 96,
   table: 116,
+  // The top of the first page — a title, a heading, the start of the text.
+  pdf: 168,
 };
+
+/** The thumbnail width the card asks for: ≈450 CSS px at 2× (§4). */
+export const CARD_THUMB_PX = 960;
 
 const GLYPH: Record<string, ReactNode> = {
   image: <IconPhoto size={18} />,
@@ -99,16 +107,17 @@ function useLiveArtifact(given: ArtifactRead): ArtifactRead {
   return live ?? given;
 }
 
-/** What the card previews: the whole picture, or the first `EXCERPT_BYTES`
- *  of text. Fetched again when the file changes (its mtime). The answer is
- *  kept with the key it was fetched for, so a change of file reads as
- *  loading at once, with no state written during the effect itself. */
+/** What the card previews: the picture (its thumbnail, or an SVG's own
+ *  bytes), or the first `EXCERPT_BYTES` of text. Fetched again when the file
+ *  changes (its mtime). The answer is kept with the key it was fetched for,
+ *  so a change of file reads as loading at once, with no state written
+ *  during the effect itself. */
 function usePreview(a: ArtifactRead): Preview {
   const token = useSessionStore((s) => s.token);
   const wantsImage = a.kind === "image";
   const wantsText = EXCERPT_KINDS.has(a.kind);
   const wanted = !!token && a.exists && (wantsImage || wantsText);
-  const key = `${a.id}|${a.modified_at ?? ""}|${a.exists}|${token}`;
+  const key = `${a.id}|${a.modified_at ?? ""}|${a.exists}|${a.thumbnail ?? ""}|${token}`;
   const [fetched, setFetched] = useState<{ key: string; preview: Preview } | null>(null);
 
   useEffect(() => {
@@ -120,7 +129,14 @@ function usePreview(a: ArtifactRead): Preview {
     };
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (wantsText) headers.Range = `bytes=0-${EXCERPT_BYTES - 1}`;
-    fetch(`${API}/api/artifacts/${encodeURIComponent(a.id)}/content`, { headers })
+    const base = `${API}/api/artifacts/${encodeURIComponent(a.id)}`;
+    // A raster image's thumbnail names its file (the key), so the browser
+    // keeps it; anything else is read as it is now.
+    const source =
+      wantsImage && a.thumbnail
+        ? `${base}/thumbnail?k=${encodeURIComponent(a.thumbnail)}&w=${CARD_THUMB_PX}`
+        : `${base}/content`;
+    fetch(source, { headers })
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status));
         if (wantsImage) {
@@ -142,7 +158,7 @@ function usePreview(a: ArtifactRead): Preview {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [wanted, key, token, a.id, wantsImage, wantsText]);
+  }, [wanted, key, token, a.id, a.thumbnail, wantsImage, wantsText]);
 
   if (!wanted) return { kind: "none" };
   return fetched && fetched.key === key ? fetched.preview : { kind: "loading" };
@@ -170,8 +186,48 @@ function StatePill({ state }: { state: ArtifactState }) {
   );
 }
 
+/** A PDF's first page, drawn by pdf.js from the ranges it needs, the top of
+ *  it filling a box of fixed height. Drawn again when the file changes. */
+function PdfPreview({ a }: { a: ArtifactRead }) {
+  const token = useSessionStore((s) => s.token);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const key = `${a.id}|${a.modified_at ?? ""}|${token}`;
+  const [drawn, setDrawn] = useState<{ key: string; ok: boolean } | null>(null);
+
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el || !token || !a.exists) return;
+    const stop = new AbortController();
+    const width = box.current?.clientWidth || 448;
+    renderFirstPage(`${API}/api/artifacts/${encodeURIComponent(a.id)}/content`, token, el, width, stop.signal)
+      .then(() => !stop.signal.aborted && setDrawn({ key, ok: true }))
+      .catch(() => !stop.signal.aborted && setDrawn({ key, ok: false }));
+    return () => stop.abort();
+  }, [key, token, a.id, a.exists]);
+
+  const state = drawn && drawn.key === key ? (drawn.ok ? "drawn" : "failed") : "loading";
+  return (
+    <div ref={box} className="relative size-full overflow-hidden bg-white" data-testid="artifact-pdf" data-state={state}>
+      <canvas ref={canvas} className={cn("block w-full", state !== "drawn" && "invisible")} aria-label={`First page of ${a.title}`} />
+      {state === "failed" && (
+        <div className="absolute inset-0">
+          <Unreadable />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The preview box of one kind, at its fixed size. */
 function PreviewBox({ a, preview, state }: { a: ArtifactRead; preview: Preview; state: ArtifactState }) {
+  if (a.kind === "pdf") {
+    return (
+      <div className="overflow-hidden border-t border-gray-200 bg-gray-100" style={{ height: PREVIEW_PX.pdf }} data-testid="artifact-preview">
+        {state === "missing" ? <Gone /> : <PdfPreview a={a} />}
+      </div>
+    );
+  }
   if (a.kind === "image") {
     return (
       <div className="relative aspect-video border-t border-gray-200 bg-gray-100" data-testid="artifact-preview">
@@ -273,10 +329,12 @@ export function ArtifactCard({
 
   const pageTitle = a.kind === "html" && preview.kind === "text" ? htmlTitle(preview.text) : null;
   const size = formatSize(a.size);
+  // `v3` once there is more than one version to tell apart (§5.4).
+  const version = a.versions > 1 ? `v${a.version}` : null;
   const detail =
     a.kind === "html"
-      ? "Web page · opens in a sandbox"
-      : [a.name, size].filter(Boolean).join(" · ");
+      ? ["Web page · opens in a sandbox", version].filter(Boolean).join(" · ")
+      : [a.name, size, version].filter(Boolean).join(" · ");
 
   const open = (e: MouseEvent) => {
     if (!link || !openable) return;

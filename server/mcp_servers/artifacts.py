@@ -78,6 +78,10 @@ def _error(resp: httpx.Response, what: str) -> str:
 def _describe(a: dict[str, Any]) -> str:
     who = {"agent": "published by an agent", "upload": "sent by the user", "user": "saved by the user"}
     line = f"[{a['id']}] {a['title']} — {a['path']} ({a['kind']}, {who.get(a['origin'], a['origin'])})"
+    if a.get("version"):
+        line += f" — version {a['version']}"
+        if a.get("edited"):
+            line += ", edited since"
     if not a.get("exists"):
         line += " — the file no longer exists"
     return line
@@ -93,8 +97,10 @@ def publish(path: str, title: str | None = None) -> str:
     Publish what is meant to be *read or looked at*, once it is worth looking
     at: not scaffolding, not every file you touched. Publishing the same path
     again (after improving it) updates the same artifact rather than adding a
-    second one — the artifact is the file, so the card always opens it as it
-    is now.
+    second one, and keeps what it was as a numbered version: the user can open
+    any earlier version, see what changed, and put one back. So publish again
+    after each change worth seeing; publishing unchanged bytes keeps no new
+    version.
 
     Args:
         path: The file, relative to this session's working directory (or
@@ -124,10 +130,12 @@ def publish(path: str, title: str | None = None) -> str:
     if r.status_code != 201:
         return _error(r, f"publish {path!r}")
     out = r.json()
+    version = (out.get("artifact") or {}).get("version") or 0
+    kept = f" as version {version}" if version else ""
     out["note"] = (
-        "The user now sees this as a card; clicking it opens the artifact beside the chat."
+        f"Published{kept}. The user now sees this as a card; clicking it opens the artifact beside the chat."
         if out.get("link")
-        else "Published. The user's Artifacts app is archived, so there is no card to open it from."
+        else f"Published{kept}. The user's Artifacts app is archived, so there is no card to open it from."
     )
     return json.dumps(out, ensure_ascii=False)
 

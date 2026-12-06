@@ -190,13 +190,10 @@ export function formatSize(bytes: number | null | undefined): string {
 
 export type ArtifactState = "present" | "missing" | "edited";
 
-/** What the file says about itself now (§7.1): gone, written since it was
- *  published (its mtime is later than the artifact's `updated_at`), or as
- *  it was. An upload is never "edited": the store's copy is the upload. */
-export function artifactState(a: Pick<ArtifactRead, "exists" | "modified_at" | "updated_at" | "origin">): ArtifactState {
+/** What the file says about itself now (§7.1): gone, written since its
+ *  newest version was kept (the server's `edited`, exact —
+ *  artifacts-gallery-and-versions.md §3.2), or as it was. */
+export function artifactState(a: Pick<ArtifactRead, "exists" | "edited">): ArtifactState {
   if (!a.exists) return "missing";
-  if (a.origin !== "upload" && a.modified_at && Date.parse(a.modified_at) > Date.parse(a.updated_at)) {
-    return "edited";
-  }
-  return "present";
+  return a.edited ? "edited" : "present";
 }

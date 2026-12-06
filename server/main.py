@@ -209,6 +209,25 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("upload artifacts backfill failed; retried next start")
 
+    # Each upload dated by its file rather than by the backfill above, and a
+    # version 1 for every artifact made before versions were kept
+    # (artifacts-gallery-and-versions.md §6, §3.2) — once each.
+    from .artifacts import backfill_versions, repair_upload_dates
+
+    for stamp, step, said in (
+        ("upload_artifact_dates_repaired_at", repair_upload_dates, "dated %d uploads by their files"),
+        ("artifact_versions_backfilled_at", backfill_versions, "kept a first version of %d artifacts"),
+    ):
+        if passive or await db.history_state(stamp) is not None:
+            continue
+        try:
+            done = await step(db)
+            if done:
+                logger.info(said, done)
+            await db.set_history_state(stamp, datetime.now(UTC).isoformat())
+        except Exception:
+            logger.exception("%s failed; retried next start", stamp)
+
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
     if settings.enable_tunnel and not passive:

@@ -995,7 +995,11 @@ export interface paths {
         get: operations["get_artifact_api_artifacts__artifact_id__get"];
         put?: never;
         post?: never;
-        /** Delete Artifact */
+        /**
+         * Delete Artifact
+         * @description Removes the artifact and what was kept of it — its versions and
+         *     thumbnails; the working file is its session's (§6.2).
+         */
         delete: operations["delete_artifact_api_artifacts__artifact_id__delete"];
         options?: never;
         head?: never;
@@ -1020,6 +1024,107 @@ export interface paths {
         get: operations["artifact_content_api_artifacts__artifact_id__content_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Thumbnail
+         * @description The current file's thumbnail (artifacts-gallery-and-versions.md §4), for
+         *     the key `ArtifactRead.thumbnail` gave, `w` px on its longer side (480 for
+         *     a gallery tile, 960 for the conversation's card). A key that is not the
+         *     file's now is a 404 — the URL named a file this no longer is.
+         */
+        get: operations["artifact_thumbnail_api_artifacts__artifact_id__thumbnail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Versions
+         * @description Every version of the artifact, newest first (§3).
+         */
+        get: operations["list_versions_api_artifacts__artifact_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{n}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Version Content
+         * @description A version's bytes, by the same rules as the current file's. A kept
+         *     version never changes, so the browser may keep it.
+         */
+        get: operations["version_content_api_artifacts__artifact_id__versions__n__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{n}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Version Thumbnail */
+        get: operations["version_thumbnail_api_artifacts__artifact_id__versions__n__thumbnail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{n}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Write version n back as the working file, kept as a new version (§3.4).
+         */
+        post: operations["restore_version_api_artifacts__artifact_id__versions__n__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3064,6 +3169,43 @@ export interface components {
              * @default false
              */
             renderable: boolean;
+            /**
+             * Version
+             * @default 0
+             */
+            version: number;
+            /**
+             * Versions
+             * @default 0
+             */
+            versions: number;
+            /**
+             * Edited
+             * @default false
+             */
+            edited: boolean;
+            /** Thumbnail */
+            thumbnail?: string | null;
+        };
+        /**
+         * ArtifactVersionRead
+         * @description One kept version of an artifact (artifacts-gallery-and-versions.md §3).
+         */
+        ArtifactVersionRead: {
+            /** N */
+            n: number;
+            /** Origin */
+            origin: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /** Kept */
+            kept: boolean;
+            /** Created At */
+            created_at: string;
+            /** Thumbnail */
+            thumbnail?: string | null;
         };
         /**
          * AttachmentMetadata
@@ -6487,6 +6629,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_thumbnail_api_artifacts__artifact_id__thumbnail_get: {
+        parameters: {
+            query: {
+                k: string;
+                w?: number;
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_artifacts__artifact_id__versions_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    version_content_api_artifacts__artifact_id__versions__n__content_get: {
+        parameters: {
+            query?: {
+                download?: boolean;
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    version_thumbnail_api_artifacts__artifact_id__versions__n__thumbnail_get: {
+        parameters: {
+            query?: {
+                w?: number;
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_artifacts__artifact_id__versions__n__restore_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                artifact_id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRead"];
                 };
             };
             /** @description Validation Error */

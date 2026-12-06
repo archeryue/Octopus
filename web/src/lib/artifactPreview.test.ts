@@ -117,12 +117,11 @@ describe("formatSize", () => {
 });
 
 describe("artifactState", () => {
-  const base = { exists: true, modified_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:05:00Z", origin: "agent" };
-  it("is missing, edited since publishing, or as it was", () => {
-    expect(artifactState(base)).toBe("present");
-    expect(artifactState({ ...base, exists: false })).toBe("missing");
-    expect(artifactState({ ...base, modified_at: "2026-12-01T11:00:00Z" })).toBe("edited");
-    // An upload is the stored copy; it has nothing to drift from.
-    expect(artifactState({ ...base, origin: "upload", modified_at: "2026-12-01T11:00:00Z" })).toBe("present");
+  it("is missing, edited since its newest version, or as it was — as the server says", () => {
+    expect(artifactState({ exists: true, edited: false })).toBe("present");
+    expect(artifactState({ exists: false, edited: false })).toBe("missing");
+    expect(artifactState({ exists: true, edited: true })).toBe("edited");
+    // Gone outranks edited: there is nothing to open either way.
+    expect(artifactState({ exists: false, edited: true })).toBe("missing");
   });
 });

@@ -32,6 +32,9 @@ dependencies = [
     # Validates an app tool's input_schema and the arguments a model passes it
     # (app-tools-and-cards.md §3, §5). It was arriving through mcp.
     "jsonschema>=4.20",
+    # Thumbnails of image artifacts (artifacts-gallery-and-versions.md §4): a
+    # gallery of phone photos would otherwise download every original.
+    "pillow>=11.0",
 ]
 
 [project.optional-dependencies]

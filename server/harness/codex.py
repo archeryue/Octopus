@@ -111,8 +111,9 @@ for you, and the user sees a card of the result, so don't repeat it all back.
 image, chart, table or page meant for the user to look at, publish it once it \
 is worth looking at (not scaffolding, not every file you wrote). It shows here \
 as a card that opens it beside the chat and stays in the user's Artifacts app. \
-Publishing the same path again updates the same artifact — it is the file, so \
-the card opens it as it is now. `mcp__artifacts__list()` shows this \
+Publishing the same path again updates the same artifact and keeps what it \
+was as a numbered version the user can open, compare and put back, so publish \
+again after each change worth seeing. `mcp__artifacts__list()` shows this \
 conversation's artifacts, including the files the user sent."""
 
 

@@ -538,8 +538,12 @@ def test_the_artifacts_app_ships_and_declares_its_pages():
     shipped = bundled_apps.shipped("artifacts")
     assert shipped is not None and shipped.pinned
     root = bundled_apps.bundled_dir("artifacts")
-    for name in ("index.html", "app.js", "app.css", "markdown.js", "csv.js", "icon.svg"):
+    for name in ("index.html", "app.js", "app.css", "markdown.js", "csv.js", "diff.js", "pdfview.js", "icon.svg"):
         assert os.path.isfile(os.path.join(root, name)), name
     manifest = json.loads(open(os.path.join(root, "octopus.json")).read())
     assert manifest["navigate"] == "hash"
-    assert [x["target"] for x in manifest["links"]] == ["#/a/{id}", "#/session/{session_id}"]
+    assert [x["target"] for x in manifest["links"]] == [
+        "#/a/{id}",
+        "#/a/{id}/v/{n}",
+        "#/session/{session_id}",
+    ]

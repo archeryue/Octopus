@@ -418,6 +418,25 @@ CREATE TABLE IF NOT EXISTS artifacts (
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_user ON artifacts(user_id, updated_at);
 
+-- What an artifact was each time it was published
+-- (artifacts-gallery-and-versions.md §3): numbered per artifact, never reused.
+-- `size` and `mtime` are the working file's when it was kept, so "edited since"
+-- is the file's stat differing from the newest row. `stored_path` is the
+-- snapshot (an upload's own attachment, never copied), NULL when the file was
+-- too large to keep or the snapshot has aged out of the newest twenty.
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    n INTEGER NOT NULL,
+    user_id TEXT,                          -- the owner; NULL before accounts
+    origin TEXT NOT NULL,                  -- agent | user | upload | restore
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    stored_path TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (artifact_id, n)
+);
+
 -- The card one app-tool call drew, at its latest version
 -- (app-tools-and-cards.md §7). The app updates it after the call; the shape
 -- its first version had (layout, rows, fields, actions row) is kept so an

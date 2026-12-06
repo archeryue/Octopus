@@ -2,12 +2,83 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Plugin } from 'vite'
 
 const apiTarget = `http://localhost:${process.env.OCTOPUS_API_PORT || '8000'}`
 
+/**
+ * pdf.js, published at `/vendor/pdfjs/` (artifacts-gallery-and-versions.md
+ * §5.3): the conversation's artifact card and the bundled Artifacts app both
+ * load it from there, so there is one copy, at the version `package.json`
+ * pins. The legacy build (it runs on the iOS Safari a phone has), its worker,
+ * and what a real PDF needs beside them: CJK character maps, the standard
+ * fonts, the image decoders and the ICC profile. Copied into `dist/` by a
+ * build, served from `node_modules` by the dev server.
+ */
+const PDFJS_ROOT = path.resolve(__dirname, 'node_modules/pdfjs-dist')
+const PDFJS_FILES: Record<string, string> = {
+  'pdf.min.mjs': 'legacy/build/pdf.min.mjs',
+  'pdf.worker.min.mjs': 'legacy/build/pdf.worker.min.mjs',
+  LICENSE: 'LICENSE',
+}
+const PDFJS_DIRS = ['cmaps', 'standard_fonts', 'wasm', 'iccs']
+const MIME: Record<string, string> = {
+  '.mjs': 'text/javascript',
+  '.bcmap': 'application/octet-stream',
+  '.pfb': 'application/octet-stream',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+  '.icc': 'application/octet-stream',
+}
+
+/** `/vendor/pdfjs/<rel>` → the file in the package, or null. */
+function pdfjsSource(rel: string): string | null {
+  if (rel in PDFJS_FILES) return path.join(PDFJS_ROOT, PDFJS_FILES[rel])
+  const [dir, name, ...rest] = rel.split('/')
+  if (!PDFJS_DIRS.includes(dir) || !name || rest.length || name.startsWith('.')) return null
+  return path.join(PDFJS_ROOT, dir, name)
+}
+
+function pdfjsVendor(): Plugin {
+  let outDir = 'dist'
+  // Only a real build writes `dist/vendor/pdfjs`: vitest resolves this config
+  // too, with an output directory of its own that nothing should be put in.
+  let building = false
+  return {
+    name: 'octopus-pdfjs-vendor',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+      building = config.command === 'build' && !process.env.VITEST
+    },
+    configureServer(server) {
+      server.middlewares.use('/vendor/pdfjs/', (req, res, next) => {
+        const rel = decodeURIComponent((req.url || '').split('?')[0].replace(/^\//, ''))
+        const file = pdfjsSource(rel)
+        if (!file || !fs.existsSync(file)) return next()
+        res.setHeader('Content-Type', MIME[path.extname(file)] || 'application/octet-stream')
+        fs.createReadStream(file).pipe(res)
+      })
+    },
+    closeBundle() {
+      if (!building) return
+      const dest = path.join(outDir, 'vendor', 'pdfjs')
+      fs.rmSync(dest, { recursive: true, force: true })
+      fs.mkdirSync(dest, { recursive: true })
+      for (const [name, rel] of Object.entries(PDFJS_FILES)) {
+        fs.copyFileSync(path.join(PDFJS_ROOT, rel), path.join(dest, name))
+      }
+      for (const dir of PDFJS_DIRS) {
+        fs.cpSync(path.join(PDFJS_ROOT, dir), path.join(dest, dir), { recursive: true })
+      }
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), pdfjsVendor()],
   // Two dev servers run at once during e2e (playwright.config.ts: one proxying
   // to the shared backend, one to the accounts backend). They share this
   // project, so they share `node_modules/.vite` — and each one's dependency

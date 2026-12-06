@@ -1196,6 +1196,31 @@ class ArtifactRead(BaseModel):
     modified_at: str | None = None
     #: Whether the Artifacts app shows it rather than offering a download.
     renderable: bool = False
+    #: The newest version's number — 0 when none was kept (a file already
+    #: gone) — and how many there are (artifacts-gallery-and-versions.md §3).
+    version: int = 0
+    versions: int = 0
+    #: The working file was written after its newest version was kept.
+    edited: bool = False
+    #: The current thumbnail's key, for `/thumbnail?k=` (§4); None when there
+    #: is no thumbnail to make (not a raster image, missing, too large).
+    thumbnail: str | None = None
+
+
+class ArtifactVersionRead(BaseModel):
+    """One kept version of an artifact (artifacts-gallery-and-versions.md §3)."""
+
+    n: int
+    #: agent | user | upload | restore
+    origin: str
+    size: int
+    sha256: str
+    #: False when the bytes were too large to keep, or have aged out.
+    kept: bool
+    created_at: str
+    #: Its thumbnail's key, for `/versions/{n}/thumbnail` — None when there
+    #: is none to make.
+    thumbnail: str | None = None
 
 
 class ArtifactPublish(BaseModel):

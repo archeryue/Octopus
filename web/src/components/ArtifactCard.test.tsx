@@ -6,6 +6,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// pdf.js is loaded from /vendor/pdfjs in a browser; here, a stand-in that
+// records what it was asked to draw.
+const renderFirstPage = vi.fn(async () => ({ pages: 3 }));
+vi.mock("../lib/pdfjs", () => ({ renderFirstPage: (...args: unknown[]) => renderFirstPage(...(args as [])) }));
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { ArtifactRead } from "../api";
@@ -41,6 +46,10 @@ function artifact(over: Partial<ArtifactRead>): ArtifactRead {
     size: 2048,
     modified_at: "2026-12-05T09:59:00Z",
     renderable: true,
+    version: 1,
+    versions: 1,
+    edited: false,
+    thumbnail: null,
     ...over,
   } as ArtifactRead;
 }
@@ -54,6 +63,9 @@ function serve(a: ArtifactRead, body: string | Uint8Array, opts: { total?: numbe
       const url = String(input);
       seen.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
       if (url.endsWith(`/api/artifacts/${a.id}`)) return new Response(JSON.stringify(a));
+      if (url.includes(`/api/artifacts/${a.id}/thumbnail`)) {
+        return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]).buffer, { headers: { "Content-Type": "image/webp" } });
+      }
       if (url.includes(`/api/artifacts/${a.id}/content`)) {
         const headers: Record<string, string> = {};
         if (opts.total !== undefined) headers["Content-Range"] = `bytes 0-${(body as string).length - 1}/${opts.total}`;
@@ -115,13 +127,25 @@ describe("an artifact card, by kind", () => {
     expect(rows[0].querySelectorAll("td")).toHaveLength(4);
   });
 
-  it("image: the picture, whole, in a 16:9 box", async () => {
-    const a = artifact({ kind: "image", name: "chart.png", title: "Chart", mime_type: "image/png" });
+  it("image: its thumbnail at the card's size, never the original, in a 16:9 box", async () => {
+    const a = artifact({ kind: "image", name: "chart.png", title: "Chart", mime_type: "image/png", thumbnail: "2048-1733" });
     const seen = serve(a, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
     show(a);
     expect(screen.getByTestId("artifact-preview")).toHaveClass("aspect-video");
     await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", "blob:preview"));
-    expect(seen.find((s) => s.url.includes("/content"))!.headers.Range).toBeUndefined();
+    const thumb = seen.find((s) => s.url.includes("/thumbnail"))!;
+    expect(thumb.url).toContain("/api/artifacts/x1/thumbnail?k=2048-1733&w=960");
+    expect(thumb.headers.Authorization).toBe("Bearer tok");
+    expect(seen.some((s) => s.url.includes("/content"))).toBe(false);
+  });
+
+  it("image without a thumbnail (an SVG): its own bytes", async () => {
+    const a = artifact({ kind: "image", name: "logo.svg", title: "Logo", mime_type: "image/svg+xml", thumbnail: null });
+    const seen = serve(a, "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    show(a);
+    await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", "blob:preview"));
+    const content = seen.find((s) => s.url.includes("/content"))!;
+    expect(content.headers.Range).toBeUndefined();
   });
 
   it("page: its title, and no live preview", async () => {
@@ -134,13 +158,29 @@ describe("an artifact card, by kind", () => {
     expect(screen.queryByTestId("artifact-preview")).toBeNull();
   });
 
-  it("PDF: a glyph, the title and the size; no bytes fetched", async () => {
+  it("PDF: its first page, drawn by pdf.js from ranges, in a box sized before it arrives", async () => {
+    renderFirstPage.mockClear();
     const a = artifact({ kind: "pdf", name: "deck.pdf", title: "Deck", size: 3 * 1024 * 1024 });
     const seen = serve(a, "");
     show(a);
     expect(screen.getByTestId("artifact-detail")).toHaveTextContent("deck.pdf · 3.0 MB");
-    await waitFor(() => expect(seen.some((s) => s.url.endsWith("/api/artifacts/x1"))).toBe(true));
+    expect(screen.getByTestId("artifact-preview").style.height).toBe(`${PREVIEW_PX.pdf}px`);
+    await waitFor(() => expect(screen.getByTestId("artifact-pdf")).toHaveAttribute("data-state", "drawn"));
+    const [url, token, canvas] = renderFirstPage.mock.calls[0] as unknown as [string, string, HTMLCanvasElement];
+    expect(url).toMatch(/\/api\/artifacts\/x1\/content$/);
+    expect(token).toBe("tok");
+    expect(canvas.tagName).toBe("CANVAS");
+    // pdf.js reads the bytes itself, by range; the card never fetches them whole.
     expect(seen.some((s) => s.url.includes("/content"))).toBe(false);
+  });
+
+  it("PDF it cannot draw: says so in the same box", async () => {
+    renderFirstPage.mockRejectedValueOnce(new Error("Invalid PDF structure"));
+    const a = artifact({ kind: "pdf", name: "broken.pdf", title: "Broken" });
+    serve(a, "");
+    show(a);
+    await waitFor(() => expect(screen.getByTestId("artifact-pdf")).toHaveAttribute("data-state", "failed"));
+    expect(screen.getByTestId("artifact-preview")).toHaveTextContent("No preview");
   });
 
   it("file: a download, fetched with the bearer rather than a token in a URL", async () => {
@@ -167,6 +207,14 @@ describe("an artifact card is live", () => {
     expect(seen.some((s) => s.url.includes("/content"))).toBe(false);
   });
 
+  it("names its version once there is more than one", async () => {
+    const a = artifact({ version: 3, versions: 3 });
+    serve(a, "x");
+    show(a);
+    expect(screen.getByTestId("artifact-detail")).toHaveTextContent("q3.md · 2.0 KB · v3");
+    await waitFor(() => expect(screen.getByTestId("artifact-excerpt")).toBeTruthy());
+  });
+
   it("says when the file was written since it was published, and reads it again", async () => {
     const a = artifact({});
     const seen = serve(a, "First draft.");
@@ -176,7 +224,7 @@ describe("an artifact card is live", () => {
     await waitFor(() => expect(useSessionStore.getState().artifacts.x1).toBeTruthy());
     expect(screen.queryByTestId("artifact-state")).toBeNull();
     const reads = seen.filter((s) => s.url.includes("/content")).length;
-    act(() => useSessionStore.getState().upsertArtifact({ ...a, modified_at: "2026-12-05T11:00:00Z" }));
+    act(() => useSessionStore.getState().upsertArtifact({ ...a, edited: true, modified_at: "2026-12-05T11:00:00Z" }));
     expect(screen.getByTestId("artifact-state")).toHaveTextContent("Edited");
     await waitFor(() => expect(seen.filter((s) => s.url.includes("/content")).length).toBe(reads + 1));
   });

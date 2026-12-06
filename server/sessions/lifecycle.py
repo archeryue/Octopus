@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..aio import stopped_within
+from ..artifacts import remove_session_stores
 from ..attachments import delete_session_attachments
 from ..large_prompts import delete_session_large_prompts
 from ..models import MESSAGE_WINDOW, MessageContent, SessionDetail, SessionStatus
@@ -506,6 +507,9 @@ class LifecycleMixin(SessionManagerBase):
         # readable for their attachment references.
         await self._blit_attachments_to_descendant_forks(session_id, session.user_id)
         if self.db:
+            # Its artifacts' kept versions and thumbnails, while their rows
+            # still say which (they cascade with the session's).
+            await remove_session_stores(self.db, session.user_id, session_id)
             await self.db.delete_session(session_id)
         # Best-effort: wipe any uploaded files for this session. We do
         # this after the DB delete so the FK cascade has already removed
