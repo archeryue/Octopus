@@ -87,6 +87,12 @@ class H(BaseHTTPRequestHandler):
         elif tool == "thumb":
             body = {"text": "a thumbnail", "card": {"layout": "media", "title": "Thumbnail",
                     "image": "thumb.svg", "caption": "160 x 90"}}
+        elif tool == "todo":
+            body = {"text": "2 to do", "card": {
+                "layout": "list", "title": "Today", "subtitle": "0 of 2 done",
+                "items": [{"title": "Buy beans", "send": "Mark done: Buy beans"},
+                          {"title": "Gym", "send": "Mark done: Gym"}],
+                "actions": [{"label": "Open note", "open": "#/note/today"}]}}
         elif tool == "ping":
             body = {"text": "pong"}
         elif tool == "job":
@@ -125,6 +131,7 @@ const MANIFEST = {
       required: ["query"],
     }),
     tool("thumb", "Show the thumbnail."),
+    tool("todo", "Today's checklist; a row sends a message to tick it."),
     tool("ping", "Answer pong."),
     tool("job", "Start indexing; the card shows its progress until it is done."),
   ],
@@ -207,7 +214,7 @@ test.beforeAll(async ({ request }) => {
   const s = await request.post(`${API}/sessions`, { headers: jsonHeaders, data: { name: "Card Probe Scratch", working_dir: "/tmp" } });
   expect(s.ok(), await s.text()).toBeTruthy();
   scratch = (await s.json()).id;
-  for (const [name, args] of [["find", { query: "probe" }], ["thumb", {}], ["ping", {}]] as const) {
+  for (const [name, args] of [["find", { query: "probe" }], ["thumb", {}], ["todo", {}], ["ping", {}]] as const) {
     const r = await request.post(`${API}/sessions/${scratch}/apps/${app.id}/tools/${name}`, {
       headers: jsonHeaders,
       data: { arguments: args },
@@ -225,6 +232,7 @@ test.beforeAll(async ({ request }) => {
         { role: "user", type: "text", content: "find my probe notes" },
         ...callOf("t-find", "find", { query: "probe" }, results.find),
         ...callOf("t-thumb", "thumb", {}, results.thumb),
+        ...callOf("t-todo", "todo", {}, results.todo),
         ...callOf("t-ping", "ping", {}, results.ping),
         { role: "assistant", type: "text", content: "Here they are." },
       ],
@@ -252,7 +260,7 @@ test.describe("App tool cards", () => {
     await openSession(page, SESSION_NAME);
 
     const cards = page.getByTestId("app-data-card");
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
     const list = cards.filter({ hasText: "Notes matching probe" });
     await expect(list.getByTestId("card-subtitle")).toHaveText("3 of 12 notes");
     await expect(list.getByTestId("card-item")).toHaveCount(3);
@@ -264,7 +272,7 @@ test.describe("App tool cards", () => {
     expect(Math.round((box!.width / box!.height) * 9)).toBe(16);
 
     // The carded calls show their card, not their JSON; text alone keeps its row.
-    await expect(page.locator(".msg-tool")).toHaveCount(3);
+    await expect(page.locator(".msg-tool")).toHaveCount(4);
     await expect(page.locator(".msg-tool-result")).toHaveCount(1);
     await expect(page.locator(".msg-tool-result")).toContainText("pong");
 
@@ -319,6 +327,32 @@ test.describe("App tool cards", () => {
       data: { version: 3, card: { layout: "summary", title: "x", actions: [{ label: "a", open: "" }] } },
     });
     expect(reshaped.status()).toBe(422);
+  });
+
+  // Last: the turn the click starts adds rows, which the tests above don't expect.
+  test("clicking an item that carries `send` sends it, as typed", async ({ page }) => {
+    // What the browser puts on the socket is what counts: a click that draws
+    // nothing and sends nothing is exactly the failure this guards.
+    const sent: string[] = [];
+    page.on("websocket", (ws) =>
+      ws.on("framesent", (f) => {
+        const raw = typeof f.payload === "string" ? f.payload : f.payload.toString();
+        try {
+          const m = JSON.parse(raw);
+          if (m.type === "send_message") sent.push(m.content);
+        } catch {
+          /* not ours */
+        }
+      }),
+    );
+    await openSession(page, SESSION_NAME);
+    const todo = page.getByTestId("app-data-card").filter({ hasText: "Today" });
+    const row = todo.getByTestId("card-item").filter({ hasText: "Gym" }).getByRole("button");
+    await expect(row).toBeEnabled();
+    await expect(row).toHaveAttribute("title", "Sends: Mark done: Gym");
+    await row.click();
+    await expect.poll(() => sent).toEqual(["Mark done: Gym"]);
+    await expect(page.locator(".msg-user .msg-content").last()).toContainText("Mark done: Gym");
   });
 });
 
