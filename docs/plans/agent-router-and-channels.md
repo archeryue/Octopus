@@ -1,6 +1,6 @@
 # Agent Router, Channels and the Ledger
 
-> **Status:** in-progress — Design: an Agent becomes one continuous entity — a Ledger of all its work, an Agent Chat and Channels behind a Router, and hand-made sessions left direct and free.
+> **Status:** superseded — Dropped by Archer on 2026-12-07 (no Router, Agent Chat, Channels, Watchdog or Ontology); its Ledger and Board live on in the plan `ledger-and-agentboard.md`. Kept as the record of the design.
 
 > Today an Agent is a shared configuration over sessions that cannot see each
 > other, and the user is the one routing work between them. This plan records

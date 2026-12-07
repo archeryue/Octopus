@@ -170,15 +170,19 @@ interface layer, so even operational reads stop opening the database.
    every turn's environment; the skill text.
    *Done when* the nightly SRE check runs on `octo` alone, without opening a
    database.
-2. **The Ledger and Board routes**, built on this layer from day one
-   ([`agent-router-and-channels.md`](agent-router-and-channels.md) §7 step 1).
+2. **The Ledger and AgentBoard**, built on this layer
+   ([`ledger-and-agentboard.md`](ledger-and-agentboard.md)): `/api/v1/ledger`,
+   `octo ledger`, per-agent visibility across every v1 read, and the bundled
+   AgentBoard app.
 3. **Application permissions**: manifest scopes, the confirm step, app tokens
-   that carry scopes, `apps:data`. Then the official Board Application on top.
+   that carry scopes, `apps:data`.
 4. **MCP namespaces re-pointed** at the interface layer, and the measurement of
    §2.7.
-5. **Ontology routes** with the Ontology plan.
-6. **Static binary**, when a VM image wants it.
-7. **Devices** ([`devices.md`](devices.md)), on top of step 1.
+5. **Static binary**, when a VM image wants it.
+6. **Devices** ([`devices.md`](devices.md)), on top of step 1.
+
+The Ontology routes that were step 5 went with the Router design (dropped
+2026-12-07; [`agent-router-and-channels.md`](agent-router-and-channels.md)).
 
 Every step keeps the direct path of a hand-made session unchanged. A session
 that never runs `octo` pays nothing for its existence beyond two environment

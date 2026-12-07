@@ -4,15 +4,19 @@ What to build when Archer is back in the US, in his order. Each item links to
 the plan that holds its design; this page is the list, not the design.
 
 1. `octo` first. Its step 1 (`/api/v1`, bearers, scopes) is the ground the
-   Router's Ledger and Board routes are built on.
+   Ledger and AgentBoard are built on; they are its step 2.
 2. Antigravity next. It sits behind the harness contract and depends on
    neither of the others.
-3. Then the Router, on `octo`'s interface layer.
-4. MCP Apps hosting last. It stands on the app tools and live cards, which
+3. MCP Apps hosting last. It stands on the app tools and live cards, which
    have shipped.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
+
+The Router architecture ([`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md):
+Router, Agent Chat, Channels, Router notes, Watchdog, Ontology) is off the list,
+by Archer's call on 2026-12-07. Its Ledger and Board survive as `octo` step 2,
+[`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md).
 
 ---
 
@@ -27,12 +31,16 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
    **Built and live** (2026-12-07, plan §7; production `3b8b702`): every read
    the SRE check makes is an `octo` command, exercised against a passive copy of
    the live data, and the nightly check's prompt now uses `octo` alone.
-2. Ledger and Board routes, built on it from day one.
+2. **The Ledger and AgentBoard**
+   ([`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md)): a
+   system-written record of every session's work across all Agents,
+   `/api/v1/ledger` + `octo ledger` for agents (pull only, nothing injected), two
+   per-agent visibility settings enforced across every v1 read, and the bundled
+   AgentBoard app for the person.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
 4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
    retire.
-5. Ontology routes.
-6. A static binary, when a VM image wants it.
+5. A static binary, when a VM image wants it.
 
 ## 2. Antigravity as a third harness backend
 
@@ -71,24 +79,7 @@ container (2026-12-04).
 5. Every tier: hermetic tests against a scripted ACP peer, and a `real_agy`
    marker with real-CLI and e2e cases alongside `real_claude` / `real_codex`.
 
-## 3. The Router architecture
-
-Plan: [`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md) §7.
-
-1. The **Ledger**, and the **Board as an official Application**: bundled
-   Applications, app scopes.
-2. The **Agent Chat** and the **Router**: worker mode of delegation, slots,
-   reclamation, rotation.
-3. **Channels**: the adapter framework, one external source (GitHub or an IM),
-   Threads and subscriptions.
-4. Router **notes** to hand-made sessions, and **hand-over**.
-5. **Watchdog**.
-6. **Ontology**, with its own plan and official Application.
-
-Invariant at every step: a hand-made session's time-to-first-token and per-turn
-tokens do not change, enforced by a regression test.
-
-## 4. Octopus as an MCP Apps host
+## 3. Octopus as an MCP Apps host
 
 Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
 Archer's call on 2026-12-05. It builds on the app tools and live cards of

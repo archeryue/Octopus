@@ -6,8 +6,8 @@ system works today; the rest is design history and reference.
 ## Current
 
 - **[roadmap.md](roadmap.md)** — what to build next, in order: `octo` (step 1
-  live), the Antigravity backend, the Router architecture, and MCP Apps hosting,
-  each linked to its plan.
+  live; step 2 the Ledger and AgentBoard), the Antigravity backend, and MCP Apps
+  hosting, each linked to its plan.
 - **[architecture.md](architecture.md)** — the current system design: harness
   layer, agents, sessions, backends, MCP tools, connectors, the
   WebSocket protocol, the data model, and key decisions. The doc to read first.
@@ -34,12 +34,12 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | Plan | Status | What |
 |---|---|---|
 | [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Step 1 built (§7): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
-| [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | in-progress | Design: an Agent becomes one continuous entity — a Ledger of all its work, an Agent Chat and Channels behind a Router, and hand-made sessions left direct and free. |
 | [Applications in the conversation: cards, links and a side panel](plans/apps-in-the-conversation.md) | in-progress | Proposal: a file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, beside the conversation in a side panel; and the first bundled Application, Artifacts, collects what agents make. |
 | [Artifacts: a gallery you can see, and versions you can go back to](plans/artifacts-gallery-and-versions.md) | in-progress | The Artifacts app becomes a thumbnail gallery with a real viewer (images you can zoom and step through, PDFs that render anywhere, pages and documents with a source view), and every publish keeps a version you can open, compare and restore. |
 | [Deploy & release pipeline — 由 EndlexAPI 驱动](plans/deploy-pipeline.md) | in-progress | 部署改由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。 |
 | [Devices](plans/devices.md) | in-progress | Design: machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octo device …` and a small outbound-connecting daemon, `octod`. |
 | [Octopus as an MCP Apps host](plans/mcp-apps-host.md) | in-progress | Octopus renders MCP Apps (the MCP UI extension, `io.modelcontextprotocol/ui`) the way Claude does: a connector's interactive view inline in the conversation, expandable beside it, on a sandboxed origin of its own. |
+| [The Ledger and AgentBoard: every Agent's work, in one place](plans/ledger-and-agentboard.md) | in-progress | The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octo ledger`, and the bundled AgentBoard app shows it to the person. |
 | [/fork — duplicate a session onto a copied working directory](plans/session-fork.md) | shipped | Duplicate a session onto an independent full copy of its working directory. |
 | [Agent Collaboration — Tech Plan (agent-to-agent delegation)](plans/agent-collaboration.md) | shipped | Agent-to-agent delegation — the `mcp__ask_agent__*` tools, one hop, replies injected as follow-up turns. Reverses the "no A2A" carve-out in `agent-refactor.md` §40-41. |
 | [Agent Memory — Tech Plan (native, agent-written, per-agent)](plans/memory.md) | shipped | Per-agent native memory: one markdown directory per agent, shared by both harnesses. |
@@ -71,6 +71,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [Three small affordances: message time, composer history, `/model`](plans/composer-and-time.md) | shipped | hover a message for its time, ArrowUp for what you sent, `/model` to switch model for one session. |
 | [Turn safety (Layer 1): timeout + process-group reaping](plans/turn-safety.md) | shipped | The per-turn watchdog (idle + overall) and process-group reaping, so a wedged tool cannot hang a session forever. |
 | [What a failed turn is, and what the user is told](plans/harness-errors.md) | shipped | A turn is judged by its terminal event, every failure carries the provider's words, a credential that works again is unflagged, and each harness CLI's install is checked. |
+| [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | superseded | Dropped by Archer on 2026-12-07 (no Router, Agent Chat, Channels, Watchdog or Ontology); its Ledger and Board live on in the plan `ledger-and-agentboard.md`. Kept as the record of the design. |
 | [Octopus-native deep research](plans/native-deep-research.md) | removed | Shipped, then removed on 2026-12-04: both harnesses research the web natively now; kept as the record of the design and why it went. |
 
 <!-- END plans-index -->
