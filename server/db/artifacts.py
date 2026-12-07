@@ -203,19 +203,21 @@ class ArtifactsMixin(DatabaseBase):
         INSERT so two publishes at once cannot take the same one. Moves the
         artifact to the top of the list, as a publish does."""
         await self._ensure_connected()
-        # Read to the end and closed before anything commits: an INSERT …
-        # RETURNING is a statement still in progress until its rows are
-        # consumed, and a commit on this shared connection in between (another
-        # request's) fails with "SQL statements in progress".
-        async with self.conn.execute(
-            "INSERT INTO artifact_versions "
-            " (artifact_id, n, user_id, origin, sha256, size, mtime, stored_path, created_at) "
-            "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ?, ?, ?, ? "
-            "FROM artifact_versions WHERE artifact_id = ? "
-            "RETURNING n",
-            (artifact_id, user_id, origin, sha256, size, mtime, stored_path, created_at, artifact_id),
-        ) as cursor:
-            rows = list(await cursor.fetchall())
+        # Executed and read to the end as ONE job on the connection's thread.
+        # An INSERT … RETURNING is a write still in progress until its rows
+        # are consumed; `execute` and `fetchall` as two awaits leave a gap in
+        # which another request's commit runs on this shared connection and
+        # fails with "SQL statements in progress".
+        rows = list(
+            await self.conn.execute_fetchall(
+                "INSERT INTO artifact_versions "
+                " (artifact_id, n, user_id, origin, sha256, size, mtime, stored_path, created_at) "
+                "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ?, ?, ?, ? "
+                "FROM artifact_versions WHERE artifact_id = ? "
+                "RETURNING n",
+                (artifact_id, user_id, origin, sha256, size, mtime, stored_path, created_at, artifact_id),
+            )
+        )
         assert len(rows) == 1  # INSERT … RETURNING answers the one row it made
         row = rows[0]
         await self.conn.execute(

@@ -34,12 +34,12 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,196 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,197 tests; all of them
    run on a dev box with both CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 2,153 tests, ~110 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 2,154 tests, ~110 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
    - `pytest -m real` — the 43 tests that drive a live model. `real_claude`
      (28) and `real_codex` (11) want a CLI that is installed *and signed in*;
@@ -83,14 +83,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 2153 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octo` client over it. No CLI, no network beyond loopback. ~110 s. |
+| Backend unit | pytest | `pytest -m "not real"` | 2154 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octo` client over it. No CLI, no network beyond loopback. ~110 s. |
 | Real-CLI tier | pytest | `pytest -m real` | 43 | The cases that must drive a live model: both backends end to end, an agent releasing through the EndlexAPI connector (deploy, then switch only after Confirm), delegation chains, an agent scheduling itself, an agent linking a page in an app, an agent publishing an artifact, an agent calling an app's own tool on both CLIs, memory read-back, fork copy, codex login, and an agent finding its own session through `octo` on both CLIs. Needs a signed-in CLI. |
 | Frontend unit | vitest | `cd web && bun run test` | 491 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card by kind (server thumbnail, pdf.js first page, excerpt, table corner, page title, version badge; missing and edited) and Save as artifact, app-tool data cards (fixed heights from their shape, live versions), the Artifacts app's Markdown renderer, a connector's typed-credentials form and an app's connector picker. ~4 s. |
 | E2E | Playwright | `cd web && bun run test:e2e` | 137 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors (an EndlexAPI connector against a fake console, and a real turn that switches only after Confirm), applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page, gallery thumbnails, a PDF drawn by pdf.js, image stepping, versions with diff and restore, the phone layout), app-tool cards (drawn, opened, updated live by the app's backend, kept across a reload), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (93, ~80 s) skips the `@llm` half; `:llm` (44, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 2,196 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 2,197 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure

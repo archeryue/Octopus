@@ -167,6 +167,25 @@ async def test_concurrent_publishes_take_distinct_numbers_and_leave_nothing_behi
 
 
 @pytest.mark.asyncio
+async def test_another_requests_commit_cannot_land_inside_a_version_insert(client):  # noqa: F811
+    """`INSERT … RETURNING` is a write still in progress until its row is
+    read, and on the shared connection another request's commit between the
+    two fails with "SQL statements in progress" — as a gated image build once
+    did. Here the commit is queued exactly there, every time: the version
+    insert is issued first and the commit is the next job on the connection."""
+    a = (await _publish(client, "out/report.md")).json()["artifact"]
+    for i in range(5):
+        n, _ = await asyncio.gather(
+            client.db.add_artifact_version(
+                artifact_id=a["id"], user_id=None, origin="agent", sha256=f"h{i}",
+                size=1, mtime=0.0, stored_path=None, created_at=f"2026-12-07T00:00:0{i}Z",
+            ),
+            client.db.conn.commit(),
+        )
+        assert n == i + 2
+
+
+@pytest.mark.asyncio
 async def test_a_versions_bytes_are_confined_to_the_artifacts_own_store(client, tmp_path):  # noqa: F811
     a = (await _publish(client, "out/report.md")).json()["artifact"]
     outside = tmp_path / "secret.txt"
