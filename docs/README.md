@@ -5,8 +5,9 @@ system works today; the rest is design history and reference.
 
 ## Current
 
-- **[roadmap.md](roadmap.md)** — what to build next, in order: the
-  Router architecture, `octo`, and Devices, each linked to its plan.
+- **[roadmap.md](roadmap.md)** — what to build next, in order: `octo` (step 1
+  live), the Antigravity backend, the Router architecture, and MCP Apps hosting,
+  each linked to its plan.
 - **[architecture.md](architecture.md)** — the current system design: harness
   layer, agents, sessions, backends, MCP tools, connectors, the
   WebSocket protocol, the data model, and key decisions. The doc to read first.

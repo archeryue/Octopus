@@ -27,6 +27,8 @@ Phone / Browser
           → backend:  Claude Code   or   Codex      (local CLI subprocess, stream-json)
           → MCP tools: bg · ask · ask_agent · schedule · apps · artifacts · connectors
                        (served in-process at /mcp/<name>, not spawned per session)
+          → `octo`:    the same data over /api/v1, from the agent's own shell
+                       (every turn carries its session's bearer and the server URL)
 ```
 
 ## Features
@@ -42,7 +44,11 @@ Phone / Browser
   up entirely from the browser: built-in **GitHub** and **Gmail**, or define a
   **custom** connector for any OAuth2 API. Enabled per agent; client config +
   tokens encrypted at rest; the OAuth redirect URI is derived from your request
-  so it works behind a tunnel. ([setup guide](docs/connectors-setup.md))
+  so it works behind a tunnel. A connector can instead take typed credentials
+  and run **actions on the host** — the **EndlexAPI** connector deploys,
+  switches and rolls back sites — where an action marked `confirm` runs only
+  after its user clicks Confirm on a question Octopus words itself.
+  ([setup guide](docs/connectors-setup.md))
 - **Credentials** — Store backend API keys / OAuth logins in-app, encrypted at
   rest (Fernet, under your account's key), and attach them per agent; falls back
   to the CLI's own login (`claude login` / `codex login`) when none is attached.
@@ -94,10 +100,25 @@ Phone / Browser
     the reply when it lands, and a question that travelled back to you
     — and the sidebar surfaces hidden delegation sessions on demand.
   - Design: [`docs/plans/agent-collaboration.md`](docs/plans/agent-collaboration.md).
-- **In-app tools** — Every agent gets MCP tools Octopus injects: a
-  **background runner**, a structured **ask-the-user** prompt rendered as
-  a multiple-choice form in the UI, and the agent-to-agent **delegation**
-  tools described in the previous bullet.
+- **In-app tools** — Every agent gets MCP tools Octopus injects (each can be
+  switched off per agent): a **background runner** (`bg`), a structured
+  **ask-the-user** prompt rendered as a multiple-choice form (`ask`), the
+  agent-to-agent **delegation** tools above (`ask_agent`), its own
+  **schedules** (`schedule` — an agent can set itself a reminder or a recurring
+  job), **apps** (link a page of one of your Applications into the conversation,
+  or call a tool an app declares) and **artifacts** (publish something it made
+  for you to look at). Each enabled connector adds its own.
+- **`octo` — one way in to your data** — A small command-line client over a
+  versioned API (`/api/v1`): agents, sessions and their transcripts, schedules,
+  background tasks, and the Monitor — the raw events and samples behind it and
+  the server's own log. Every agent turn and background task carries its
+  session's identity, so an agent just runs `octo whoami`, `octo sessions read
+  <id> --tail 20` or `octo monitor report latency` in its shell; a person runs
+  `octo login` once. Every route names one permission: a session reads across
+  its account but changes only its own agent's schedules and its own session's
+  tasks, only with the matching tool enabled, and its bearer dies with the
+  session; the Monitor is admin-only. JSON by default, `--human` for tables.
+  Design: [`docs/plans/octo-cli.md`](docs/plans/octo-cli.md) §7.
 - **In-app file viewer** — `/showme <reference>` opens a file from the
   session's working directory in a browser modal — markdown rendered,
   images/PDFs inline, code highlighted. Exact paths short-circuit (no
@@ -138,6 +159,24 @@ Phone / Browser
   Design: [`docs/plans/applications.md`](docs/plans/applications.md),
   [`application-backends.md`](docs/plans/application-backends.md),
   [`app-agent-access.md`](docs/plans/app-agent-access.md).
+- **Apps in the conversation** — An agent can link a page of one of your apps
+  into the chat, and the app opens **beside the conversation** (a sheet on a
+  phone) at that page. An app can declare **tools** in its `octopus.json`; an
+  agent calls them like any other tool, and the answer can carry a **live
+  card** — a list, summary, picture or progress bar drawn by Octopus, never
+  markup — that the app's backend keeps updating after the turn ends. Some apps
+  **ship with Octopus** (every account gets them; fork one to change it).
+  Design: [`docs/plans/apps-in-the-conversation.md`](docs/plans/apps-in-the-conversation.md),
+  [`app-tools-and-cards.md`](docs/plans/app-tools-and-cards.md).
+- **Artifacts** — What an agent makes for you to look at — a report, a chart, a
+  page, a PDF, a table — it publishes as an artifact: a card in the conversation
+  drawn by kind (thumbnail, excerpt, first PDF page, table corner) that opens
+  beside the chat. Every upload is one too, and the viewer can save any file as
+  one. The bundled **Artifacts** app is the gallery: filter, search, and open
+  each one in a real viewer (HTML only in a sandboxed frame). An artifact is a
+  reference to the file, not a copy, and publishing it again keeps a numbered
+  **version** you can diff and restore.
+  Design: [`docs/plans/artifacts-gallery-and-versions.md`](docs/plans/artifacts-gallery-and-versions.md).
 - **Per-agent memory** — Each agent has its own memory directory that both
   harnesses write to and read back across sessions, so an agent accumulates what
   it learned about your setup instead of starting cold every time. Claude's
@@ -150,10 +189,28 @@ Phone / Browser
   Octopus agent can also bring its own named sub-agents.
   Design: [`docs/plans/native-subagents.md`](docs/plans/native-subagents.md).
 - **Monitor** — A page for what the system actually did: request and turn
-  counts, error rates, per-process memory (PSS, so shared pages are not counted
-  twice), database and WAL size. Sampled continuously, kept 30 days, and an
-  empty section says "nothing recorded" rather than rendering blank — a blank
-  panel reads as a clean bill of health.
+  counts, error rates, latency by route, per-process memory (PSS, so shared
+  pages are not counted twice), database and WAL size. Sampled continuously,
+  kept 30 days, and an empty section says "nothing recorded" rather than
+  rendering blank — a blank panel reads as a clean bill of health. Through
+  `octo monitor` the raw events and samples are queryable too, and so is the
+  server's own log, kept in memory — so checking on the server needs neither a
+  database shell nor journald.
+- **Releases** — Octopus ships as a Docker image built by
+  [EndlexAPI](https://github.com/archeryue/EndlexAPI); the hermetic tests,
+  vitest and the type check run *inside* the build, so no image exists for a
+  commit that fails them. A candidate is started **passive** on a snapshot of
+  the live data (it serves, but starts nothing and refuses writes) before it may
+  go live; going live **drains** first — new work is refused, work in flight
+  finishes, due schedules are owed rather than lost — then swaps the container
+  in about ten seconds. The previous release keeps running as a passive mirror.
+  Design: [`docs/plans/deploy-pipeline.md`](docs/plans/deploy-pipeline.md).
+- **Runtimes** — Everything Octopus runs or keeps for an account — agent turns,
+  background tasks, app backends, its files, its session history — goes through
+  one `Runtime` interface. The default runs on this machine; a runtime on
+  another machine speaks a small wire protocol (`octopus runtime serve` is the
+  reference server).
+  Design: [`docs/plans/runtime-providers.md`](docs/plans/runtime-providers.md).
 - **Encryption at rest** — Secrets ride a key hierarchy: a server-held **master
   key** wraps each account's data-encryption key (DEK), which encrypts that
   account's credentials and connector tokens. A password only authenticates —
@@ -171,8 +228,9 @@ Phone / Browser
 - **Local handoff** — `octopus handoff` imports local Claude Code sessions;
   `octopus pull` exports a session as JSONL for local `claude --resume`.
 - **Persistence** — SQLite (WAL, batched commits per turn); accounts, invites,
-  sessions, messages, agents, credentials, connectors, and schedules survive
-  restarts.
+  sessions, agents, credentials, connectors, schedules, applications and
+  artifacts survive restarts. Session history lives in each account's runtime
+  (one SQLite file per account on the default runtime).
 
 ## Quick Start
 
@@ -202,6 +260,10 @@ Auth for the agent's backend uses your existing CLI login (`claude login` /
 `codex login`) by default — or add an API key under **Credentials** and attach
 it to an agent.
 
+From a terminal, `octo login --base http://localhost:8000` signs you in to the
+same data (see [`octo`](#octo) below); inside an agent's turn it is already
+signed in.
+
 ### Development mode
 
 ```bash
@@ -221,6 +283,27 @@ octopus serve                  # Start server (API + UI on port 8000)
 octopus serve --tunnel         # ... with a public Cloudflare Tunnel (HTTPS)
 octopus handoff                # Import a local Claude Code session
 octopus pull <session-id>      # Export an Octopus session as local JSONL
+octopus monitor [report]       # What the server recorded: overview, turns, errors, latency, …
+octopus history rollback       # Move session history back to the legacy table (or drop-legacy)
+octopus runtime serve          # Serve this box as a runtime over the wire protocol
+```
+
+### `octo`
+
+`octo` is the client for `/api/v1` — standard library only, so it starts in
+about 170 ms. JSON by default, `--human` for tables; `--limit`, `--cursor` and
+`--all` page any list; exit codes say what went wrong (2 usage, 3 not found,
+4 not allowed, 5 unreachable).
+
+```bash
+octo login --base https://your-octopus   # once, from a terminal (an agent's turn needs no login)
+octo whoami                              # who this bearer is, and what it may do
+octo agents list | sessions list --agent Octo | sessions read <id> --tail 20
+octo schedule list | create --prompt "…" --cron "0 9 * * 1-5" | update <id> --disable | delete <id>
+octo bg run "pytest -q" | bg list | bg show <id> | bg cancel <id>
+octo monitor server | overview --window 24h | report latency
+octo monitor events --failed --exclude-route '/mcp/*' | samples --metric server_pss_mb | logs --level warning
+octo health --base https://bak.example    # is an instance up? (no sign-in)
 ```
 
 ## Tech Stack
@@ -235,13 +318,13 @@ in-process over streamable-HTTP
 ```bash
 ./scripts/check.sh                # every gate: ruff · mypy · pytest · eslint · vitest · tsc · contracts · docs index
 
-.venv/bin/pytest -m "not real"    # 1,313 backend tests, hermetic — no CLI, no network, ~34s
-.venv/bin/pytest -m real          # the 34 that drive a live model (needs a signed-in claude / codex)
-cd web && bun run test            # 299 frontend unit tests (vitest)
+.venv/bin/pytest -m "not real"    # 2,154 backend tests, hermetic — no CLI, no network, ~2 min
+.venv/bin/pytest -m real          # the 43 that drive a live model (needs a signed-in claude / codex)
+cd web && bun run test            # 491 frontend unit tests (vitest)
 cd web && bun run typecheck       # TypeScript check (tsc -b across the project)
-cd web && bun run test:e2e        # 107 Playwright tests in a real browser
-cd web && bun run test:e2e:fast   # ... the 67 that need no model (~40s)
-cd web && bun run test:e2e:llm    # ... the 40 that drive real Claude / Codex turns
+cd web && bun run test:e2e        # 137 Playwright tests in a real browser
+cd web && bun run test:e2e:fast   # ... the 93 that need no model (~80s)
+cd web && bun run test:e2e:llm    # ... the 44 that drive real Claude / Codex turns (~5 min)
 ```
 
 The real-CLI tier is selected by marker rather than by filename, so a plain

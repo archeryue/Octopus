@@ -9,7 +9,7 @@ the plan that holds its design; this page is the list, not the design.
    neither of the others.
 3. Then the Router, on `octo`'s interface layer.
 4. MCP Apps hosting last. It stands on the app tools and live cards, which
-   ship first, on the current branch.
+   have shipped.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -24,8 +24,9 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
    scopes and tenant checks; `octo` over it; the session bearer and base URL in
    every turn's environment.
    *Done when* the nightly SRE check runs on `octo` alone.
-   **Built** (2026-12-07, plan §7): every read the SRE check makes is an `octo`
-   command, exercised against a passive copy of the live data.
+   **Built and live** (2026-12-07, plan §7; production `3b8b702`): every read
+   the SRE check makes is an `octo` command, exercised against a passive copy of
+   the live data, and the nightly check's prompt now uses `octo` alone.
 2. Ledger and Board routes, built on it from day one.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
 4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
@@ -91,8 +92,8 @@ tokens do not change, enforced by a regression test.
 
 Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
 Archer's call on 2026-12-05. It builds on the app tools and live cards of
-[`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md), which ship
-before it, on the apps-in-the-conversation branch.
+[`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md), which have
+shipped (`fa757d5`).
 
 1. Prove that a call through an Octopus proxy links to its tool-use id on
    both CLIs.
