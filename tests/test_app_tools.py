@@ -170,6 +170,17 @@ def test_a_card_is_the_closed_vocabulary():
     assert card_shape(card) == {"layout": "list", "rows": 2, "fields": 0, "actions": True}
 
 
+def test_an_item_may_send_instead_of_open():
+    card = parse_card({"layout": "list", "title": "To-dos", "items": [
+        {"title": "☐ Whole Foods", "send": "Mark done: Whole Foods"},
+        {"title": "Roadmap", "target": "#/note/roadmap.md"},
+        {"title": "inert"},
+    ]})
+    assert [(i.target, i.send) for i in card.items] == [
+        (None, "Mark done: Whole Foods"), ("#/note/roadmap.md", None), (None, None)]
+    assert card_shape(card)["rows"] == 3
+
+
 @pytest.mark.parametrize(
     ("raw", "why"),
     [
@@ -183,6 +194,8 @@ def test_a_card_is_the_closed_vocabulary():
         ({"layout": "list", "title": "x", "actions": [{"label": "Go", "open": "../other/"}]}, "actions.0.open"),
         ({"layout": "list", "title": "x", "actions": [{"label": "Go"}]}, ""),
         ({"layout": "list", "title": "x", "actions": [{"label": "Go", "open": "#/a", "send": "x"}]}, ""),
+        ({"layout": "list", "title": "x", "items": [{"title": "a", "target": "#/a", "send": "x"}]}, "not both"),
+        ({"layout": "list", "title": "x", "items": [{"title": "a", "send": ""}]}, "items.0.send"),
         ({"layout": "list", "title": "x", "actions": [{"label": "a", "open": ""}] * 4}, ""),
         ({"layout": "media", "title": "x", "image": "https://tracker.example/p.gif"}, "image"),
         ({"layout": "media", "title": "x", "image": "thumb.png?u=1"}, "image"),

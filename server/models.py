@@ -1080,8 +1080,17 @@ class CardField(_CardPart):
 class CardItem(_CardPart):
     title: str = Field(min_length=1, max_length=200)
     subtitle: str | None = Field(default=None, max_length=200)
-    # A page in the app; clicking the item opens it beside the chat.
+    # What a click does, at most one of the two: `target` opens a page in the
+    # app beside the chat; `send` sends its text as the user's next message,
+    # exactly as a `send` action does (§6). Neither: the row is inert.
     target: str | None = Field(default=None, max_length=2048)
+    send: str | None = Field(default=None, min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def _one_click(self) -> CardItem:
+        if self.target is not None and self.send is not None:
+            raise ValueError("an item has a target or a send, not both")
+        return self
 
 
 class CardProgress(_CardPart):

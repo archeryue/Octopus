@@ -119,11 +119,13 @@ function Body({
   shape,
   app,
   onItem,
+  onSend,
 }: {
   card: AppCard;
   shape: AppCardShape;
   app: Application | null;
   onItem: (target: string, title: string, e: MouseEvent) => void;
+  onSend?: (text: string) => void;
 }) {
   if (shape.layout === "media") {
     return <MediaBox card={card} app={app} />;
@@ -149,7 +151,18 @@ function Body({
           );
           return (
             <li key={i} style={{ height: ROW_PX }} data-testid="card-item">
-              {item.target != null && app ? (
+              {item.send != null && app ? (
+                <button
+                  type="button"
+                  className="flex h-full w-full items-center gap-2 px-3 text-left hover:bg-gray-50 focus-visible:bg-gray-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  onClick={() => onSend?.(item.send ?? "")}
+                  disabled={!onSend}
+                  title={`Sends: ${item.send}`}
+                  data-item-send
+                >
+                  {line}
+                </button>
+              ) : item.target != null && app ? (
                 <button
                   type="button"
                   className="flex h-full w-full items-center gap-2 px-3 text-left hover:bg-gray-50 focus-visible:bg-gray-50 focus:outline-none"
@@ -287,7 +300,7 @@ export function DataCard({
         subtitle={gone ? "This application is no longer available." : card.subtitle ?? ""}
         status={status}
       />
-      <Body card={card} shape={shape} app={gone ? null : app} onItem={(t, title, e) => openTarget(t, title, e)} />
+      <Body card={card} shape={shape} app={gone ? null : app} onItem={(t, title, e) => openTarget(t, title, e)} onSend={onSend} />
       {shape.actions && (
         <div className="flex h-[41px] items-center gap-1.5 border-t border-gray-200 px-2" data-testid="card-actions">
           {(card.actions ?? []).map((a, i) => {

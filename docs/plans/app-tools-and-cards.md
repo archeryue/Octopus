@@ -178,7 +178,7 @@ app chooses one **layout** and fills its slots. Octopus decides every pixel.
 | Layout | Slots beyond the header | Fixed height |
 |---|---|---|
 | `summary` | `fields`: up to 6 `{label, value}` rows | header + one row per declared field |
-| `list` | `items`: up to 5 `{title, subtitle?, target?}` | header + `rows` rows, where `rows` = items at creation, at least 1 |
+| `list` | `items`: up to 5 `{title, subtitle?, target? or send?}` | header + `rows` rows, where `rows` = items at creation, at least 1 |
 | `media` | `image`: an app-relative path, plus `caption` | header + a 16:9 box |
 | `progress` | `progress`: `{value 0–1 or null, label}`, plus `fields` up to 3 | header + bar + fields |
 
@@ -205,7 +205,11 @@ fixed by the first card; the buttons in it may change. A count such as "3 of
   user's next message, exactly as if they had typed it and pressed Enter, and
   is queued when a turn is running, as typed messages are. It is the one
   action that starts a turn. Its full text is the button's tooltip, so the
-  user can read what they will send before they click.
+  user can read what they will send before they click. An item may carry a
+  `send` instead of a `target` (never both): clicking the row sends it the
+  same way. This is how a row acts on itself — Sapphire's checklist rows send
+  "mark this done" — without a card ever holding state or calling the app:
+  the turn it starts is the agent's, and the app's tool does the write.
 - **While the call runs** the card is its header alone, from the tool's name,
   with a busy status. A layout is not known until the app answers (nothing
   declares one up front), so the body arrives with the answer, the way any

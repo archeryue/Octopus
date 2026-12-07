@@ -137,6 +137,30 @@ describe("an app tool's card", () => {
     expect(useSessionStore.getState()).toMatchObject({ mainView: "application", activeApplicationId: "a1" });
   });
 
+  it("sends an item's text as the next message on a click, and only then", () => {
+    const sent: string[] = [];
+    const ticks: AppCard = {
+      ...LIST,
+      items: [
+        { title: "☐ Whole Foods", send: "Mark done in Sapphire: “Whole Foods” — Recent Plan.md line 12" },
+        { title: "Roadmap", target: "#/note/roadmap.md" },
+      ],
+    };
+    show(drawn(ticks, LIST_SHAPE), (t) => sent.push(t));
+    const row = screen.getByText("☐ Whole Foods").closest("button");
+    expect(row).toHaveAttribute("title", "Sends: Mark done in Sapphire: “Whole Foods” — Recent Plan.md line 12");
+    expect(sent).toEqual([]);
+    fireEvent.click(row!);
+    expect(sent).toEqual(["Mark done in Sapphire: “Whole Foods” — Recent Plan.md line 12"]);
+    // Sending opens nothing beside the chat.
+    expect(usePanelStore.getState().panels.s1 ?? []).toHaveLength(0);
+  });
+
+  it("cannot send from an item where nothing can be sent", () => {
+    show(drawn({ ...LIST, items: [{ title: "☐ Whole Foods", send: "Mark done" }] }, LIST_SHAPE));
+    expect(screen.getByText("☐ Whole Foods").closest("button")).toBeDisabled();
+  });
+
   it("cannot send where nothing can be sent", () => {
     show(drawn(LIST, LIST_SHAPE));
     expect(screen.getAllByTestId("card-action")[2]).toBeDisabled();

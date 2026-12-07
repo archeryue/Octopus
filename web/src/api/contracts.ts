@@ -3951,6 +3951,8 @@ export interface components {
             subtitle?: string | null;
             /** Target */
             target?: string | null;
+            /** Send */
+            send?: string | null;
         };
         /** CardProgress */
         CardProgress: {
