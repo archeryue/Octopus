@@ -1,0 +1,219 @@
+"""Who is calling `/api/v1`, and what they may do (octo-cli.md §2.2, §2.3, §7.2).
+
+One dependency turns the bearer into a `Caller`; every route then names the
+one scope it needs with `require(...)`. What a client can see and do is
+decided here and nowhere else — `octo` does not know who is calling, and a
+route does not re-derive it.
+
+Three bearers open this surface:
+
+- **An account's** (`octo login`, the same bearer the SPA signs in with) — a
+  person, with everything their account has. `monitor:read` is install-wide
+  data (multi-tenancy.md §8), so it is an admin's alone.
+- **The install token, before any account exists** — the single operator of a
+  pre-accounts install, with everything.
+- **A session's MCP scope** (`mcp_identity.mint` without an installation) — an
+  agent inside a turn, and every process that turn or its bg tasks start. It
+  reads across its account; it writes only to its own agent and its own
+  session, and only where its agent was given the matching tool (`schedule`,
+  `bg`). The bearer stops working when its session is archived or deleted,
+  on top of its expiry and the disabled-account check every scope bearer
+  gets — the revocation §4 asked for, with no state to keep.
+
+Anything else — a connector installation's bearer (made for one connector's
+tools), an application's token (step 3) — is a 401 here.
+
+Only the `Authorization` header is read. The `?token=` and cookie routes of
+the SPA's surface exist for an `<img>` and an iframe, which never call this.
+"""
+
+from __future__ import annotations
+
+import hmac
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from .. import deps
+from ..config import settings
+from ..deps import SessionMgr
+
+CallerKind = Literal["person", "operator", "session"]
+
+# Every scope step 1 defines (octo-cli.md §2.3, §7.1). The plan's later ones —
+# ledger, board, ontology, apps:data — arrive with the routes that need them.
+SCOPES: tuple[str, ...] = (
+    "agents:read",
+    "sessions:read",
+    "schedules:read",
+    "schedules:write",
+    "bg:read",
+    "bg:write",
+    "monitor:read",
+)
+
+# What every session may do, whatever its agent's tools.
+_SESSION_READS = frozenset(
+    {"agents:read", "sessions:read", "schedules:read", "bg:read"}
+)
+# A write a session gets only when its agent has the tool that does the same
+# thing in a turn: an agent not trusted to schedule itself through
+# `mcp__schedule__create` is not trusted to through `octo schedule create`.
+_TOOL_SCOPES = {"schedule": "schedules:write", "bg": "bg:write"}
+
+_ALL = frozenset(SCOPES)
+_NON_ADMIN = _ALL - {"monitor:read"}
+
+
+@dataclass(frozen=True)
+class Caller:
+    kind: CallerKind
+    # Whose rows this caller sees. None only before any account exists, where
+    # no row has an owner (multi-tenancy.md §9).
+    user_id: str | None
+    username: str | None = None
+    is_admin: bool = False
+    # Set for `kind == "session"`: the session the bearer was minted for, and
+    # the agent that owns it — the only ones a session's writes may touch.
+    session_id: str | None = None
+    agent_id: str | None = None
+    scopes: frozenset[str] = field(default_factory=frozenset)
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "user_id": self.user_id,
+            "username": self.username,
+            "is_admin": self.is_admin,
+            "session_id": self.session_id,
+            "agent_id": self.agent_id,
+            "scopes": sorted(self.scopes),
+        }
+
+
+_bearer = HTTPBearer(auto_error=False)
+_BearerCreds = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
+
+
+def _unauthorized(detail: str = "Invalid token") -> HTTPException:
+    return HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def _session_caller(
+    session_manager: SessionMgr, session_id: str, user_id: str | None
+) -> Caller:
+    if user_id is None and await deps.accounts_exist():
+        # Once accounts exist, an owner of None would mean "every account's
+        # rows" (multi-tenancy-gaps.md §7.1).
+        raise _unauthorized()
+    session = session_manager.get_session(session_id, user_id)
+    if session is None:
+        # Archived, deleted, or never this account's: the bearer is spent.
+        raise _unauthorized("This session is no longer live")
+
+    tools: set[str] = set()
+    if session.agent_id and session_manager.db is not None:
+        agent = await session_manager.db.get_agent(session.agent_id, user_id=user_id)
+        if agent is not None:
+            tools = set(agent.get("mcp_servers") or [])
+
+    username: str | None = None
+    is_admin = user_id is None  # the pre-accounts operator's own session
+    if user_id is not None and deps._user_manager is not None:
+        user = await deps._user_manager.db.get_user(user_id)
+        if user is not None:
+            username = user.get("username")
+            is_admin = bool(user.get("is_admin"))
+
+    scopes = set(_SESSION_READS)
+    scopes.update(scope for tool, scope in _TOOL_SCOPES.items() if tool in tools)
+    if is_admin:
+        scopes.add("monitor:read")
+    return Caller(
+        kind="session",
+        user_id=user_id,
+        username=username,
+        is_admin=is_admin,
+        session_id=session.id,
+        agent_id=session.agent_id,
+        scopes=frozenset(scopes),
+    )
+
+
+async def current_caller(session_manager: SessionMgr, creds: _BearerCreds) -> Caller:
+    """The caller this request's bearer proves, or 401.
+
+    The same single failure for every way a bearer is no good, as
+    `deps.current_user` gives, except where the reason is the caller's own
+    to act on — a session that has ended."""
+    presented = creds.credentials if creds is not None else ""
+    if not presented:
+        raise _unauthorized("A bearer token is required")
+
+    if deps._user_manager is not None:
+        user = await deps._user_manager.resolve_token(presented)
+        if user is not None:
+            admin = bool(user.get("is_admin"))
+            return Caller(
+                kind="person",
+                user_id=user["id"],
+                username=user.get("username"),
+                is_admin=admin,
+                scopes=_ALL if admin else _NON_ADMIN,
+            )
+
+    scope = await deps.verified_scope(presented)
+    if scope is not None:
+        if scope.installation_id is not None:
+            raise _unauthorized("A connector's bearer does not open /api/v1")
+        return await _session_caller(session_manager, scope.session_id, scope.user_id)
+
+    if not await deps.accounts_exist() and settings.auth_token and hmac.compare_digest(
+        presented.encode(), settings.auth_token.encode()
+    ):
+        return Caller(kind="operator", user_id=None, is_admin=True, scopes=_ALL)
+
+    raise _unauthorized()
+
+
+AnyCaller = Annotated[Caller, Depends(current_caller)]
+
+
+def require(scope: str) -> Any:
+    """`Depends` on a caller holding `scope`, else 403.
+
+    The returned dependency carries the scope as `octo_scope`, which is how
+    `tests/test_api_v1.py` proves every route here declares one."""
+    if scope not in SCOPES:
+        raise ValueError(f"unknown scope {scope!r}")
+
+    async def dependency(caller: AnyCaller) -> Caller:
+        if scope not in caller.scopes:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"This caller does not have the {scope!r} scope",
+            )
+        return caller
+
+    dependency.__name__ = f"require_{scope.replace(':', '_')}"
+    dependency.octo_scope = scope  # type: ignore[attr-defined]
+    return Depends(dependency)
+
+
+def own_session_only(caller: Caller, session_id: str) -> None:
+    """A session's writes reach its own session alone. 404 rather than 403:
+    from inside one session another is simply not there to act on."""
+    if caller.kind == "session" and session_id != caller.session_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+
+
+def own_agent_only(caller: Caller, agent_id: str) -> None:
+    """A session's writes reach its own agent alone (schedule-tool.md §4)."""
+    if caller.kind == "session" and agent_id != caller.agent_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")

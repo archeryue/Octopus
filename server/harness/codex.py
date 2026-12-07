@@ -114,7 +114,16 @@ as a card that opens it beside the chat and stays in the user's Artifacts app. \
 Publishing the same path again updates the same artifact and keeps what it \
 was as a numbered version the user can open, compare and put back, so publish \
 again after each change worth seeing. `mcp__artifacts__list()` shows this \
-conversation's artifacts, including the files the user sent."""
+conversation's artifacts, including the files the user sent.
+
+[7] `octo` — a command in your shell that reads and acts on Octopus's own \
+data, already signed in as this session: `octo sessions list` / `octo sessions \
+read <id>` (what other sessions of this account did), `octo agents list`, \
+`octo schedule list` (with last and next run), `octo bg list`, and for an \
+admin `octo monitor ...` (the server's metrics, events and log). Output is \
+JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs. Use \
+it when a question is about Octopus itself; the tools above stay the way to \
+start background work, ask the user, delegate and schedule."""
 
 
 def _toml_basic_string(value: str) -> str:

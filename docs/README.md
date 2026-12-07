@@ -32,7 +32,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 
 | Plan | Status | What |
 |---|---|---|
-| [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Design: a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
+| [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Step 1 built (§7): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
 | [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | in-progress | Design: an Agent becomes one continuous entity — a Ledger of all its work, an Agent Chat and Channels behind a Router, and hand-made sessions left direct and free. |
 | [Applications in the conversation: cards, links and a side panel](plans/apps-in-the-conversation.md) | in-progress | Proposal: a file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, beside the conversation in a side panel; and the first bundled Application, Artifacts, collects what agents make. |
 | [Artifacts: a gallery you can see, and versions you can go back to](plans/artifacts-gallery-and-versions.md) | in-progress | The Artifacts app becomes a thumbnail gallery with a real viewer (images you can zoom and step through, PDFs that render anywhere, pages and documents with a source view), and every publish keeps a version you can open, compare and restore. |

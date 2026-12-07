@@ -46,6 +46,8 @@ test = [
 
 [project.scripts]
 octopus = "server.cli:main"
+# The client for agents, Applications and people (docs/plans/octo-cli.md §2.6).
+octo = "server.octo.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["server*"]

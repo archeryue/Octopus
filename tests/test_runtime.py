@@ -205,7 +205,13 @@ def test_the_agent_base_is_the_operators_environment_minus_octopus(monkeypatch):
     assert not any(k.startswith("OCTOPUS_") for k in env)
     assert env["HTTPS_PROXY"] == "http://proxy:3128"
     assert env["ANTHROPIC_BASE_URL"] == "https://gateway"
-    assert env == {k: v for k, v in os.environ.items() if not k.startswith("OCTOPUS_")}
+    # Everything else is the operator's, but for `octo`'s shim at the head of
+    # PATH (octo-cli.md §7.4).
+    from server.child_env import agent_path
+
+    expected = {k: v for k, v in os.environ.items() if not k.startswith("OCTOPUS_")}
+    expected["PATH"] = agent_path(os.environ["PATH"])
+    assert env == expected
 
 
 def test_the_minimal_base_is_path_home_lang(monkeypatch):
@@ -521,7 +527,10 @@ async def test_a_background_task_runs_in_its_sessions_runtime(recording, tmp_pat
         await asyncio.wait_for(done.wait(), 10)
         assert _execs(recording) == ["owner-3"]
         assert _bases(recording) == ["agent"]
-        assert recording.specs[0].env == {}
+        # What Octopus adds is the session's `octo` identity, nothing more.
+        from server.octo_env import octo_env
+
+        assert recording.specs[0].env == octo_env("s1", "owner-3")
     finally:
         await manager.shutdown()
         await db.close()

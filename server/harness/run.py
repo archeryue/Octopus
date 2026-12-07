@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..aio import drain_cancelled
+from ..child_env import agent_path
+from ..octo_env import octo_env
 from ..runtime import (
     ExecSpec,
     Execution,
@@ -88,7 +90,9 @@ def augmented_path(base: str | None = None, extra_dir: str | None = None) -> str
     must find `node` at exec time; the service PATH usually omits the nvm
     bin where node lives (else: exit 127)."""
     if base is None:
-        base = os.environ.get("PATH", "")
+        # The agent's PATH, not the server's: it carries the `octo` shim
+        # (octo-cli.md §7.3), which a turn's shells must find.
+        base = agent_path(os.environ.get("PATH", ""))
     dirs = ([extra_dir] if extra_dir else []) + _fallback_path_dirs()
     return os.pathsep.join([d for d in dirs if d] + ([base] if base else []))
 
@@ -353,7 +357,21 @@ class HarnessRun:
         without FS side effects — `start()` calls this then spawns; tests call
         it to inspect the command/env a turn would use."""
         ctx = self._make_context(prompt, working_dir, resume_id, credential)
-        return self._profile.build_turn_argv(ctx)
+        return self._render(ctx)
+
+    def _render(self, ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
+        """The profile's argv and env, with the session's `octo` identity
+        laid under the env (octo-cli.md §7.4). Under, so a profile's own
+        variable of the same name would win — none has one — and here, once,
+        so no profile has to know `octo` exists."""
+        argv, kwargs = self._profile.build_turn_argv(ctx)
+        if self._config.session_id:
+            env = {
+                **octo_env(self._config.session_id, self._config.user_id),
+                **(kwargs.get("env") or {}),
+            }
+            kwargs = {**kwargs, "env": env}
+        return argv, kwargs
 
     async def start(
         self,
@@ -366,7 +384,7 @@ class HarnessRun:
             raise RuntimeError("HarnessRun already started")
 
         ctx = self._make_context(prompt, working_dir, resume_id, credential)
-        argv, kwargs = self._profile.build_turn_argv(ctx)
+        argv, kwargs = self._render(ctx)
         argv, kwargs = prepare_spawn(argv, kwargs)
         await ensure_cwd(self._config.user_id, kwargs)
 

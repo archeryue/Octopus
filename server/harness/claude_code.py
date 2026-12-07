@@ -181,7 +181,9 @@ An app may also offer TOOLS of its own, which run on the app itself: `mcp__apps_
 
 [6] `mcp__artifacts__publish(path, title?)` — publish a file you made for the user to look at as an artifact. It shows in this conversation as a card that opens it beside the chat, and it stays in the user's Artifacts app.
 
-When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact and keeps what it was as a numbered version the user can open, compare and put back — so publish again after each change worth seeing. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent."""
+When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact and keeps what it was as a numbered version the user can open, compare and put back — so publish again after each change worth seeing. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent.
+
+[7] `octo` — a command in your shell that reads and acts on Octopus's own data, already signed in as this session. `octo sessions list` / `octo sessions read <id>` (what other sessions of this account did), `octo agents list`, `octo schedule list` (with last and next run), `octo bg list`, and for an admin `octo monitor …` (the server's metrics, events and log). Output is JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs — ask for what you need when you need it. Use it when a question is about Octopus itself (its sessions, schedules, agents, health); the tools above stay the way to start background work, ask the user, delegate, and schedule."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:

@@ -129,6 +129,43 @@ async def http(conn: aiosqlite.Connection, window: str = "24h") -> list[dict[str
     )
 
 
+async def latency(conn: aiosqlite.Connection, window: str = "24h") -> list[dict[str, Any]]:
+    """HTTP latency percentiles: the whole surface first (`route` = `(all)`),
+    then the 15 slowest routes by p95.
+
+    Long-polls are left out. Their duration is a person's think time — the
+    question route waits for an answer (questions.py) — and counted in, every
+    percentile would measure how slowly people reply."""
+    rows = await _rows(
+        conn,
+        "SELECT json_extract(detail, '$.route') route, duration_ms "
+        "FROM events WHERE kind='http' AND ts >= ? AND duration_ms IS NOT NULL "
+        "AND json_extract(detail, '$.long_poll') IS NULL",
+        (_since(window),),
+    )
+
+    def summary(route: str, vals: list[float]) -> dict[str, Any]:
+        vals = sorted(vals)
+        return {
+            "route": route,
+            "n": len(vals),
+            "p50_ms": _percentile(vals, 0.50),
+            "p95_ms": _percentile(vals, 0.95),
+            "p99_ms": _percentile(vals, 0.99),
+            "max_ms": round(vals[-1], 1) if vals else None,
+        }
+
+    by_route: dict[str, list[float]] = {}
+    for r in rows:
+        by_route.setdefault(r["route"] or "(unmatched)", []).append(r["duration_ms"])
+    routes = sorted(
+        (summary(route, vals) for route, vals in by_route.items()),
+        key=lambda x: x["p95_ms"] or 0,
+        reverse=True,
+    )
+    return [summary("(all)", [r["duration_ms"] for r in rows]), *routes[:15]]
+
+
 async def overview(conn: aiosqlite.Connection, window: str = "24h") -> dict[str, Any]:
     """Everything at a glance — what the in-app page renders."""
     counts = await _rows(
@@ -153,4 +190,5 @@ REPORTS = {
     "schedules": schedules,
     "resources": resources,
     "http": http,
+    "latency": latency,
 }

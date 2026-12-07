@@ -24,6 +24,8 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
    scopes and tenant checks; `octo` over it; the session bearer and base URL in
    every turn's environment.
    *Done when* the nightly SRE check runs on `octo` alone.
+   **Built** (2026-12-07, plan §7): every read the SRE check makes is an `octo`
+   command, exercised against a passive copy of the live data.
 2. Ledger and Board routes, built on it from day one.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
 4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones

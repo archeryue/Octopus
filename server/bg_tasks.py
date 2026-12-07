@@ -245,12 +245,17 @@ class BgTaskManager:
         # session owner's runtime, in its `agent` base environment: the shell an
         # agent works in, without the server's own configuration — no
         # OCTOPUS_AUTH_TOKEN, no master-key path (runtime-providers.md §4).
+        # What it does get is its session's `octo` identity (octo-cli.md
+        # §7.4): a command a task runs is the same caller as the turn that
+        # started it.
+        from .octo_env import octo_env
+
         try:
             proc = await get_runtime().exec(
                 ExecSpec(
                     tenant=tenant,
                     argv=["/bin/sh", "-c", command],
-                    env={},
+                    env=octo_env(session_id, tenant),
                     base="agent",
                     cwd=working_dir,
                     stdin="devnull",

@@ -1,12 +1,13 @@
 # `octo` — one way in to Octopus's data
 
-> **Status:** in-progress — Design: a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** in-progress — Step 1 built (§7): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
 > internal data, read by agents, by Applications and by people. Today each
 > consumer gets there its own way. This plan puts one interface on the server
-> and one client, `octo`, in front of it. Nothing is built yet.
+> and one client, `octo`, in front of it. Step 1 — the interface layer for what
+> exists, and `octo` over it — is built; §7 is how.
 
 ---
 
@@ -199,14 +200,15 @@ variables.
 
 ## 5. Open questions
 
-1. Session bearer lifetime and revocation: valid for the session's life, or
-   short-lived and refreshed by the server per turn?
-2. Whether `/api/v1` is a separate surface or the existing routes tightened. A
-   separate surface keeps the SPA free to change; tightening avoids two routes per
-   operation.
+1. ~~Session bearer lifetime and revocation.~~ Settled in §7.2: the session's
+   existing MCP scope, minted per spawn with a 12-hour expiry, and refused by
+   `/api/v1` the moment its session is archived or deleted.
+2. ~~A separate surface or the existing routes tightened.~~ Settled in §7.1: a
+   separate surface whose routes call the same functions the SPA's routes do.
 3. Which MCP namespaces, if any, retire in favour of `octo` (§2.7), by
-   measurement.
-4. Rate limits per bearer kind, once Applications call it on a loop.
+   measurement — step 4.
+4. Rate limits per bearer kind, once Applications call it on a loop — step 3,
+   with app tokens.
 
 ## 6. What this defers
 
@@ -215,3 +217,125 @@ variables.
   decision.
 - Language bindings beyond the CLI. An Application backend in any language can
   call `octo` or the HTTP surface directly.
+
+---
+
+## 7. Step 1, as built
+
+### 7.1 The surface
+
+`server/api_v1/` mounts `/api/v1`. It is a separate surface: the SPA's routes
+keep their shapes and are free to change with the UI, and a route here calls
+the same functions they do (`routers/schedules.create_schedule_for_agent`,
+`bg_task_manager`, `monitor/query`) rather than a copy of them.
+
+| Route | Scope |
+|---|---|
+| `GET /whoami` | any caller |
+| `GET /agents`, `/agents/{agent}` — `{agent}` is an id or an exact name | `agents:read` |
+| `GET /sessions?agent&status&origin&archived&limit&cursor`, `/sessions/{id}` | `sessions:read` |
+| `GET /sessions/{id}/messages?tail|before|after&limit&full` | `sessions:read` |
+| `GET /schedules?agent`, `/schedules/{id}` | `schedules:read` |
+| `POST /schedules`, `PATCH /schedules/{id}`, `DELETE /schedules/{id}` | `schedules:write` |
+| `GET /bg?session`, `/bg/{task}` | `bg:read` |
+| `POST /bg`, `POST /bg/{task}/cancel` | `bg:write` |
+| `GET /monitor/{server,overview,reports/{name},events,samples,logs}` | `monitor:read` |
+
+Every list is a page: `{items, next_cursor}`, at most 200, with an opaque
+keyset cursor so a page never skips or repeats a row that moved. A transcript
+message carries its text cut at 2,000 characters and its tool input at 1,000
+unless `full=true`, and says `truncated` when it was — Inline & Spill.
+
+### 7.2 Who is calling — `Caller`
+
+One dependency resolves the bearer into a `Caller` (`kind`, `user_id`,
+`username`, `is_admin`, `session_id`, `agent_id`, `scopes`) and every route
+declares the scope it needs with `require("…")`; `tests/test_api_v1.py` fails
+for a route that declares none.
+
+| Bearer | `kind` | Scopes |
+|---|---|---|
+| An account's (`octo login`) | `person` | all, `monitor:read` only for an admin |
+| The install token, before any account exists | `operator` | all |
+| A session's MCP scope (`mcp_identity.mint`, no installation) | `session` | `sessions:read agents:read schedules:read bg:read`; `schedules:write` if its agent has the `schedule` tool, `bg:write` if it has `bg`; `monitor:read` if its owner is an admin (or before accounts) |
+
+- A session's **writes reach only its own agent and its own session**: it
+  creates, changes and deletes its agent's schedules and runs and cancels bg
+  tasks in its own session. Reads span its account (§2.3).
+- A session bearer is refused once its session is archived or deleted, on top
+  of its 12-hour expiry and the disabled-account check every scope bearer
+  already gets. That is the revocation §4 asked for, at no new state.
+- A connector installation's bearer and an application's token are refused
+  here: the first is for one connector's tools, and apps get scopes in step 3.
+
+### 7.3 The client
+
+`server/octo/` is the client, **standard library only** — no server module is
+imported, so it starts in tens of milliseconds and runs on any Python 3.10+.
+
+- `OCTO_TOKEN` and `OCTO_API_BASE` win; otherwise `~/.config/octo/config.json`
+  (0600), written by `octo login` (username + password → an account bearer,
+  or `--token` read from a prompt for the pre-accounts install token).
+- JSON on stdout by default, `--human` for tables; errors as JSON on stderr.
+  Exit codes: `0` ok, `1` server error, `2` usage, `3` not found, `4` not
+  allowed (401/403), `5` server unreachable.
+- Help is progressive: `octo --help` lists the nouns, `octo <noun> --help` the
+  verbs.
+- `octo health` asks any instance's unauthenticated `/health`, which is how a
+  check looks at another one (the mirror) without a token for it.
+
+It reaches a session two ways. `server/octo/bin/octo` is a shell shim that
+runs the client with the install's own interpreter (`.venv/bin/python`, else
+`python3`); the agent environment (`child_env.agent_env`) puts that directory
+first on `PATH`, so every shell a turn or a bg task runs finds it, on a
+checkout, a systemd install and the Docker image alike. And `pyproject.toml`
+declares the `octo` console script for a person's own machine.
+
+### 7.4 Into every turn
+
+`octo_env.octo_env(session_id, user_id)` is `OCTO_TOKEN` (the session's
+scope bearer) and `OCTO_API_BASE` (`Runtime.callback_base`, the server as seen
+from where the session runs). `HarnessRun` lays it under the profile's own env
+for every turn on every backend, and `bg_tasks` gives it to every task, so a
+command a bg task runs is the same caller as its session. A session that never
+runs `octo` pays for two variables.
+
+Both harness guides carry a short skill text: `octo` exists, what it reaches,
+`octo --help` to find the rest.
+
+### 7.5 Monitor, without opening a database
+
+`/monitor/*` reads the metrics file read-only, as `/api/monitor` already did,
+and adds what the nightly SRE check used to open SQLite and journald for:
+
+- `events` and `samples` — the raw rows, filtered (`kind`, `route`, `ok`,
+  `error_code`, `metric`, a window) and paged.
+- `logs` — the server's own log records, kept in a bounded ring
+  (`monitor/logbuffer.py`, 5,000 records, the access log excluded because
+  every request is already an `http` event), filtered by level, logger and
+  text. Inside Docker there is no journald to read, and the ring is what the
+  process itself saw since it started.
+- `server` — release, start time and uptime, passive and draining.
+
+*Done when* the nightly SRE check runs on `octo` alone: its reads are
+`octo monitor overview|events|samples|logs|server`, `octo schedule list` for
+`last_run_at`, and `octo health --base <mirror>` for the fallback.
+
+Each read the check's prompt makes, and the `octo` that replaces it — run on
+2026-12-07 against a passive copy of the live data (the account's admin
+bearer), every one answering:
+
+| The check read | `octo` |
+|---|---|
+| `events` in the metrics DB, failures and 4xx by route | `monitor overview --window 24h`, `monitor events --failed --exclude-route '/mcp/*'` |
+| HTTP p50/p95/p99, long-polls excluded | `monitor report latency` |
+| turn durations | `monitor events --kind turn` |
+| `samples` (PSS, engines, WAL) | `monitor samples --metric server_pss_mb` |
+| `schedules.last_run_at` in the app DB | `schedule list` |
+| journald for WARNING/ERROR and "was missed by" | `monitor logs --level warning`, `monitor logs --contains "was missed by"` |
+| `systemctl show … NRestarts`, `git log` for deploys | `monitor server` (start time, uptime, release, sha) |
+| the fallback is alive | `health --base <its URL>` |
+
+The ring holds only what the process saw since it started, so a log line from
+before a restart is gone where journald kept it; `monitor server`'s
+`started_at` says where that horizon is, and a restart is itself the finding.

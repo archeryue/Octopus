@@ -42,6 +42,12 @@ SCOPE_MARKERS = (
     "viewer_user_id",
 )
 
+# The `/api/v1` surface scopes by its own caller (octo-cli.md §7.2): a route
+# there takes `caller: Annotated[Caller, require("…")]` (or `AnyCaller`), and
+# `caller.user_id` is the account. `tests/test_api_v1.py` checks the scope each
+# one names; this only has to recognise that one is there.
+V1_SCOPE_MARKERS = ("AnyCaller", "Annotated[Caller,")
+
 # (method, path) -> why this one carries no account scope.
 UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ("GET", "/health"): "liveness; says nothing about anybody's data",
@@ -134,7 +140,7 @@ def _routes() -> list[tuple[str, str, bool]]:
             f"{p.annotation} {p.default}"
             for p in inspect.signature(route.endpoint).parameters.values()
         )
-        scoped = any(m in annotations for m in SCOPE_MARKERS)
+        scoped = any(m in annotations for m in (*SCOPE_MARKERS, *V1_SCOPE_MARKERS))
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             out.append((method, route.path, scoped))
     return out
@@ -194,6 +200,12 @@ def test_the_scope_markers_are_real_dependencies():
 
     for name in SCOPE_MARKERS:
         assert hasattr(deps, name), f"{name} is not in server.deps"
+
+    from server.api_v1 import caller
+
+    for marker in V1_SCOPE_MARKERS:
+        name = marker.removeprefix("Annotated[").rstrip(",")
+        assert hasattr(caller, name), f"{name} is not in server.api_v1.caller"
 
 
 def _endpoints_declaring_a_scope():

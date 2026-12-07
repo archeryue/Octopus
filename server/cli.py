@@ -364,7 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
         "report",
         nargs="?",
         default="overview",
-        help="overview (default), turns, errors, connectors, schedules, resources, http",
+        help="overview (default), turns, errors, latency, connectors, schedules, resources, http",
     )
     monitor_parser.add_argument(
         "--since",

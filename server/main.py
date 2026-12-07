@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import bundled_apps, deps, log_redaction
+from . import api_v1, bundled_apps, deps, log_redaction
 from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
 from .app_agent import app_agent_manager
@@ -36,7 +36,7 @@ from .instance import TurnsRefused, instance
 from .mcp_http import lifespan as mcp_lifespan
 from .mcp_http import mount_all as mount_mcp
 from .monitor import Event as _MonEvent
-from .monitor import MetricsStore
+from .monitor import MetricsStore, logbuffer
 from .monitor import record as _mon_record
 from .monitor import sampler as metrics_sampler
 from .notifiers import notifier_manager
@@ -73,6 +73,8 @@ logging.basicConfig(
 # Before uvicorn logs its first request. uvicorn's own logging setup replaces
 # the access logger's handlers but keeps its filters.
 log_redaction.install()
+# What `/api/v1/monitor/logs` serves (octo-cli.md §7.5).
+logbuffer.install()
 logger = logging.getLogger(__name__)
 
 
@@ -474,6 +476,7 @@ app.include_router(connectors.agent_router)
 app.include_router(notifiers.router)
 app.include_router(ws.router)
 app.include_router(admin_router.router)
+app.include_router(api_v1.router)
 
 
 @app.get("/api/backends")
