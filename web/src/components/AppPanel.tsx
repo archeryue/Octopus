@@ -268,6 +268,12 @@ function AppFrame({ sessionId, app, entry }: { sessionId: string; app: Applicati
   // Octopus asked for a page (an open, a Back): move the frame there.
   useEffect(() => {
     if (shownSeq.current === entry.seq) return;
+    // How to move depends on how the app navigates, which its manifest says.
+    // The frame and the manifest load together, so a link opened before the
+    // manifest arrives waits for it (this effect runs again when it lands; a
+    // manifest that fails to load is the empty one) — deciding without it
+    // would reload a hash app that only needed its fragment changed.
+    if (manifest === null) return;
     shownSeq.current = entry.seq;
     const win = frameRef.current?.contentWindow;
     const wanted = new URL(appTargetUrl(app.id, entry.target));

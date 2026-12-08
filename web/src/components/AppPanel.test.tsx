@@ -141,7 +141,29 @@ describe("moving an open app to another page", () => {
     renderSplit();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     act(() => usePanelStore.getState().open("s1", B));
-    expect(frame().getAttribute("src")).toBe(appTargetUrl("a1", "#/note/b", 1));
+    await waitFor(() => expect(frame().getAttribute("src")).toBe(appTargetUrl("a1", "#/note/b", 1)));
+  });
+
+  it("waits for the manifest before moving, so an app opened quickly is not reloaded", async () => {
+    // The frame and the manifest load together; a second link can come first.
+    let land!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (land = resolve))));
+    usePanelStore.getState().open("s1", A);
+    renderSplit();
+    const before = frame().getAttribute("src");
+    const posted = vi.spyOn(frame().contentWindow!, "postMessage");
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+
+    act(() => usePanelStore.getState().open("s1", B));
+    expect(frame().getAttribute("src")).toBe(before);
+    expect(posted).not.toHaveBeenCalled();
+
+    await act(async () => land(new Response(JSON.stringify({ links: [], navigate: "message" }), { status: 200 })));
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith({ type: MSG.navigate, target: "#/note/b" }, window.location.origin)
+    );
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(frame().getAttribute("src")).toBe(before);
   });
 
   it("posts the page to an app that navigates by message, without reloading", async () => {
