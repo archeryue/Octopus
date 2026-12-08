@@ -33,7 +33,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 
 | Plan | Status | What |
 |---|---|---|
-| [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Step 1 built (§7): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
+| [`octo` — one way in to Octopus's data](plans/octo-cli.md) | in-progress | Steps 1 and 2 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md)), step 4 designed (§8), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database. |
 | [Applications in the conversation: cards, links and a side panel](plans/apps-in-the-conversation.md) | in-progress | Proposal: a file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, beside the conversation in a side panel; and the first bundled Application, Artifacts, collects what agents make. |
 | [Artifacts: a gallery you can see, and versions you can go back to](plans/artifacts-gallery-and-versions.md) | in-progress | The Artifacts app becomes a thumbnail gallery with a real viewer (images you can zoom and step through, PDFs that render anywhere, pages and documents with a source view), and every publish keeps a version you can open, compare and restore. |
 | [Deploy & release pipeline — 由 EndlexAPI 驱动](plans/deploy-pipeline.md) | in-progress | 部署改由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。 |
