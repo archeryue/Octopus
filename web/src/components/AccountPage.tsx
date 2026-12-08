@@ -74,6 +74,10 @@ export function AccountPage({ onToggleSidebar }: { onToggleSidebar?: () => void 
 
   const [identity, setIdentity] = useState<IdentityResponse | null>(null);
   const [accountsExist, setAccountsExist] = useState<boolean | null>(null);
+  // Set by a claim made on this page. The claim makes accounts exist, so the
+  // reload below turns `accountsExist` true — the form must stay mounted
+  // anyway, since it is what holds the report of what the claim moved.
+  const [claimedHere, setClaimedHere] = useState(false);
 
   const headers = useCallback(
     () => ({
@@ -112,13 +116,16 @@ export function AccountPage({ onToggleSidebar }: { onToggleSidebar?: () => void 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-8">
           <IdentityCard identity={identity} accountsExist={accountsExist} />
-          {accountsExist === false && (
+          {(accountsExist === false || claimedHere) && (
             <ClaimInstall
               token={token}
               /* Storing the new bearer re-runs the loader above, which is how
                * the page turns from "claim this install" into the account it
-               * just created. */
-              onClaimed={setToken}
+               * just created; the form stays, now showing what moved. */
+              onClaimed={(issued) => {
+                setClaimedHere(true);
+                setToken(issued);
+              }}
             />
           )}
           {identity?.user_id && (

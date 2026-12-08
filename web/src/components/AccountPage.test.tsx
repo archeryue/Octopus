@@ -33,6 +33,10 @@ function stub(routes: Routes) {
       if (init?.method && init.method !== "GET") {
         posts.push({ path, body: init.body ? JSON.parse(String(init.body)) : null });
         if (path === "/bootstrap") {
+          // As the server does: from now on there is an account, and the
+          // bearer the page is handed back is it.
+          routes.accountsExist = true;
+          routes.identity = { label: "archer", user_id: "u1", is_admin: true };
           return {
             ok: true,
             json: async () => ({
@@ -100,6 +104,11 @@ describe("AccountPage", () => {
     );
     expect(screen.getByText(/12 rows adopted/)).toBeTruthy();
     expect(useSessionStore.getState().token).toBe("issued");
+    // The page reloads as the new account (accounts now exist); the report of
+    // what moved stays rather than vanishing with the claim form.
+    await waitFor(() => expect(screen.getByText("Change password")).toBeTruthy());
+    expect(screen.getByText("This install now belongs to archer")).toBeTruthy();
+    expect(screen.queryByText("Claim this install")).toBeNull();
     expect(posts[0]).toEqual({
       path: "/bootstrap",
       body: { username: "archer", password: "pw" },
