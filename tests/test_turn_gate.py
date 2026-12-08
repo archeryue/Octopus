@@ -207,29 +207,58 @@ async def test_one_shots_hold_a_slot(caps):
     assert gated.profile == "p"  # everything else passes through
 
 
-@pytest.mark.asyncio
-async def test_a_delegation_question_unblocks_its_child(monkeypatch):
-    """The question injection is the one admitted over the cap."""
+async def _inject(answer_as_turn: bool | None) -> dict[str, Any]:
+    """What `_inject_question` passes to `start_message` for a child whose
+    question `q1` is pending as given (None: no longer pending at all)."""
     from server.delegations import DelegationManager
+    from server.sessions.base import PendingQuestion
 
     calls: list[dict[str, Any]] = []
 
     async def start_message(session_id, prompt, **kw):
         calls.append(kw)
 
+    child = type("Child", (), {"_pending_questions": {}})()
+    if answer_as_turn is not None:
+        child._pending_questions["q1"] = PendingQuestion(
+            question_id="q1", questions=[], answer_as_turn=answer_as_turn
+        )
     dm = DelegationManager()
-    dm.session_mgr = SimpleNamespaceMgr(start_message)  # type: ignore[assignment]
+    dm.session_mgr = SimpleNamespaceMgr(start_message, child)  # type: ignore[assignment]
     rec = type("Rec", (), {"target_agent_name": "vera", "delegation_id": "d1",
                            "parent_session_id": "p1"})()
     await dm._inject_question(
         rec, {"question_id": "q1", "questions": [{"question": "which?", "options": []}]}
     )
-    assert calls and calls[0].get("unblocks") is True
+    assert len(calls) == 1
+    return calls[0]
+
+
+@pytest.mark.asyncio
+async def test_a_delegation_question_unblocks_its_child():
+    """The question injection is the one admitted over the cap: the child is
+    mid-turn, holding a slot, waiting inside a call for the answer."""
+    assert (await _inject(answer_as_turn=False)).get("unblocks") is True
+    # Already answered or gone: nothing is known to hold a slot, and being
+    # admitted is harmless — the old behaviour.
+    assert (await _inject(answer_as_turn=None)).get("unblocks") is True
+
+
+@pytest.mark.asyncio
+async def test_a_childs_octo_ask_question_queues_like_any_turn():
+    """A child that asked with `octo ask` ended its turn and holds nothing, so
+    the parent's turn about it waits for a slot like any other (octo-cli.md
+    §8.3) — admitting it over the cap would only let the account exceed it."""
+    assert (await _inject(answer_as_turn=True)).get("unblocks") is False
 
 
 class SimpleNamespaceMgr:
-    def __init__(self, start_message) -> None:
+    def __init__(self, start_message, child=None) -> None:
         self.start_message = start_message
+        self._child = child
+
+    def get_session(self, session_id, user_id=None):
+        return self._child
 
 
 # ---------------------------------------------- per-account, not per-box

@@ -1,7 +1,7 @@
 """Cross-turn background tasks.
 
-The model calls `mcp__bg__run(command, description?)` to fire-and-forget
-a shell command. The MCP tool POSTs into this manager, which:
+The model runs `octo bg run "<command>" [--description]` to fire-and-forget
+a shell command. `/api/v1/bg` calls into this manager, which:
 
   1. Inserts a `bg_tasks` row (status=running)
   2. Spawns an asyncio.Task that runs the subprocess to completion in

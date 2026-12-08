@@ -7,12 +7,17 @@ pinned here is what the decisions in §11 promise:
     and one whose file is gone says so;
   * every upload is one, made with the upload, and the uploads an install
     already had are made once at startup;
-  * publishing is explicit (the agent's tool, the user's button), one per
-    file per session, confined exactly as the file viewer confines a path —
-    and confined again on every read;
+  * publishing is explicit (the agent's `octo artifacts publish`, the user's
+    button), one per file per session, confined exactly as the file viewer
+    confines a path — and confined again on every read;
   * the bytes are served by the viewer's rules, so nothing an agent wrote
     runs as Octopus;
-  * one account's artifacts are not another's.
+  * one account's artifacts are not another's;
+  * an agent reaches them through `/api/v1/artifacts` (octo-cli.md §8) with
+    its session's bearer: it publishes into its own live session only, and only
+    when its agent has the `artifacts` capability, while reading is open to
+    every session — and `octo artifacts` prints what the conversation's card
+    reads back.
 """
 
 from __future__ import annotations
@@ -30,9 +35,12 @@ from server.artifacts import artifact_kind, backfill_uploads
 from server.config import settings
 from server.database import Database
 from server.main import app
+from server.mcp_identity import mint
+from server.octo import cli
 from server.routers import agents as agents_mod
 from server.routers import applications as applications_mod
 from server.session_manager import session_manager
+from tests.test_octo_cli import octo
 from tests.test_tenant_isolation import _as, two_accounts  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
@@ -74,6 +82,9 @@ async def client(tmp_path, monkeypatch):
         assert r.status_code in (200, 201), r.text
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
         c.agent_id = r.json()["agent_id"]  # type: ignore[attr-defined]
+        # What the session's agent presents: the bearer every turn carries
+        # for `octo` (octo_env.py).
+        c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
         c.work = work  # type: ignore[attr-defined]
         c.root = tmp_path  # type: ignore[attr-defined]
         c.db = db  # type: ignore[attr-defined]
@@ -83,11 +94,22 @@ async def client(tmp_path, monkeypatch):
     session_manager.sessions.clear()
 
 
-async def _publish(client, path: str, title: str | None = None):
+async def _publish(client, path: str, title: str | None = None, bearer: str | None = None):
+    """What `octo artifacts publish` sends, as the session's agent."""
     body: dict = {"path": path}
     if title is not None:
         body["title"] = title
-    return await client.post(f"/api/sessions/{client.sid}/artifacts", json=body, headers=HEADERS)
+    return await client.post("/api/v1/artifacts", json=body, headers=_as(bearer or client.bearer))
+
+
+async def _session_of(client, capabilities: list[str] | None = None, name: str = "Elsewhere"):
+    """Another live conversation in the same working dir, under an agent with
+    these capabilities (all of them by default), and its bearer."""
+    agent = await AgentManager(client.db).create_agent(
+        name=f"{name} agent", user_id=None, capabilities=capabilities
+    )
+    session = await session_manager.create_session(agent["id"], name, str(client.work))
+    return session, mint(session.id, None, None)
 
 
 async def _upload(client, name: str, data: bytes, mime: str):
@@ -191,8 +213,43 @@ async def test_the_card_has_no_link_once_artifacts_is_archived(client):
 
 @pytest.mark.asyncio
 async def test_publishing_needs_a_live_session_of_your_own(client):
-    r = await client.post("/api/sessions/nope/artifacts", json={"path": "x"}, headers=HEADERS)
+    other, other_bearer = await _session_of(client)
+    # A session publishes from itself alone: another is simply not there.
+    r = await client.post(
+        "/api/v1/artifacts", json={"path": "data.csv", "session": other.id}, headers=_as(client.bearer)
+    )
     assert r.status_code == 404
+    # The operator names the session, and one that does not exist is a 404.
+    r = await client.post(
+        "/api/v1/artifacts", json={"path": "data.csv", "session": "nope"}, headers=HEADERS
+    )
+    assert r.status_code == 404
+    r = await client.post("/api/v1/artifacts", json={"path": "data.csv"}, headers=HEADERS)
+    assert r.status_code == 422, "the operator has no session of its own"
+    # Once its session is archived, the bearer is spent.
+    await session_manager.archive_session(other.id, replace=False)
+    r = await _publish(client, "data.csv", bearer=other_bearer)
+    assert r.status_code == 401 and "no longer live" in r.json()["detail"]
+    assert (await client.get("/api/artifacts", headers=HEADERS)).json() == []
+
+
+@pytest.mark.asyncio
+async def test_publishing_needs_the_artifacts_capability(client):
+    _, bearer = await _session_of(client, capabilities=["bg"], name="Reader")
+    r = await _publish(client, "data.csv", bearer=bearer)
+    assert r.status_code == 403 and "artifacts:write" in r.json()["detail"]
+    # Reading is not a capability: every session reads.
+    listed = await client.get("/api/v1/artifacts", headers=_as(bearer))
+    assert listed.status_code == 200 and listed.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_operator_publishes_into_a_named_session(client):
+    r = await client.post(
+        "/api/v1/artifacts", json={"path": "data.csv", "session": client.sid}, headers=HEADERS
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["artifact"]["origin"] == "agent"
 
 
 # ---------------------------------------------------- a reference, not a copy
@@ -351,13 +408,45 @@ async def test_the_list_narrows_by_every_filter(client):
 
 @pytest.mark.asyncio
 async def test_the_agent_lists_this_conversations_or_all(client):
-    await _publish(client, "out/report.md")
-    r = await client.get(f"/api/sessions/{client.sid}/artifacts", headers=HEADERS)
-    assert [x["name"] for x in r.json()] == ["report.md"]
-    every = await client.get(
-        f"/api/sessions/{client.sid}/artifacts?session_only=false", headers=HEADERS
+    mine = (await _publish(client, "out/report.md")).json()["artifact"]
+    other, other_bearer = await _session_of(client)
+    theirs = (await _publish(client, "data.csv", bearer=other_bearer)).json()["artifact"]
+
+    async def ids(bearer, **params):
+        r = await client.get("/api/v1/artifacts", params=params, headers=_as(bearer))
+        assert r.status_code == 200, r.text
+        return [x["id"] for x in r.json()["items"]]
+
+    assert await ids(client.bearer) == [mine["id"]], "its own conversation's, by default"
+    assert await ids(other_bearer) == [theirs["id"]]
+    assert await ids(client.bearer, everywhere="true") == [theirs["id"], mine["id"]]
+    assert await ids(client.bearer, session=other.id) == [theirs["id"]]
+    assert await ids(client.bearer, everywhere="true", kind="table") == [theirs["id"]]
+    assert await ids(client.bearer, everywhere="true", q="report") == [mine["id"]]
+    shown = await client.get(f"/api/v1/artifacts/{theirs['id']}", headers=_as(client.bearer))
+    assert shown.status_code == 200 and shown.json()["name"] == "data.csv"
+    missing = await client.get("/api/v1/artifacts/nope", headers=_as(client.bearer))
+    assert missing.status_code == 404
+    # The operator has no conversation of its own, so it lists the account's.
+    r = await client.get("/api/v1/artifacts", headers=HEADERS)
+    assert len(r.json()["items"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_private_agents_artifacts_are_not_listed_to_others(client):
+    other, other_bearer = await _session_of(client, name="Private")
+    secret = (await _publish(client, "data.csv", bearer=other_bearer)).json()["artifact"]
+    await client.db.update_agent(other.agent_id, ledger_shared=False)
+    r = await client.get(
+        "/api/v1/artifacts", params={"everywhere": "true"}, headers=_as(client.bearer)
     )
-    assert len(every.json()) == 1
+    assert r.json()["items"] == []
+    r = await client.get(f"/api/v1/artifacts/{secret['id']}", headers=_as(client.bearer))
+    assert r.status_code == 404
+    r = await client.get(
+        "/api/v1/artifacts", params={"session": other.id}, headers=_as(client.bearer)
+    )
+    assert r.status_code == 404
 
 
 # ----------------------------------------------------------------- accounts
@@ -374,11 +463,10 @@ async def test_one_accounts_artifacts_are_not_anothers(two_accounts, tmp_path, m
     with open(os.path.join(work, "plan.md"), "w") as f:
         f.write("# private")
 
-    r = await c.post(
-        f"/api/sessions/{ctx['archer']['session'].id}/artifacts",
-        json={"path": "plan.md"},
-        headers=archer,
-    )
+    archer_sid = ctx["archer"]["session"].id
+    archer_bearer = mint(archer_sid, None, ctx["archer"]["user"]["id"])
+    vera_bearer = mint(ctx["vera"]["session"].id, None, ctx["vera"]["user"]["id"])
+    r = await c.post("/api/v1/artifacts", json={"path": "plan.md"}, headers=_as(archer_bearer))
     assert r.status_code == 201, r.text
     aid = r.json()["artifact"]["id"]
     # Archer's link is to Archer's own Artifacts app.
@@ -392,18 +480,25 @@ async def test_one_accounts_artifacts_are_not_anothers(two_accounts, tmp_path, m
         ("DELETE", f"/api/artifacts/{aid}"),
     ):
         assert (await c.request(method, url, headers=vera)).status_code == 404, url
-    # Not by publishing into Archer's session, nor by saving from it.
-    assert (
-        await c.post(
-            f"/api/sessions/{ctx['archer']['session'].id}/artifacts",
-            json={"path": "plan.md"},
-            headers=vera,
-        )
-    ).status_code == 404
+    # Nor through /api/v1, as Vera or as Vera's agent.
+    for bearer in (vera, _as(vera_bearer)):
+        assert (await c.get(f"/api/v1/artifacts/{aid}", headers=bearer)).status_code == 404
+        listed = await c.get("/api/v1/artifacts", params={"everywhere": "true"}, headers=bearer)
+        assert listed.json()["items"] == []
+        assert (
+            await c.get("/api/v1/artifacts", params={"session": archer_sid}, headers=bearer)
+        ).status_code == 404
+        # Not by publishing into Archer's session…
+        assert (
+            await c.post(
+                "/api/v1/artifacts", json={"path": "plan.md", "session": archer_sid}, headers=bearer
+            )
+        ).status_code == 404
+    # …nor by saving from it.
     assert (
         await c.post(
             "/api/artifacts",
-            json={"session_id": ctx["archer"]["session"].id, "path": "plan.md"},
+            json={"session_id": archer_sid, "path": "plan.md"},
             headers=vera,
         )
     ).status_code == 404
@@ -411,124 +506,76 @@ async def test_one_accounts_artifacts_are_not_anothers(two_accounts, tmp_path, m
     application_manager.shutdown()
 
 
-# --------------------------------------------------------------- MCP surface
+# ------------------------------------------------------------- `octo artifacts`
 
 
-def _call(tool: str, **kwargs):
-    from server.mcp_servers import artifacts as srv
-
-    fn = getattr(srv, tool)
-    try:
-        return fn(**kwargs)
-    except TypeError:
-        return fn.fn(**kwargs)  # type: ignore[attr-defined]
-
-
-class FakeResp:
-    def __init__(self, status_code=200, payload=None, text=""):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = text
-
-    def json(self):
-        if self._payload is None:
-            raise ValueError("no json")
-        return self._payload
-
-
-@pytest.fixture
-def env(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s1")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-
-def test_publish_answers_json_for_the_card(env, monkeypatch):
-    import httpx
-
-    sent = {}
-    answer = {
-        "artifact": {"id": "a1", "title": "Q3", "path": "out/q3.md"},
-        "link": {"app": "x", "target": "#/a/a1", "title": "Q3", "subtitle": "Artifacts"},
-    }
-
-    def fake_post(url, json=None, headers=None, timeout=None):
-        sent.update(url=url, body=json, headers=headers)
-        return FakeResp(201, answer)
-
-    monkeypatch.setattr(httpx, "post", fake_post)
-    out = json.loads(_call("publish", path="out/q3.md", title="Q3"))
-    assert sent["url"] == "http://x/api/sessions/s1/artifacts"
-    assert sent["body"] == {"path": "out/q3.md", "title": "Q3"}
-    assert sent["headers"] == {"Authorization": "Bearer t"}
-    assert out["artifact"] == answer["artifact"]
-    assert out["link"] == answer["link"]
-    assert "card" in out["note"]
-
-
-def test_publish_without_a_card_says_why(env, monkeypatch):
-    import httpx
-
-    monkeypatch.setattr(
-        httpx, "post", lambda *a, **k: FakeResp(201, {"artifact": {"id": "a1"}, "link": None})
-    )
-    assert "archived" in json.loads(_call("publish", path="x.md"))["note"]
-
-
-def test_publish_relays_a_refusal_in_the_routes_words(env, monkeypatch):
-    import httpx
-
-    monkeypatch.setattr(
-        httpx, "post", lambda *a, **k: FakeResp(422, {"detail": "Path escapes working directory: '../x'"})
-    )
-    assert (
-        _call("publish", path="../x")
-        == "Error: couldn't publish '../x': Path escapes working directory: '../x'"
-    )
-    assert _call("publish", path=" ").startswith("Error: `path` is required")
-
-
-def test_list_describes_each_one(env, monkeypatch):
-    import httpx
-
-    sent = {}
-
-    def fake_get(url, params=None, headers=None, timeout=None):
-        sent.update(url=url, params=params)
-        return FakeResp(
-            payload=[
-                {"id": "a1", "title": "Q3", "path": "out/q3.md", "kind": "markdown",
-                 "origin": "agent", "exists": True},
-                {"id": "a2", "title": "deck.pdf", "path": "deck.pdf", "kind": "pdf",
-                 "origin": "upload", "exists": False},
-            ]
-        )
-
-    monkeypatch.setattr(httpx, "get", fake_get)
-    out = _call("list_artifacts", session_only=False)
-    assert sent["url"] == "http://x/api/sessions/s1/artifacts"
-    assert sent["params"] == {"session_only": "false"}
-    assert "[a1] Q3 — out/q3.md (markdown, published by an agent)" in out
-    assert "[a2] deck.pdf — deck.pdf (pdf, sent by the user) — the file no longer exists" in out
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: FakeResp(payload=[]))
-    assert _call("list_artifacts") == "No artifacts in this conversation yet."
-
-
-def test_without_a_session_nothing_is_called(monkeypatch):
-    for var in ("OCTOPUS_API_BASE", "OCTOPUS_SESSION_ID", "OCTOPUS_AUTH_TOKEN"):
-        monkeypatch.delenv(var, raising=False)
-    from server.mcp_servers import _host
-
-    assert _call("publish", path="x") == _host.NO_SCOPE
-    assert _call("list_artifacts") == _host.NO_SCOPE
+async def _octo(client, capsys, *argv: str, bearer: str | None = None):
+    return await octo({"c": client}, capsys, *argv, token=bearer or client.bearer)
 
 
 @pytest.mark.asyncio
-async def test_exposed_tool_names_are_the_short_forms():
-    from server.mcp_servers.artifacts import mcp
+async def test_octo_publish_prints_what_the_card_reads(client, capsys, monkeypatch):
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    code, out, _ = await _octo(client, capsys, "artifacts", "publish", "out/report.md", "--title", "Q3")
+    assert code == cli.EXIT_OK
+    assert isinstance(out, dict)
+    a = out["artifact"]
+    assert (a["title"], a["path"], a["origin"], a["version"]) == ("Q3", "out/report.md", "agent", 1)
+    assert out["link"]["target"] == f"#/a/{a['id']}"
+    assert "card" in out["note"] and "version 1" in out["note"]
+    (client.work / "out" / "report.md").write_text("# Q3\n\nRevised.")
+    code, again, _ = await _octo(client, capsys, "artifacts", "publish", "out/report.md")
+    assert code == cli.EXIT_OK and again["artifact"]["id"] == a["id"]
+    assert "version 2" in again["note"]
 
-    names = sorted(t.name for t in await mcp.list_tools())
-    assert names == ["list", "publish"]
+
+@pytest.mark.asyncio
+async def test_octo_publish_without_a_card_says_why(client, capsys):
+    apps = (await client.get("/api/applications", headers=HEADERS)).json()
+    artifacts_app = next(x for x in apps if x["bundled"] == "artifacts")
+    await client.post(f"/api/applications/{artifacts_app['id']}/archive", headers=HEADERS)
+    code, out, _ = await _octo(client, capsys, "artifacts", "publish", "data.csv")
+    assert code == cli.EXIT_OK
+    assert out["link"] is None and "archived" in out["note"]
+
+
+@pytest.mark.asyncio
+async def test_octo_publish_relays_a_refusal_in_the_routes_words(client, capsys):
+    code, _, err = await _octo(client, capsys, "artifacts", "publish", "../secret.txt")
+    assert code == cli.EXIT_USAGE
+    error = json.loads(err)["error"]
+    assert error["status"] == 422 and "working directory" in error["message"]
+    code, _, err = await _octo(client, capsys, "artifacts", "publish", "missing.md")
+    assert code == cli.EXIT_NOT_FOUND
+    _, bearer = await _session_of(client, capabilities=[], name="Reader")
+    code, _, err = await _octo(client, capsys, "artifacts", "publish", "data.csv", bearer=bearer)
+    assert code == cli.EXIT_FORBIDDEN and "artifacts:write" in err
+
+
+@pytest.mark.asyncio
+async def test_octo_lists_and_shows(client, capsys):
+    mine = (await _publish(client, "out/report.md", "Memo")).json()["artifact"]
+    _, other_bearer = await _session_of(client)
+    theirs = (await _publish(client, "chart.png", bearer=other_bearer)).json()["artifact"]
+
+    code, out, _ = await _octo(client, capsys, "artifacts", "list")
+    assert code == cli.EXIT_OK and [x["id"] for x in out["items"]] == [mine["id"]]
+    code, out, _ = await _octo(client, capsys, "artifacts", "list", "--everywhere")
+    assert [x["id"] for x in out["items"]] == [theirs["id"], mine["id"]]
+    code, out, _ = await _octo(client, capsys, "artifacts", "list", "--everywhere", "--kind", "image")
+    assert [x["id"] for x in out["items"]] == [theirs["id"]]
+    code, out, _ = await _octo(client, capsys, "artifacts", "show", mine["id"])
+    assert code == cli.EXIT_OK and out["title"] == "Memo" and out["exists"] is True
+    code, _, _ = await _octo(client, capsys, "artifacts", "show", "nope")
+    assert code == cli.EXIT_NOT_FOUND
+
+
+@pytest.mark.asyncio
+async def test_octo_from_a_session_that_has_ended(client, capsys):
+    other, bearer = await _session_of(client)
+    await session_manager.archive_session(other.id, replace=False)
+    code, _, err = await _octo(client, capsys, "artifacts", "list", bearer=bearer)
+    assert code == cli.EXIT_FORBIDDEN and "no longer live" in err
 
 
 # ------------------------------------------------------------- the bundle

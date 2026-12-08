@@ -1,6 +1,6 @@
 /**
  * Applications in the conversation (docs/plans/apps-in-the-conversation.md
- * §4–§5), in a real browser: an agent's `mcp__apps__open` card opens the app
+ * §4–§5), in a real browser: an agent's `octo apps open` card opens the app
  * beside the chat at that page; a second card moves the open app by its hash
  * without reloading it; the app's own navigation is reflected in the panel's
  * header; Back, full width, close; an app asking Octopus to open a page; the
@@ -87,19 +87,47 @@ async function readyApp(request: APIRequestContext): Promise<AppRow> {
   return row;
 }
 
+/** An `octo apps open` call as a Claude `Bash` row: its stdout is the JSON
+ * the card reads, a refusal is `octo`'s error object on stderr after the
+ * exit-code line the CLI records. The server works out `message.octo` from the
+ * command as it reads the row back. */
 function openCall(id: string, target: string, title: string, linkApp: string | null) {
   const content = linkApp
     ? JSON.stringify({ link: { app: linkApp, target, title, subtitle: APP_NAME }, note: "…" })
-    : `Error: couldn't open '${title}': No app '${title}'. The apps there are: '${APP_NAME}'`;
+    : "Exit code 3\n" +
+      JSON.stringify({ error: { status: 404, message: `No app '${title}'. The apps there are: '${APP_NAME}'` } });
+  const words = ["octo", "apps", "open", `'${linkApp ? APP_NAME : title}'`];
+  if (target) words.push(`'${target}'`);
+  words.push("--title", `'${title}'`);
+  return [
+    {
+      role: "assistant",
+      type: "tool_use",
+      tool_name: "Bash",
+      tool_use_id: id,
+      tool_input: { command: words.join(" ") },
+    },
+    { role: "user", type: "tool_result", tool_use_id: id, content, ...(linkApp ? {} : { is_error: true }) },
+  ];
+}
+
+/** The same call as the `mcp__apps__open` tool of transcripts from before
+ * `octo`, which must keep drawing its card. */
+function legacyOpenCall(id: string, target: string, title: string, linkApp: string) {
   return [
     {
       role: "assistant",
       type: "tool_use",
       tool_name: "mcp__apps__open",
       tool_use_id: id,
-      tool_input: { app: linkApp ? APP_NAME : title, target, title },
+      tool_input: { app: APP_NAME, target, title },
     },
-    { role: "user", type: "tool_result", tool_use_id: id, content },
+    {
+      role: "user",
+      type: "tool_result",
+      tool_use_id: id,
+      content: JSON.stringify({ link: { app: linkApp, target, title, subtitle: APP_NAME } }),
+    },
   ];
 }
 
@@ -115,7 +143,7 @@ test.beforeAll(async ({ request }) => {
       messages: [
         { role: "user", type: "text", content: "show me my notes" },
         ...openCall("t-a", "#/note/a", "Note A", app.id),
-        ...openCall("t-b", "#/note/b", "Note B", app.id),
+        ...legacyOpenCall("t-b", "#/note/b", "Note B", app.id),
         ...openCall("t-x", "", "Notion", null),
         { role: "assistant", type: "text", content: "Here they are." },
       ],

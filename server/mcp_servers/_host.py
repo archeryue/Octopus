@@ -11,6 +11,9 @@ Keeping the tools as HTTP calls to `127.0.0.1` rather than direct manager
 calls is deliberate: removing the seven subprocesses is the whole point of
 the change, and removing the loopback hop at the same time would rewrite
 every tool body for no additional saving.
+
+Only the connector namespaces are left (octo-cli.md §8): Octopus's own
+interface is `octo`, which calls `/api/v1` with the session's bearer.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ def bearer() -> str:
 
     Falls back to the process environment and then the install token when
     there is no scope, which is the by-hand diagnostic path (`python -m
-    server.mcp_servers.bg`) and the pre-accounts install — both eras where the
+    server.mcp_servers.connectors.github`) and the pre-accounts install — both eras where the
     install token still opens things.
     """
     import os
@@ -95,7 +98,7 @@ def resolve(name: str) -> str | None:
     # variables are gone, and `serve` does not export them. What the fallback
     # buys is a single resolution path that still works outside a request — a
     # test exercising a tool body directly, and `python -m
-    # server.mcp_servers.bg` for diagnosing one by hand. Checking it first,
+    # server.mcp_servers.connectors.github` for diagnosing one by hand. Checking it first,
     # rather than last, is what makes those two cases behave identically to the
     # request path instead of subtly differently.
     from_env = os.environ.get(name)

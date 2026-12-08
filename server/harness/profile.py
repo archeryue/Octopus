@@ -27,40 +27,23 @@ from .login import LoginDriver
 
 @dataclass
 class McpServerEntry:
-    """Backend-neutral MCP server spec.
+    """Backend-neutral MCP server spec: one connector installation's namespace.
 
     Built once by `assembly.select_mcp_servers`; each profile renders the
     list into its own config form (`--mcp-config` JSON for Claude,
     `-c mcp_servers.*` TOML for Codex).
 
-    Two transports, distinguished by whether `url` is set:
+    Every entry is streamable-HTTP: the CLI connects to a namespace the main
+    app already serves, so nothing is spawned. `credential` is the
+    per-session, per-installation bearer the server resolves an identity from.
 
-    - **stdio** (`command` + `args` + `env`): the CLI spawns the server as a
-      subprocess. Built-in namespaces only, for argv inspection without a
-      session; production always uses HTTP.
-    - **streamable-HTTP** (`url` + `credential`): the CLI connects to a server
-      the main app already hosts, so nothing is spawned. `credential` is the
-      per-session bearer the server resolves an identity from — with stdio it
-      travelled in `env`, which an HTTP server has no equivalent of.
-
-    `key` is the namespace either way, and it is load-bearing: both CLIs derive
-    the tool name from it (`mcp__<key>__<tool>`), so a key change renames every
-    tool and invalidates every prompt that documents them.
+    `key` is the namespace, and it is load-bearing: both CLIs derive the tool
+    name from it (`mcp__<key>__<tool>`), so a key change renames every tool.
     """
 
     key: str
-    command: str = ""
-    args: list[str] = field(default_factory=list)
-    env: dict[str, str] = field(default_factory=dict)
-    url: str = ""
-    credential: str = ""
-
-    @property
-    def is_http(self) -> bool:
-        """Whether this entry is served over streamable-HTTP rather than
-        spawned. Derived from the data, so no caller has to track a mode flag
-        (the same reasoning as the profile's derived capabilities)."""
-        return bool(self.url)
+    url: str
+    credential: str
 
 
 @dataclass
@@ -76,7 +59,7 @@ class TurnContext:
     model: str | None
     tool_allow: list[str] | None
     tool_deny: list[str] | None
-    mcp_servers: list[McpServerEntry]  # selected built-ins + connectors
+    mcp_servers: list[McpServerEntry]  # one per enabled connector installation
     credential: HarnessCredential | None
     # Per-agent native memory (docs/plans/memory.md): the canonical markdown
     # dir both harnesses point at. None when there's no owning agent.
@@ -157,13 +140,19 @@ def _writes_nothing(_event: Any) -> list[str]:
     return []
 
 
+def _no_shell(_tool_name: str | None, _tool_input: Any) -> str | None:
+    return None
+
+
 @dataclass(frozen=True)
 class RuntimeProfile:
     """Everything that differs between harness kinds, as one record."""
 
     backend: str                 # "claude-code" | "codex" (matches the persisted field)
     binary: str                  # "claude" | "codex"
-    tools_prompt: str            # in-app-tools blurb (per-framework wording)
+    # What the `octo` guide's background-task section adds for this CLI: how
+    # its own shell tool treats a long command (octo_guide.py). "" for nothing.
+    shell_note: str
     credential_style: str        # "env_secret" | "home_dir"
     # Internal Claude-CLI bug workaround flag (not a product capability):
     # the session_manager run loop respawns with "continue" after a
@@ -251,3 +240,8 @@ class RuntimeProfile:
     # Ledger's backfill. Both answer [] for anything that writes nothing.
     written_paths: Callable[[HarnessEvent], list[str]] = _writes_nothing
     history_written_paths: Callable[[dict[str, Any]], list[str]] = _writes_nothing
+    # The command line a shell tool call runs, from its (tool name, input) —
+    # live or stored — or None for any other call (octo-cli.md §8.4). Which
+    # tool is the shell, and how the CLI wraps the command, are facts about
+    # the CLI; `octo_call` reads the command itself.
+    shell_command: Callable[[str | None, Any], str | None] = _no_shell

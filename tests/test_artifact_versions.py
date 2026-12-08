@@ -28,6 +28,7 @@ from PIL import Image
 
 from server import artifacts as art
 from server.attachments import attachments_root
+from server.mcp_identity import mint
 from server.session_manager import session_manager
 from tests.test_artifacts import (  # noqa: F401  (fixture)
     HEADERS,
@@ -526,9 +527,8 @@ async def test_one_accounts_versions_are_not_anothers(two_accounts):  # noqa: F8
     work = ctx["archer"]["session"].working_dir
     with open(os.path.join(work, "pic.png"), "wb") as f:
         f.write(_png(30, 30))
-    r = await c.post(
-        f"/api/sessions/{ctx['archer']['session'].id}/artifacts", json={"path": "pic.png"}, headers=archer
-    )
+    archer_bearer = mint(ctx["archer"]["session"].id, None, ctx["archer"]["user"]["id"])
+    r = await c.post("/api/v1/artifacts", json={"path": "pic.png"}, headers=_as(archer_bearer))
     assert r.status_code == 201, r.text
     a = r.json()["artifact"]
     for method, url in (

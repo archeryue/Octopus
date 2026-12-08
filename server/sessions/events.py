@@ -44,6 +44,7 @@ class EventsMixin(SessionManagerBase):
                 tool_name=event.tool_name,
                 tool_input=event.tool_input,
                 tool_use_id=event.tool_use_id,
+                octo=event.octo,
             )
         if event.type == "tool_result":
             return MessageContent(
@@ -148,6 +149,7 @@ class EventsMixin(SessionManagerBase):
                 "tool": event.tool_name,
                 "input": event.tool_input,
                 "tool_use_id": event.tool_use_id,
+                **({"octo": event.octo} if event.octo else {}),
             }
         if event.type == "tool_result":
             return {

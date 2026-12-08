@@ -9,7 +9,7 @@ a manifest at its root:
     {"links": [{"target": "#/note/{path}", "describe": "A note, by vault path"}],
      "navigate": "hash"}
 
-`links` is read by the agent (`mcp__apps__list`), not enforced by Octopus;
+`links` is read by the agent (`octo apps list`), not enforced by Octopus;
 `navigate` tells the side panel how to move an app that is already open;
 `tools` are what the agent can call on the app's backend
 (docs/plans/app-tools-and-cards.md §3).

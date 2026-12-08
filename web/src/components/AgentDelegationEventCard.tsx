@@ -248,11 +248,10 @@ export function AgentDelegationEventCard({
           )}
           {event.kind === "question" && expanded && (
             <div className="mt-2 ml-6 text-[11px] italic text-muted-foreground">
-              The other agent is waiting. Decide whether to answer
-              directly via <code>mcp__ask_agent__answer</code>,
-              escalate to the user with your own{" "}
-              <code>mcp__ask__user</code>, or cancel via{" "}
-              <code>mcp__ask_agent__cancel</code>.
+              The other agent is waiting. This agent answers it with{" "}
+              <code>octo delegations answer</code>, asks you with{" "}
+              <code>octo ask</code>, or cancels with{" "}
+              <code>octo delegations cancel</code>.
             </div>
           )}
           <div className="mt-2 ml-6 flex items-center gap-3 text-[11px]">

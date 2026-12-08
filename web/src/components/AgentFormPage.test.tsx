@@ -20,7 +20,7 @@ function agent(o: Partial<Agent> = {}): Agent {
     model: null,
     credential_id: null,
     backend: "claude-code",
-    mcp_servers: ["ask", "bg"],
+    capabilities: ["bg", "schedule", "delegate", "ask", "artifacts", "apps"],
     tool_allow: "",
     tool_deny: "",
     is_system: true,
@@ -142,6 +142,56 @@ describe("AgentFormPage", () => {
       expect(call).toBeTruthy();
       const body = JSON.parse(String((call![1] as RequestInit).body));
       expect(body).toMatchObject({ ledger_sees_others: false, ledger_shared: false });
+    });
+  });
+
+  it("creates an Agent that can do everything through octo unless switched off", async () => {
+    fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Response(JSON.stringify(agent({ id: "ag2", name: "n", is_system: false })), {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          })
+        : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    mount(null);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "n" } });
+    const boxes = screen.getAllByRole("checkbox").filter((b) => b.hasAttribute("data-capability"));
+    expect(boxes.map((b) => b.getAttribute("data-capability"))).toEqual([
+      "bg", "schedule", "delegate", "ask", "artifacts", "apps",
+    ]);
+    expect(boxes.every((b) => (b as HTMLInputElement).checked)).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Schedule itself/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Agent" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([, i]) => (i as RequestInit)?.method === "POST");
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String((call![1] as RequestInit).body));
+      expect(body.capabilities).toEqual(["bg", "delegate", "ask", "artifacts", "apps"]);
+      expect(body).not.toHaveProperty("mcp_servers");
+    });
+  });
+
+  it("seeds an Agent's capabilities and sends them in order, whatever order they were switched", async () => {
+    const existing = agent({ id: "ag8", name: "Quiet", is_system: false, capabilities: ["ask"] });
+    fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? new Response(JSON.stringify(existing), { status: 200, headers: { "Content-Type": "application/json" } })
+        : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    mount("ag8", [existing]);
+    const on = (label: RegExp) => (screen.getByRole("checkbox", { name: label }) as HTMLInputElement).checked;
+    expect(on(/Ask you questions/)).toBe(true);
+    expect(on(/Run background tasks/)).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Use your apps/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Run background tasks/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, i]) => String(u).endsWith("/ag8") && (i as RequestInit)?.method === "PATCH"
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String((call![1] as RequestInit).body)).capabilities).toEqual(["bg", "ask", "apps"]);
     });
   });
 

@@ -12,8 +12,13 @@ Covers:
   * Multiple concurrent delegations under the same target agent.
   * Bridge broadcast scoping skips delegation children automatically
     (no chat ever maps to a delegation session id).
-  * The REST routes (POST/GET/cancel under
-    `/api/sessions/{sid}/delegations`).
+  * The way in: `/api/v1/delegations` with the asking session's own
+    bearer — what `octo agents ask` and `octo delegations
+    follow-up|cancel|answer` send (octo-cli.md §8) — and the SPA's
+    session-scoped list and cancel, which stay.
+  * A child's `octo ask` question: the delegation stays open across the
+    turn the child ended to wait for it, and the parent is told about it
+    without being asked to answer it.
 
 We use real DelegationManager instances bound to per-test in-memory
 SessionManagers. The parent session's `start_message` is patched in
@@ -27,6 +32,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from server.agent_manager import AgentManager
+from server.api_v1 import PREFIX
 from server.database import Database
 from server.delegations import (
     DEPTH_CAP,
@@ -37,13 +43,20 @@ from server.delegations import (
     delegation_manager as singleton_delegation_manager,
 )
 from server.main import app
+from server.mcp_identity import mint
 from server.routers import agents as agents_mod
 from server.routers import schedules as schedules_mod
 from server.scheduler import ScheduleRunner
 from server.session_manager import session_manager
+from tests.test_api_v1 import world  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def _octo(session_id: str) -> dict[str, str]:
+    """The bearer `octo` carries inside a session (pre-accounts era)."""
+    return {"Authorization": f"Bearer {mint(session_id, None, None)}"}
 
 
 # ---------------------------------------------------------------------------
@@ -635,7 +648,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
 ):
     """Vera's round-3 finding: after the auto-archive-after-terminal
     fix, a delegation child can legitimately have its parent archived
-    in the DB. If the user then unarchives the child, ``ask_agent``
+    in the DB. If the user then unarchives the child, ``octo agents ask``
     from it must still succeed — the walk consults the DB for any
     ancestor missing from the in-memory map. Without this fallback,
     every fresh delegation from an unarchived child would 409 with
@@ -654,7 +667,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
     # Evict octo_sess from the in-memory map as if it had been
     # archived. The DB row is still there.
     mgr.sessions.pop(octo_sess.id, None)
-    # ask_agent from Vera-child to Pete should still work — the DB
+    # `octo agents ask` from Vera-child to Pete should still work — the DB
     # fallback finds the archived ancestor and the walk completes
     # cleanly. With Vera + Pete + Octo's archived agent in the
     # chain, we still satisfy the depth+cycle checks.
@@ -772,7 +785,7 @@ async def test_parent_delegation_waits_for_its_own_sub_delegation(
 ):
     """Octo → Vera → Pete: Vera's turn-1 result must NOT finalise her.
 
-    `ask_agent` is asynchronous, so Vera's first turn ends the instant she has
+    `octo agents ask` is asynchronous, so Vera's first turn ends the instant she has
     asked Pete — "awaiting Pete's reply" is not her answer. Finalising there
     relayed that non-answer to Octo and auto-archived Vera's session while Pete
     was still running, so Pete's reply could never be relayed
@@ -1267,9 +1280,9 @@ async def test_route_follow_up_requires_live_parent(client, monkeypatch):
     await _post_agent(client, "Vera")
     parent = await _post_session(client, octo["id"])
     create = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "round 1"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "round 1"},
+        headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
     await singleton_delegation_manager._on_broadcast({
@@ -1279,11 +1292,15 @@ async def test_route_follow_up_requires_live_parent(client, monkeypatch):
     # / hard delete between rounds).
     session_manager.sessions.pop(parent["id"], None)
 
-    r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/{did}/follow-up",
-        json={"request": "round 2"},
-        headers=HEADERS,
-    )
+    # The session's own bearer is refused once it is not live; the install's
+    # operator, who may act for any session, meets the route's own check.
+    for headers in (_octo(parent["id"]), HEADERS):
+        r = await client.post(
+            f"{PREFIX}/delegations/{did}/follow-up",
+            json={"request": "round 2"},
+            headers=headers,
+        )
+        assert r.status_code in (401, 404), r.text
     assert r.status_code == 404
     # The record must still be in its terminal state — the route
     # rejected before round-reset, so subsequent attempts (if the
@@ -1307,9 +1324,9 @@ async def test_route_follow_up(client, monkeypatch):
     await _post_agent(client, "Vera")
     parent = await _post_session(client, octo["id"])
     create = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "round 1"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "round 1"},
+        headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
 
@@ -1320,9 +1337,9 @@ async def test_route_follow_up(client, monkeypatch):
     })
 
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/{did}/follow-up",
+        f"{PREFIX}/delegations/{did}/follow-up",
         json={"request": "round 2"},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert r.status_code in (200, 201), r.text
     body = r.json()
@@ -1585,9 +1602,9 @@ async def test_route_start_delegation(client, monkeypatch):
     parent = await _post_session(client, octo["id"])
 
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "review the dashboard"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "review the dashboard"},
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 201, r.text
     body = r.json()
@@ -1619,9 +1636,9 @@ async def test_route_list_and_cancel(client, monkeypatch):
     parent = await _post_session(client, octo["id"])
 
     create = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "go"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go"},
+        headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
 
@@ -1631,11 +1648,16 @@ async def test_route_list_and_cancel(client, monkeypatch):
     assert listing.status_code == 200
     rows = listing.json()
     assert [r["delegation_id"] for r in rows] == [did]
+    # `octo delegations list` / `show` read the same records.
+    v1 = await client.get(f"{PREFIX}/delegations", headers=_octo(parent["id"]))
+    assert [r["delegation_id"] for r in v1.json()["items"]] == [did]
+    shown = await client.get(f"{PREFIX}/delegations/{did}", headers=_octo(parent["id"]))
+    assert shown.json()["state"] == "running"
 
     cancel = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/{did}/cancel",
+        f"{PREFIX}/delegations/{did}/cancel",
         json={"reason": "test"},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert cancel.status_code == 200, cancel.text
     assert cancel.json()["state"] == "cancelled"
@@ -1646,8 +1668,8 @@ async def test_route_404s(client, monkeypatch):
     monkeypatch.setattr(session_manager, "start_message", _noop_start_message)
     # Unknown parent session.
     r = await client.post(
-        "/api/sessions/ghost/delegations",
-        json={"agent_name": "vera", "request": "go"},
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go", "session": "ghost"},
         headers=HEADERS,
     )
     assert r.status_code == 404
@@ -1657,17 +1679,17 @@ async def test_route_404s(client, monkeypatch):
     octo = next(a for a in agents if a["is_system"])
     parent = await _post_session(client, octo["id"])
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "ghost", "request": "go"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "ghost", "request": "go"},
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 404
 
     # Cancel an unknown delegation.
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/nope/cancel",
+        f"{PREFIX}/delegations/nope/cancel",
         json={},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 404
 
@@ -1679,9 +1701,9 @@ async def test_route_self_delegation_409(client, monkeypatch):
     octo = next(a for a in agents if a["is_system"])
     parent = await _post_session(client, octo["id"])
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": octo["name"], "request": "x"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": octo["name"], "request": "x"},
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 409
 
@@ -1739,13 +1761,14 @@ async def test_question_request_routed_to_parent(dm, mgr, db, monkeypatch):
     assert "Sidebar.tsx" in prompt
     assert "main UI" in prompt
     assert "single-choice" in prompt
-    # The injection names the actual MCP tool the parent's model
-    # should call (`mcp__ask_agent__answer`). Vera caught a
-    # version of this prompt that referenced
-    # `mcp__ask_agent__answer_agent_question` — a tool that
-    # doesn't exist (the Python function name leaked into the
-    # prompt). Guard the regression in both directions.
-    assert "mcp__ask_agent__answer" in prompt
+    # The injection names the actual commands the parent's model should
+    # run. Vera once caught a version of this prompt that named a tool that
+    # didn't exist (a Python function name leaked into it); guard that the
+    # words are the ones `octo` takes, and that no retired MCP tool is named.
+    assert f'octo delegations answer {rec.delegation_id} "<choice>"' in prompt
+    assert f"octo delegations cancel {rec.delegation_id}" in prompt
+    assert "octo ask" in prompt
+    assert "mcp__" not in prompt
     assert "answer_agent_question" not in prompt
     # Delegation state stays running — question isn't a terminal event.
     assert rec.state == "running"
@@ -1812,6 +1835,153 @@ async def test_terminated_delegations_ignore_questions(
         "questions": [{"question": "huh?", "options": []}],
     })
     assert captured == []
+
+
+# ---------------------------------------------------------------------------
+# A child's `octo ask` question (octo-cli.md §8.3)
+# ---------------------------------------------------------------------------
+
+
+async def _child_asks(dm, mgr, db, monkeypatch, *, answer_as_turn: bool):
+    """A delegation whose child has put a question to its person, the way
+    `octo ask` does (`answer_as_turn`) or the way a call waiting inside its
+    turn does. Returns the record, the question id, and every turn started
+    since the child's first."""
+    injected: list[tuple[str, str]] = []
+
+    async def capture(sid, prompt, attachment_ids=None, **kw):
+        injected.append((sid, prompt))
+
+    monkeypatch.setattr(mgr, "start_message", capture)
+    octo = await db.get_system_agent(user_id=None)
+    await _make_agent(db, "Vera")
+    parent = await _make_session(mgr, octo["id"], name="parent")
+    rec = await dm.start_delegation(
+        parent_session_id=parent.id, agent_name="vera", request="pick a database", user_id=None,
+    )
+    injected.clear()
+    qid = await mgr.create_pending_question(
+        rec.delegation_id,
+        [{"question": "Which database?", "options": [{"label": "Postgres"}, {"label": "SQLite"}]}],
+        answer_as_turn=answer_as_turn,
+    )
+    assert qid
+    return rec, qid, parent, injected
+
+
+@pytest.mark.asyncio
+async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypatch):
+    """The child asks with `octo ask` and ends its turn, as it is told to.
+    That turn's result is not its reply: the delegation stays open, the
+    parent is asked, its answer starts the child's next turn, and *that*
+    turn's result is the reply."""
+    rec, qid, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=True)
+    cid = rec.delegation_id
+    # The question reached the parent off the bus …
+    assert [sid for sid, _ in injected] == [parent.id]
+    assert injected[0][1].startswith(f"[agent-question:Vera delegation={cid} question_id={qid}]")
+    injected.clear()
+
+    # … and the child's turn ending does not finish the delegation.
+    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Asked."})
+    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    assert rec.state == "running"
+    assert injected == []
+
+    # The parent answers (`octo delegations answer`): the child gets a turn.
+    out = await dm.answer_pending_question(cid, "Postgres", user_id=None)
+    assert out["question_id"] == qid
+    assert len(injected) == 1
+    sid, prompt = injected[0]
+    assert sid == cid
+    assert prompt.startswith(f"[user-answer question={qid}]\n")
+    assert "Postgres" in prompt
+    injected.clear()
+
+    # That turn's result is the reply.
+    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
+    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    assert rec.state == "completed"
+    assert len(injected) == 1
+    assert injected[0][0] == parent.id
+    assert injected[0][1].startswith(f"[agent-reply:Vera delegation={cid}]")
+    assert "Using Postgres." in injected[0][1]
+
+
+@pytest.mark.asyncio
+async def test_a_question_waited_on_inside_a_turn_does_not_hold_the_delegation(
+    dm, mgr, db, monkeypatch
+):
+    """Only an `octo ask` question defers: one answered inside a call still
+    running would be resolved before the turn's result, so a result with it
+    still pending finishes the delegation exactly as before."""
+    rec, _, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=False)
+    injected.clear()
+    await dm._on_broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": False})
+    assert rec.state == "completed"
+    assert [sid for sid, _ in injected] == [parent.id]
+
+
+@pytest.mark.asyncio
+async def test_an_error_still_fails_a_child_waiting_on_octo_ask(dm, mgr, db, monkeypatch):
+    rec, _, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=True)
+    injected.clear()
+    await dm._on_broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": True})
+    assert rec.state == "failed"
+    assert len(injected) == 1
+    assert injected[0][1].startswith(f"[agent-error:Vera delegation={rec.delegation_id} ")
+
+
+# ---------------------------------------------------------------------------
+# HTTP: who may delegate
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_route_needs_the_delegate_capability(client, monkeypatch):
+    monkeypatch.setattr(session_manager, "start_message", _noop_start_message)
+    await _post_agent(client, "Vera")
+    mute = await _post_agent(client, "Mute", capabilities=["bg", "ask"])
+    parent = await _post_session(client, mute["id"])
+    r = await client.post(
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go"},
+        headers=_octo(parent["id"]),
+    )
+    assert r.status_code == 403
+    assert "delegations:write" in r.json()["detail"]
+    # Reading stays open.
+    listed = await client.get(f"{PREFIX}/delegations", headers=_octo(parent["id"]))
+    assert listed.status_code == 200 and listed.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_route_a_session_acts_only_on_its_own_delegations(client, monkeypatch):
+    """Another session may read a delegation (reads span the account) but not
+    follow it up, answer or cancel it — and it may not start one on another
+    session's behalf."""
+    monkeypatch.setattr(session_manager, "start_message", _noop_start_message)
+    agents = (await client.get("/api/agents", headers=HEADERS)).json()
+    octo = next(a for a in agents if a["is_system"])
+    await _post_agent(client, "Vera")
+    parent = await _post_session(client, octo["id"])
+    other = await _post_session(client, octo["id"], name="other")
+    did = (await client.post(
+        f"{PREFIX}/delegations", json={"agent": "vera", "request": "go"}, headers=_octo(parent["id"]),
+    )).json()["delegation_id"]
+
+    theirs = _octo(other["id"])
+    assert (await client.get(f"{PREFIX}/delegations/{did}", headers=theirs)).status_code == 200
+    for verb, body in (("follow-up", {"request": "x"}), ("answer", {"choice": "x"}), ("cancel", {})):
+        r = await client.post(f"{PREFIX}/delegations/{did}/{verb}", json=body, headers=theirs)
+        assert r.status_code == 404, (verb, r.text)
+    started = await client.post(
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go", "session": parent["id"]},
+        headers=theirs,
+    )
+    assert started.status_code == 404
+    assert singleton_delegation_manager.get_delegation(did).state == "running"
 
 
 # ---------------------------------------------------------------------------
@@ -1999,9 +2169,9 @@ async def test_route_answer_happy(client, monkeypatch):
     parent = await _post_session(client, octo["id"])
 
     create = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "go"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go"},
+        headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
 
@@ -2020,9 +2190,9 @@ async def test_route_answer_happy(client, monkeypatch):
     monkeypatch.setattr(session_manager, "answer_question", fake_answer)
 
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/{did}/answer",
+        f"{PREFIX}/delegations/{did}/answer",
         json={"choice": "Yes"},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -2037,9 +2207,9 @@ async def test_route_answer_404_for_unknown_delegation(client, monkeypatch):
     octo = next(a for a in agents if a["is_system"])
     parent = await _post_session(client, octo["id"])
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/nope/answer",
+        f"{PREFIX}/delegations/nope/answer",
         json={"choice": "X"},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 404
 
@@ -2052,14 +2222,106 @@ async def test_route_answer_409_when_no_pending(client, monkeypatch):
     await _post_agent(client, "Vera")
     parent = await _post_session(client, octo["id"])
     create = await client.post(
-        f"/api/sessions/{parent['id']}/delegations",
-        json={"agent_name": "vera", "request": "go"},
-        headers=HEADERS,
+        f"{PREFIX}/delegations",
+        json={"agent": "vera", "request": "go"},
+        headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
     r = await client.post(
-        f"/api/sessions/{parent['id']}/delegations/{did}/answer",
+        f"{PREFIX}/delegations/{did}/answer",
         json={"choice": "X"},
-        headers=HEADERS,
+        headers=_octo(parent["id"]),
     )
     assert r.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# `octo agents ask` / `octo delegations …`, end to end
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def octo_world(world, monkeypatch):  # noqa: F811
+    """`test_api_v1`'s two accounts, with the delegation manager bound to
+    them and every turn recorded instead of run."""
+    started: list[tuple[str, str]] = []
+
+    async def start_message(sid, prompt, attachment_ids=None, **kw):
+        started.append((sid, prompt))
+
+    async def interrupt(sid):
+        return True
+
+    monkeypatch.setattr(session_manager, "start_message", start_message)
+    monkeypatch.setattr(session_manager, "interrupt", interrupt)
+    singleton_delegation_manager.bind(session_mgr=session_manager, db=world["db"])
+    # The fixture's agents do not delegate; these may.
+    for name in ("vera", "archer"):
+        await world["db"].update_agent(
+            world[name]["agent"]["id"], capabilities=["bg", "ask", "schedule", "delegate"]
+        )
+    world["started"] = started
+    yield world
+    singleton_delegation_manager.shutdown()
+    singleton_delegation_manager._records.clear()
+
+
+@pytest.mark.asyncio
+async def test_octo_agents_ask_and_the_delegation_verbs(octo_world, capsys):
+    from tests.test_octo_cli import octo
+
+    w, vera = octo_world, octo_world["vera"]
+    t = vera["session_token"]
+    code, started, err = await octo(
+        w, capsys, "agents", "ask", "vera-bare", "Review the dashboard.", "--file", "notes.md", token=t
+    )
+    assert code == 0, err
+    did = started["delegation_id"]
+    assert started["parent_session_id"] == vera["session"].id
+    assert started["target_agent_name"] == "vera-bare"
+    assert started["state"] == "running"
+    # The note tells the model what comes back, and how.
+    assert f"[agent-reply:vera-bare delegation={did}]" in started["note"]
+    # The child's first turn carries the request and the file it was pointed at.
+    child_turns = [p for sid, p in w["started"] if sid == did]
+    assert len(child_turns) == 1
+    assert "Review the dashboard." in child_turns[0] and "notes.md" in child_turns[0]
+
+    code, listed, _ = await octo(w, capsys, "delegations", "list", token=t)
+    assert [d["delegation_id"] for d in listed["items"]] == [did]
+    code, shown, _ = await octo(w, capsys, "delegations", "show", did, token=t)
+    assert shown["request"].startswith("Review the dashboard.")
+
+    # Nothing pending yet: answering is refused in the server's words.
+    code, _, err = await octo(w, capsys, "delegations", "answer", did, "yes", token=t)
+    assert code != 0 and "No pending question" in err
+    # A follow-up while it is still running is refused too.
+    code, _, err = await octo(w, capsys, "delegations", "follow-up", did, "and the sidebar", token=t)
+    assert code != 0
+
+    code, cancelled, err = await octo(
+        w, capsys, "delegations", "cancel", did, "--reason", "changed my mind", token=t
+    )
+    assert code == 0, err
+    assert cancelled["state"] == "cancelled"
+
+    code, again, err = await octo(w, capsys, "delegations", "follow-up", did, "round two", token=t)
+    assert code == 0, err
+    assert again["delegation_id"] == did and again["state"] == "running"
+    assert "same session" in again["note"]
+
+
+@pytest.mark.asyncio
+async def test_octo_agents_ask_reaches_only_this_accounts_agents(octo_world, capsys):
+    from tests.test_octo_cli import octo
+
+    w = octo_world
+    code, _, err = await octo(
+        w, capsys, "agents", "ask", "vera-bare", "hello", token=w["archer"]["session_token"]
+    )
+    assert code == 3, err
+    code, _, err = await octo(
+        w, capsys, "agents", "ask", "archer-agent", "hello", token=w["archer"]["bare_token"]
+    )
+    assert code == 4, err
+    assert "delegations:write" in err

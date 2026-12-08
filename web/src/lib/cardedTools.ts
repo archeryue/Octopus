@@ -1,43 +1,38 @@
 import type { Message } from "../stores/sessionStore";
-import { appToolName, resultShownByCard } from "./appCard";
-import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "./appLink";
-
-export const BG_RUN_TOOL = "mcp__bg__run";
+import { resultShownByCard } from "./appCard";
+import { cardedCall, type CardedCall } from "./octoCall";
 
 /**
- * Tools whose call draws a card from its own tool_result — and whose card
- * says *every* thing that result can say, a refusal included: the bg chip
- * ("not started: …", `bgRunOutcome`), the app link and the artifact card
- * (`appLinkOutcome` / `artifactOutcome`). For these the raw result row under
- * the card repeats it as JSON, so the transcript shows the card alone.
+ * Calls whose card says *every* thing their result can say, a refusal
+ * included: the bg chip ("not started: …", `bgRunOutcome`), the app link and
+ * the artifact card (`appLinkOutcome` / `artifactOutcome`). For these the raw
+ * result row under the card repeats it as JSON, so the transcript shows the
+ * card alone.
  *
- * A tool belongs here only when its card covers the refusal. The delegation
- * card does not — a "No agent named …" answer leaves it at "starting" — so
- * `mcp__ask_agent__ask` keeps its result row: hiding it would hide the only
- * place the failure is written.
+ * A call belongs here only when its card covers the refusal. The delegation
+ * card does not — a "No agent named …" answer leaves it at "starting" — so a
+ * delegation keeps its result row: hiding it would hide the only place the
+ * failure is written.
  */
-export const CARDED_TOOLS: ReadonlySet<string> = new Set([
-  BG_RUN_TOOL,
-  APPS_OPEN_TOOL,
-  ARTIFACTS_PUBLISH_TOOL,
-]);
+const CARD_SAYS_ALL: ReadonlySet<CardedCall["kind"]> = new Set(["bg_run", "apps_open", "artifacts_publish"]);
 
 /** The tool_use ids, among `messages`, of calls whose results are shown by
- *  their card, not as a row of their own: every call to a carded tool, and
- *  a call to an app's tool (`mcp__apps__<app>__<tool>`,
- *  app-tools-and-cards.md §6) whose result drew a card or failed — one
- *  answered with text alone keeps its row, because then the text is the
- *  only thing showing what happened. A result whose call is not among the
- *  messages held (it is on an older page not yet loaded) is not in the set,
- *  so it shows as a row until its call arrives with its card. */
+ *  their card, not as a row of their own: every call above, and a call to
+ *  an app's tool (app-tools-and-cards.md §6) whose result drew a card or
+ *  failed — one answered with text alone keeps its row, because then the
+ *  text is the only thing showing what happened. A result whose call is not
+ *  among the messages held (it is on an older page not yet loaded) is not in
+ *  the set, so it shows as a row until its call arrives with its card. */
 export function cardedResultIds(messages: readonly Message[]): ReadonlySet<string> {
   const ids = new Set<string>();
   let results: Map<string, Message> | null = null;
   for (const m of messages) {
-    if (m.type !== "tool_use" || !m.tool_use_id || !m.tool_name) continue;
-    if (CARDED_TOOLS.has(m.tool_name)) {
+    if (m.type !== "tool_use" || !m.tool_use_id) continue;
+    const call = cardedCall(m);
+    if (!call) continue;
+    if (CARD_SAYS_ALL.has(call.kind)) {
       ids.add(m.tool_use_id);
-    } else if (appToolName(m.tool_name)) {
+    } else if (call.kind === "app_tool") {
       if (results === null) {
         results = new Map();
         for (const r of messages) {
@@ -50,16 +45,35 @@ export function cardedResultIds(messages: readonly Message[]): ReadonlySet<strin
   return ids;
 }
 
+/** The turn that hands the person's answer to `octo ask` to the agent
+ *  (`[user-answer question=<id>]`, octo-cli.md §8.3). The answer itself is
+ *  already in the transcript, as the person's own bubble under the question,
+ *  so this one would only say it twice. */
+export const USER_ANSWER_PREFIX = "[user-answer ";
+
+function isAnswerHandoff(m: Message): boolean {
+  return (
+    m.role === "user" &&
+    m.type === "text" &&
+    typeof m.content === "string" &&
+    m.content.startsWith(USER_ANSWER_PREFIX)
+  );
+}
+
 /** The messages the transcript shows: all of them but the results a card
- *  already says. Returns `messages` itself when nothing is hidden, so a
- *  memo on it does not churn. Filtering the list, rather than rendering such
- *  a result as nothing, keeps every item in the virtualized list a real row
- *  — a zero-height item throws off its measuring. */
+ *  already says, and the turns that only hand an answer the transcript
+ *  already shows to the agent. Returns `messages` itself when nothing is
+ *  hidden, so a memo on it does not churn. Filtering the list, rather than
+ *  rendering such a row as nothing, keeps every item in the virtualized list
+ *  a real row — a zero-height item throws off its measuring. */
 export function shownMessages(messages: readonly Message[]): readonly Message[] {
   const carded = cardedResultIds(messages);
-  if (carded.size === 0) return messages;
+  const handoffs = messages.some(isAnswerHandoff);
+  if (carded.size === 0 && !handoffs) return messages;
   return messages.filter(
-    (m) => !(m.type === "tool_result" && m.tool_use_id && carded.has(m.tool_use_id))
+    (m) =>
+      !(m.type === "tool_result" && m.tool_use_id && carded.has(m.tool_use_id)) &&
+      !isAnswerHandoff(m)
   );
 }
 

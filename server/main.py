@@ -469,17 +469,16 @@ app.include_router(applications_router.router)
 # /apps/{id}/… — the application itself. Registered before the SPA catch-all
 # mount so it wins the path (applications.md §3).
 app.include_router(applications_router.static_router)
+# /api/sessions/{sid}/cards — the drawn app cards a conversation reloads.
 app.include_router(applications_router.session_router)
 app.include_router(sessions.router)
 app.include_router(attachments.router)
 app.include_router(artifacts.router)
-app.include_router(artifacts.session_router)
 app.include_router(files.router)
 app.include_router(bg_tasks_router.router)
 app.include_router(delegations_router.router)
 app.include_router(questions.router)
 app.include_router(schedules.router)
-app.include_router(schedules.session_router)
 app.include_router(credentials.router)
 app.include_router(auth_router.router)
 app.include_router(connectors.router)

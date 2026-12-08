@@ -45,8 +45,10 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
    *Later*, by Archer's call on 2026-12-08: no app backend needs Octopus's
    data yet ([`plans/octo-cli.md`](plans/octo-cli.md) §6).
 4. `octo` replaces the Octopus MCP namespaces (bg, schedule, ask_agent, ask,
-   artifacts, apps); connectors stay MCP. **Next.** Designed in
-   [`plans/octo-cli.md`](plans/octo-cli.md) §8.
+   artifacts, apps); connectors stay MCP. Agents get six capabilities; an
+   agent schedules only itself and asks another agent to schedule itself.
+   **Built** (2026-12-08, plan §8 and §8.8; branch `octo-mcp-v1`, not deployed
+   yet).
 5. A static binary, when a VM image wants it.
 
 ## 2. Antigravity as a third harness backend

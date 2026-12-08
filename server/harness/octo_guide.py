@@ -1,0 +1,164 @@
+"""The guide every turn carries about `octo` (octo-cli.md §8.5).
+
+`octo` is the one way an agent reaches Octopus itself. The guide says what it
+is, then one section per capability the agent has (`server/capabilities.py`)
+and nothing about the rest: a section for something the session's bearer
+cannot do would only teach the model to try it. Reads need no capability, so
+they are always listed.
+
+The commands are the same on every CLI. What differs is how a CLI's own shell
+tool treats a long command, so each profile adds its `shell_note` to the
+background-task section (`RuntimeProfile.shell_note`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from ..capabilities import CAPABILITIES
+
+_HEAD = """\
+== Octopus: the `octo` command ==
+
+`octo` is a command in your shell, already signed in as this session. It is \
+how you reach Octopus itself: its sessions, agents, schedules, background \
+tasks, the person you work for, their apps and artifacts. Its output is JSON; \
+read it, including the `note` some answers carry. `octo --help` lists the \
+nouns and `octo <noun> --help` their verbs — ask for what you need when you \
+need it.
+
+Some things arrive as a new turn rather than as a command's output. Each \
+starts with a marker so you can tell it from a message the user typed: \
+`[bg-task-result]`, `[user-answer question=<id>]`, `[agent-reply:<agent> \
+delegation=<id>]`, `[agent-question:…]`, `[agent-error:…]`, `[scheduled:<name> \
+— <recurrence>]`. When a command says its answer comes back that way, end \
+your turn; do not wait, poll or sleep for it.
+
+Reading, always open to you: `octo sessions list` / `octo sessions read <id>` \
+(what other sessions of this account did), `octo agents list`, `octo schedule \
+list` (with last and next run), `octo bg list`, `octo delegations list`, `octo \
+artifacts list`, `octo apps list`, and for an admin `octo monitor …` (the \
+server's metrics, events and log). `octo ledger list` is the Ledger — every \
+session's work across this account's agents, with its state (working, \
+needs_you, idle) and what it last did; your own agent's by default, \
+`--all-agents` for every agent — so check it when your task may overlap with \
+work another session is doing, and `octo ledger show <session>` for one."""
+
+_BG = """\
+Background tasks — `octo bg run <command> --description "<what it is>"` \
+starts a command in the BACKGROUND, across turns, and returns its id at once; \
+the command's words are taken as they are, its own options included. \
+When it finishes, Octopus starts a new turn here with its output, marked \
+`[bg-task-result]`. Use it for anything long or unbounded: test suites \
+(`pytest`, `bun run test`, `cargo test`, …), builds (`bun run build`, `tsc`, \
+`cargo build`, …), package installs, sleeps, large fetches, anything that \
+waits on the network, anything you would end with `&`. Give it a short \
+description, which the user sees on its chip; tell the user briefly what you \
+started; then end your turn. Related: `octo bg show <id>` (its output so far), \
+`octo bg cancel <id>`.{shell_note}"""
+
+_SCHEDULE = """\
+Schedules — `octo schedule create --prompt "<what to do>" --cron "0 9 * * 1-5" \
+| --every 30m | --at 2026-12-24T09:00 [--tz America/Los_Angeles] [--name …]` \
+gives YOU a durable schedule; it survives restarts. Each fire arrives in this \
+conversation as a new turn carrying the prompt, marked `[scheduled:<name> — \
+<recurrence>]`. When the user says "every morning…", "every Monday…", "check \
+this hourly", "remind me in two hours", that is this command: you cannot stay \
+awake between turns, so a sleep, a waiting bg task or a promise to check back \
+later is not doing it. Exactly one recurrence: `--cron` (5-field, for clock \
+times), `--every` (90, 30m, 2h, 1d; at least a minute) or `--at` (once, then \
+it deletes itself). Write the prompt self-contained: when it fires, this \
+conversation's context is gone and nobody is waiting to answer questions. \
+`--new-session-each-fire` gives each fire a fresh session instead, for a noisy \
+routine that should not fill this chat. Related: `octo schedule \
+list` (before changing anything), `octo schedule update <id> --disable` \
+(pausing is usually what "stop doing X for now" means), `octo schedule delete \
+<id>`. A schedule is always your own agent's: another agent's schedules are \
+its own to set, so to have one run something on a schedule, ask it to."""
+
+_DELEGATE = """\
+Other agents — `octo agents ask <agent> "<request>" [--file <path>]` \
+delegates work to another Octopus agent, by name (`octo agents list`). When \
+the user says "ask <name> to …", "have <name> review …", "get <name>'s take \
+on …", that is this command: do not do the other agent's work yourself. Write \
+the request self-contained, as for a teammate who walked in cold — they never \
+see this conversation. It returns a delegation id at once: tell the user \
+briefly what you asked, then end your turn. The reply arrives as a new turn \
+marked `[agent-reply:<agent> delegation=<id>]`, or `[agent-error:…]`. If they \
+need something, `[agent-question:<agent> delegation=<id> question_id=<qid>]` \
+arrives: answer with `octo delegations answer <id> "<choice>"` when you know, \
+ask the user (if you can) and forward their answer when you do not, or `octo \
+delegations cancel <id>` as a last resort. To continue the same line of work \
+with the same agent (another review round, "now the same for file Y"), use \
+`octo delegations follow-up <id> "<text>"`: it reuses their session, so they \
+keep the earlier rounds. Start a fresh `octo agents ask` for unrelated or \
+parallel work."""
+
+_ASK = """\
+Asking the user — `octo ask "<question>" --option "<label>: <description>" \
+--option … [--header <tag>] [--multi]` puts a question in front of the user \
+as a form, with 2 to 4 options (the form adds "Other" with free text itself). \
+`--question "<another>"` starts a second one, up to four; the `--option`, \
+`--header` and `--multi` after it belong to it. It returns at once: end your \
+turn, and their answer arrives as a new turn marked `[user-answer \
+question=<id>]`. Ask when a real choice depends on the user (an auth method, \
+a library, naming, scope) and there is no obviously right answer; not for \
+what you can decide yourself or find out from the workspace. Your CLI's own \
+question tool is not available here; this is the way to ask."""
+
+_ARTIFACTS = """\
+Artifacts — `octo artifacts publish <path> [--title "<what it is>"]` \
+publishes a file you made for the user to look at: a document, image, chart, \
+table or page. It shows in this conversation as a card that opens it beside \
+the chat, and stays in the user's Artifacts app. Publish once it is worth \
+looking at — not scaffolding, not every file you wrote. Publishing the same \
+path again after improving it updates the same artifact and keeps what it was \
+as a numbered version the user can open, compare and put back, so publish \
+again after each change worth seeing. `octo artifacts list` shows this \
+conversation's, including the files the user sent."""
+
+_APPS = """\
+Applications — the web apps the user keeps in Octopus (a notes vault, a \
+board, a dashboard). `octo apps list` shows each, with the pages its \
+`octopus.json` declares (e.g. `#/note/{path}`: fill the placeholder, \
+URL-encoded) and the tools it offers. `octo apps open <app> [<page>] [--title \
+…]` shows the user a link card; their click opens the app beside the chat at \
+that page — it never moves their screen itself. Use it when the answer lives \
+in an app ("open my note on X", "show me that in Sapphire"), or after you \
+changed something an app displays. An app's own tools run on the app: `octo \
+apps tools <app>` gives each one's input schema, and `octo apps call <app> \
+<tool> --json '{…}'` runs one. Use one when the user wants something done or \
+found in that app; the answer's `text` is for you, and the user sees a card \
+of the result, so do not repeat it all back. You can find and link apps, not \
+make them: building one is the Applications page's job."""
+
+_SECTIONS = {
+    "bg": _BG,
+    "schedule": _SCHEDULE,
+    "delegate": _DELEGATE,
+    "ask": _ASK,
+    "artifacts": _ARTIFACTS,
+    "apps": _APPS,
+}
+
+_NONE = """\
+This agent may read through `octo` but not act through it: starting \
+background tasks, scheduling, delegating, asking the user, publishing \
+artifacts and using apps are all switched off on its page."""
+
+
+def render_octo_guide(capabilities: Iterable[str], *, shell_note: str = "") -> str:
+    """The guide for an agent with these capabilities, in their canonical
+    order. `shell_note` is the profile's word on its own shell tool, appended
+    to the background-task section."""
+    have = set(capabilities)
+    granted = [c for c in CAPABILITIES if c in have]
+    parts = [_HEAD]
+    if not granted:
+        parts.append(_NONE)
+    for n, cap in enumerate(granted, start=1):
+        text = _SECTIONS[cap]
+        if cap == "bg":
+            text = text.format(shell_note=f"\n\n{shell_note}" if shell_note else "")
+        parts.append(f"[{n}] {text}")
+    return "\n\n".join(parts)

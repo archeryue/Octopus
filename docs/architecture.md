@@ -40,8 +40,9 @@ the data model — this doc describes it conceptually rather than pasting SQL.
                         │ subprocess (stream-JSON over stdout)
             ┌───────────┴────────────┐
             │  claude --print …      │   or   codex exec --json …
-            │  + MCP at /mcp/<name>  │        (bg · ask · ask_agent · schedule ·
-            │  + `octo` on PATH      │         apps · artifacts · connectors)
+            │  + `octo` on PATH      │        (`octo` → /api/v1: bg · schedule ·
+            │  + MCP at /mcp/<name>  │         agents · ask · artifacts · apps;
+            │                        │         MCP: connectors only)
             └────────────────────────┘
                         │
             ┌───────────┴───────────┐
@@ -74,7 +75,7 @@ their Sessions and Schedules. A protected **Default Agent**
 - A **Session** is one conversation thread (an instance of talking to an agent).
   It carries the backend resume id, working dir, origin (`user` | `schedule` |
   `delegation` | `fork` | `application` | `app`), an optional `parent_session_id` (set when the
-  session was spawned by another agent via `mcp__ask_agent__ask` — see
+  session was spawned by another agent via `octo agents ask` — see
   [`plans/agent-collaboration.md`](plans/agent-collaboration.md)), and an
   `archived` flag.
 - `SessionManager` reads the owning agent's config *directly each turn*, so
@@ -120,7 +121,7 @@ One install serves several people, each fully isolated (design:
 
 | File | Purpose |
 |---|---|
-| `main.py` | FastAPI app + lifespan. Clears the `CLAUDECODE` env var so a nested `claude` subprocess behaves normally. Wires DB, SessionManager, ScheduleRunner, ConnectorManager, AgentManager, the in-process MCP namespaces, the metrics store, optional CloudflareTunnel. Registers routers, `GET /api/backends`, `GET /health`, and the SPA static mount. |
+| `main.py` | FastAPI app + lifespan. Clears the `CLAUDECODE` env var so a nested `claude` subprocess behaves normally. Wires DB, SessionManager, ScheduleRunner, ConnectorManager, AgentManager, the in-process connector MCP namespaces, the metrics store, optional CloudflareTunnel. Registers routers, `GET /api/backends`, `GET /health`, and the SPA static mount. |
 | `config.py` | Pydantic settings from `.env` (prefix `OCTOPUS_`) — see **Configuration** below. |
 | `auth.py` / `users.py` / `bootstrap.py` | Accounts: login → session bearer, register-against-invite, password change, admin invites/disable, first-account bootstrap. Requests present a session bearer (`Authorization` / WS `?token=`), or the install token before any account exists; `deps.py` resolves the scoped `user_id`. |
 | `crypto.py` | Encryption at rest: a server-held **master key** wraps each account's data-encryption key (DEK), which Fernet-encrypts that account's secrets. Install-era secrets (before the first account) are keyed by `OCTOPUS_AUTH_TOKEN`. A password only authenticates. |
@@ -129,7 +130,7 @@ One install serves several people, each fully isolated (design:
 | `harness/` | The single boundary for all model/runtime interaction (see below). Also normalizes **native sub-agents** ([`plans/native-subagents.md`](plans/native-subagents.md)): Claude Code's `system/task_*` events and Codex's `collab_tool_call` items collapse onto one `SubagentUpdate`, keyed on the spawning tool call's id, and `agents.subagents` renders to `--agents` so an Octopus agent can bring its own helpers. |
 | `agent_manager.py` | Agent CRUD (the durable assistant definitions). |
 | `agent_memory.py` | Per-agent native memory provisioning (`<agents_dir>/<id>/memory/`). |
-| `delegations.py` | Agent-to-agent delegation manager ([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) — `mcp__ask_agent__ask` lets one agent spawn a child session under another agent, or continue a prior delegation in the same child session by passing its `delegation_id`. Subscribes to the session-manager broadcast bus; on the child's terminal event (`result` / `error` / `question_request`) injects an `[agent-reply:…]` / `[agent-error:…]` / `[agent-question:…]` turn back into the parent. Owns cycle + depth-3 guards (with DB fallback for archived ancestors), single-inject idempotency, same-session follow-up reset, cascade-cancel of descendants, and child auto-archive after terminal delivery. |
+| `delegations.py` | Agent-to-agent delegation manager ([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) — `octo agents ask` (`/api/v1/delegations`) lets one agent spawn a child session under another agent, and `octo delegations follow-up` continues a prior delegation in the same child session. A child that ends its turn waiting on its own `octo ask` stays open until that answer's turn ends. Subscribes to the session-manager broadcast bus; on the child's terminal event (`result` / `error` / `question_request`) injects an `[agent-reply:…]` / `[agent-error:…]` / `[agent-question:…]` turn back into the parent. Owns cycle + depth-3 guards (with DB fallback for archived ancestors), single-inject idempotency, same-session follow-up reset, cascade-cancel of descendants, and child auto-archive after terminal delivery. |
 | `scheduler.py` | `ScheduleRunner` — APScheduler runner for recurring prompts, **interval and cron**, fired per agent into fresh auto-archiving sessions. |
 | `schedule_ai.py` | Natural-language `/schedule` parsing — turns "every weekday at 9am" into a cron/interval spec via the agent's own harness (backend-agnostic). |
 | `database.py` | SQLite (`aiosqlite`, WAL, FK cascade, `busy_timeout`, `synchronous=NORMAL`). `_SCHEMA` defines all tables. Migrations are declared as data and applied through one guarded path that asks `PRAGMA table_info` first, so a genuine DDL failure raises instead of being swallowed; a `schema_migrations` ledger records what ran. Appends defer their commit but are bounded (~0.5 s / 32 rows), so a hard kill cannot lose a whole turn. |
@@ -137,10 +138,10 @@ One install serves several people, each fully isolated (design:
 | `applications.py` | **Applications** ([`plans/applications.md`](plans/applications.md)) — agent-built web apps. Owns the app directory under the owning account's workspace (`paths_for(user_id).applications`), the *build session* (a normal session with `origin='application'` whose working dir is the app dir), and a `building\|ready\|failed` status **derived** from whether the entrypoint exists when a build turn ends. Subscribes to the SessionManager broadcast bus (the DelegationManager pattern), so a change typed straight into the build session updates the badge too. Archive keeps row *and* files; the name index is live-only, so an archived name frees up. |
 | `app_backends.py` | **Application backends** ([`plans/application-backends.md`](plans/application-backends.md)) — an executable `start.sh` at the app root IS the declaration; no manifest. Allocates a port, runs install/start with a **minimal** environment (never the server's, so Octopus credentials cannot leak into app code), waits for the port to accept, proxies `/apps/{id}/api/*`, reaps when idle. Three directories, three owners: `<slug>/` code (a rebuild rewrites it), `<slug>.data/` the app's own state (never touched), `<slug>.runtime/` installed deps (delete to force a clean reinstall). |
 | `app_agent.py` | **Application↔agent conversations** ([`plans/app-agent-access.md`](plans/app-agent-access.md)) — a running app can hold a real conversation with an agent. A conversation is a session (`origin='app'`, `sessions.app_id`), so it resumes and is readable in the chat view. Mounted under the app's own path so its page reaches it relatively; its backend reaches it with a scoped token that opens exactly one app's surface. Converts session events into the vocabulary an app consumes (`delta`/`message`/`tool`/`question`/`done`/`error`), streamed as SSE. |
-| `app_tools.py` | **App tools and live cards** ([`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md)) — an app declares `tools` in its `octopus.json`; the `apps` MCP namespace lists them per call as `mcp__apps__<app>__<tool>` (one account's apps only), the session route checks the arguments against the declared JSON Schema and POSTs them to the app's backend with its scoped token, and the answer is text for the model plus an optional **card**: data in a closed vocabulary (`list`/`summary`/`media`/`progress`), never markup. A card lives in `app_cards`; its first version fixes its shape (so its height), and the app moves it on with `PUT /apps/{id}/octopus/cards/{card_id}` — version-checked (409), shape-checked (422), broadcast as `app_card_updated`, snapshot at `GET /api/sessions/{sid}/cards`. |
+| `app_tools.py` | **App tools and live cards** ([`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md)) — an app declares `tools` in its `octopus.json`; `octo apps tools` lists them (one account's apps only), `octo apps call` (`/api/v1/apps/{app}/tools/{tool}`) checks the arguments against the declared JSON Schema and POSTs them to the app's backend with its scoped token, and the answer is text for the model plus an optional **card**: data in a closed vocabulary (`list`/`summary`/`media`/`progress`), never markup. A card lives in `app_cards`; its first version fixes its shape (so its height), and the app moves it on with `PUT /apps/{id}/octopus/cards/{card_id}` — version-checked (409), shape-checked (422), broadcast as `app_card_updated`, snapshot at `GET /api/sessions/{sid}/cards`. |
 | `token_rotation.py` | **Rotating the access token** ([`plans/token-rotation.md`](plans/token-rotation.md)) — the install token is the credential clients present *and* the key for install-era secrets, so `POST /api/auth/rotate` re-keys those token-encrypted secrets, rewrites the env files, swaps the live setting, and drops the processes holding the old one — in an order where any failure leaves nothing changed. No restart. (Account secrets ride the per-user DEK hierarchy in `crypto.py`, not the token.) |
-| `mcp_http.py` | **The MCP namespaces, served in-process** ([`plans/polish-2026-09.md`](plans/polish-2026-09.md) §4 B1) — each tool namespace is mounted at `/mcp/<name>` over streamable-HTTP instead of spawned as a stdio subprocess per session. Both CLIs build the tool name from the config key, so keys are unchanged and `mcp__bg__run` stays `mcp__bg__run`; connectors mount once per *kind* while their key stays per-installation. Replaces 7 subprocesses per session (~39 MB PSS each). |
-| `mcp_identity.py` | Per-session scope for those namespaces. One HTTP endpoint serves every session, so identity travels with the request rather than in a spawn environment — derived, never stored, and rotated along with the access token. Claude passes it as a header, Codex as an env var it names; that asymmetry stops at the profile boundary. |
+| `mcp_http.py` | **The connector MCP namespaces, served in-process** ([`plans/polish-2026-09.md`](plans/polish-2026-09.md) §4 B1) — each connector kind is mounted at `/mcp/<kind>` over streamable-HTTP instead of spawned as a stdio subprocess per session. Both CLIs build the tool name from the config key, which stays per-installation while the mount is per kind. Octopus's own namespaces retired in octo step 4 ([`plans/octo-cli.md`](plans/octo-cli.md) §8). |
+| `mcp_identity.py` | Per-session scope for those namespaces, and the session bearer `octo` carries (`OCTO_TOKEN`). One HTTP endpoint serves every session, so identity travels with the request rather than in a spawn environment — derived, never stored, and rotated along with the access token. Claude passes it as a header, Codex as an env var it names; that asymmetry stops at the profile boundary. |
 | `bg_tasks.py` | Cross-turn background shell tasks: spawn, stream capture (bounded), idle watchdog, cancel, persistence in `bg_tasks`. |
 | `large_prompts.py` | Spills any synthesized prompt over ~100 KB to a file and hands the model a small `Read` pointer (avoids `E2BIG` on argv). |
 | `attachments.py` / `file_viewer.py` | Per-session upload cache; working-dir-scoped file reads for the viewer. |
@@ -149,7 +150,7 @@ One install serves several people, each fully isolated (design:
 | `tunnel.py` | `cloudflared tunnel --url` subprocess manager; parses the public URL, monitors, stops gracefully. |
 | `notifiers/` | Notification destinations (webhook), pluggable. |
 | `fork_helpers.py` | Pure helpers for `/rewind`: git-anchor capture at turn-start, side-effect classification over parent rows, safe-revert preflight + git-stash execution. |
-| `artifacts.py` + `routers/artifacts.py` | **Artifacts** ([`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md) §6, [`plans/artifacts-gallery-and-versions.md`](plans/artifacts-gallery-and-versions.md)) — an artifact is a *reference* to a file (in the session's working directory, or an upload), `UNIQUE (session_id, path)`, re-confined on every read. Three ways in: every upload, `mcp__artifacts__publish`, and the viewer's "Save as artifact". Publishing changed bytes keeps a numbered version in `artifact_versions` (snapshots ≤25 MB, the newest 20 keep their bytes) that can be diffed and restored; thumbnails are made server-side with Pillow. |
+| `artifacts.py` + `routers/artifacts.py` | **Artifacts** ([`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md) §6, [`plans/artifacts-gallery-and-versions.md`](plans/artifacts-gallery-and-versions.md)) — an artifact is a *reference* to a file (in the session's working directory, or an upload), `UNIQUE (session_id, path)`, re-confined on every read. Three ways in: every upload, `octo artifacts publish`, and the viewer's "Save as artifact". Publishing changed bytes keeps a numbered version in `artifact_versions` (snapshots ≤25 MB, the newest 20 keep their bytes) that can be diffed and restored; thumbnails are made server-side with Pillow. |
 | `bundled_apps.py` + `apps/` | **Applications that ship with Octopus** — source in the repo, read-only from the install; one row per account per app, made at startup and at account creation. Never built, never deleted while shipped; changed by **Fork** into an ordinary app. The **Artifacts** gallery and **AgentBoard** (the Ledger, live, in lanes). |
 | `app_manifest.py` | An app's `octopus.json`, read live and leniently: the pages an agent may link (`links`), how the app is told to navigate, and its declared `tools`. `normalize_target` keeps a link inside the app. |
 | `file_kinds.py` | What a file is, for showing it: kind and MIME from its name, and a `Content-Disposition` that is `inline` only for raster images and PDF, so nothing a user or agent names runs on Octopus's origin. |
@@ -173,30 +174,50 @@ The harness is the **only** place that talks to a model runtime. There is one
 | `harness.py` | The `Harness` front door (one per backend kind). |
 | `profile.py` | `RuntimeProfile` — the per-backend data record + small collaborators (argv builder, event parser, capability flags). Capabilities (e.g. native memory, premature-exit recovery) are derived from the profile. |
 | `run.py` | `HarnessRun` — universal subprocess + JSONL stream engine (4 MiB line limit, graceful shutdown, PATH discovery incl. nvm). |
-| `assembly.py` | Shared per-turn assembly: MCP server selection, system-prompt composition (in-app tools blurb, connectors blurb, memory blurb), working-dir absolutization. |
+| `assembly.py` | Shared per-turn assembly: the connector MCP entries, system-prompt composition (the `octo` guide from `octo_guide.py`, connectors blurb, memory blurb), working-dir absolutization. `octo_call.py` says which shell calls are `octo` commands. |
 | `events.py` | Backend-neutral `HarnessEvent` DTOs (`text`, `thinking`, `tool_use`, `tool_result`, `question_request`, `result`, `error`, `session_started`). |
 | `claude_code.py` | Claude profile — `claude --print --output-format=stream-json` argv, event normalization, JSONL transcript codec, `run_oneshot`. |
 | `codex.py` | Codex profile — `codex exec --json` argv (per-turn `-c` TOML overrides for MCP), event normalization, `run_oneshot`. Runs exactly once per turn. |
 | `registry.py` | `get_harness(backend)` / `available_backends()` (a kind appears only when its CLI resolves on PATH; `claude-code` is always listed). |
 | `login.py` | `LoginDriver` protocol for in-app credential login flows. |
 
-### In-app MCP servers (`server/mcp_servers/`)
+### `octo`: how an agent reaches Octopus ([`plans/octo-cli.md`](plans/octo-cli.md) §8)
 
-Every turn hands the CLI a small set of MCP servers. They are served
-**in-process** at `/mcp/<name>` over streamable-HTTP (`mcp_http.py`), with the
-session's identity in a per-session bearer (`mcp_identity.py`) — not spawned per
-session. The built-ins are configurable per agent (default
-`["ask", "bg", "ask_agent", "schedule", "apps", "artifacts"]`); each enabled
-connector adds one more.
+An agent reaches Octopus itself only through `octo`, a command on every turn's
+PATH, signed in as the session (`OCTO_TOKEN` + `OCTO_API_BASE`, `octo_env.py`).
+Each command is a call to `/api/v1`, where `Caller` checks it. What an agent may
+*do* is its six **capabilities** (`server/capabilities.py`, `agents.capabilities`),
+each one `/api/v1` write scope; reads need none and span the account through
+`Caller.may_read_agent`. The turn's system prompt carries the `octo` guide for
+exactly the capabilities the agent has (`harness/octo_guide.py`).
+
+| Capability | Scope | Commands | What it does |
+|---|---|---|---|
+| `bg` | `bg:write` | `octo bg run/cancel` | Shell commands that run **across turns**; the result arrives as a `[bg-task-result]` turn. |
+| `schedule` | `schedules:write` | `octo schedule create/update/delete` | The agent's **own** schedules; fires land in the asking conversation by default. Another agent is asked to schedule itself, through `octo agents ask`. Design: [`plans/schedule-tool.md`](plans/schedule-tool.md). |
+| `delegate` | `delegations:write` | `octo agents ask`, `octo delegations follow-up/answer/cancel` | Agent-to-agent delegation in a child session under the other agent; its reply arrives as `[agent-reply:…]`, its questions as `[agent-question:…]`. Design: [`plans/agent-collaboration.md`](plans/agent-collaboration.md). |
+| `ask` | `questions:write` | `octo ask` | A multiple-choice form in front of the person; returns at once, and the answer arrives as a `[user-answer question=…]` turn. In a delegated child the question goes to the parent as `[agent-question:…]`. |
+| `artifacts` | `artifacts:write` | `octo artifacts publish` | Publish a file the agent made; the conversation draws it as a card. |
+| `apps` | `apps:write` | `octo apps open`, `octo apps call` | Link a page of one of the account's apps (opened beside the chat), and run the tools apps declare — text for the model and an optional live card. Designs: [`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md), [`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md). |
+
+The conversation still draws its cards for these calls. They are shell
+commands now, so the harness says which shell calls are `octo` and what they
+asked (`harness/octo_call.py`, read with `octo`'s own parser after each
+profile's `shell_command` unwraps its CLI's shell call) as `message.octo` —
+on the live frame, and recomputed for every stored row on read. The SPA keys
+its cards on that (`web/src/lib/octoCall.ts`), and on the old `mcp__*` names
+for transcripts from before.
+
+### Connector MCP servers (`server/mcp_servers/connectors/`)
+
+MCP is for connectors only: outside services reached with an installation's
+credentials. Each enabled installation adds one server to a turn, served
+**in-process** at `/mcp/<kind>` over streamable-HTTP (`mcp_http.py`) with the
+session and installation in a per-session bearer (`mcp_identity.py`) — not
+spawned per session.
 
 | Server | Tool(s) | Purpose |
 |---|---|---|
-| `bg.py` | `mcp__bg__run` / `cancel` / `list` | Fire-and-forget shell commands that run **across turns**; the result arrives as a follow-up turn. |
-| `ask.py` | `mcp__ask__user(questions)` | Structured multiple-choice question rendered as a form in the UI; long-polls for the answer. Caller-aware: when invoked from a delegation-origin session the question is also injected as an `[agent-question:…]` turn into the parent agent's session — same pending queue, two answer producers. Replaces the old permission-prompt hack. |
-| `ask_agent.py` | `mcp__ask_agent__ask` / `cancel` / `answer` / `list` | Agent-to-agent delegation. `ask(request, name=…, delegation_id=…, files=…)` is bimodal: pass `name` to spawn a fresh child session under the named agent, or pass `delegation_id` to continue a prior delegation in the same child session so the target keeps her transcript across rounds; exactly one id is required. `answer` drains a child's pending question with the parent's chosen label; `cancel` stops a delegation (cascade-cancels descendants); `list` enumerates this session's delegations. Same env-injection + bg-task-style follow-up-turn pattern as `bg`. Design: [`plans/agent-collaboration.md`](plans/agent-collaboration.md). |
-| `schedule.py` | `mcp__schedule__create` / `list` / `update` / `delete` | The agent's own schedules, through the session-scoped routes — it can neither see nor touch another agent's. The recurrence is stated outright (`cron` / `interval_seconds` / `run_at`). Design: [`plans/schedule-tool.md`](plans/schedule-tool.md). |
-| `apps.py` | `mcp__apps__list` / `open`, and `mcp__apps__<app>__<tool>` per declared app tool | Link a page of one of the account's apps into the conversation (opened beside the chat), and call the tools apps declare — answered with text and an optional live card. Designs: [`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md), [`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md). |
-| `artifacts.py` | `mcp__artifacts__publish` / `list` | Publish a file the agent made as an artifact; the result is the card the conversation draws. |
 | `connectors/github.py`, `gmail.py` | typed API tools | Built-in connector tools (see Connectors). |
 | `connectors/custom.py` | generic `request(method, path, …)` | One tool for any user-defined OAuth2 API. |
 | `connectors/actions.py` | one tool per action of the installation's kind | Every kind with host-executed actions (EndlexAPI). Lists and runs them through the host route; for a `confirm` action, asks the user first ([`plans/endlexapi-connector.md`](plans/endlexapi-connector.md)). |
@@ -276,18 +297,20 @@ its own: it can't tell whether anyone is at the screen.
 
 ### Questions & tool approval
 
-The `mcp__ask__user` MCP tool POSTs questions to
-`/api/sessions/{id}/questions`; SessionManager broadcasts a `question_request`
-(the Web UI renders `QuestionPrompt`) and long-polls for the
-answer, which is delivered back to the model. An unanswered question
-auto-answers after `ask_user_question_timeout_seconds` so headless
+`octo ask` POSTs questions to `/api/v1/questions` and returns at once;
+SessionManager broadcasts a `question_request` (the Web UI renders
+`QuestionPrompt`), and the answer is delivered to the model as a new turn,
+`[user-answer question=<id>] …` (hidden in the transcript, where the answer
+row shows instead). A connector's confirm-gated action asks the same way and
+long-polls `GET /api/sessions/{id}/questions/{qid}/answer`. An unanswered
+question auto-answers after `ask_user_question_timeout_seconds` so headless
 scheduled sessions never wedge. (Native CLI tool-approval also exists via
 `PendingApproval` futures, but agents run with skip-permissions by default and
 gate sensitive actions through `ask`/connector confirms instead.)
 
 ### Cross-turn background work
 
-`mcp__bg__run` spawns a detached shell task (`bg_tasks.py`) that survives across
+`octo bg run` spawns a detached shell task (`bg_tasks.py`) that survives across
 turns; when it exits, Octopus injects a follow-up turn carrying the captured
 output (spilled to a file first if large). An idle watchdog SIGTERMs tasks that
 go silent after producing output. Details: [`post-mortems/2026-05-18-bg-pipeline-hardening.md`](post-mortems/2026-05-18-bg-pipeline-hardening.md).
@@ -356,11 +379,9 @@ POST/GET           /api/sessions/{id}/attachments[/{aid}]
 GET                /api/sessions/{id}/files[/meta]
 POST               /api/sessions/{id}/showme/resolve      # /showme reference → path
 POST/GET           /api/sessions/{id}/bg-tasks[/{tid}][/cancel]
-POST/GET           /api/sessions/{id}/questions[/{qid}/answer]
-POST/GET           /api/sessions/{id}/delegations           # ask_agent: start, list
-POST               /api/sessions/{id}/delegations/{did}/follow-up # ask_agent: continue same child session
+GET/POST           /api/sessions/{id}/questions/{qid}/answer  # long-poll (connector confirms) · the form's answer
+GET                /api/sessions/{id}/delegations           # the delegation cards
 POST               /api/sessions/{id}/delegations/{did}/cancel  # stop a delegation (cascades to descendants)
-POST               /api/sessions/{id}/delegations/{did}/answer   # answer a child's question
 POST               /api/sessions/{id}/fork                       # /rewind: fork conversation to a prior message
 POST               /api/sessions/{id}/duplicate                  # /fork: filesystem copy onto a new working dir
 
@@ -384,8 +405,6 @@ GET                /apps/{id}/{path}                     # the app itself (beare
 ANY                /apps/{id}/api/{path}                 # proxied to the app's backend
 GET/POST/DELETE    /apps/{id}/agent/...                  # the app's conversations with agents (SSE chat)
 PUT                /apps/{id}/octopus/cards/{card_id}    # the app moves a live card on
-GET/POST           /api/sessions/{id}/apps[/open]        # mcp__apps__list / open
-POST               /api/sessions/{id}/apps/{app}/tools/{tool}   # call an app tool
 GET                /api/sessions/{id}/cards              # live cards snapshot
 
 # Artifacts
@@ -394,7 +413,6 @@ GET/DELETE         /api/artifacts/{id}
 GET                /api/artifacts/{id}/content | /thumbnail | /versions
 GET                /api/artifacts/{id}/versions/{n}/content | /thumbnail
 POST               /api/artifacts/{id}/versions/{n}/restore
-GET/POST           /api/sessions/{id}/artifacts          # mcp__artifacts__list / publish
 
 # Connector actions (host-executed, confirm-gated)
 GET                /api/connectors/{id}/actions
@@ -412,6 +430,11 @@ GET                /api/v1/sessions[/{id}] · /sessions/{id}/messages # sessions
 GET/POST           /api/v1/schedules · GET/PATCH/DELETE /api/v1/schedules/{id}   # schedules:read / :write
 GET/POST           /api/v1/bg · GET /api/v1/bg/{id} · POST /api/v1/bg/{id}/cancel  # bg:read / :write
 GET                /api/v1/ledger[/{session_id}] · /ledger/{session_id}/events      # ledger:read
+GET/POST           /api/v1/delegations[/{id}] · POST /{id}/follow-up | /cancel | /answer  # delegations:read / :write
+POST               /api/v1/questions                                # questions:write
+GET/POST           /api/v1/artifacts · GET /api/v1/artifacts/{id}   # artifacts:read / :write
+GET                /api/v1/apps · /apps/{app}/tools                 # apps:read
+POST               /api/v1/apps/{app}/open | /apps/{app}/tools/{tool}  # apps:write
 GET                /api/v1/monitor/server | /overview | /reports/{name} | /events | /samples | /logs  # monitor:read
 
 GET                /api/backends                        # harnesses usable here
@@ -432,7 +455,9 @@ migrations (never re-create or duplicate the schema in docs).
   queries by it via `server/deps.py`. `user_id IS NULL` is the install-era
   (pre-account) owner. Design: [`plans/multi-tenancy.md`](plans/multi-tenancy.md).
 - **`agents`** — durable assistant definition (prompt, model, backend,
-  credential, `mcp_servers`, tool allow/deny, `is_system`, `archived`). Owns the rest.
+  credential, `capabilities` — what it may do through `octo` — tool allow/deny,
+  `is_system`, `archived`). Owns the rest. (`mcp_servers`, the built-in tool list
+  capabilities replaced, is kept frozen so the previous release can still start.)
 - **`sessions`** — one thread: `working_dir`, `claude_session_id` (backend
   resume id, name kept for back-compat), `agent_id`, `origin`
   (`user`|`schedule`|`delegation`|`fork`|`application`|`app`), `backend`, `credential_id`,
@@ -525,9 +550,12 @@ provisioned on agent create, kept on archive, removed on hard delete.
   take effect on the next turn without restart.
 - **Single-port, same-origin.** API + SPA on one port; the client derives all
   URLs from `window.location`, so tunnels/proxies/HTTPS work with zero config.
-- **`ask` MCP over permission prompts.** Structured questions are an MCP tool
-  with a UI form + long-poll + auto-answer timeout — robust for headless
-  scheduled sessions where no human may be watching.
+- **`octo` is the one internal interface.** Everything an agent does inside
+  Octopus is an `octo` command over `/api/v1`, checked in one place
+  (`Caller`), the same on every CLI; MCP is left to connectors.
+- **`octo ask` over permission prompts.** Structured questions are a UI form
+  whose answer arrives as a turn, with an auto-answer timeout — robust for
+  headless scheduled sessions where no human may be watching.
 - **Session branching — two commands.** `/rewind` forks a
   conversation to any prior user message; the harness layer owns the per-backend
   resume strategy (both Claude and Codex use HISTORY_REPLAY: wrap the truncated

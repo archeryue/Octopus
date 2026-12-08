@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../stores/sessionStore";
-import { appToolName, appToolOutcome, cardRows, newest, percent, type AppCardRecord } from "./appCard";
+import { appToolOutcome, cardRows, newest, percent, type AppCardRecord } from "./appCard";
 
 const result = (content: string, is_error = false): Message => ({
   role: "user",
@@ -23,21 +23,6 @@ const RECORD: AppCardRecord = {
   updated_at: "2026-12-05T00:00:00Z",
 };
 
-describe("appToolName", () => {
-  it("reads the app and the tool out of a full name", () => {
-    expect(appToolName("mcp__apps__sapphire__search_notes")).toEqual({ app: "sapphire", tool: "search_notes" });
-    expect(appToolName("mcp__apps__notes_2__pull")).toEqual({ app: "notes_2", tool: "pull" });
-    // A tool's own name may hold `__`; an app key never does.
-    expect(appToolName("mcp__apps__notes__a__b")).toEqual({ app: "notes", tool: "a__b" });
-  });
-
-  it("is null for the namespace's own tools and anything else", () => {
-    for (const name of ["mcp__apps__list", "mcp__apps__open", "mcp__bg__run", "Read", "", undefined, null]) {
-      expect(appToolName(name)).toBeNull();
-    }
-  });
-});
-
 describe("appToolOutcome", () => {
   it("is pending until the call has a result", () => {
     expect(appToolOutcome(undefined)).toEqual({ kind: "pending" });
@@ -50,6 +35,13 @@ describe("appToolOutcome", () => {
     // Claude Code records a plain-content answer as its MCP content list.
     const blocks = JSON.stringify([{ type: "text", text: body }]);
     expect(appToolOutcome(result(blocks))).toEqual({ kind: "card", text: "2 notes", card: RECORD });
+  });
+
+  it("reads what `octo apps call` printed, and octo's refusal", () => {
+    const body = JSON.stringify({ text: "2 notes", card: RECORD });
+    expect(appToolOutcome(result(`${body}\n`))).toEqual({ kind: "card", text: "2 notes", card: RECORD });
+    const refused = `Exit code 2\n${JSON.stringify({ error: { status: 422, message: "arguments don't match" } })}`;
+    expect(appToolOutcome(result(refused, true))).toEqual({ kind: "failed", reason: "arguments don't match" });
   });
 
   it("is text alone when the app drew nothing, or nothing drawable", () => {

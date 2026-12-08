@@ -2,16 +2,13 @@
 
 Data in the core, view in the app (§6.1): these are the routes the
 conversation's cards, the file viewer's "Save as artifact" and the bundled
-Artifacts app all read through. Two groups:
+Artifacts app all read through: the account's artifacts — list (with the
+app's filters), one, its bytes, its thumbnail, its versions (each one's bytes
+and thumbnail, and restoring one — artifacts-gallery-and-versions.md §7),
+publish a working-directory file (`origin=user`), remove it.
 
-  * ``/api/artifacts`` — the account's artifacts: list (with the app's
-    filters), one, its bytes, its thumbnail, its versions (each one's bytes
-    and thumbnail, and restoring one — artifacts-gallery-and-versions.md §7),
-    publish a working-directory file (`origin=user`), remove it.
-  * ``/api/sessions/{sid}/artifacts`` — the agent's side, behind
-    `mcp__artifacts__*`: publish from a turn (`origin=agent`), list. The
-    session is the one thing the caller is trusted with; the account whose
-    artifacts it sees is the session's.
+An agent publishes from a turn with `octo artifacts publish` (`origin=agent`,
+`/api/v1/artifacts`, octo-cli.md §8), which answers with `published` below.
 """
 
 from __future__ import annotations
@@ -30,13 +27,11 @@ from ..models import (
     ArtifactPublished,
     ArtifactRead,
     ArtifactVersionRead,
-    SessionArtifactPublish,
 )
 from ..sessions import SessionManager
 from .responses import runtime_file_response
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
-session_router = APIRouter(prefix="/api/sessions", tags=["artifacts"])
 
 
 def _error(e: art.ArtifactError) -> HTTPException:
@@ -50,7 +45,7 @@ async def _own(db: Database, artifact_id: str, user_id: str | None) -> dict:
     return row
 
 
-async def _published(session_manager: SessionManager, row: dict) -> ArtifactPublished:
+async def published(session_manager: SessionManager, row: dict) -> ArtifactPublished:
     """The answer to a publish or a save, after telling the owner's browsers."""
     described = await art.announce(session_manager, row)
     link = await art.app_link(session_manager.db, row)
@@ -96,7 +91,7 @@ async def save_artifact(
         row = await art.publish(db, session=session, path=req.path, title=req.title, origin="user")
     except art.ArtifactError as e:
         raise _error(e)
-    return await _published(session_manager, row)
+    return await published(session_manager, row)
 
 
 @router.get("/{artifact_id}", response_model=ArtifactRead)
@@ -279,57 +274,3 @@ async def delete_artifact(
 
 
 # ------------------------------------------------------- the agent's side
-
-
-def _live_session(session_manager: SessionManager, session_id: str, user_id: str | None):
-    session = session_manager.get_session(session_id, user_id)
-    if session is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Session {session_id} not found")
-    return session
-
-
-@session_router.post(
-    "/{session_id}/artifacts",
-    response_model=ArtifactPublished,
-    status_code=status.HTTP_201_CREATED,
-)
-async def publish_session_artifact(
-    session_manager: SessionMgr,
-    session_id: str,
-    req: SessionArtifactPublish,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """`mcp__artifacts__publish` — a file from this session's working
-    directory, published by its agent. The answer carries the link the
-    conversation draws as a card (§6.5)."""
-    _live_session(session_manager, session_id, user_id)
-    db = session_manager.db
-    session = await db.session_record(session_id, user_id)
-    if session is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Session {session_id} not found")
-    try:
-        row = await art.publish(
-            db, session=session, path=req.path, title=req.title, origin="agent"
-        )
-    except art.ArtifactError as e:
-        raise _error(e)
-    return await _published(session_manager, row)
-
-
-@session_router.get("/{session_id}/artifacts", response_model=list[ArtifactRead])
-async def list_session_artifacts(
-    session_manager: SessionMgr,
-    session_id: str,
-    session_only: bool = True,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """`mcp__artifacts__list` — this conversation's artifacts, or with
-    `session_only=false` every one of the account's."""
-    _live_session(session_manager, session_id, user_id)
-    rows = await session_manager.db.list_artifacts(
-        user_id=user_id,
-        session_id=session_id if session_only else None,
-    )
-    return [ArtifactRead(**d) for d in await art.describe_all(rows)]

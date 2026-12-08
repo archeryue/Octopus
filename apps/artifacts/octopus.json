@@ -1,7 +1,7 @@
 {
   "links": [
-    {"target": "#/a/{id}", "describe": "one artifact, by the id mcp__artifacts__publish or mcp__artifacts__list answered with"},
-    {"target": "#/a/{id}/v/{n}", "describe": "one artifact as its version n was kept (the version mcp__artifacts__publish answered with)"},
+    {"target": "#/a/{id}", "describe": "one artifact, by the id `octo artifacts publish` or `octo artifacts list` printed"},
+    {"target": "#/a/{id}/v/{n}", "describe": "one artifact as its version n was kept (the version `octo artifacts publish` printed)"},
     {"target": "#/session/{session_id}", "describe": "every artifact of one conversation"}
   ],
   "navigate": "hash"

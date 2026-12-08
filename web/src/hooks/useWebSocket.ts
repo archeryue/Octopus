@@ -14,6 +14,7 @@ import {
   type Application,
   type BgTask,
   type Message,
+  type OctoCall,
   type PendingQuestion,
   type SessionStatus,
 } from "../stores/sessionStore";
@@ -182,6 +183,7 @@ export function handleWsMessage(data: Record<string, unknown>) {
         tool_name: toolName,
         tool_input: toolInput,
         tool_use_id: data.tool_use_id as string,
+        octo: (data.octo as OctoCall | undefined) ?? null,
       });
       break;
     }

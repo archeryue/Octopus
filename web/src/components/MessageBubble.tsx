@@ -32,9 +32,7 @@ import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
 import { AppToolCard } from "./DataCard";
-import { appToolName } from "../lib/appCard";
-import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "../lib/appLink";
-import { BG_RUN_TOOL } from "../lib/cardedTools";
+import { cardedCall } from "../lib/octoCall";
 
 // Marker the backend prepends to the synthesized user message it
 // injects when a bg task completes. Used to render those messages
@@ -395,34 +393,10 @@ function ToolUseBlock({
     return null;
   })();
 
-  // A bg run's chip follows the task the call started; which task that is,
-  // or that it started none, is read from the call's own tool_result
-  // (`BgChipForToolUse`).
-  const isBgRun = message.tool_name === BG_RUN_TOOL;
-  // Agent-to-agent delegation kick-off (agent-collaboration.md §6).
-  // The MCP tool's full name is `mcp__<config-key>__<tool-name>`; the
-  // ask_agent server is config-key `ask_agent` and exposes its start
-  // tool as `ask`, so this matches `mcp__ask_agent__ask`.
-  const isAskAgent = message.tool_name === "mcp__ask_agent__ask";
-  const askAgentInput = isAskAgent
-    ? (message.tool_input as
-        | { name?: unknown; request?: unknown; files?: unknown }
-        | undefined)
-    : undefined;
-  const askAgentName =
-    askAgentInput && typeof askAgentInput.name === "string"
-      ? askAgentInput.name
-      : "";
-  const askAgentRequest =
-    askAgentInput && typeof askAgentInput.request === "string"
-      ? askAgentInput.request
-      : "";
-  const askAgentFiles =
-    askAgentInput && Array.isArray(askAgentInput.files)
-      ? (askAgentInput.files as unknown[]).filter(
-          (f): f is string => typeof f === "string"
-        )
-      : undefined;
+  // The card this call draws, if any: an `octo` command the server read off
+  // the shell call, or an older transcript's MCP call (`lib/octoCall.ts`).
+  // What each card shows is read from the call's own tool_result.
+  const call = cardedCall(message);
 
   return (
     <div className="space-y-1.5">
@@ -453,15 +427,21 @@ function ToolUseBlock({
           </pre>
         )}
       </div>
-      {isBgRun && <BgChipForToolUse sessionId={sessionId} message={message} />}
-      {message.tool_name === APPS_OPEN_TOOL && (
-        <AppLinkForToolUse sessionId={sessionId} message={message} />
+      {call?.kind === "bg_run" && (
+        <BgChipForToolUse sessionId={sessionId} message={message} command={call.command} />
       )}
-      {message.tool_name === ARTIFACTS_PUBLISH_TOOL && (
+      {call?.kind === "apps_open" && <AppLinkForToolUse sessionId={sessionId} message={message} />}
+      {call?.kind === "artifacts_publish" && (
         <ArtifactForToolUse sessionId={sessionId} message={message} />
       )}
-      {appToolName(message.tool_name) && (
-        <AppToolCard sessionId={sessionId} message={message} onSend={onSend} />
+      {call?.kind === "app_tool" && (
+        <AppToolCard
+          sessionId={sessionId}
+          message={message}
+          app={call.app}
+          tool={call.tool}
+          onSend={onSend}
+        />
       )}
       {/* Native sub-agents (native-subagents.md). Deliberately NOT matched on
         * the tool's name: Claude Code has called it `Task` and now `Agent`,
@@ -469,13 +449,13 @@ function ToolUseBlock({
         * so the card renders exactly when there is a run to show and nothing
         * otherwise — no name list to keep in step with two CLIs. */}
       <SubagentCard sessionId={sessionId} toolUseId={message.tool_use_id} />
-      {isAskAgent && askAgentName && askAgentRequest && (
+      {call?.kind === "delegate" && call.agent && call.request && (
         <AgentDelegationRequestCard
           sessionId={sessionId}
           toolUseId={message.tool_use_id}
-          agentName={askAgentName}
-          request={askAgentRequest}
-          files={askAgentFiles}
+          agentName={call.agent}
+          request={call.request}
+          files={call.files}
         />
       )}
     </div>
@@ -483,11 +463,12 @@ function ToolUseBlock({
 }
 
 /**
- * Bridges a `mcp__bg__run` tool_use → the live BgTaskChip.
+ * Bridges a background-task call (`octo bg run`, or `mcp__bg__run` in an
+ * older transcript) → the live BgTaskChip.
  *
  * The task id is the server's, so the tool_use cannot carry it; the call's
- * own tool_result (same `tool_use_id`) does — "Started bg task `<id>`" — or
- * says no task was started, for a call the model got wrong or the tool
+ * own tool_result (same `tool_use_id`) does — the task `octo` printed — or
+ * says no task was started, for a call the model got wrong or Octopus
  * refused (`bgRunOutcome`). That is what this follows, so a rejected call
  * says so instead of waiting for a task that will never register, and two
  * runs of the same command each find their own task.
@@ -499,14 +480,13 @@ function ToolUseBlock({
 function BgChipForToolUse({
   sessionId,
   message,
+  command,
 }: {
   sessionId: string;
   message: Message;
+  /** The task's command, as the server records it. */
+  command: string;
 }) {
-  const command =
-    message.tool_input && typeof message.tool_input.command === "string"
-      ? (message.tool_input.command as string)
-      : "";
   const toolUseId = message.tool_use_id;
   // The message object itself: a stable store reference, so the selector
   // returns the same value until the result actually changes.

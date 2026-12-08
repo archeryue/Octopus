@@ -28,16 +28,10 @@ What this module owns:
 
 What this module does NOT own:
 
-  - The ``ask_agent`` MCP server (Phase 2). The server is a thin
-    stdio shim that POSTs to the FastAPI routes which call into here.
-  - The caller-aware ``ask`` server (Phase 3) — that's a one-line
-    change in the existing question handler.
-  - Frontend rendering (Phase 4).
-
-Phase 1 deliberately limits itself to: a real child Session is created
-under the target agent, the child runs its first turn, and the reply is
-injected back into the parent. The parent agent has no tool with which
-to invoke this yet — only the REST API does.
+  - The way in: an agent delegates with `octo agents ask`, and continues,
+    answers and cancels with `octo delegations …` — `/api/v1/delegations`
+    (octo-cli.md §8), thin over the methods here.
+  - Frontend rendering.
 """
 
 from __future__ import annotations
@@ -105,7 +99,7 @@ class DelegationRunState:
     _terminal_injected: bool = False
     # True from the moment this child starts a sub-delegation until the end
     # of its NEXT turn. Its own answer cannot exist in the turn that merely
-    # asked someone else — `ask_agent` is asynchronous, so that turn ends with
+    # asked someone else — delegating is asynchronous, so that turn ends with
     # "awaiting their reply". `_has_running_children` alone can't see this: it
     # samples at the instant the turn ends, and a fast grandchild (or a slow
     # wrap-up here) can leave nothing in flight even though the relay turn
@@ -114,7 +108,7 @@ class DelegationRunState:
 
     def to_public_dict(self) -> dict[str, Any]:
         """API-shape for ``GET /sessions/{sid}/delegations`` and the
-        ``ask_agent`` tool's return value. Hides ``captured_text``
+        ``octo agents ask`` answer. Hides ``captured_text``
         (that goes into the parent's transcript, not the JSON API)."""
         return {
             "delegation_id": self.delegation_id,
@@ -599,7 +593,7 @@ class DelegationManager:
         delegation children once their terminal turn is delivered:
         without the DB fallback, an unarchived child whose parent
         remains archived would over-reject every subsequent
-        ``ask_agent``.
+        ``octo agents ask``.
         """
         assert self.session_mgr is not None
         chain_agent_ids: set[str] = set()
@@ -733,7 +727,7 @@ class DelegationManager:
             "become the entire reply the caller receives.",
             "- Use your tools (read files, run commands, etc.) to complete the "
             "task fully before writing your response. Do **not** use "
-            "`mcp__bg__run` for the core work — background tasks run after your "
+            "`octo bg run` for the core work — background tasks run after your "
             "turn ends and their results will not reach the caller.",
             "- End with a clear, self-contained summary of your findings or "
             "output so the caller can act on it without needing to ask again.",
@@ -802,11 +796,22 @@ class DelegationManager:
             await self._inject_question(rec, msg)
             return
         if kind == "result":
+            if not msg.get("is_error") and self._awaiting_answer_turn(sid):
+                # The child asked with `octo ask` and ended its turn, as it is
+                # told to (octo-cli.md §8.3). The question is in the parent's
+                # hands as `[agent-question:…]`; its answer starts the child's
+                # next turn, and that turn's result is the reply.
+                logger.debug(
+                    "delegation %s ended a turn with a question pending; "
+                    "deferring terminal injection",
+                    rec.delegation_id,
+                )
+                return
             if not msg.get("is_error") and (
                 self._has_running_children(sid) or rec._awaiting_sub_relay
             ):
                 # This child kicked off a delegation of its own and ended its
-                # turn immediately — that's the async `ask_agent` contract, not
+                # turn immediately — that's the asynchronous delegation contract, not
                 # an answer. Octo → Vera → Pete: Vera's turn 1 ends the moment
                 # she's asked Pete, and her real reply only exists after Pete's
                 # `[agent-reply:Pete …]` wakes her for turn 2. Finalising here
@@ -845,6 +850,15 @@ class DelegationManager:
             await self._inject_terminal(rec)
             return
 
+    def _awaiting_answer_turn(self, session_id: str) -> bool:
+        """Whether the child has a question out whose answer arrives as a new
+        turn (`octo ask`) rather than inside a call still running."""
+        assert self.session_mgr is not None
+        child = self.session_mgr.get_session(session_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
+        if child is None:
+            return False
+        return any(p.answer_as_turn for p in child._pending_questions.values())
+
     async def _inject_question(
         self, rec: DelegationRunState, msg: dict[str, Any]
     ) -> None:
@@ -859,23 +873,27 @@ class DelegationManager:
         question_id = msg.get("question_id") or ""
         questions = msg.get("questions") or []
         body = self._render_question_body(questions)
+        did = rec.delegation_id
         prompt = (
             f"[agent-question:{rec.target_agent_name} "
-            f"delegation={rec.delegation_id} "
+            f"delegation={did} "
             f"question_id={question_id}]\n{body}\n\n"
-            f"Decide: answer them by calling "
-            f"`mcp__ask_agent__answer(delegation_id="
-            f"\"{rec.delegation_id}\", choice=…)`; or, if you don't "
-            f"know, use your own `mcp__ask__user` to ask the user "
-            f"and forward their answer; or cancel via "
-            f"`mcp__ask_agent__cancel`."
+            f"Decide: answer with `octo delegations answer {did} \"<choice>\"`; "
+            f"or, if you don't know, ask the user with `octo ask` and forward "
+            f"their answer the same way; or cancel with "
+            f"`octo delegations cancel {did}`."
         )
+        child = self.session_mgr.get_session(rec.delegation_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
+        pending = child._pending_questions.get(question_id) if child else None
+        # `unblocks` when the child is mid-turn, holding a turn slot, waiting
+        # inside a call for this answer (a connector action's confirmation).
+        # Making the parent wait for a slot would wait on the child that waits
+        # for it (multi-tenancy-gaps.md §7.5). An `octo ask` child has ended
+        # its turn and holds nothing, so the parent queues like any turn.
+        unblocks = pending is None or not pending.answer_as_turn
         try:
-            # `unblocks`: the child is mid-turn, holding a turn slot, waiting
-            # for this answer. Making the parent wait for a slot would wait on
-            # the child that waits for it (multi-tenancy-gaps.md §7.5).
             await self.session_mgr.start_message(
-                rec.parent_session_id, prompt, unblocks=True
+                rec.parent_session_id, prompt, unblocks=unblocks
             )
         except Exception:
             logger.exception(
@@ -919,7 +937,7 @@ class DelegationManager:
         """Drain the oldest pending question on the delegation's child
         session by feeding it the parent's chosen label.
 
-        Multiple-question batches are rare (the ask MCP tool accepts
+        Multiple-question batches are rare (`octo ask` accepts
         1-4 questions per call; the common shape is 1). When there
         are >1 we apply `choice` to the first question and leave the
         rest with empty `selected` — same defaulting the human UI

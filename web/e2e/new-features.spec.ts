@@ -618,7 +618,7 @@ test.describe("Message Queue & Interrupt @llm", () => {
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       // The model may legitimately route the `sleep` commands through
-      // mcp__bg__run (the Octopus system prompt tells it to use bg_run for
+      // `octo bg run` (the Octopus system prompt tells it to use it for
       // sleeps). When that bg task finishes it injects a *synthesized*
       // `[bg-task-result]` user-role message — not user-typed input — so
       // exclude it from the typed-prompt count to keep this deterministic.
@@ -1079,7 +1079,7 @@ test.describe("AskUserQuestion rendering @llm", () => {
 test.describe("Real CLI end-to-end @llm", () => {
   test.setTimeout(120_000);
 
-  test("AskUserQuestion (via mcp__ask__user): real model → form → answer → reply", async ({
+  test("AskUserQuestion (via `octo ask`): real model → form → answer turn → reply", async ({
     page,
     request,
   }) => {
@@ -1092,26 +1092,23 @@ test.describe("Real CLI end-to-end @llm", () => {
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Real Q Session");
 
     // The built-in AskUserQuestion is disabled in Octopus (--disallowedTools
-    // in claude_code.py). Nudge the model toward the MCP replacement
-    // explicitly. The frontend / WS / question-state machinery on the
-    // host side is the same as the legacy flow — the change is purely
-    // about which tool fires.
+    // in claude_code.py); a model asks with `octo ask` (octo-cli.md §8). It
+    // returns at once, the turn ends, and the answer comes back as a new turn
+    // marked `[user-answer question=<id>]`, which the chat does not show.
     const prompt =
-      "Use the mcp__ask__user tool right now with this exact JSON for the questions argument: " +
-      '[{"question":"Pick a color","header":"Choice","multiSelect":false,' +
-      '"options":[' +
-      '{"label":"red","description":"the color red"},' +
-      '{"label":"blue","description":"the color blue"}' +
-      "]}]. " +
-      "Do not write any text before the tool call.";
+      "Run this in your shell right now, exactly: " +
+      "octo ask 'Pick a color' --header Choice " +
+      "--option 'red: the color red' --option 'blue: the color blue'\n" +
+      "Then end your turn without saying anything else. When the answer " +
+      "arrives, reply with exactly: YOU PICKED <the label they chose>.";
 
     await page.locator(".chat-input-bar textarea").fill(prompt);
     await page.locator("button.btn-send").click();
 
     // The QuestionPrompt form should appear (interactive, not the dashed
-    // "Claude asked" summary that fires when the question is already answered).
+    // "asked" summary that fires when the question is already answered).
     const form = page.locator(".msg-question:not(.msg-question-done)");
-    await expect(form).toBeVisible({ timeout: 60_000 });
+    await expect(form).toBeVisible({ timeout: 90_000 });
     await expect(form).toContainText("Pick a color");
     await expect(form.locator(".question-option-label", { hasText: "red" }))
       .toBeVisible();
@@ -1123,19 +1120,15 @@ test.describe("Real CLI end-to-end @llm", () => {
       .check();
     await form.locator(".btn-approve").click();
 
-    // The user-side answer bubble lands first; then a follow-up assistant
-    // response should reference "red". This proves the new round-trip:
-    // UI → WS answer_question → session_manager.answer_question → sets
-    // asyncio.Event → mcp__ask__user's long-poll unblocks → returns text
-    // to the model → CLI continues → next event upstream.
+    // The answer lands as the user's bubble; then the answer turn runs and
+    // the model replies with what was chosen. UI → WS answer_question →
+    // session_manager.answer_question → `[user-answer …]` turn → CLI → reply.
     await expect(page.locator(".msg-question-answer")).toContainText("red", {
       timeout: 30_000,
     });
-
-    // And the turn eventually completes
-    await expect(page.locator(".result-badge").first()).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(page.getByText(/YOU PICKED red/i).first()).toBeVisible({ timeout: 90_000 });
+    // The hand-off turn itself is the model's, not something the user typed.
+    await expect(page.locator(".chat-messages")).not.toContainText("[user-answer");
   });
 
   test("Credential override: bad key attached to session causes auth failure", async ({
@@ -2217,10 +2210,10 @@ test.describe("File attachments", () => {
 // failure modes by tests/test_showme_ai.py.
 
 // ---------------------------------------------------------------------------
-// Cross-turn background tasks (mcp__bg__run)
+// Cross-turn background tasks (`octo bg run`)
 // ---------------------------------------------------------------------------
 //
-// Full chain: model calls mcp__bg__run → BgTaskChip renders in chat in the
+// Full chain: model runs `octo bg run` → BgTaskChip renders in chat in the
 // running state → bg subprocess completes → chip flips to completed via WS
 // bg_completed event → session_manager.deliver_bg_result synthesizes a new
 // user_message with the [bg-task-result] marker → frontend renders it as
@@ -2311,7 +2304,7 @@ test.describe("Native sub-agents @llm", () => {
 test.describe("Cross-turn bg tasks @llm", () => {
   test.setTimeout(180_000);
 
-  test("mcp__bg__run: chip + auto follow-up turn round-trips", async ({
+  test("octo bg run: chip + auto follow-up turn round-trips", async ({
     page,
     request,
   }) => {
@@ -2335,14 +2328,13 @@ test.describe("Cross-turn bg tasks @llm", () => {
         .click();
       await expect(page.locator(".chat-header .crumb-current")).toHaveText("Bg Run E2E");
 
-      // Be explicit so the model actually calls bg_run rather than
-      // running the shell inline via the regular Bash tool. The system
-      // prompt addendum teaches it about bg_run for ≥30s tasks; with a
-      // 3s sleep we have to nudge it.
+      // Be explicit so the model starts it in the background rather than
+      // running the shell inline. The `octo` guide teaches `octo bg run`
+      // for long tasks; with a 3s sleep we have to nudge it.
       const prompt =
-        "Use the mcp__bg__run tool RIGHT NOW with command=" +
-        `'sleep 3 && echo ${SENTINEL}' and description='e2e probe'. ` +
-        "After calling it, say 'started' and end your turn. When the " +
+        "Run this in your shell RIGHT NOW, exactly: " +
+        `octo bg run 'sleep 3 && echo ${SENTINEL}' --description 'e2e probe'\n` +
+        "After running it, say 'started' and end your turn. When the " +
         "follow-up bg-task-result turn arrives, reply by echoing " +
         `'${SENTINEL}' verbatim.`;
       await page.locator(".chat-input-bar textarea").fill(prompt);
@@ -2419,9 +2411,9 @@ test.describe("Cross-turn bg tasks @llm", () => {
       // distinguish "the cancel path drove the model" from "the model
       // already responded before cancel completed".
       const prompt =
-        "Use the mcp__bg__run tool RIGHT NOW with " +
-        "command='sleep 60' and description='cancel probe'. " +
-        "After calling it, say 'started' and end your turn. When " +
+        "Run this in your shell RIGHT NOW, exactly: " +
+        "octo bg run sleep 60 --description 'cancel probe'\n" +
+        "After running it, say 'started' and end your turn. When " +
         "the follow-up bg-task-result arrives describing a cancelled " +
         `task, reply with exactly '${REPLY_SENTINEL}' and nothing else.`;
       await page.locator(".chat-input-bar textarea").fill(prompt);
@@ -2512,15 +2504,20 @@ test.describe("Bg-task pipeline hardening @llm", () => {
         "Bg Spill Pipeline"
       );
 
-      // Python one-liner that prints ~120 KB of filler followed by the
-      // sentinel. 120 KB > LARGE_PROMPT_THRESHOLD_BYTES (100 KB) so
-      // the bg-task-result prompt MUST be spilled to a file.
+      // A script that prints ~120 KB of filler followed by the sentinel.
+      // 120 KB > LARGE_PROMPT_THRESHOLD_BYTES (100 KB) so the
+      // bg-task-result prompt MUST be spilled to a file. Written to the
+      // working dir so the command the model runs has nothing to quote.
+      fs.writeFileSync(
+        path.join(wd, "spill.py"),
+        // The sentinel is computed, so reading the script does not give it
+        // away: only the spilled output carries it.
+        'print("X" * 120000)\nprint("SPILL-OK-" + str(83000 + 472))\n',
+      );
       const prompt =
-        "Use the mcp__bg__run tool RIGHT NOW with " +
-        "command='python3 -c \"print(\\\"X\\\"*120000); print(\\\"" +
-        SENTINEL +
-        "\\\")\"' and description='spill probe'. After calling it, " +
-        "say 'started' and end your turn. When the follow-up " +
+        "Run this in your shell RIGHT NOW, exactly: " +
+        "octo bg run python3 spill.py --description 'spill probe'\n" +
+        "After running it, say 'started' and end your turn. When the follow-up " +
         "bg-task-result arrives, follow its instructions to Read the " +
         `referenced file, then reply with the line containing '${SENTINEL}'.`;
       await page.locator(".chat-input-bar textarea").fill(prompt);

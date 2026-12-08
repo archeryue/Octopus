@@ -2,8 +2,6 @@
  * App tools and their cards, as the conversation reads them
  * (app-tools-and-cards.md §4–§7). Pure, so each piece is pinned on its own.
  *
- *  - `appToolName` — whether a tool is an app's (`mcp__apps__<app>__<tool>`),
- *    and which.
  *  - `appToolOutcome` — what became of one call, read from its own
  *    tool_result: a card, text alone, or a failure.
  *  - `cardRows` — the height a card reserves, from the shape its first
@@ -12,23 +10,11 @@
 
 import type { components } from "../api/contracts";
 import type { Message } from "../stores/sessionStore";
-import { unwrap } from "./appLink";
+import { refusalReason, resultBody } from "./octoCall";
 
 export type AppCard = components["schemas"]["AppCard"];
 export type AppCardRecord = components["schemas"]["AppCardRecord"];
 export type AppCardShape = components["schemas"]["AppCardShape"];
-
-// An app key never contains `__` (the server collapses runs of anything else
-// to one `_`), so the first `__` after it ends it; the tool's own name may.
-const APP_TOOL = /^mcp__apps__([a-z][a-z0-9]*(?:_[a-z0-9]+)*)__([a-z][a-z0-9_]*)$/;
-
-/** `{app, tool}` for an app tool's full name, null for anything else —
- *  including the namespace's own `list` and `open`. */
-export function appToolName(name: string | undefined | null): { app: string; tool: string } | null {
-  if (!name) return null;
-  const m = APP_TOOL.exec(name);
-  return m ? { app: m[1], tool: m[2] } : null;
-}
 
 export type AppToolOutcome =
   | { kind: "pending" }
@@ -56,16 +42,14 @@ function isRecord(v: unknown): v is AppCardRecord {
 export function appToolOutcome(result: Message | undefined): AppToolOutcome {
   if (!result) return { kind: "pending" };
   const text = result.content ?? "";
-  const body = unwrap(text);
+  const body = resultBody(text);
   if (!result.is_error && body && typeof body === "object" && "text" in body) {
     const o = body as { text: unknown; card?: unknown };
     const said = typeof o.text === "string" ? o.text : "";
     if (isRecord(o.card)) return { kind: "card", text: said, card: o.card };
     return { kind: "text", text: said };
   }
-  const said = typeof body === "string" ? body : text;
-  const line = said.split("\n").find((l) => l.trim())?.trim() ?? "";
-  return { kind: "failed", reason: line.slice(0, 300) || "the app's tool failed" };
+  return { kind: "failed", reason: refusalReason(text, "the app's tool failed", 300) };
 }
 
 /** Whether the call's result row is said by its card: when a card was

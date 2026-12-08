@@ -33,9 +33,16 @@ _READONLY_TOOLS = {
     "Read", "Grep", "Glob", "LS", "WebSearch", "WebFetch", "NotebookRead",
     "TodoWrite", "Task", "BashOutput", "KillBash",
 }
-# Internal Octopus MCP servers that aren't world-changing side effects.
-# (bg is surfaced separately via the bg_tasks join.)
+# Internal Octopus MCP servers that aren't world-changing side effects, from
+# transcripts older than `octo` (bg is surfaced separately via the bg_tasks
+# join).
 _INTERNAL_MCP_PREFIXES = ("mcp__ask__", "mcp__ask_agent__")
+# `octo` calls that change nothing outside the conversation: asking the person,
+# and the conversation with another agent (octo-cli.md §8). Every read is
+# also none; what an `octo` call reads is recognised by its verb.
+_INTERNAL_OCTO = {("ask", None), ("agents", "ask"), ("delegations", "follow-up"),
+                  ("delegations", "answer"), ("delegations", "cancel")}
+_OCTO_READ_VERBS = {None, "list", "show", "read", "events", "tools"}
 
 # How much transcript text to keep per line in the replay block.
 _REPLAY_LINE_CAP = 2000
@@ -158,11 +165,25 @@ _BG_TASK_ID_RE = re.compile(r"bg task[ `]+([0-9a-fA-F]{6,})")
 
 
 def _parse_bg_task_id(content: Any) -> str | None:
-    """Pull the `task_id` the `mcp__bg__run` tool returns out of a tool_result
-    row's content (it's surfaced as plain text: ``Started bg task `<id>` …``)."""
+    """Pull the task id out of a bg run's tool_result: `octo bg run` prints
+    the task as JSON (`{"id": …}`); the `mcp__bg__run` tool of older
+    transcripts answered in text (``Started bg task `<id>` …``)."""
     if content is None:
         return None
     text = content if isinstance(content, str) else json.dumps(content)
+    # The JSON is a line of its own: a shell tool's result may carry an
+    # exit-code header or stderr around it (web/src/lib/octoCall.ts reads it
+    # the same way).
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            printed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(printed, dict) and isinstance(printed.get("id"), str):
+            return printed["id"]
     m = _BG_TASK_ID_RE.search(text)
     return m.group(1) if m else None
 
@@ -197,6 +218,18 @@ async def classify_side_effects(db, parent_id: str, from_seq: int) -> dict[str, 
         name = m.get("tool_name") or ""
         ti = m.get("tool_input") or {}
         seq = m["seq"]
+        octo = m.get("octo")
+        if octo:
+            call = (octo.get("noun"), octo.get("verb"))
+            if call == ("bg", "run"):
+                if m.get("tool_use_id"):
+                    bg_tool_use_ids.append(m["tool_use_id"])
+            elif call in _INTERNAL_OCTO or call[1] in _OCTO_READ_VERBS:
+                continue
+            else:
+                label = " ".join(p for p in ("octo", *call) if p)
+                other_counts[label] = other_counts.get(label, 0) + 1
+            continue
         if name in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
             path = ti.get("file_path") or ti.get("notebook_path") or ti.get("path")
             if path:
@@ -209,7 +242,7 @@ async def classify_side_effects(db, parent_id: str, from_seq: int) -> dict[str, 
                     file_turns.setdefault(p, set()).add(seq)
             else:
                 bash_count += 1
-        elif name == "mcp__bg__run":
+        elif name == "mcp__bg__run":  # a transcript from before `octo`
             if m.get("tool_use_id"):
                 bg_tool_use_ids.append(m["tool_use_id"])
         elif name.startswith(_INTERNAL_MCP_PREFIXES):

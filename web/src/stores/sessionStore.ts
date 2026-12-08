@@ -70,6 +70,18 @@ export interface Message {
   // Absent for messages written before the column existed and for anything
   // not persisted — both render no time rather than a made-up one.
   created_at?: string;
+  // On a tool call that is an `octo` command, what it asked for — read off
+  // the call by the server's harness (octo-cli.md §8.4). The cards key on it
+  // (`lib/octoCall.ts`); old transcripts' MCP calls are keyed by name.
+  octo?: OctoCall | null;
+}
+
+/** An `octo` invocation: `octo <noun> [<verb>] …`, its arguments by `octo`'s
+ *  own names. */
+export interface OctoCall {
+  noun: string;
+  verb: string | null;
+  args: Record<string, unknown>;
 }
 
 export interface QuestionOption {
@@ -353,7 +365,7 @@ interface SessionStore {
   // Cross-turn background tasks. Keyed by sessionId → list of tasks
   // (most-recent last as they arrive over WS / from snapshot fetch).
   // The BgTaskChip in chat looks each task up by id; it lives next
-  // to the `mcp__bg__run` tool_use block that started it.
+  // to the `octo bg run` (or older `mcp__bg__run`) tool_use block that started it.
   bgTasks: Record<string, BgTask[]>;
   upsertBgTask: (sessionId: string, task: BgTask) => void;
   setBgTasks: (sessionId: string, tasks: BgTask[]) => void;

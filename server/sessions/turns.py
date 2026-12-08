@@ -1813,20 +1813,21 @@ class TurnsMixin(SessionManagerBase):
         connectors: list[tuple[Any, Any]] | None = None,
     ) -> RunConfig:
         """Build the per-turn RunConfig from the (freshly-loaded) agent. The
-        agent supplies the system prompt, model, built-in MCP set, and tool
+        agent supplies the system prompt, model, capabilities, and tool
         allow/deny policy (agent-refactor.md §5.2). The harness this is handed
         to (`get_harness(session.backend).create_run(config)`) renders it the
         way its profile dictates — no backend-kind branching here."""
         system_prompt: str | None = None
         model: str | None = None
-        mcp_servers: list[str] | None = None
+        # No agent, no capabilities: the same answer the session's bearer gets
+        # from `api_v1.caller`, so the guide never offers what would be refused.
+        capabilities: list[str] = []
         tool_allow: list[str] | None = None
         tool_deny: list[str] | None = None
         if agent:
             system_prompt = agent.get("system_prompt") or None
             model = agent.get("model") or None
-            servers = agent.get("mcp_servers")
-            mcp_servers = list(servers) if servers is not None else None
+            capabilities = list(agent.get("capabilities") or [])
             tool_allow = _split_tool_list(agent.get("tool_allow"))
             tool_deny = _split_tool_list(agent.get("tool_deny"))
         # `/model` — a per-session override, applied after the agent's so it
@@ -1868,7 +1869,7 @@ class TurnsMixin(SessionManagerBase):
             user_id=session.user_id,
             system_prompt=system_prompt,
             model=model,
-            mcp_servers=mcp_servers,
+            capabilities=capabilities,
             tool_allow=tool_allow,
             tool_deny=tool_deny,
             connectors=connectors or [],

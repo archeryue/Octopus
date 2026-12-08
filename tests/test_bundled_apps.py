@@ -25,6 +25,7 @@ from server.bundled_apps import BundledApp
 from server.config import settings
 from server.database import Database
 from server.main import app
+from server.mcp_identity import mint
 from server.routers import agents as agents_mod
 from server.routers import applications as applications_mod
 from server.session_manager import session_manager
@@ -262,9 +263,17 @@ async def test_its_manifest_and_icon_are_read_from_the_install(client):
 async def test_an_agent_sees_its_pages(client, shipped):
     agent = (await client.get("/api/agents", headers=HEADERS)).json()[0]
     session = await session_manager.create_session(agent["id"], "chat", str(shipped.parent))
-    listed = (await client.get(f"/api/sessions/{session.id}/apps", headers=HEADERS)).json()
+    # What `octo apps list` shows from inside that session's turn.
+    bearer = _as(mint(session.id, None, None))
+    listed = (await client.get("/api/v1/apps", headers=bearer)).json()
     gallery = next(a for a in listed if a["name"] == "Gallery")
     assert gallery["links"] == [{"target": "#/p/{id}", "describe": "one picture"}]
+    # And links to one of them, which is read from the install, like the rest.
+    opened = await client.post(
+        "/api/v1/apps/Gallery/open", json={"target": "#/p/7"}, headers=bearer
+    )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["link"]["app"] == gallery["id"]
 
 
 def test_its_conversations_have_a_directory_of_the_accounts(shipped):

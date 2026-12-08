@@ -26,6 +26,13 @@ describe("appLinkOutcome", () => {
     });
   });
 
+  it("reads what `octo apps open` printed, among a shell result's other lines", () => {
+    const out = `note: something on stderr\n${JSON.stringify({ link: LINK, note: "…" })}\n`;
+    expect(appLinkOutcome(result(out))).toEqual({ kind: "opened", link: LINK });
+    const refused = `Exit code 3\n${JSON.stringify({ error: { status: 404, message: "No app 'Nope'" } })}`;
+    expect(appLinkOutcome(result(refused, true))).toEqual({ kind: "refused", reason: "No app 'Nope'" });
+  });
+
   it("reads it through the envelope a CLI wraps a tool's text in", () => {
     const wrapped = JSON.stringify({ result: JSON.stringify({ link: LINK }) });
     expect(appLinkOutcome(result(wrapped))).toEqual({ kind: "opened", link: LINK });
@@ -76,6 +83,11 @@ describe("artifactOutcome", () => {
     const want = { kind: "published", title: "Q3 memo", path: "out/q3.md", link: ALINK, artifact: ARTIFACT };
     expect(artifactOutcome(result(body))).toEqual(want);
     expect(artifactOutcome(result(JSON.stringify({ result: body })))).toEqual(want);
+  });
+
+  it("says octo's refusal for a path it would not publish", () => {
+    const refused = `Exit code 3\n${JSON.stringify({ error: { status: 404, message: "No such file: out/q4.md" } })}`;
+    expect(artifactOutcome(result(refused, true))).toEqual({ kind: "refused", reason: "No such file: out/q4.md" });
   });
 
   it("is published without a link when Artifacts is archived", () => {

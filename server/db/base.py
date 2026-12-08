@@ -13,9 +13,10 @@ from typing import Any
 
 import aiosqlite
 
+from ..capabilities import from_mcp_servers
 from ..monitor import Event as _MonEvent
 from ..monitor import record as _mon_record
-from .schema import _DEFAULT_MCP_SERVERS_JSON, _SCHEMA
+from .schema import _DEFAULT_CAPABILITIES_JSON, _SCHEMA
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +167,7 @@ class DatabaseBase:
     )
     _AGENT_COLS = (
         "id, name, description, avatar, system_prompt, model, credential_id, "
-        "mcp_servers, tool_allow, tool_deny, is_system, archived, "
+        "capabilities, tool_allow, tool_deny, is_system, archived, "
         "created_at, updated_at, backend, subagents, pinned, pin_order, "
         # Appended, never inserted: `_row_to_agent` maps by position.
         "user_id, ledger_sees_others, ledger_shared"
@@ -449,6 +450,10 @@ class DatabaseBase:
         for table, column, ddl in self._COLUMN_MIGRATIONS:
             await self._add_column(table, column, ddl)
 
+        # Before anything below writes an agent row: from here on what an agent
+        # may do is `capabilities`; `mcp_servers` is legacy (octo-cli.md §8.2).
+        await self._migrate_capabilities()
+
         # Storage split (B-4): copy pre-split secrets into their own table.
         # New writes go there directly; this is a one-off catch-up, and
         # INSERT OR IGNORE makes re-running a no-op. Kept in a try because it
@@ -554,23 +559,14 @@ class DatabaseBase:
         )
         await self._stamp("index:idx_sessions_forked_from")
 
-        # A default built-in MCP server that ships after an agent was made
-        # reaches that agent once (`ask_agent` — agent-collaboration.md §5.1;
-        # `schedule` — schedule-tool.md §4; `apps` — apps-in-the-conversation.md
-        # §9; `artifacts` — §6.3): an agent created later gets it from the
-        # default list it is created with.
-        for name in _BACKFILLED_BUILTINS:
-            await self._backfill_builtin_once(name)
-
         # Native deep research was removed (2026-12-04): both harnesses search
         # and read the web in an ordinary turn, so a separate fan-out pipeline
         # (and its ~$3 a run) bought nothing a turn doesn't already do
-        # (native-deep-research.md, "Removed"). Its tool comes off every
-        # agent — a name in `mcp_servers` with no server behind it would be
-        # offered to a model and fail — and its job table goes: the rows were
-        # progress records for runs that are over. The report files written
-        # under each account's `research/` directory are the user's, and stay.
-        await self._remove_builtin_mcp_server("research")
+        # (native-deep-research.md, "Removed"). Its job table goes: the rows
+        # were progress records for runs that are over. Its tool name left every
+        # agent with `mcp_servers` (`_migrate_capabilities`). The report files
+        # written under each account's `research/` directory are the user's,
+        # and stay.
         await self.conn.execute("DROP TABLE IF EXISTS research_jobs")
         await self._stamp("drop:research")
 
@@ -704,23 +700,56 @@ class DatabaseBase:
                     (json.dumps(current), agent_id),
                 )
 
-    async def _remove_builtin_mcp_server(self, name: str) -> None:
-        """Take a built-in that no longer exists off every agent — the inverse
-        of `_backfill_builtin_mcp_servers`, with the same tolerance for a
-        blob that isn't a list. Removing what isn't there is a no-op, so this
-        is safe on every start."""
+    async def _migrate_capabilities(self) -> None:
+        """`agents.capabilities` is filled from `agents.mcp_servers`, once.
+
+        The six built-in MCP namespaces an agent listed are now `octo`
+        capabilities (octo-cli.md §8.2): `ask_agent` is `delegate`, the rest
+        keep their names, and a name with nothing behind it (`viewer`,
+        `research`) is dropped. A database made after this release has the
+        column from its CREATE TABLE and agents made with it, so the conversion
+        only changes rows that predate it; it runs once, by its stamp.
+
+        The built-ins that reached older agents by backfill are delivered
+        first, as they would have been on this start, so an install that
+        skipped releases converts what its agents would have had. A blob that
+        does not decode gave its agent no tools, and converts to no
+        capabilities rather than to a guess.
+
+        `mcp_servers` itself stays, frozen: migrations only add, so the release
+        before this one still starts here after a rollback (deploy-pipeline.md
+        §4), and finds each agent's tools as they were on the day it moved.
+        """
+        if await self._stamped("migrate:agents_capabilities"):
+            return
+        for name in _BACKFILLED_BUILTINS:
+            await self._backfill_builtin_once(name)
+        await self._add_column(
+            "agents",
+            "capabilities",
+            "ALTER TABLE agents ADD COLUMN capabilities TEXT NOT NULL "
+            f"DEFAULT '{_DEFAULT_CAPABILITIES_JSON}'",
+        )
         cursor = await self.conn.execute("SELECT id, mcp_servers FROM agents")
+        converted = 0
         for agent_id, raw in list(await cursor.fetchall()):
             try:
-                current = json.loads(raw) if raw else []
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(current, list) or name not in current:
-                continue
+                names = json.loads(raw) if raw else []
+            except (json.JSONDecodeError, TypeError):
+                names = []
+            if not isinstance(names, list):
+                names = []
+            capabilities = from_mcp_servers(n for n in names if isinstance(n, str))
             await self.conn.execute(
-                "UPDATE agents SET mcp_servers = ? WHERE id = ?",
-                (json.dumps([n for n in current if n != name]), agent_id),
+                "UPDATE agents SET capabilities = ? WHERE id = ?",
+                (json.dumps(capabilities), agent_id),
             )
+            converted += 1
+        await self._stamp("migrate:agents_capabilities")
+        await self.conn.commit()
+        logger.info(
+            "migration applied: agents.mcp_servers -> capabilities (%d agents)", converted
+        )
 
     async def _migrate_schedule_recurrence(self) -> None:
         """Schedules gained cron/timezone/recurrence_label and `interval_seconds`
@@ -849,10 +878,10 @@ class DatabaseBase:
             now = datetime.now(UTC).isoformat()
             await self.conn.execute(
                 "INSERT INTO agents "
-                "(id, name, description, system_prompt, mcp_servers, "
+                "(id, name, description, system_prompt, capabilities, "
                 " is_system, created_at, updated_at) "
                 "VALUES (?, 'Octo', '', '', ?, 1, ?, ?)",
-                (default_id, _DEFAULT_MCP_SERVERS_JSON, now, now),
+                (default_id, _DEFAULT_CAPABILITIES_JSON, now, now),
             )
         else:
             default_id = row[0]

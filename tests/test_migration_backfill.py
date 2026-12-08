@@ -95,17 +95,10 @@ async def test_backfill_from_old_schema(tmp_path):
         assert len(system) == 1
         default = system[0]
         assert default["name"] == "Octo"
-        # The built-in backfill (agent-collaboration.md §5.1 ask_agent;
-        # schedule-tool.md §4 schedule; apps-in-the-conversation.md §9 apps,
-        # §6.3 artifacts) runs alongside the other migrations and appends to
-        # every existing agent's mcp_servers list.
-        assert default["mcp_servers"] == [
-            "ask",
-            "bg",
-            "ask_agent",
-            "schedule",
-            "apps",
-            "artifacts",
+        # Every capability: what it may do through `octo` (octo-cli.md §8.2),
+        # converted from the built-in tool list the agent was given.
+        assert default["capabilities"] == [
+            "bg", "schedule", "delegate", "ask", "artifacts", "apps"
         ]
 
         # Session backfilled onto it, origin defaults to 'user', backend to

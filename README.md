@@ -25,10 +25,10 @@ Phone / Browser
   → REST + WebSocket → FastAPI (web UI + API on one port)
       → Agent  (durable: prompt · model · credential · tool policy · connectors)
           → backend:  Claude Code   or   Codex      (local CLI subprocess, stream-json)
-          → MCP tools: bg · ask · ask_agent · schedule · apps · artifacts · connectors
-                       (served in-process at /mcp/<name>, not spawned per session)
-          → `octo`:    the same data over /api/v1, from the agent's own shell
+          → `octo`:    how it reaches Octopus — bg · schedule · agents · ask ·
+                       artifacts · apps · reads — over /api/v1, from its own shell
                        (every turn carries its session's bearer and the server URL)
+          → MCP tools: connectors only (served in-process at /mcp/<kind>)
 ```
 
 ## Features
@@ -85,13 +85,13 @@ Phone / Browser
     caller is another agent and *it* doesn't know, it asks *its* caller;
     only the top of the chain (the human) ever sees a question that
     propagated all the way up.
-  - **Async by default**, like background tasks. The model calls
-    `mcp__ask_agent__ask`, gets a `delegation_id` immediately, ends its
+  - **Async by default**, like background tasks. The model runs
+    `octo agents ask`, gets a `delegation_id` immediately, ends its
     turn; the reply (`[agent-reply:Vera …]`) arrives as a new turn when
     Vera finishes. Multiple delegations in flight at once give you
     parallel fan-out for free.
-  - **Same-session follow-ups** for iteration. Calling `ask` again with a
-    prior `delegation_id` continues that child session, so the delegated
+  - **Same-session follow-ups** for iteration. `octo delegations follow-up`
+    with a prior `delegation_id` continues that child session, so the delegated
     agent keeps her own transcript for review rounds instead of starting
     cold.
   - **Cascade-cancel + nested chains.** Octo → Vera → Pete is supported
@@ -100,25 +100,28 @@ Phone / Browser
     the reply when it lands, and a question that travelled back to you
     — and the sidebar surfaces hidden delegation sessions on demand.
   - Design: [`docs/plans/agent-collaboration.md`](docs/plans/agent-collaboration.md).
-- **In-app tools** — Every agent gets MCP tools Octopus injects (each can be
-  switched off per agent): a **background runner** (`bg`), a structured
-  **ask-the-user** prompt rendered as a multiple-choice form (`ask`), the
-  agent-to-agent **delegation** tools above (`ask_agent`), its own
-  **schedules** (`schedule` — an agent can set itself a reminder or a recurring
-  job), **apps** (link a page of one of your Applications into the conversation,
-  or call a tool an app declares) and **artifacts** (publish something it made
-  for you to look at). Each enabled connector adds its own.
+- **What an agent can do** — six capabilities, each switched on or off on the
+  agent's page, each an `octo` command in its shell: a **background runner**
+  (`octo bg run`), its own **schedules** (`octo schedule create` — an agent sets
+  itself a reminder or a recurring job, and asks another agent to schedule
+  itself), the agent-to-agent **delegation** above (`octo agents ask`), a
+  structured **ask-the-user** form whose answer comes back as a turn (`octo
+  ask`), **artifacts** (publish something it made for you to look at) and
+  **apps** (link a page of one of your Applications into the conversation, or
+  call a tool an app declares). The conversation draws the same cards for
+  them as ever. Each enabled connector adds its own MCP tools.
 - **`octo` — one way in to your data** — A small command-line client over a
   versioned API (`/api/v1`): agents, sessions and their transcripts, schedules,
-  background tasks, and the Monitor — the raw events and samples behind it and
-  the server's own log. Every agent turn and background task carries its
+  background tasks, delegations, questions, artifacts, apps, the Ledger, and
+  the Monitor — the raw events and samples behind it and the server's own log.
+  It is the only way an agent reaches Octopus itself. Every agent turn and background task carries its
   session's identity, so an agent just runs `octo whoami`, `octo sessions read
   <id> --tail 20` or `octo monitor report latency` in its shell; a person runs
   `octo login` once. Every route names one permission: a session reads across
-  its account but changes only its own agent's schedules and its own session's
-  tasks, only with the matching tool enabled, and its bearer dies with the
+  its account but acts only from its own session and on its own agent's
+  schedules, only with the matching capability, and its bearer dies with the
   session; the Monitor is admin-only. JSON by default, `--human` for tables.
-  Design: [`docs/plans/octo-cli.md`](docs/plans/octo-cli.md) §7.
+  Design: [`docs/plans/octo-cli.md`](docs/plans/octo-cli.md) §7–§8.
 - **The Ledger and AgentBoard — every Agent's work in one place** — The system
   keeps one record per session — what it is, whether it is working, waiting on
   you or idle, what it last did, which files it wrote, and a timeline — written
@@ -322,7 +325,8 @@ octo health --base https://bak.example    # is an instance up? (no sign-in)
 ## Tech Stack
 
 **Backend**: Python 3.12 · FastAPI · `claude` + `codex` CLI subprocesses ·
-aiosqlite · APScheduler · cryptography (Fernet) · MCP namespaces served
+aiosqlite · APScheduler · cryptography (Fernet) · `octo` over `/api/v1` ·
+connector MCP namespaces served
 in-process over streamable-HTTP
 **Frontend**: React 19 · TypeScript (strict) · Vite · zustand · Tailwind v4 · Radix
 

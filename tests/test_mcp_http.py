@@ -1,13 +1,14 @@
-"""The MCP namespaces, served in-process instead of spawned.
+"""The connector MCP namespaces, served in-process instead of spawned.
 
 Each namespace used to be a subprocess per session: 7 per session at ~39 MB
 PSS, ~85% of Octopus's own memory, ~247 ms of import cost each on the
 session-start path (polish-2026-09.md §4 B1). Served over streamable-HTTP from
-this app, nothing is spawned.
+this app, nothing is spawned. Since octo step 4 (octo-cli.md §8) the only MCP
+namespaces are the connectors': Octopus's own features are `octo` commands.
 
 Two properties are load-bearing and easy to break, so they are pinned here:
 the tool NAME must not move (both CLIs build `mcp__<key>__<tool>` from the
-config key, so a key change silently invalidates every prompt that documents
+config key, so a key change silently invalidates every prompt that names
 them), and one session's bearer must not resolve as another's.
 """
 
@@ -67,22 +68,43 @@ class TestIdentity:
         assert verify(bad) is None
 
 
+class _Gmail:
+    kind = "gmail"
+    mcp_namespace = "gmail"
+
+    def mcp_key(self, inst):
+        return f"gmail_{inst.id}"
+
+
+def _inst(iid: str):
+    return type("Inst", (), {"id": iid})()
+
+
+def _entries(session_id: str | None, *ids: str):
+    return assembly.select_mcp_servers(
+        [(_Gmail(), _inst(i)) for i in ids], session_id, user_id=None
+    )
+
+
 class TestMountedNamespaces:
-    def test_every_namespace_is_mounted(self):
+    def test_only_the_connector_namespaces_are_mounted(self):
+        """Octopus's own namespaces (bg, ask, ask_agent, schedule, apps,
+        artifacts) are gone: what they did is `octo` (octo-cli.md §8). A mount
+        left behind would serve tools no prompt describes."""
         from server.main import _mcp_mounts
 
-        for name in (
-            "bg",
-            "ask",
-            "ask_agent",
-            "schedule",
-            "apps",
-            "artifacts",
-            "github",
-            "gmail",
-            "custom",
-        ):
-            assert mcp_http.mount_path(name) in _mcp_mounts
+        assert sorted(_mcp_mounts) == sorted(
+            mcp_http.mount_path(n) for n in ("github", "gmail", "custom", "actions")
+        )
+        for retired in ("bg", "ask", "ask_agent", "schedule", "apps", "artifacts"):
+            assert mcp_http.mount_path(retired) not in _mcp_mounts
+
+    def test_the_retired_modules_are_gone(self):
+        import importlib
+
+        for retired in ("bg", "ask", "ask_agent", "schedule", "apps", "artifacts"):
+            with pytest.raises(ModuleNotFoundError):
+                importlib.import_module(f"server.mcp_servers.{retired}")
 
     def test_connectors_share_a_mount_per_kind(self):
         """One module serves every installation of a kind, so the URL is
@@ -92,45 +114,37 @@ class TestMountedNamespaces:
 
 class TestAssemblyEmitsHttpEntries:
     def test_a_session_gets_http_entries(self):
-        entries = assembly.select_mcp_servers(None, [], {}, session_id="s-1", user_id=None)
-        assert entries, "expected the builtin namespaces"
-        assert all(e.is_http for e in entries)
-        assert all(e.url.endswith("/mcp") for e in entries)
-        assert all(not e.command for e in entries), "nothing should be spawned"
+        entries = _entries("s-1", "a1", "a2")
+        assert len(entries) == 2
+        assert all(e.url.endswith("/mcp/gmail/mcp") for e in entries)
+        assert all(e.credential for e in entries)
 
-    def test_the_key_is_unchanged_so_tool_names_do_not_move(self):
-        """`mcp__bg__run` must stay `mcp__bg__run`. The key is what both CLIs
+    def test_the_key_is_per_installation_so_tool_names_do_not_move(self):
+        """`mcp__gmail_a1__search` must stay that. The key is what both CLIs
         build the tool name from."""
-        entries = assembly.select_mcp_servers(["bg", "ask"], [], {}, session_id="s-1", user_id=None)
-        assert {e.key for e in entries} == {"bg", "ask"}
+        assert [e.key for e in _entries("s-1", "a1", "a2")] == ["gmail_a1", "gmail_a2"]
 
-    def test_each_entry_carries_its_own_session_scope(self):
-        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-9", user_id=None)
-        assert _claim(verify(entries[0].credential)) == ("s-9", None, None)
+    def test_each_entry_carries_its_own_session_and_installation(self):
+        (entry,) = _entries("s-9", "a1")
+        assert _claim(verify(entry.credential)) == ("s-9", "a1", None)
 
     def test_two_sessions_get_distinguishable_entries(self):
-        a = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-a", user_id=None)[0]
-        b = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-b", user_id=None)[0]
+        (a,) = _entries("s-a", "a1")
+        (b,) = _entries("s-b", "a1")
         assert a.url == b.url, "same mount"
         assert a.credential != b.credential, "different scope"
 
-    def test_an_agents_selection_is_respected(self):
-        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)
-        assert [e.key for e in entries] == ["bg"]
-
-    def test_without_a_session_it_falls_back_to_stdio(self):
+    def test_without_a_session_there_are_none(self):
         """`build_argv` inspects argv without a session; there is nothing to
-        scope a bearer to, so those entries stay spawnable."""
-        entries = assembly.select_mcp_servers(["bg"], [], {"X": "1"}, user_id=None)
-        assert entries and not entries[0].is_http
-        assert entries[0].command
+        scope a bearer to, and nothing is spawned in its place."""
+        assert _entries(None, "a1") == []
 
 
 class TestRendering:
     def test_claude_renders_http_with_the_bearer_inline(self):
         from server.harness import claude_code
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
+        (e,) = _entries("s-1", "a1")
         rendered = claude_code._mcp_entry(e)
         assert rendered["type"] == "http"
         assert rendered["url"] == e.url
@@ -142,23 +156,22 @@ class TestRendering:
         so it gets the URL plus the NAME of a var to read the bearer from."""
         from server.harness import codex
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
+        (e,) = _entries("s-1", "a1")
         ctx = type("Ctx", (), {"mcp_servers": [e]})()
-        args = codex._mcp_config_args(ctx)
-        flat = " ".join(args)
-        assert "mcp_servers.bg.url=" in flat
-        assert "mcp_servers.bg.bearer_token_env_var=" in flat
-        assert "OCTOPUS_MCP_BEARER_BG" in flat
-        assert "mcp_servers.bg.command=" not in flat, "nothing is spawned"
+        flat = " ".join(codex._mcp_config_args(ctx))
+        assert "mcp_servers.gmail_a1.url=" in flat
+        assert "mcp_servers.gmail_a1.bearer_token_env_var=" in flat
+        assert "OCTOPUS_MCP_BEARER_GMAIL_A1" in flat
+        assert "mcp_servers.gmail_a1.command=" not in flat, "nothing is spawned"
 
     def test_codex_puts_the_bearer_in_the_turn_env(self):
         from server.harness import codex
 
-        e = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id=None)[0]
+        (e,) = _entries("s-1", "a1")
         ctx = type("Ctx", (), {"mcp_servers": [e]})()
         env: dict[str, str] = {}
         codex._apply_mcp_bearers(env, ctx)
-        assert env["OCTOPUS_MCP_BEARER_BG"] == e.credential
+        assert env["OCTOPUS_MCP_BEARER_GMAIL_A1"] == e.credential
 
 
 class TestServedToolCalls:
@@ -180,20 +193,27 @@ class TestServedToolCalls:
         from mcp.client.streamable_http import streamable_http_client
 
         from server.config import settings
-        from server.routers import schedules as schedules_routes
+        from server.connector_manager import ConnectorManager
+        from server.database import Database
+        from server.routers import connectors as connectors_routes
         from tests.callback_api import start_callback_api
 
-        api = await start_callback_api(schedules_routes.session_router)
+        db = Database(":memory:")
+        await db.initialize()
+        connectors_routes.set_manager(ConnectorManager(db))
+        api = await start_callback_api(connectors_routes.router)
         original_port = settings.port
         settings.port = api.port
         try:
-            url = f"http://127.0.0.1:{api.port}/mcp/schedule/mcp"
+            url = f"http://127.0.0.1:{api.port}/mcp/github/mcp"
             # The bearer is how a call says which session it belongs to
             # (mcp_identity); the timeout is what makes a regression fail here
             # rather than hang the suite — a tool that deadlocks the loop cannot
             # finish inside it.
             client = httpx.AsyncClient(
-                headers={"Authorization": f"Bearer {mint('no-such-session')}"},
+                headers={
+                    "Authorization": f"Bearer {mint('no-such-session', 'no-such-inst')}"
+                },
                 timeout=15,
             )
             async with streamable_http_client(url, http_client=client) as (
@@ -204,23 +224,19 @@ class TestServedToolCalls:
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     listed = await session.list_tools()
-                    assert {t.name for t in listed.tools} == {
-                        "create",
-                        "list",
-                        "update",
-                        "delete",
-                    }
-                    result = await session.call_tool("list", {})
+                    assert "list_repos" in {t.name for t in listed.tools}
+                    result = await session.call_tool("list_repos", {})
             answer = result.content[0].text  # type: ignore[union-attr]
         finally:
             settings.port = original_port
             await api.stop()
+            await db.close()
 
-        # The tool reached the REST route and relayed its answer. "failed to
-        # reach Octopus … timed out" here means the loop was starved by the
-        # tool's own blocking call — the bug this pins.
-        assert "not found" in answer
-        assert "failed to reach Octopus" not in answer
+        # The tool reached the token route and relayed its refusal: there is no
+        # such installation. "temporarily unavailable" here means its blocking
+        # call back into this process timed out — the loop was starved by the
+        # tool itself, the bug this pins.
+        assert answer == "Error: connector unavailable — reconnect it in Octopus."
 
     @pytest.mark.asyncio
     async def test_every_namespace_serves_its_tools_off_the_loop(self):
@@ -264,17 +280,16 @@ class TestServedToolCalls:
         import httpx
         from sse_starlette.sse import AppStatus
 
-        from server.routers import schedules as schedules_routes
         from tests.callback_api import start_callback_api
 
         for round_ in range(2):
             if round_:
                 AppStatus.should_exit = True
-            api = await start_callback_api(schedules_routes.session_router)
+            api = await start_callback_api()
             try:
                 async with httpx.AsyncClient(timeout=10) as client:
                     reply = await client.post(
-                        f"http://127.0.0.1:{api.port}/mcp/bg/mcp",
+                        f"http://127.0.0.1:{api.port}/mcp/github/mcp",
                         json={
                             "jsonrpc": "2.0",
                             "id": 1,
@@ -311,15 +326,14 @@ class TestServedToolCalls:
 
         import httpx
 
-        from server.routers import schedules as schedules_routes
         from tests.callback_api import start_callback_api
 
-        api = await start_callback_api(schedules_routes.session_router)
+        api = await start_callback_api()
         try:
             with caplog.at_level(logging.INFO, logger="server.mcp_http"):
                 async with httpx.AsyncClient(timeout=10) as client:
                     reply = await client.post(
-                        f"http://127.0.0.1:{api.port}/mcp/bg/mcp",
+                        f"http://127.0.0.1:{api.port}/mcp/github/mcp",
                         json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                         headers={
                             "Authorization": f"Bearer {mint('s-1')}",
@@ -332,6 +346,6 @@ class TestServedToolCalls:
         assert reply.status_code == 400
         logged = [r.getMessage() for r in caplog.records if "-> 400" in r.getMessage()]
         assert len(logged) == 1
-        assert "mcp/bg: POST -> 400" in logged[0]
+        assert "mcp/github: POST -> 400" in logged[0]
         assert "Missing session ID" in logged[0]
         assert "mcp-session-id=absent" in logged[0]

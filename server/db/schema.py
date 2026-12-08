@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 
-_DEFAULT_MCP_SERVERS = ["ask", "bg", "ask_agent", "schedule", "apps", "artifacts"]
-_DEFAULT_MCP_SERVERS_JSON = json.dumps(_DEFAULT_MCP_SERVERS)
+from ..capabilities import CAPABILITIES
+
+# Every capability, which is what a new agent gets (octo-cli.md §8.2).
+_DEFAULT_CAPABILITIES_JSON = json.dumps(list(CAPABILITIES))
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -35,8 +37,16 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT,                             -- e.g. "claude-opus-4-7"; null = backend default
     credential_id TEXT REFERENCES backend_credentials(id) ON DELETE SET NULL,
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
+    capabilities TEXT NOT NULL DEFAULT '["bg","schedule","delegate","ask","artifacts","apps"]',
+                                            -- JSON array: what this agent may do through
+                                            -- `octo` (server/capabilities.py).
     mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","schedule","apps","artifacts"]',
-                                            -- JSON array of built-in Octopus MCP server ids.
+                                            -- Legacy, read and written by nothing: the
+                                            -- built-in MCP list `capabilities` replaced.
+                                            -- Kept because migrations only add
+                                            -- (deploy-pipeline.md §4): the release before
+                                            -- `octo` reads it, and must still start on this
+                                            -- database after a rollback.
     tool_allow TEXT NOT NULL DEFAULT '',    -- newline-separated tool/MCP names; empty = allow all
     tool_deny  TEXT NOT NULL DEFAULT '',    -- newline-separated; deny takes precedence over allow
     subagents TEXT NOT NULL DEFAULT '[]',   -- JSON list of sub-agent definitions this agent
@@ -260,8 +270,8 @@ CREATE TABLE IF NOT EXISTS connector_installation_secrets (
 
 -- AGENT-scoped enablement (connectors.md revision 2026-05-20 + agent-refactor
 -- §5.5): a row means "this agent has this installation turned on". The
--- effective MCP set for a turn is the agent's built-in mcp_servers ∪ its
--- enabled connectors. Cascades on both sides — deleting an agent or an
+-- MCP set for a turn is exactly its enabled connectors (Octopus's own
+-- features are `octo`, octo-cli.md §8). Cascades on both sides — deleting an agent or an
 -- installation drops the link.
 CREATE TABLE IF NOT EXISTS agent_connectors (
     agent_id TEXT NOT NULL,
@@ -330,8 +340,8 @@ CREATE TABLE IF NOT EXISTS notifiers (
     created_at TEXT NOT NULL
 );
 
--- Cross-turn background tasks. The model calls `bg_run(cmd)` via the
--- bg MCP server; we persist a row here, spawn the subprocess, and on
+-- Cross-turn background tasks. The model runs `octo bg run <cmd>`
+-- (/api/v1/bg); we persist a row here, spawn the subprocess, and on
 -- completion synthesize a follow-up user message in the session so the
 -- model is told "your bg task finished, here's the result" in its next
 -- turn. The whole point is that the bg subprocess lives in the

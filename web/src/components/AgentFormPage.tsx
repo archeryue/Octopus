@@ -19,8 +19,19 @@ import { Label } from "./ui/label";
 
 const API = `${window.location.origin}/api/agents`;
 
-/** Built-in MCP servers every agent gets unless told otherwise. */
-const BUILTIN_MCP = ["ask", "bg", "ask_agent", "schedule", "apps", "artifacts"] as const;
+type Capability = Agent["capabilities"][number];
+
+/** What an Agent may do through `octo` (octo-cli.md §8.2), in the order the
+ *  server lists them. A new Agent can do all of it; each is a switch. */
+const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[] = [
+  { key: "bg", label: "Run background tasks", detail: "Long commands — tests, builds, installs — whose result comes back as a new turn." },
+  { key: "schedule", label: "Schedule itself", detail: "Set its own recurring or one-off runs. Other Agents ask it to; they cannot schedule it." },
+  { key: "delegate", label: "Ask other Agents", detail: "Hand work to another Agent and act on its reply." },
+  { key: "ask", label: "Ask you questions", detail: "Put a question in front of you as a form; your answer starts its next turn." },
+  { key: "artifacts", label: "Publish artifacts", detail: "Show you files it made as cards, kept in your Artifacts app." },
+  { key: "apps", label: "Use your apps", detail: "Link you to a page in an app, and run the tools apps offer." },
+];
+const ALL_CAPABILITIES: Capability[] = CAPABILITIES.map((c) => c.key);
 
 /** The Agents page — "Agents › All", "Agents › New Agent", "Agents › <name>".
  *
@@ -70,6 +81,7 @@ export function AgentFormPage({
   // Who may read whose work (ledger-and-agentboard.md §5). Both on: one
   // account, one picture.
   const [seesOthers, setSeesOthers] = useState(true);
+  const [capabilities, setCapabilities] = useState<Capability[]>(ALL_CAPABILITIES);
   const [shared, setShared] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +104,7 @@ export function AgentFormPage({
     setToolDeny(editing?.tool_deny ?? "");
     setSubagents(editing?.subagents ?? []);
     setSeesOthers(editing?.ledger_sees_others ?? true);
+    setCapabilities(editing?.capabilities ?? ALL_CAPABILITIES);
     setShared(editing?.ledger_shared ?? true);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,7 +157,8 @@ export function AgentFormPage({
       subagents: subagents.filter((sa) => sa.name.trim()),
       ledger_sees_others: seesOthers,
       ledger_shared: shared,
-      ...(editing ? {} : { mcp_servers: [...BUILTIN_MCP] }),
+      // In the canonical order, whatever order they were switched in.
+      capabilities: ALL_CAPABILITIES.filter((c) => capabilities.includes(c)),
     };
     try {
       const res = await fetch(editing ? `${API}/${editing.id}` : API, {
@@ -519,6 +533,43 @@ export function AgentFormPage({
                     placeholder="deny (one per line)"
                   />
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>
+                  What this Agent can do
+                  <span className="ml-2 font-normal text-gray-700">
+                    through octo
+                  </span>
+                </Label>
+                <div className="agent-capabilities card grid divide-gray-300 md:grid-cols-2">
+                  {CAPABILITIES.map((c) => (
+                    <label
+                      key={c.key}
+                      className="flex cursor-pointer items-start gap-3 border-b border-gray-300 px-4 py-3"
+                    >
+                      <input
+                        type="checkbox"
+                        data-capability={c.key}
+                        className="agent-capability mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
+                        checked={capabilities.includes(c.key)}
+                        onChange={(e) =>
+                          setCapabilities((now) =>
+                            e.target.checked ? [...now, c.key] : now.filter((k) => k !== c.key)
+                          )
+                        }
+                      />
+                      <span>
+                        <span className="block text-[13.5px] text-gray-900">{c.label}</span>
+                        <span className="block text-[12px] text-gray-700">{c.detail}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[12px] text-gray-700">
+                  Reading — sessions, schedules, the Ledger — is always open to
+                  it.
+                </p>
               </div>
 
               <div className="space-y-2">

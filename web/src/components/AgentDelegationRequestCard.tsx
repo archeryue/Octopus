@@ -1,7 +1,7 @@
 /**
- * Inline card rendered next to a `mcp__ask_agent__ask` tool_use. The
- * tool_use itself shows the model's call shape (target agent name,
- * request, optional files); this card shows the LIVE state of the
+ * Inline card rendered next to a delegation's tool_use — `octo agents ask`,
+ * or `mcp__ask_agent__ask` in an older transcript. The tool_use itself shows
+ * the model's call (target agent name, request, optional files); this card shows the LIVE state of the
  * delegation — running spinner, completed, cancelled, failed — plus
  * a deep-link into the child's session and a cancel button while
  * the run is open.
@@ -9,12 +9,13 @@
  * State source: `delegations[sessionId]` in the zustand store,
  * populated by either the snapshot fetch (on session load) or the
  * REST round-trip the tool_use kicked off. Once the sibling
- * tool_result arrives, we match the live record by the
- * `delegation_id` parsed from "Started delegation `<id>`". Before
+ * tool_result arrives, we match the live record by the `delegation_id` it
+ * carries (`delegationIdFrom`). Before
  * that, we briefly fall back to (target_agent_name, request).
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { delegationIdFrom } from "../lib/octoCall";
 import {
   IconCheck,
   IconExclamationCircle,
@@ -68,8 +69,8 @@ export function AgentDelegationRequestCard({
   const messages = useSessionStore((s) => s.messages[sessionId]);
   const wantName = (agentName || "").toLowerCase();
 
-  // Server-truth path: the tool_result for THIS tool_use carries
-  // "Started delegation `<id>`" — that id is the canonical identity
+  // Server-truth path: the tool_result for THIS tool_use carries the
+  // delegation's id — that id is the canonical identity
   // of the delegation. We match by it whenever the tool_result has
   // already arrived; that's robust to any request-string round-trip
   // differences between what the model wrote and what the server
@@ -80,9 +81,8 @@ export function AgentDelegationRequestCard({
     const tr = messages.find(
       (m) => m.type === "tool_result" && m.tool_use_id === toolUseId
     );
-    if (!tr || typeof tr.content !== "string") return null;
-    const m = tr.content.match(/Started delegation `([A-Za-z0-9]+)`/);
-    return m ? m[1] : null;
+    if (!tr || tr.is_error || typeof tr.content !== "string") return null;
+    return delegationIdFrom(tr.content);
   }, [messages, toolUseId]);
 
   // Fall back to (name, request) match only when the tool_result

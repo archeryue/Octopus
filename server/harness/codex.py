@@ -19,6 +19,7 @@ import json
 import logging
 import posixpath
 import re
+import shlex
 from datetime import datetime
 from typing import Any
 
@@ -40,98 +41,6 @@ from .run import oneshot_cwd
 logger = logging.getLogger(__name__)
 
 
-# Codex variant of the in-app-tools system prompt (same builtins as Claude;
-# phrased for Codex's execution model). Injected via
-# `-c developer_instructions=...` every turn.
-_OCTOPUS_SYSTEM_PROMPT_CODEX = """\
-== Octopus in-app tools ==
-
-You have access to extra tools injected by the Octopus controller. They are \
-first-class — call them whenever appropriate, not as a fallback.
-
-[1] `mcp__bg__run(command, description?)` — fire-and-forget a shell command \
-that runs in the BACKGROUND across turns. Returns a task_id immediately; when \
-the bg task finishes, Octopus injects a follow-up turn with the captured \
-output. Use it for anything long-running or unbounded — test suites, builds, \
-package installs, sleeps, large fetches. Start it, tell the user briefly what \
-you started, then end your turn; a new turn arrives with the result \
-(prefixed `[bg-task-result]`). Related: `mcp__bg__cancel(task_id)`, \
-`mcp__bg__list()`.
-
-[2] `mcp__ask__user(questions)` — ask the user clarification questions and \
-BLOCK until they answer. Use it when a real choice depends on the user and \
-there isn't an obviously right answer; don't use it for things you can decide \
-yourself or verify from the workspace.
-
-[3] `mcp__ask_agent__ask(name, request, files?)` — delegate to another \
-Octopus agent by display name. When the user says "ask <name> to …", \
-"delegate this to <name>", or "have <name> review …", that is a direct \
-call to invoke this tool — don't paraphrase, just call it with a \
-self-contained `request` (the other agent never sees this transcript). \
-Returns immediately; the other agent's reply arrives later as a follow-up \
-turn prefixed `[agent-reply:<name> delegation=<id>]` (or `[agent-question:…]` \
-/ `[agent-error:…]`). If a question arrives, answer it via \
-`mcp__ask_agent__answer(delegation_id, choice)` when you can, or ask \
-the user via `mcp__ask__user` if you can't. For follow-up rounds \
-with the same agent on the same line of work (review iterations, \
-"apply that same review to file Y"), call `mcp__ask_agent__ask` \
-again but pass the PRIOR `delegation_id` (and omit `name`) — the \
-same child session is reused so the other agent keeps their \
-transcript and doesn't re-read from scratch. Exactly one of (`name`, \
-`delegation_id`) must be set. Related: `mcp__ask_agent__cancel`, \
-`mcp__ask_agent__list`.
-
-[4] `mcp__schedule__create(prompt, cron=…|interval_seconds=…|run_at=…, \
-name=…, timezone=…, in_session=True)` — give yourself a durable schedule. \
-Each fire arrives as a new turn carrying `prompt`, prefixed \
-`[scheduled:<name> — <recurrence>]`. When the user says "every morning…", \
-"every Monday…", "remind me in two hours", that is this tool — you can't \
-stay awake between turns, so a sleep or a promise to check back later is \
-just not doing it. Exactly one recurrence: `cron` (5-field crontab, for \
-clock times), `interval_seconds` (min 60), or `run_at` (ISO datetime, \
-one-shot). Timezone defaults to the host's. Write `prompt` self-contained: \
-when it fires the conversation is gone and nobody can answer questions. \
-Related: `mcp__schedule__list()`, `mcp__schedule__update(schedule_id, \
-enabled=False|…)` (pause rather than delete when the user may want it \
-back), `mcp__schedule__delete(schedule_id)`.
-
-[5] `mcp__apps__open(app, target?, title?)` — show the user a link into one \
-of their Applications (web apps they keep in Octopus). It renders here as a \
-card; their click opens the app beside the chat at that page — it never \
-moves their screen itself. Use it when the answer lives in an app ("open my \
-note on X", "show me that in Sapphire"). Call `mcp__apps__list()` first when \
-you don't know the app's id or pages: each lists the pages its \
-`octopus.json` declares (e.g. `#/note/{path}`, placeholder URL-encoded); \
-empty `target` is the front page. You can link apps, not create them. \
-An app may also offer tools of its own, run on the app: \
-`mcp__apps__<app>__<tool>` (`mcp__apps__list()` shows each app's). Use one \
-when the user wants something done or found in that app; its answer is text \
-for you, and the user sees a card of the result, so don't repeat it all back.
-
-[6] `mcp__artifacts__publish(path, title?)` — when you produce a document, \
-image, chart, table or page meant for the user to look at, publish it once it \
-is worth looking at (not scaffolding, not every file you wrote). It shows here \
-as a card that opens it beside the chat and stays in the user's Artifacts app. \
-Publishing the same path again updates the same artifact and keeps what it \
-was as a numbered version the user can open, compare and put back, so publish \
-again after each change worth seeing. `mcp__artifacts__list()` shows this \
-conversation's artifacts, including the files the user sent.
-
-[7] `octo` — a command in your shell that reads and acts on Octopus's own \
-data, already signed in as this session: `octo sessions list` / `octo sessions \
-read <id>` (what other sessions of this account did), `octo agents list`, \
-`octo schedule list` (with last and next run), `octo bg list`, and for an \
-admin `octo monitor ...` (the server's metrics, events and log). Output is \
-JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs. Use \
-it when a question is about Octopus itself; the tools above stay the way to \
-start background work, ask the user, delegate and schedule. `octo ledger \
-list` is the Ledger — every session's work across this account's agents, \
-with its state (working, needs_you, idle) and what it last did; your own \
-agent's by default, `--all-agents` for every agent — so check it when your \
-task may overlap with work another session is doing, and `octo ledger show \
-<session>` for one."""
-
-
 def _toml_basic_string(value: str) -> str:
     """Render `value` as a TOML basic string for `-c key=<value>` overrides
     (codex parses the value as TOML). Mirrors VM0's quote_toml_basic_string."""
@@ -144,10 +53,6 @@ def _toml_basic_string(value: str) -> str:
     )
     out = "".join(c if (ord(c) >= 0x20 or c in "") else f"\\u{ord(c):04x}" for c in out)
     return f'"{out}"'
-
-
-def _toml_string_array(items: list[str]) -> str:
-    return "[" + ", ".join(_toml_basic_string(i) for i in items) + "]"
 
 
 def _apply_home_dir(env: dict[str, str], credential: HarnessCredential | None) -> None:
@@ -166,8 +71,7 @@ def _apply_mcp_bearers(env: dict[str, str], ctx: TurnContext) -> None:
     equivalent because it takes the credential inline as a header — the
     difference is Codex's, and it stops here at the profile boundary."""
     for e in ctx.mcp_servers:
-        if e.is_http:
-            env[_bearer_env_var(e.key)] = e.credential
+        env[_bearer_env_var(e.key)] = e.credential
 
 
 def _mcp_config_args(ctx: TurnContext) -> list[str]:
@@ -178,23 +82,16 @@ def _mcp_config_args(ctx: TurnContext) -> list[str]:
     args: list[str] = []
     for e in ctx.mcp_servers:
         base = f"mcp_servers.{e.key}"
-        if e.is_http:
-            # Codex takes a URL plus the NAME OF AN ENV VAR to read the bearer
-            # from — `--env` is stdio-only here, so unlike Claude there is no
-            # way to pass an arbitrary header. That asymmetry is why the
-            # session identity rides in the credential itself; see
-            # McpServerEntry. The var is per-key so two namespaces (or two
-            # connector installations) never read each other's.
-            args += ["-c", f"{base}.url={_toml_basic_string(e.url)}"]
-            args += [
-                "-c",
-                f"{base}.bearer_token_env_var={_toml_basic_string(_bearer_env_var(e.key))}",
-            ]
-            continue
-        args += ["-c", f"{base}.command={_toml_basic_string(e.command)}"]
-        args += ["-c", f"{base}.args={_toml_string_array(e.args)}"]
-        for env_key, env_val in e.env.items():
-            args += ["-c", f"{base}.env.{env_key}={_toml_basic_string(env_val)}"]
+        # Codex takes a URL plus the NAME OF AN ENV VAR to read the bearer
+        # from; unlike Claude there is no way to pass an arbitrary header.
+        # That asymmetry is why the session identity rides in the credential
+        # itself; see McpServerEntry. The var is per-key so two connector
+        # installations never read each other's.
+        args += ["-c", f"{base}.url={_toml_basic_string(e.url)}"]
+        args += [
+            "-c",
+            f"{base}.bearer_token_env_var={_toml_basic_string(_bearer_env_var(e.key))}",
+        ]
     return args
 
 
@@ -964,7 +861,37 @@ def history_written_paths(row: dict[str, Any]) -> list[str]:
     return []
 
 
+# How Codex hands a command to the shell: `/bin/bash -lc <script>`, or `-c`
+# once login shells are off (`allow_login_shell=false`, build_turn_argv).
+_SHELLS = ("bash", "sh", "zsh")
+_SHELL_FLAGS = ("-c", "-lc")
+
+
+def shell_command(tool_name: str | None, tool_input: Any) -> str | None:
+    """A `command_execution`'s script, out of its shell wrapper (surfaced as
+    a `Bash` call, `_item_events`). Codex reports the command as one string,
+    the wrapper's argv joined and quoted; one not in that shape is not ours to
+    read."""
+    if tool_name != "Bash" or not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if not isinstance(command, str):
+        return None
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    if (
+        len(argv) == 3
+        and argv[0].rsplit("/", 1)[-1] in _SHELLS
+        and argv[1] in _SHELL_FLAGS
+    ):
+        return argv[2]
+    return None
+
+
 CODEX = RuntimeProfile(
+    shell_note="",
     # Left empty deliberately: nothing in this repo establishes which names
     # `codex -m` accepts, and a guessed shortlist that silently fails is worse
     # than no shortlist. `/model <name>` works, and the picker still offers the
@@ -973,7 +900,6 @@ CODEX = RuntimeProfile(
     backend="codex",
     binary="codex",
     npm_package="@openai/codex",
-    tools_prompt=_OCTOPUS_SYSTEM_PROMPT_CODEX,
     credential_style="home_dir",
     premature_exit_recovery=False,
     auth_error_patterns=_CODEX_AUTH_ERROR_PATTERNS,
@@ -986,6 +912,7 @@ CODEX = RuntimeProfile(
     parse_oneshot_stdout=parse_oneshot_stdout,
     written_paths=written_paths,
     history_written_paths=history_written_paths,
+    shell_command=shell_command,
     # Codex has no usable native memory in exec, so it reads/writes the shared
     # per-agent markdown dir with file tools, driven by the injected blurb
     # (docs/plans/memory.md §3). Memory is decoupled from CODEX_HOME; the

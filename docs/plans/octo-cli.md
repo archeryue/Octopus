@@ -1,6 +1,6 @@
 # `octo` — one way in to Octopus's data
 
-> **Status:** in-progress — Steps 1 and 2 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md)), step 4 designed (§8: `octo` replaces the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** in-progress — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octo` replaced the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
@@ -351,7 +351,7 @@ before a restart is gone where journald kept it; `monitor server`'s
 
 ---
 
-## 8. Step 4: `octo` is the only internal interface (design)
+## 8. Step 4: `octo` is the only internal interface
 
 Archer's call on 2026-12-08: **`octo` is the one way an agent reaches
 Octopus.** The six Octopus MCP namespaces (`bg`, `schedule`, `ask_agent`,
@@ -403,7 +403,7 @@ called, so behaviour does not change:
 | `delegations:write` | `delegate` | start, follow up, cancel, answer, from its own session |
 | `questions:write` | `ask` | ask its own person |
 | `artifacts:write` | `artifacts` | publish into its own session |
-| `apps:use` | `apps` | open a link, call an app's tool, from its own session |
+| `apps:write` | `apps` | open a link, call an app's tool, from its own session |
 | `*:read` | always | reads across the account, through `may_read_agent` |
 
 **Scheduling stays with the agent.** A session writes schedules only for its
@@ -416,8 +416,8 @@ judgment.
 The capabilities replace the six built-in names in `agents.mcp_servers`. A new
 column, `agents.capabilities` (JSON, default all six), is filled by a
 startup migration from each agent's current `mcp_servers`. `ask_agent` maps to
-`delegate`, and the other names keep theirs. The six names then leave
-`mcp_servers`. The agent page shows them as six switches, "What this Agent
+`delegate`, and the other names keep theirs. `mcp_servers` itself stays,
+frozen (§8.8). The agent page shows them as six switches, "What this Agent
 can do", where the built-in tool checkboxes are today.
 
 ### 8.3 Asking the person: the answer comes back as a turn
@@ -467,6 +467,22 @@ sees only what its capabilities allow.
 The per-turn input tokens are measured once, before and after, on both CLIs,
 and recorded here as a fact, not a decision.
 
+Measured 2026-12-08: one trivial turn ("Reply with exactly: OK"), every
+built-in on, twice per CLI, input tokens as each CLI reported them on its
+result event (cache reads and writes included):
+
+| | Six MCP namespaces (`9ede587`) | `octo` | Change |
+|---|---|---|---|
+| Claude Code | 21,559 / 21,565 | 20,429 / 20,427 | −1,134 (−5.3%) |
+| Codex | 15,437 / 15,435 | 15,899 / 15,913 | +470 (+3.0%) |
+
+Claude Code loses the six namespaces' tool schemas. Codex did not count them
+against the turn before (its `developer_instructions` were the whole cost), and
+the `octo` guide is longer than the per-tool text it replaces (6,963 characters
+against 5,227), because the commands' shape is now said in prose rather than a
+schema. An agent with fewer capabilities pays less on both, since the guide
+has a section per capability and nothing for the rest.
+
 ### 8.6 What retires
 
 - `server/mcp_servers/{bg,schedule,ask_agent,ask,artifacts,apps}.py`, their
@@ -477,12 +493,15 @@ and recorded here as a fact, not a decision.
   - `/api/sessions/{sid}/schedules`, all four;
   - `POST …/bg-tasks`;
   - `POST …/delegations`, `…/{id}/follow-up`, `…/{id}/answer`;
-  - `POST …/questions` and `GET …/{qid}/answer`;
+  - `POST …/questions`;
   - `/api/sessions/{sid}/artifacts`;
   - `…/apps`, `…/apps/open`, `…/apps/{app}/tools/{tool}`.
 
   The SPA keeps the ones it uses: bg-task `GET`s and cancel, delegation `GET`
-  and cancel, and `POST …/questions/{qid}/answer`.
+  and cancel, `GET …/cards`, and `POST …/questions/{qid}/answer`. `GET
+  …/questions/{qid}/answer` stays too: a connector's confirm-gated action
+  (`mcp_servers/connectors/actions.py`) long-polls it, which the grep above
+  missed.
 - `mcp_http` and `mcp_identity` remain for the connector namespaces.
   `OCTO_TOKEN` is the session's scope bearer, as it already is.
 
@@ -510,3 +529,70 @@ and recorded here as a fact, not a decision.
   - a question answered through the form.
 - e2e: the `@llm` bucket's bg, AskUserQuestion, delegation, schedule,
   artifacts and app-tool specs, against the cards drawn from `octo` calls.
+
+### 8.8 As built (2026-12-08)
+
+Built as designed, with these differences, each found while building or
+testing it:
+
+- **`agents.mcp_servers` is kept, frozen.** Migrations only add
+  ([`deploy-pipeline.md`](deploy-pipeline.md) §4): the release before this
+  one selects the column, and must still start on the database after a
+  rollback. Nothing reads or writes it now; it holds each agent's tools as
+  they were on the day of the move. The conversion runs once, by its stamp
+  (`migrate:agents_capabilities`), after delivering any built-in backfill
+  still pending, so an install that skipped releases converts what its agents
+  would have had. A blob that does not decode converts to no capabilities.
+- **`octo` on a message is worked out, not stored.** `octo_call.recognize`
+  reads a command with `octo`'s own parser, so a command is recognised exactly
+  when `octo` would run it the same way. What counts is the script's **last**
+  command: Codex batches a turn's work into one script (read its memory, write
+  a file, `octo artifacts publish` it), and a card reads the last JSON line of
+  the result, which is `octo`'s whatever ran before. In the call, `VAR=value`
+  and a trailing `2>&1` are allowed; after it, only a `;` or a line end. A
+  pipe or redirect on it, a command after it, a background `&` or a subshell
+  around it are not recognised, since the output would no longer end with
+  `octo`'s. The script is read from its last line backwards until it lexes, so
+  an apostrophe in a heredoc earlier on cannot hide the call. The first rule —
+  a lone `octo` call only — drew no card for about one Codex turn in four, which
+  the real-CLI schedule, delegation and artifacts tests caught; under this one
+  they passed 12 runs of 12. The
+  call's own output. The live frame carries it from the run's profile; every
+  stored row gets it on read, from whichever profile reads the row as its own
+  shell call (a session can change CLIs). The history schema is unchanged and
+  every transcript, older ones included, gets the same answer each time.
+- **`octo bg run` takes a command as written.** `octo bg run pytest -q
+  --description suite` runs `pytest -q`: `--description` and `--session` are
+  lifted out wherever they stand and every other word is the command's
+  (`cli.prepare_argv`, which the recogniser uses too).
+- **A schedule set from a session fires into it by default**, as
+  [`schedule-tool.md`](schedule-tool.md) §5 has it; `--new-session-each-fire`
+  opts out. A person or the operator gets a fresh session per fire unless they
+  name one.
+- **`octo ask` takes up to four questions** — `--question` starts the next,
+  and the `--option`, `--header` and `--multi` after it are its own — and
+  refuses fewer than two options before anything reaches the person.
+- **The `[user-answer question=<id>]` turn is hidden in the conversation,**
+  like the other injected turns; the person sees their answer on the form's
+  own row.
+- **A delegation waits for its child's question.** A child that ends its turn
+  with an `octo ask` question pending is not finished: the question reaches
+  the parent as `[agent-question:…]`, and the delegation completes with the
+  turn the answer starts. A question waited on inside a call (a connector's
+  confirm) still lets the parent's answer unblock the child at once.
+- **`octo` needs the shell.** An agent whose tool policy denies its CLI's
+  shell tool (`tool_deny: Bash`) cannot run `octo`, so it reads and does
+  nothing through it, whatever its capabilities say — the same as denying
+  an MCP tool used to do to that tool.
+- **An agentless session can act on nothing.** Every live session has an
+  agent; one without would get reads only.
+- **v1 reads hide a pointer to a session the caller may not read.** The
+  visibility sweep gained a delegation and found it: a delegation's child is
+  the asked agent's session, but its `parent_session_id` named the asking
+  session even when that was a private agent's. Sessions and Ledger items now
+  show a parent or fork source only to a caller who may read it.
+- **The suite no longer hangs on a failed test.** A test that failed before
+  closing its database left aiosqlite's non-daemon worker thread running, and
+  the process never exited after printing its summary (`tests/conftest.py`,
+  `pytest_sessionfinish`).
+

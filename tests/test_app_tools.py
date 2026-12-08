@@ -1,18 +1,23 @@
 """App tools and live cards (docs/plans/app-tools-and-cards.md).
 
   * The manifest's `tools`: what a tool may be, read leniently.
-  * Naming: `mcp__apps__<app>__<tool>`, inside 64 characters, unique within
-    an account, stable when another app is added.
+  * Naming: `<app>__<tool>`, the qualified name `octo apps tools` shows,
+    unique within an account and stable when another app is added (and still
+    inside the 64 characters an MCP tool name had, for older transcripts).
   * The card vocabulary: closed, capped, targets inside the app, images the
     app's own files; a card's shape is fixed by its first version.
-  * The call route against a **real backend** in a real subprocess — a stub
+  * The call route (`POST /api/v1/apps/{app}/tools/{tool}`, what `octo apps
+    call` runs) against a **real backend** in a real subprocess — a stub
     would prove the routing and none of the contract: arguments validated
     against the declared schema, the scoped token and card id delivered, a
     card written and returned, a bad card dropped while the text goes
     through, and every way a backend can fail said in words.
   * Updates: the version is the lock (409), the shape is fixed (422), the
     card is the app's alone (404), each write broadcast, and the snapshot.
-  * The MCP namespace: an app's tools listed and called by their full name.
+  * `octo apps tools` / `call`: an app's tools listed and run from inside a
+    turn, by the app's name, id or key and the tool's own or qualified name;
+    running one is the `apps` capability, for the session's own conversation
+    and only while it is live.
   * Tenant isolation: one account's agent can neither see, call nor update
     another's.
 """
@@ -48,9 +53,12 @@ from server.applications import application_manager as singleton_application_man
 from server.config import settings
 from server.database import Database
 from server.main import app
+from server.mcp_identity import mint
+from server.octo import cli
 from server.routers import agents as agents_mod
 from server.routers import applications as applications_mod
 from server.session_manager import session_manager
+from tests.test_app_links import _as, _octo_capture, run_octo  # noqa: F401  (fixture)
 from tests.test_tenant_isolation import two_accounts  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
@@ -337,6 +345,9 @@ async def client(tmp_path, monkeypatch):
         r = await c.post("/api/sessions", json={"name": "talk", "working_dir": "/tmp"}, headers=HEADERS)
         assert r.status_code in (200, 201), r.text
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
+        # The session's own bearer, as `octo` inside its turns carries it.
+        c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
+        c.session = _as(c.bearer)  # type: ignore[attr-defined]
         c.db = db  # type: ignore[attr-defined]
         c.frames = frames  # type: ignore[attr-defined]
         try:
@@ -365,10 +376,11 @@ async def _create(c, name: str, *, tools: list | None = None, backend: bool = Tr
 
 
 async def _call(c, app_ref: str, tool: str, arguments: dict | None = None):
+    """What `octo apps call` sends from inside the session's turn."""
     return await c.post(
-        f"/api/sessions/{c.sid}/apps/{app_ref}/tools/{tool}",
+        f"/api/v1/apps/{app_ref}/tools/{tool}",
         json={"arguments": arguments or {}},
-        headers=HEADERS,
+        headers=c.session,
     )
 
 
@@ -383,7 +395,7 @@ async def test_an_agent_sees_each_apps_tools_under_its_full_name(client):
     gone = await _create(client, "Gone")
     await client.post(f"/api/applications/{gone['id']}/archive", headers=HEADERS)
 
-    r = await client.get(f"/api/sessions/{client.sid}/apps", headers=HEADERS)
+    r = await client.get("/api/v1/apps", headers=client.session)
     assert r.status_code == 200
     by_name = {a["name"]: a for a in r.json()}
     assert "Gone" not in by_name
@@ -393,6 +405,12 @@ async def test_an_agent_sees_each_apps_tools_under_its_full_name(client):
     key = Path(notes["app_dir"]).name
     assert tools["search"]["qualified"] == f"{key}__search"
     assert tools["search"]["input_schema"] == SEARCH_SCHEMA
+    # One app's, as `octo apps tools <app>` asks for them.
+    one = await client.get("/api/v1/apps/Notes/tools", headers=client.session)
+    assert one.status_code == 200
+    assert [t["qualified"] for t in one.json()] == [f"{key}__{t['name']}" for t in TOOLS]
+    assert (await client.get("/api/v1/apps/Static/tools", headers=client.session)).json() == []
+    assert (await client.get("/api/v1/apps/Gone/tools", headers=client.session)).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -423,10 +441,13 @@ async def test_a_call_runs_on_the_backend_and_answers_text_and_a_card(client):
     snap = (await client.get(f"/api/sessions/{client.sid}/cards", headers=HEADERS)).json()
     assert [(s["id"], s["version"]) for s in snap] == [(card["id"], 1)]
 
-    # The same tool by its qualified name, the app by its id.
+    # The same tool by its qualified name, the app by its id — or by its key,
+    # the `<app>` of a qualified name.
     key = Path(notes["app_dir"]).name
     again = await _call(client, notes["id"], f"{key}__search", {"query": "x"})
     assert again.status_code == 200 and again.json()["text"] == "found x"
+    by_key = await _call(client, key, "search", {"query": "y"})
+    assert by_key.status_code == 200 and by_key.json()["text"] == "found y"
 
 
 @pytest.mark.asyncio
@@ -489,7 +510,9 @@ async def test_an_unknown_tool_or_a_backend_that_will_not_start(client):
     await _create(client, "Notes")
     missing = await _call(client, "Notes", "nope")
     assert missing.status_code == 404
-    assert "notes__search" in missing.json()["detail"]
+    assert "'nope'" in missing.json()["detail"] and "search" in missing.json()["detail"]
+    no_app = await _call(client, "Notion", "search", {"query": "x"})
+    assert no_app.status_code == 404 and "'Notes'" in no_app.json()["detail"]
 
     broken = await _create(client, "Broken")
     _script(broken["app_dir"], "start.sh", "#!/bin/sh\necho 'no python here' >&2\nexit 3\n")
@@ -618,100 +641,96 @@ def test_a_backend_is_told_where_to_send_its_cards():
     assert env["OCTOPUS_CARDS_API"].endswith("/apps/app-a/octopus/cards")
 
 
-# ------------------------------------------------------------ the namespace
+# ------------------------------------------------------------ `octo apps`
 
 
 @pytest.mark.asyncio
-async def test_the_namespace_lists_and_calls_an_apps_tools(monkeypatch):
-    from server.mcp_servers import apps as srv
+async def test_octo_lists_and_runs_an_apps_tools(client):
+    """The round trip an agent makes: `octo apps tools` for the schema, `octo
+    apps call` to run one, the JSON on stdout being what the card reads."""
+    notes = await _create(client, "Notes")
+    key = Path(notes["app_dir"]).name
 
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s1")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-    calls: list[tuple[str, str, Any]] = []
-    apps = [
-        {"id": "a1", "name": "Sapphire", "description": "", "status": "ready", "links": [],
-         "tools": [{"name": "search_notes", "qualified": "sapphire__search_notes",
-                    "description": "Search the vault.", "input_schema": SEARCH_SCHEMA}]},
-    ]
+    code, tools, _ = await run_octo(client, client.bearer, "apps", "tools", "Notes")
+    assert code == cli.EXIT_OK
+    search = next(t for t in tools if t["name"] == "search")
+    assert search["qualified"] == f"{key}__search" and search["input_schema"] == SEARCH_SCHEMA
 
-    class Resp:
-        def __init__(self, status_code: int, payload: Any):
-            self.status_code, self._payload, self.text = status_code, payload, json.dumps(payload)
-
-        def json(self):
-            return self._payload
-
-    class FakeClient:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def get(self, url, headers=None):
-            calls.append(("GET", url, None))
-            return Resp(200, apps)
-
-        async def post(self, url, json=None, headers=None):
-            calls.append(("POST", url, json))
-            if url.endswith("/sapphire__boom"):
-                return Resp(502, {"detail": "Sapphire answered boom with 500: kaput"})
-            return Resp(200, {"text": "3 notes", "card": {"id": "c_1"}})
-
-    monkeypatch.setattr(srv.httpx, "AsyncClient", FakeClient)
-    tools = {t.name: t for t in await srv.mcp.list_tools()}
-    assert set(tools) == {"list", "open", "sapphire__search_notes"}
-    t = tools["sapphire__search_notes"]
-    assert t.description == "[Sapphire app] Search the vault."
-    assert t.inputSchema == SEARCH_SCHEMA
-
-    out = await srv.mcp.call_tool("sapphire__search_notes", {"query": "octopus"})
-    assert calls[-1] == (
-        "POST",
-        "http://x/api/sessions/s1/apps/sapphire/tools/sapphire__search_notes",
-        {"arguments": {"query": "octopus"}},
+    code, out, _ = await run_octo(
+        client, client.bearer, "apps", "call", "Notes", "search", "--json", '{"query": "octopus"}'
     )
-    assert json.loads(out[0].text) == {"text": "3 notes", "card": {"id": "c_1"}}
+    assert code == cli.EXIT_OK
+    assert out["text"] == "found octopus"
+    assert out["card"]["session_id"] == client.sid and out["card"]["version"] == 1
 
-    refused = await srv.mcp.call_tool("sapphire__boom", {})
-    assert refused[0].text.startswith("Error (502) trying to run sapphire__boom: Sapphire answered")
+    code, text, _ = await run_octo(
+        client, client.bearer, "--human", "apps", "call", "Notes", f"{key}__search", "--json", '{"query": "x"}'
+    )
+    assert code == cli.EXIT_OK and text == "found x"
 
-
-def test_list_prints_each_apps_tools(monkeypatch):
-    import httpx
-
-    from server.mcp_servers import apps as srv
-
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s1")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-    class Resp:
-        status_code = 200
-
-        def json(self):
-            return [{"id": "a1", "name": "Sapphire", "description": "", "status": "ready", "links": [],
-                     "tools": [{"name": "pull", "qualified": "sapphire__pull",
-                                "description": "Pull the vault from its remote.\nMore.",
-                                "input_schema": {"type": "object"}}]}]
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: Resp())
-    fn = srv.list_apps
-    out = getattr(fn, "fn", fn)()
-    assert "    tool: mcp__apps__sapphire__pull — Pull the vault from its remote." in out
+    # A refusal comes back in the route's words, with an exit code that says so.
+    code, _, err = await run_octo(client, client.bearer, "apps", "call", "Notes", "boom")
+    assert code == cli.EXIT_SERVER
+    error = json.loads(err)["error"]
+    assert error["status"] == 502 and "500" in error["message"]
+    code, _, err = await run_octo(client, client.bearer, "apps", "call", "Notes", "search", "--json", "{}")
+    assert code == cli.EXIT_USAGE and "input_schema" in json.loads(err)["error"]["message"]
+    # Arguments that are not a JSON object never leave the client.
+    for bad in ("not json", "[1, 2]"):
+        code, _, err = await run_octo(client, client.bearer, "apps", "call", "Notes", "search", "--json", bad)
+        assert code == cli.EXIT_USAGE and "--json" in json.loads(err)["error"]["message"]
 
 
 @pytest.mark.asyncio
-async def test_outside_a_turn_the_namespace_lists_only_its_own_tools(monkeypatch):
-    from server.mcp_servers import apps as srv
+async def test_octo_apps_list_prints_each_apps_tools(client):
+    await _create(client, "Notes", tools=[{**_tool("pull"), "description": "Pull the vault.\nMore."}])
+    code, text, _ = await run_octo(client, client.bearer, "--human", "apps", "list")
+    assert code == cli.EXIT_OK
+    # One line per tool, as each app's description: the whole schema and
+    # description are `octo apps tools`'s to show.
+    assert "  tool: pull — Pull the vault." in text.splitlines()
+    assert "More." not in text
 
-    for var in ("OCTOPUS_API_BASE", "OCTOPUS_SESSION_ID", "OCTOPUS_AUTH_TOKEN"):
-        monkeypatch.delenv(var, raising=False)
-    assert {t.name for t in await srv.mcp.list_tools()} == {"list", "open"}
+
+@pytest.mark.asyncio
+async def test_running_a_tool_is_the_apps_capability_for_a_live_session_of_ones_own(client):
+    """Listing is a read every session has. Running a tool draws a card in a
+    conversation, so it needs the `apps` capability (octo-cli.md §8.2), and is
+    for the calling session's own conversation, while it is live."""
+    await _create(client, "Notes")
+    await client.patch(f"/api/agents/{client.agent_id}", json={"capabilities": ["bg"]}, headers=HEADERS)
+    assert (await client.get("/api/v1/apps/Notes/tools", headers=client.session)).status_code == 200
+    refused = await _call(client, "Notes", "search", {"query": "x"})
+    assert refused.status_code == 403 and "apps:write" in refused.json()["detail"]
+    await client.patch(f"/api/agents/{client.agent_id}", json={"capabilities": ["apps"]}, headers=HEADERS)
+
+    # Another session of the same agent is not this one's to draw cards in.
+    other = await client.post("/api/sessions", json={"name": "other", "working_dir": "/tmp"}, headers=HEADERS)
+    other_sid = other.json()["id"]
+    elsewhere = await client.post(
+        "/api/v1/apps/Notes/tools/search",
+        json={"arguments": {"query": "x"}, "session": other_sid},
+        headers=client.session,
+    )
+    assert elsewhere.status_code == 404
+    assert await client.db.list_app_cards(other_sid) == []
+    # The operator, who has no session of their own, names the one it is for.
+    unnamed = await client.post(
+        "/api/v1/apps/Notes/tools/search", json={"arguments": {"query": "x"}}, headers=HEADERS
+    )
+    assert unnamed.status_code == 422
+    named = await client.post(
+        "/api/v1/apps/Notes/tools/search",
+        json={"arguments": {"query": "x"}, "session": other_sid},
+        headers=HEADERS,
+    )
+    assert named.status_code == 200, named.text
+    assert named.json()["card"]["session_id"] == other_sid
+
+    # An archived session's bearer is spent.
+    await client.post(f"/api/sessions/{client.sid}/archive", headers=HEADERS)
+    gone = await _call(client, "Notes", "search", {"query": "x"})
+    assert gone.status_code == 401
 
 
 # ------------------------------------------------------------ two accounts
@@ -737,27 +756,38 @@ async def test_one_accounts_agent_cannot_see_call_or_update_anothers(two_account
     )
     Path(archers["app_dir"], "octopus.json").write_text(json.dumps({"tools": TOOLS}))
     _give_backend(archers["app_dir"])
-    archer = {"Authorization": f"Bearer {ctx['archer']['token']}"}
-    vera = {"Authorization": f"Bearer {ctx['vera']['token']}"}
+    archer = _as(mint(ctx["archer"]["session"].id, None, ctx["archer"]["user"]["id"]))
+    vera_session = _as(mint(ctx["vera"]["session"].id, None, ctx["vera"]["user"]["id"]))
+    vera = _as(ctx["vera"]["token"])
     archer_sid = ctx["archer"]["session"].id
     vera_sid = ctx["vera"]["session"].id
     try:
         mine = await c.post(
-            f"/api/sessions/{archer_sid}/apps/{archers['id']}/tools/search",
+            f"/api/v1/apps/{archers['id']}/tools/search",
             json={"arguments": {"query": "x"}},
             headers=archer,
         )
         assert mine.status_code == 200, mine.text
         card = mine.json()["card"]
 
-        listed = (await c.get(f"/api/sessions/{vera_sid}/apps", headers=vera)).json()
-        assert all(a["tools"] == [] for a in listed)
-        theirs = await c.post(
-            f"/api/sessions/{vera_sid}/apps/{archers['id']}/tools/search",
-            json={"arguments": {"query": "x"}},
-            headers=vera,
-        )
-        assert theirs.status_code == 404 and "Archer" not in theirs.json()["detail"]
+        for who, session in ((vera_session, None), (vera, vera_sid)):
+            listed = (await c.get("/api/v1/apps", headers=who)).json()
+            assert all(a["tools"] == [] for a in listed)
+            assert (await c.get(f"/api/v1/apps/{archers['id']}/tools", headers=who)).status_code == 404
+            body: dict[str, Any] = {"arguments": {"query": "x"}}
+            if session:
+                body["session"] = session
+            theirs = await c.post(
+                f"/api/v1/apps/{archers['id']}/tools/search", json=body, headers=who
+            )
+            assert theirs.status_code == 404 and "Archer" not in theirs.json()["detail"]
+            # Nor in Archer's session by naming it.
+            into = await c.post(
+                f"/api/v1/apps/{archers['id']}/tools/search",
+                json={"arguments": {"query": "x"}, "session": archer_sid},
+                headers=who,
+            )
+            assert into.status_code == 404
         assert (await c.get(f"/api/sessions/{archer_sid}/cards", headers=vera)).status_code == 404
         put = await c.put(
             f"/apps/{archers['id']}/octopus/cards/{card['id']}",

@@ -1,13 +1,16 @@
-"""Real-CLI tests for app tools (docs/plans/app-tools-and-cards.md §4, §11).
+"""Real-CLI tests for app tools (docs/plans/app-tools-and-cards.md §4, §11;
+octo-cli.md §8).
 
-The claim is that both CLIs see a tool an *application* declares — listed per
-call by the `apps` namespace, not decorated in Python — and call it by its
-full name, `mcp__apps__<app>__<tool>`; that the call runs on the app's real
-backend; and that the answer the conversation reads back carries the card.
+The claim is that a model on either CLI finds a tool an *application*
+declares — `octo apps list` / `octo apps tools` show it, read live from the
+app's `octopus.json` — and runs it with `octo apps call <app> <tool>`; that the
+call runs on the app's real backend; and that the answer the conversation
+reads back carries the card.
 
 The backend answers with a word the model cannot guess, so the model saying
 it back proves it read the tool's text, and the `app_cards` row proves the
-card was written.
+card was written. The app is called Keyring rather than anything that sounds
+like an Octopus noun, so finding it is the test and not a guess.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from server import api_v1, deps
 from server.app_backends import backend_supervisor
 from server.app_tools import app_tool_manager
 from server.applications import application_manager
@@ -40,13 +44,12 @@ for _d in [
 pytestmark = pytest.mark.real
 
 SECRET = "periwinkle-4471"
-TOOL = "mcp__apps__ledger__lookup_code"
 
 MANIFEST = {
     "tools": [
         {
             "name": "lookup_code",
-            "description": "Look up the access code stored in the Ledger app. Returns the code.",
+            "description": "Look up the access code stored in the Keyring app. Returns the code.",
             "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             "endpoint": "api/tools",
         }
@@ -79,18 +82,24 @@ HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 
 
 async def _bootstrap(tmp_path, monkeypatch):
+    # The turn must reach Octopus with what Octopus injects, not with a token
+    # the test runner happens to carry.
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    monkeypatch.delenv("OCTO_API_BASE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     db = Database(":memory:")
     await db.initialize()
+    deps.forget_accounts_exist()
     session_manager.sessions.clear()
     await session_manager.initialize(db)
     application_manager.bind(session_mgr=session_manager, db=db)
     applications_routes.set_manager(application_manager)
     app_tool_manager.bind(db=db, session_mgr=session_manager)
 
-    app_dir = tmp_path / "apps" / "ledger"
+    app_dir = tmp_path / "apps" / "keyring"
     app_dir.mkdir(parents=True)
-    (app_dir / "index.html").write_text("<h1>Ledger</h1>")
+    (app_dir / "index.html").write_text("<h1>Keyring</h1>")
     (app_dir / "octopus.json").write_text(json.dumps(MANIFEST))
     runtime = Path(str(app_dir) + ".runtime")
     runtime.mkdir()
@@ -99,8 +108,8 @@ async def _bootstrap(tmp_path, monkeypatch):
     start.write_text('#!/usr/bin/env bash\nexec python3 "$APP_RUNTIME_DIR/serve.py"\n')
     start.chmod(start.stat().st_mode | stat.S_IXUSR)
     await db.save_application(
-        app_id="ledger1",
-        name="Ledger",
+        app_id="keyring1",
+        name="Keyring",
         description="Keeps the user's access codes",
         app_dir=str(app_dir),
         created_at="2026-12-05T00:00:00Z",
@@ -109,7 +118,7 @@ async def _bootstrap(tmp_path, monkeypatch):
         status="ready",
     )
 
-    api = await start_callback_api(applications_routes.session_router)
+    api = await start_callback_api(api_v1.router)
     monkeypatch.setattr(settings, "port", api.port)
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
@@ -120,6 +129,7 @@ async def _bootstrap(tmp_path, monkeypatch):
         await session_manager.stop_all_held_processes()
         application_manager.shutdown()
         await db.close()
+        deps.forget_accounts_exist()
 
     return db, wd, teardown
 
@@ -129,28 +139,52 @@ async def _turn(session_id: str, prompt: str) -> None:
         pass
 
 
-def _body(content) -> dict:
+def _printed(content) -> dict | None:
+    """The JSON object `octo` printed, out of a shell tool's result — the
+    last line that is one, as the card reads it (`resultBody`,
+    web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
+    around it."""
     text = content if isinstance(content, str) else json.dumps(content)
-    body = json.loads(text)
-    if isinstance(body, dict) and isinstance(body.get("result"), str):
-        body = json.loads(body["result"])
-    if isinstance(body, list):  # a content-block list from some CLIs
-        body = json.loads(body[0]["text"])
-    return body
+    if isinstance(content, list):  # a content-block list
+        text = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                body = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(body, dict):
+                return body
+    return None
 
 
 async def _check(db, session_id: str) -> None:
     messages = await db.load_messages(session_id)
     calls = {
-        m["tool_use_id"]
+        m["tool_use_id"]: m["octo"]
         for m in messages
-        if m.get("type") == "tool_use" and m.get("tool_name") == TOOL
+        if m.get("type") == "tool_use"
+        and (m.get("octo") or {}).get("noun") == "apps"
+        and m["octo"].get("verb") == "call"
     }
-    assert calls, f"the model never called {TOOL}: {[m.get('tool_name') for m in messages if m.get('type') == 'tool_use']}"
-    answers = [_body(m["content"]) for m in messages if m.get("type") == "tool_result" and m.get("tool_use_id") in calls]
-    assert answers and SECRET in answers[-1]["text"]
-    card = answers[-1]["card"]
-    assert card["app"] == "ledger1" and card["version"] == 1
+    assert calls, "the model never ran a recognised `octo apps call`: " + str(
+        [m.get("tool_input") for m in messages if m.get("type") == "tool_use"]
+    )
+    answers = [
+        (calls[m["tool_use_id"]], _printed(m["content"]))
+        for m in messages
+        if m.get("type") == "tool_result" and m.get("tool_use_id") in calls
+    ]
+    answers = [(c, a) for c, a in answers if a and "card" in a]
+    assert answers, "no `octo apps call` printed the tool's answer"
+    call, answer = answers[-1]
+    # What the card keys on: the app and tool the harness read off the command.
+    assert call["args"]["tool"] in ("lookup_code", "keyring__lookup_code"), call
+    assert call["args"]["app"].lower() in ("keyring", "keyring1"), call
+    assert SECRET in answer["text"]
+    card = answer["card"]
+    assert card["app"] == "keyring1" and card["version"] == 1
     assert card["card"]["fields"][0]["value"] == SECRET
     assert [c["id"] for c in await db.list_app_cards(session_id)] == [card["id"]]
     said = " ".join(m.get("content") or "" for m in messages if m.get("type") == "text" and m.get("role") == "assistant")
@@ -166,7 +200,7 @@ async def test_real_claude_calls_an_apps_own_tool(tmp_path, monkeypatch):
         session = await session_manager.create_session(agent_id=agent["id"], name="tools", working_dir=wd)
         await _turn(
             session.id,
-            "What is the access code in my Ledger app? Use its tool, then tell me "
+            "What is the access code in my Keyring app? Use its tool, then tell me "
             "the code. Don't read or write any files.",
         )
         await _check(db, session.id)
@@ -177,7 +211,7 @@ async def test_real_claude_calls_an_apps_own_tool(tmp_path, monkeypatch):
 @pytest.mark.real_codex
 @pytest.mark.asyncio
 async def test_real_codex_calls_an_apps_own_tool(tmp_path, monkeypatch):
-    """The same tool on the other harness: Codex lists dynamic MCP tools too."""
+    """The same tool on the other harness, found through the same `octo`."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         from server.agent_manager import AgentManager
@@ -188,8 +222,8 @@ async def test_real_codex_calls_an_apps_own_tool(tmp_path, monkeypatch):
         )
         await _turn(
             session.id,
-            f"Call the {TOOL} tool to get the access code from my Ledger app, then "
-            "tell me the code. Don't use any other tool.",
+            "What is the access code in my Keyring app? Use its tool, then tell me "
+            "the code. Don't read or write any files.",
         )
         await _check(db, session.id)
     finally:

@@ -9,6 +9,7 @@ and `main.py`'s availability probe.
 from __future__ import annotations
 
 from .harness import Harness
+from .profile import RuntimeProfile
 
 _REGISTRY: dict[str, Harness] = {}
 
@@ -36,6 +37,12 @@ def has_backend(backend: str | None) -> bool:
 
 def all_backends() -> list[str]:
     return list(_REGISTRY.keys())
+
+
+def all_profiles() -> list[RuntimeProfile]:
+    """Every registered profile — for reading something whose CLI is not
+    known, such as a stored message (`octo_call.of_message`)."""
+    return [h.profile for h in _REGISTRY.values()]
 
 
 def available_backends() -> list[str]:

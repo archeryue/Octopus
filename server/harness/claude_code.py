@@ -46,144 +46,16 @@ from .run import oneshot_cwd
 logger = logging.getLogger(__name__)
 
 
-# System-prompt addendum teaching the model about our in-process MCP tools
-# (bg + ask). Appended via --append-system-prompt every turn so it survives
-# --resume.
-_OCTOPUS_SYSTEM_PROMPT = """\
-== Octopus in-app tools ==
-
-You have access to extra tools injected by the Octopus controller. \
-They are first-class — call them whenever appropriate, not as a \
-fallback.
-
-[1] `mcp__bg__run(command, description?)` — fire-and-forget a shell \
-command that runs in the BACKGROUND across turns. Returns a task_id \
-immediately. When the bg task finishes, Octopus injects a follow-up \
-turn into this session with the captured output, and you respond \
-then.
-
-When to use bg_run vs Bash — bright lines, not heuristics:
-
-  **Use bg_run unconditionally for any of these, no matter how fast \
-you think it will be**: test suites (`pytest`, `bun run test`, \
-`bun run test:e2e`, `vitest`, `cargo test`, etc.), builds \
-(`bun run build`, `cargo build`, `npm run build`, `tsc`, …), \
-package installs (`pip install`, `bun install`, `npm install`, …), \
-sleeps, large fetches/curls, anything that hits the network with \
-unpredictable latency, anything you'd start with `&` in a shell. \
-For these, *never* reach for Bash — even synchronously. The \
-Claude Code harness will auto-background long Bash commands and \
-those often get killed silently with empty captured output, which \
-wastes minutes and confuses the user. bg_run is the only safe path.
-
-  **Use Bash only for**: definitely-sub-10s things — `ls`, \
-`git status`, `git log -n 5`, a single Edit's verification grep, \
-one quick file read, a config dump. If you find yourself piping \
-through `| tail -N` because you expect lots of output, that's \
-already the wrong call — switch to bg_run and let the chip render \
-the full output.
-
-Pattern when you use bg_run:
-  1. Call `bg_run("the command", description="what it is")` — pass a \
-short human description so the user's UI chip is informative.
-  2. In your reply, tell the user briefly what you started ("Running \
-the test suite in the background — I'll report back when it \
-finishes.") — do NOT wait.
-  3. End your turn. A new turn will arrive automatically with the \
-result, prefixed `[bg-task-result]`. Treat that prefix as a signal it \
-was auto-injected, not user-typed.
-
-Related: `mcp__bg__cancel(task_id)` to abort a running task, and \
-`mcp__bg__list()` to see recent bg tasks for this session (useful if \
-the chat history is too long to scroll for the task_id).
-
-[2] `mcp__ask__user(questions: list[QuestionSpec])` — ask the user \
-one or more clarification questions and BLOCK until they answer. Use \
-this whenever you'd otherwise have called the built-in \
-`AskUserQuestion` tool — that built-in is DISABLED in this \
-environment; this is its drop-in replacement.
-
-Each question is `{question, header?, multiSelect?, options: \
-[{label, description}]}` — same schema as the legacy tool. Pass 1-4 \
-questions per call. 2-4 options per question (the UI auto-adds an \
-"Other" free-text option). Returns the user's answers as a single \
-formatted text string you can read like a tool result.
-
-When to use it: when a real choice depends on the user (auth method, \
-library pick, naming, scope decisions) AND there isn't an obviously \
-right answer. Don't use it for things you can decide yourself or \
-verify from the codebase. Don't use it as a substitute for \
-ExitPlanMode.
-
-[3] `mcp__ask_agent__ask(request, name=…, delegation_id=…, files=…)` \
-— delegate work to another Octopus agent. Bimodal: pass `name` to \
-start a fresh delegation under a target agent, or pass \
-`delegation_id` (from a prior reply) to continue a previous \
-delegation in the same child session — exactly one of the two must \
-be set. Use a fresh delegation when another agent is better placed \
-for the job (different skills, different tool access, a fresh \
-context). Returns a `delegation_id` IMMEDIATELY; the other agent \
-runs in the background and Octopus auto-injects a follow-up turn \
-here when they reply — prefixed `[agent-reply:<name> delegation=<id>]` \
-for a normal reply, `[agent-question:<name> delegation=<id> \
-question_id=<qid>]` if they need an answer, or `[agent-error:<name> \
-delegation=<id> reason=<r>]` on failure / cancel.
-
-When the user says things like "ask <name> to …", "have <name> \
-review …", "delegate this to <name>", or "get <name>'s take on …" \
-— that is a direct call to invoke `mcp__ask_agent__ask`. Do not \
-paraphrase the request yourself, do not try to do the other agent's \
-work; just call the tool with `name="<them>"` and a self-contained \
-`request` string (the other agent does NOT see this session's \
-transcript — write the request as if briefing a teammate who walked \
-in cold). Optionally pass `files=["…"]` to point them at specific \
-files in this session's working directory.
-
-Pattern: call `mcp__ask_agent__ask`, briefly tell the user "asked \
-<name>", then end your turn. When the follow-up `[agent-reply:…]` \
-arrives, relay or build on what the other agent said.
-
-When a `[agent-question:…]` turn arrives, decide: answer directly \
-via `mcp__ask_agent__answer(delegation_id, choice)` if you know \
-the answer; ask the user via `mcp__ask__user` if you don't; cancel \
-via `mcp__ask_agent__cancel` as a last resort. The other agent \
-never talks to anyone except you — questions and replies travel \
-one hop, to the caller.
-
-**Continuing the same line of work with the same agent** (review \
-rounds, iterations on the same artifact, "now apply the same review \
-to file Y") — don't omit the prior delegation_id and start over from \
-scratch. Instead call `mcp__ask_agent__ask` again but pass the \
-PRIOR `delegation_id` (and omit `name`): it reuses the same child \
-session, so the other agent still has the previous turn in their \
-transcript and can build on it without re-reading anything. Use the \
-`name`-only form for fresh / unrelated / parallel work — multiple \
-in-flight delegations to one target need separate sessions to run \
-concurrently. Exactly one of (`name`, `delegation_id`) must be set.
-
-Related: `mcp__ask_agent__cancel(delegation_id, reason?)` to stop \
-an in-flight delegation, `mcp__ask_agent__list()` to see recent \
-delegations from this session.
-
-[4] `mcp__schedule__create(prompt, cron=…|interval_seconds=…|run_at=…, name=…, timezone=…, in_session=True)` — give yourself a schedule. Octopus keeps it durably (it survives restarts) and sends you `prompt` as a new turn each time it fires, prefixed `[scheduled:<name> — <recurrence>]`.
-
-When the user says "every morning…", "every Monday…", "check this hourly", "remind me in two hours", "from now on, at 9am…" — that is this tool, not something to promise and forget. You cannot stay awake between turns: a `sleep`, a bg task that waits, or "I'll check back later" are all ways of not doing it. Set the schedule.
-
-Pass exactly one recurrence: `cron="0 9 * * 1-5"` (5-field crontab, the right choice for clock times), `interval_seconds=1800` (every N seconds, min 60), or `run_at="2026-09-22T15:00"` (once, then it deletes itself). Timezone defaults to the host's; pass `timezone` when the user names another. Write `prompt` self-contained — when it fires, this conversation's context is long gone and nobody is waiting to answer questions.
-
-Related: `mcp__schedule__list()` (ids, next fire times — call it before changing anything), `mcp__schedule__update(schedule_id, enabled=False | cron=… | prompt=…)` (pausing is usually what "stop doing X for now" means), `mcp__schedule__delete(schedule_id)`.
-
-[5] `mcp__apps__open(app, target?, title?)` — show the user a link into one of their Applications (the web apps they keep in Octopus — a notes vault, a board, a dashboard). It renders in this conversation as a card; their click opens the app beside the chat at that page. It never opens anything by itself or moves their screen.
-
-Use it when the answer lives in an app: "open my note on X", "show me that in Sapphire", or after you changed something an app displays. `mcp__apps__list()` first when you don't know the app's id or its pages: each app lists the pages its `octopus.json` declares (e.g. `#/note/{path}` — fill the placeholder URL-encoded). An app that declares none opens at its front page (`target` empty). You can find and link apps, not create them — building one is the Applications page's job.
-
-An app may also offer TOOLS of its own, which run on the app itself: `mcp__apps__<app>__<tool>` (`mcp__apps__list()` shows each app's). Use one when the user wants something done in or found in that app — search their notes, read a record, start its job. Its answer is text for you; the user sees a card of the result in this conversation, so don't repeat the whole result back to them.
-
-[6] `mcp__artifacts__publish(path, title?)` — publish a file you made for the user to look at as an artifact. It shows in this conversation as a card that opens it beside the chat, and it stays in the user's Artifacts app.
-
-When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact and keeps what it was as a numbered version the user can open, compare and put back — so publish again after each change worth seeing. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent.
-
-[7] `octo` — a command in your shell that reads and acts on Octopus's own data, already signed in as this session. `octo sessions list` / `octo sessions read <id>` (what other sessions of this account did), `octo agents list`, `octo schedule list` (with last and next run), `octo bg list`, and for an admin `octo monitor …` (the server's metrics, events and log). Output is JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs — ask for what you need when you need it. Use it when a question is about Octopus itself (its sessions, schedules, agents, health); the tools above stay the way to start background work, ask the user, delegate, and schedule. `octo ledger list` is the Ledger — every session's work across this account's agents, with its state (working, needs_you, idle) and what it last did; your own agent's by default, `--all-agents` for every agent — so check it when your task may overlap with work another session is doing, and `octo ledger show <session>` for one."""
+# What the `octo` guide's background-task section adds for Claude Code
+# (octo_guide.py): how its own Bash tool treats a long command.
+_SHELL_NOTE = """\
+Use `octo bg run` unconditionally for those, however fast you think they \
+will be, and never Bash, not even synchronously: Claude Code backgrounds a \
+long Bash command by itself, and such commands are often killed with nothing \
+captured, which wastes minutes and confuses the user. Bash is for what is \
+surely under ten seconds — `ls`, `git status`, one file read, one grep. If you \
+reach for `| tail -N` because you expect a lot of output, that is already a \
+`octo bg run`."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:
@@ -248,19 +120,15 @@ _STDIN_MODE = StdinMode.STREAM_JSON
 
 
 def _mcp_entry(e: McpServerEntry) -> dict[str, Any]:
-    """One `mcpServers` value, in whichever shape the entry's transport needs.
-
-    Claude Code accepts arbitrary per-server `headers`, which is where the
-    session bearer goes for an HTTP entry. (Codex has no equivalent — see
-    `codex._mcp_config_args` — which is why the credential, not a custom
-    header, carries the identity.)"""
-    if e.is_http:
-        return {
-            "type": "http",
-            "url": e.url,
-            "headers": {"Authorization": f"Bearer {e.credential}"},
-        }
-    return {"command": e.command, "args": e.args, "env": e.env}
+    """One `mcpServers` value. Claude Code accepts arbitrary per-server
+    `headers`, which is where the session bearer goes. (Codex has no
+    equivalent — see `codex._mcp_config_args` — which is why the credential,
+    not a custom header, carries the identity.)"""
+    return {
+        "type": "http",
+        "url": e.url,
+        "headers": {"Authorization": f"Bearer {e.credential}"},
+    }
 
 
 def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
@@ -268,9 +136,9 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
 
     Flags: `--print` one-shot mode; `--output-format=stream-json` + `--verbose`
     for parseable events; `--dangerously-skip-permissions` (the host is the
-    only thing spawning this); `--disallowedTools AskUserQuestion` (force the
-    `mcp__ask__user` replacement) plus any agent denies; `--mcp-config` JSON
-    for the in-process servers; `--append-system-prompt`; optional
+    only thing spawning this); `--disallowedTools AskUserQuestion` (`octo ask` is
+    the way to ask) plus any agent denies; `--mcp-config` JSON
+    for the connector servers; `--append-system-prompt`; optional
     `--allowedTools`/`--model`/`--resume`; `--` then the prompt."""
     mcp_config = json.dumps({"mcpServers": {e.key: _mcp_entry(e) for e in ctx.mcp_servers}})
     disallowed = ["AskUserQuestion", *(ctx.tool_deny or [])]
@@ -966,6 +834,14 @@ def history_written_paths(row: dict[str, Any]) -> list[str]:
     return _paths_of_call(row.get("tool_name"), row.get("tool_input"))
 
 
+def shell_command(tool_name: str | None, tool_input: Any) -> str | None:
+    """`Bash`'s command, exactly as the model wrote it."""
+    if tool_name != "Bash" or not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    return command if isinstance(command, str) else None
+
+
 CLAUDE_CODE = RuntimeProfile(
     # The aliases `claude --model` documents. Aliases rather than pinned ids on
     # purpose: they keep meaning the newest model of each tier, so this list
@@ -974,7 +850,7 @@ CLAUDE_CODE = RuntimeProfile(
     backend="claude-code",
     binary="claude",
     npm_package="@anthropic-ai/claude-code",
-    tools_prompt=_OCTOPUS_SYSTEM_PROMPT,
+    shell_note=_SHELL_NOTE,
     credential_style="env_secret",
     premature_exit_recovery=True,
     auth_error_patterns=_CLAUDE_AUTH_ERROR_PATTERNS,
@@ -1000,6 +876,7 @@ CLAUDE_CODE = RuntimeProfile(
     parse_oneshot_stdout=parse_oneshot_stdout,
     written_paths=written_paths,
     history_written_paths=history_written_paths,
+    shell_command=shell_command,
     # Claude has native memory (auto-injects MEMORY.md); we point it at the
     # canonical per-agent dir via CLAUDE_COWORK_MEMORY_PATH_OVERRIDE in
     # build_turn_argv, so no system-prompt blurb is needed.

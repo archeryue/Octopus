@@ -50,7 +50,7 @@ async def _drain(backend, timeout: float = 150.0) -> list[HarnessEvent]:
 
 @pytest.mark.asyncio
 async def test_real_text_then_result(tmp_path):
-    backend = _codex_run(session_id="rt", mcp_servers=[])
+    backend = _codex_run(session_id="rt", capabilities=[])
     await backend.start("Reply with exactly: PONG. Do not use any tools.", str(tmp_path))
     try:
         events = await _drain(backend)
@@ -71,7 +71,7 @@ async def test_real_text_then_result(tmp_path):
 
 @pytest.mark.asyncio
 async def test_real_command_execution(tmp_path):
-    backend = _codex_run(session_id="rc", mcp_servers=[])
+    backend = _codex_run(session_id="rc", capabilities=[])
     await backend.start(
         "Use the shell to run exactly: echo PONG_FROM_CODEX. Then reply: done.",
         str(tmp_path),
@@ -95,7 +95,7 @@ async def test_real_command_execution(tmp_path):
 
 @pytest.mark.asyncio
 async def test_real_resume_across_two_subprocesses(tmp_path):
-    b1 = _codex_run(session_id="r1", mcp_servers=[])
+    b1 = _codex_run(session_id="r1", capabilities=[])
     await b1.start(
         "Remember this exact word for later: MARIGOLD. Reply only with OK.",
         str(tmp_path),
@@ -107,7 +107,7 @@ async def test_real_resume_across_two_subprocesses(tmp_path):
     sid = next(e for e in e1 if e.type == "result").session_id
     assert sid, "turn 1 didn't yield a resumable thread id"
 
-    b2 = _codex_run(session_id="r2", mcp_servers=[])
+    b2 = _codex_run(session_id="r2", capabilities=[])
     await b2.start(
         "What exact word did I ask you to remember? Reply only with that word.",
         str(tmp_path),

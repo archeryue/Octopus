@@ -44,7 +44,7 @@ def _bridge(client, loop):
     """A `cli.Transport` that sends each request through the test's ASGI
     client, on the loop that owns it."""
 
-    def transport(method, url, headers, body):
+    def transport(method, url, headers, body, timeout=None):
         path = url.removeprefix("http://test")
         fut = asyncio.run_coroutine_threadsafe(
             client.request(method, path, headers=headers, content=body), loop
@@ -174,6 +174,18 @@ async def test_schedule_create_update_delete(world, capsys):  # noqa: F811
     )
     assert code == 0, made
     assert made["interval_seconds"] == 7200 and made["origin_session_id"] == world["vera"]["session"].id
+    # In a session that is also the default; `--new-session-each-fire` opts out.
+    code, default, _ = await octo(
+        world, capsys, "schedule", "create", "--prompt", "p", "--every", "2h", token=t,
+    )
+    assert default["origin_session_id"] == world["vera"]["session"].id
+    code, fresh, _ = await octo(
+        world, capsys, "schedule", "create", "--prompt", "p", "--every", "2h",
+        "--new-session-each-fire", token=t,
+    )
+    assert fresh["origin_session_id"] is None
+    for sid in (default["id"], fresh["id"]):
+        await octo(world, capsys, "schedule", "delete", sid, token=t)
     code, changed, _ = await octo(
         world, capsys, "schedule", "update", made["id"], "--cron", "0 9 * * *", "--tz", "UTC",
         "--disable", token=t,

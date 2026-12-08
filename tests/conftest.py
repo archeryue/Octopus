@@ -401,3 +401,23 @@ def mcp_scope(monkeypatch):
 
     yield Control()
     reset_current_scope(token)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Stop every aiosqlite worker thread a test left running.
+
+    Each `aiosqlite.Connection` runs its statements on a non-daemon thread
+    that ends only when the connection is closed. A test that fails before its
+    `db.close()` — inside `Database.initialize()`, say — leaves that thread
+    alive, and the interpreter then waits for it forever after the summary is
+    printed: the run reports its failures and never exits, until something
+    kills it from outside. That cost a 30-minute timeout on 2026-12-08. The
+    failure is still reported; this only lets the process end.
+    """
+    import gc
+
+    import aiosqlite
+
+    for obj in gc.get_objects():
+        if isinstance(obj, aiosqlite.Connection) and obj._thread.is_alive():
+            obj.stop()

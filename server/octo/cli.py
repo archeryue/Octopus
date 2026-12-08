@@ -35,11 +35,14 @@ EXIT_FORBIDDEN = 4
 EXIT_UNREACHABLE = 5
 
 TIMEOUT_SECONDS = 60.0
+# An app's tool waits for the app's backend to start (once) and then up to
+# 60 s for the tool itself (`app_tools.CALL_TIMEOUT`); this is that, with room.
+APP_TOOL_TIMEOUT_SECONDS = 150.0
 # `--all` follows the cursor this many pages at most (200 items each).
 MAX_PAGES = 100
 
-# (status, body) for (method, url, headers, body).
-Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
+# (status, body) for (method, url, headers, body, timeout=seconds).
+Transport = Callable[..., tuple[int, bytes]]
 
 
 class Unreachable(Exception):
@@ -64,11 +67,15 @@ class ApiError(Exception):
 
 
 def urllib_transport(
-    method: str, url: str, headers: dict[str, str], body: bytes | None
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes | None,
+    timeout: float = TIMEOUT_SECONDS,
 ) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -137,6 +144,7 @@ class Client:
         params: dict[str, Any] | None = None,
         body: Any = None,
         auth: bool = True,
+        timeout: float = TIMEOUT_SECONDS,
     ) -> Any:
         if not self.target.base:
             raise ApiError(
@@ -163,7 +171,7 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        status, raw = self.transport(method, url, headers, data)
+        status, raw = self.transport(method, url, headers, data, timeout=timeout)
         if status == 204 or not raw:
             if status >= 400:
                 raise ApiError(status, f"HTTP {status}")
@@ -552,6 +560,187 @@ def cmd_bg_cancel(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+DELEGATION_COLS = ("delegation_id", "target_agent_name", "state", "created_at", "finished_at", "request")
+ARTIFACT_COLS = ("id", "title", "kind", "path", "version", "exists", "updated_at")
+APP_COLS = ("id", "name", "status", "description")
+APP_TOOL_COLS = ("name", "qualified", "description")
+
+
+def cmd_agents_ask(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {
+        "agent": args.agent,
+        "request": args.request,
+        "files": args.file or None,
+        "session": args.session,
+    }
+    out.emit(c.call("POST", "/api/v1/delegations", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_delegations_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {"session": args.session, "limit": args.limit, "cursor": args.cursor}
+    out.emit(c.pages("/api/v1/delegations", params, args.all), paged(DELEGATION_COLS))
+    return EXIT_OK
+
+
+def cmd_delegations_show(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get(f"/api/v1/delegations/{_q(args.delegation)}"))
+    return EXIT_OK
+
+
+def cmd_delegations_follow_up(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(
+        c.call(
+            "POST",
+            f"/api/v1/delegations/{_q(args.delegation)}/follow-up",
+            body={"request": args.request},
+        )
+    )
+    return EXIT_OK
+
+
+def cmd_delegations_cancel(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {"reason": args.reason} if args.reason else {}
+    out.emit(c.call("POST", f"/api/v1/delegations/{_q(args.delegation)}/cancel", body=body))
+    return EXIT_OK
+
+
+def cmd_delegations_answer(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(
+        c.call(
+            "POST",
+            f"/api/v1/delegations/{_q(args.delegation)}/answer",
+            body={"choice": args.choice},
+        )
+    )
+    return EXIT_OK
+
+
+class _Question(argparse.Action):
+    """`octo ask` builds its questions in command-line order: the first is the
+    positional, each `--question` starts another, and `--option`, `--header`
+    and `--multi` belong to the question before them (the first, until a
+    `--question`)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):  # type: ignore[override]
+        qs: list[dict[str, Any]] = getattr(namespace, "questions", None) or [{"options": []}]
+        if self.dest == "first":
+            qs[0]["question"] = values
+        elif self.dest == "question":
+            qs.append({"question": values, "options": []})
+        elif self.dest == "option":
+            label, _, description = str(values).partition(":")
+            qs[-1]["options"].append({"label": label.strip(), "description": description.strip()})
+        elif self.dest == "header":
+            qs[-1]["header"] = values
+        elif self.dest == "multi":
+            qs[-1]["multiSelect"] = True
+        namespace.questions = qs
+
+
+def cmd_ask(args: argparse.Namespace, c: Client, out: Out) -> int:
+    questions = getattr(args, "questions", None) or []
+    if len(questions) > 4:
+        raise ApiError(0, "At most 4 questions at once.")
+    for i, q in enumerate(questions, start=1):
+        if not (2 <= len(q["options"]) <= 4):
+            raise ApiError(
+                0,
+                f"Question {i} needs 2 to 4 --option \"<label>: <description>\" "
+                "(the form adds an \"Other\" with free text itself).",
+            )
+    body = {"questions": questions, "session": args.session}
+    out.emit(c.call("POST", "/api/v1/questions", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_artifacts_publish(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {"path": args.path, "title": args.title, "session": args.session}
+    out.emit(c.call("POST", "/api/v1/artifacts", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_artifacts_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {
+        "session": args.session,
+        "everywhere": args.everywhere or None,
+        "kind": args.kind,
+        "q": args.q,
+        "limit": args.limit,
+        "cursor": args.cursor,
+    }
+    out.emit(c.pages("/api/v1/artifacts", params, args.all), paged(ARTIFACT_COLS))
+    return EXIT_OK
+
+
+def cmd_artifacts_show(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get(f"/api/v1/artifacts/{_q(args.artifact)}"))
+    return EXIT_OK
+
+
+def _first_line(text: str | None, cap: int) -> str:
+    lines = (text or "").strip().splitlines()
+    return lines[0][:cap] if lines else ""
+
+
+def _render_apps(apps: Any) -> str:
+    blocks = []
+    for a in apps:
+        lines = [f"{a['name']} [{a['id']}] — {a['status']}"]
+        if a.get("description"):
+            lines.append(f"  {_first_line(a['description'], 200)}")
+        for link in a.get("links") or []:
+            lines.append(f"  page: {link['target']}" + (f" — {link['describe']}" if link.get("describe") else ""))
+        for t in a.get("tools") or []:
+            lines.append(f"  tool: {t['name']} — {_first_line(t.get('description'), 160)}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) or "(no apps)"
+
+
+def cmd_apps_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get("/api/v1/apps"), _render_apps)
+    return EXIT_OK
+
+
+def cmd_apps_tools(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get(f"/api/v1/apps/{_q(args.app)}/tools"), lambda d: table(d, APP_TOOL_COLS))
+    return EXIT_OK
+
+
+def cmd_apps_open(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {"target": args.target or "", "title": args.title}
+    out.emit(
+        c.call(
+            "POST",
+            f"/api/v1/apps/{_q(args.app)}/open",
+            body={k: v for k, v in body.items() if v is not None},
+        )
+    )
+    return EXIT_OK
+
+
+def cmd_apps_call(args: argparse.Namespace, c: Client, out: Out) -> int:
+    try:
+        arguments = json.loads(args.json) if args.json else {}
+    except ValueError as e:
+        raise ApiError(0, f"--json is not JSON: {e}") from None
+    if not isinstance(arguments, dict):
+        raise ApiError(0, "--json must be an object: the tool's arguments by name.")
+    body: dict[str, Any] = {"arguments": arguments}
+    if args.session:
+        body["session"] = args.session
+    out.emit(
+        c.call(
+            "POST",
+            f"/api/v1/apps/{_q(args.app)}/tools/{_q(args.tool)}",
+            body=body,
+            timeout=APP_TOOL_TIMEOUT_SECONDS,
+        ),
+        lambda d: d.get("text") or "",
+    )
+    return EXIT_OK
+
+
 def cmd_monitor_server(args: argparse.Namespace, c: Client, out: Out) -> int:
     out.emit(c.get("/api/v1/monitor/server"))
     return EXIT_OK
@@ -706,6 +895,100 @@ def build_parser() -> argparse.ArgumentParser:
     _paging(p)
     p = leaf(v, "show", cmd_agents_show, "One agent in full")
     p.add_argument("agent", help="An id or an exact name")
+    p = leaf(
+        v,
+        "ask",
+        cmd_agents_ask,
+        "Delegate to another agent. Returns at once; the reply arrives as a new turn "
+        "starting [agent-reply:<agent> delegation=<id>]",
+    )
+    p.add_argument("agent", help="The agent's exact name")
+    p.add_argument("request", help="Self-contained: the other agent never sees this conversation")
+    p.add_argument("--file", action="append", help="A file in this session's working directory (repeatable)")
+    p.add_argument("--session", help="The asking session (inside a session: its own, the default)")
+
+    v = noun("delegations", "Work this session asked other agents to do (octo agents ask)")
+    p = leaf(v, "list", cmd_delegations_list, "A session's delegations, newest first")
+    p.add_argument("--session", help="Inside a session: its own, the default")
+    _paging(p)
+    p = leaf(v, "show", cmd_delegations_show, "One delegation")
+    p.add_argument("delegation")
+    p = leaf(
+        v,
+        "follow-up",
+        cmd_delegations_follow_up,
+        "Continue a delegation in the same child session; they keep the earlier rounds",
+    )
+    p.add_argument("delegation")
+    p.add_argument("request")
+    p = leaf(v, "cancel", cmd_delegations_cancel, "Stop a delegation in flight")
+    p.add_argument("delegation")
+    p.add_argument("--reason")
+    p = leaf(
+        v,
+        "answer",
+        cmd_delegations_answer,
+        "Answer the question an [agent-question:…] turn brought, with one option's label",
+    )
+    p.add_argument("delegation")
+    p.add_argument("choice")
+
+    p = leaf(
+        nouns,
+        "ask",
+        cmd_ask,
+        "Ask the user. Returns at once; end your turn — the answer arrives as a new turn "
+        "starting [user-answer question=<id>]",
+    )
+    p.add_argument("first", metavar="question", action=_Question, help="The (first) question")
+    p.add_argument(
+        "--option", action=_Question, metavar='"LABEL: DESCRIPTION"',
+        help="An answer to offer, 2 to 4 per question (the form adds Other)",
+    )
+    p.add_argument("--header", action=_Question, help="A short tag shown above the question (≤40)")
+    p.add_argument("--multi", action=_Question, nargs=0, help="More than one option may be chosen")
+    p.add_argument("--question", action=_Question, help="Another question; up to 4 in all")
+    p.add_argument("--session", help="Whose person (inside a session: its own, the default)")
+
+    v = noun("artifacts", "Files published for the user to look at, kept in their Artifacts app")
+    p = leaf(
+        v,
+        "publish",
+        cmd_artifacts_publish,
+        "Publish a file from this session's working directory; it shows as a card. "
+        "Publishing the same path again keeps a new version",
+    )
+    p.add_argument("path", help="Relative to the working directory, or absolute inside it")
+    p.add_argument("--title", help="What the user sees it called (default: the file's name)")
+    p.add_argument("--session", help="Inside a session: its own, the default")
+    p = leaf(v, "list", cmd_artifacts_list, "Artifacts, newest first (inside a session: its own)")
+    where = p.add_mutually_exclusive_group()
+    where.add_argument("--session", help="This conversation's")
+    where.add_argument("--everywhere", action="store_true", help="Every conversation's")
+    p.add_argument("--kind", help="markdown, code, text, image, pdf, html, table, file")
+    p.add_argument("--q", help="Words in the title or path")
+    _paging(p)
+    p = leaf(v, "show", cmd_artifacts_show, "One artifact")
+    p.add_argument("artifact")
+
+    v = noun("apps", "The user's Applications: link to a page in one, or run one of its tools")
+    leaf(v, "list", cmd_apps_list, "Each app, the pages it declares and the tools it offers")
+    p = leaf(v, "tools", cmd_apps_tools, "One app's tools, each with its input schema")
+    p.add_argument("app", help="An id or the app's name")
+    p = leaf(
+        v,
+        "open",
+        cmd_apps_open,
+        "Show the user a link card to a page in an app; their click opens it beside the chat",
+    )
+    p.add_argument("app", help="An id or the app's name")
+    p.add_argument("target", nargs="?", default="", help="The page, e.g. '#/note/inbox%%2Ftoday.md'; empty for the front page")
+    p.add_argument("--title", help="What the card says (default: the app's name)")
+    p = leaf(v, "call", cmd_apps_call, "Run one of an app's tools; the user sees its card")
+    p.add_argument("app", help="An id or the app's name")
+    p.add_argument("tool", help="The tool's name, from `octo apps tools <app>`")
+    p.add_argument("--json", help="The arguments, a JSON object matching the tool's input schema")
+    p.add_argument("--session", help="Inside a session: its own, the default")
 
     v = noun("sessions", "Sessions and their transcripts")
     p = leaf(v, "list", cmd_sessions_list, "List sessions, newest first")
@@ -776,7 +1059,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--agent", help="Whose schedule (inside a session: its own agent, the default)")
     _schedule_recurrence(p)
     where = p.add_mutually_exclusive_group()
-    where.add_argument("--in-session", action="store_true", help="Fires land in this session (inside a session)")
+    where.add_argument(
+        "--in-session",
+        dest="in_session",
+        action="store_const",
+        const=True,
+        help="Fires land in this session (the default inside a session)",
+    )
+    where.add_argument(
+        "--new-session-each-fire",
+        dest="in_session",
+        action="store_const",
+        const=False,
+        help="Each fire gets a fresh session (the default outside one)",
+    )
     where.add_argument("--session", help="Fires land in this session of the agent's")
     p = leaf(v, "update", cmd_schedule_update, "Change a schedule; a new recurrence replaces the old one")
     p.add_argument("schedule")
@@ -838,8 +1134,52 @@ def build_parser() -> argparse.ArgumentParser:
     return root
 
 
+# `octo bg run`'s own options; every other word after `run` is the command's.
+_BG_RUN_OPTIONS = ("--description", "--session")
+
+
+def prepare_argv(argv: Sequence[str]) -> list[str]:
+    """`argv` as the parser should read it.
+
+    `octo bg run pytest -q tests/ --description suite` means the command
+    `pytest -q tests/`: a command's own options are the command's, not `octo`'s,
+    and asking for quotes around it only turns a natural call into a usage
+    error. So for `bg run`, `--description` and `--session` (with their values)
+    are lifted out wherever they stand and the rest, in order, is the command,
+    after a `--`. An explicit `--`, or help asked for first, is left alone.
+    """
+    argv = list(argv)
+    i = 0
+    while i < len(argv) and argv[i].startswith("-"):  # `octo`'s own: --human, --base X
+        i += 1 if argv[i] == "--human" or "=" in argv[i] else 2
+    if argv[i : i + 2] != ["bg", "run"]:
+        return argv
+    head, rest = argv[: i + 2], argv[i + 2 :]
+    if "--" in rest or (rest and rest[0] in ("-h", "--help")):
+        return argv
+    own: list[str] = []
+    command: list[str] = []
+    j = 0
+    while j < len(rest):
+        word = rest[j]
+        if word in _BG_RUN_OPTIONS and j + 1 < len(rest):
+            own += [word, rest[j + 1]]
+            j += 2
+            continue
+        if word.startswith(tuple(f"{o}=" for o in _BG_RUN_OPTIONS)):
+            own.append(word)
+        else:
+            command.append(word)
+        j += 1
+    return head + own + (["--", *command] if command else [])
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    return build_parser().parse_args(prepare_argv(argv))
+
+
 def main(argv: Sequence[str] | None = None, transport: Transport = urllib_transport) -> int:
-    args = build_parser().parse_args(argv)
+    args = parse_args(sys.argv[1:] if argv is None else argv)
     human = bool(getattr(args, "human", False))
     out = Out(human=human)
     client = Client(resolve_target(getattr(args, "base", None)), transport)

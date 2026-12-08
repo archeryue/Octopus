@@ -35,7 +35,7 @@ class AgentSummary(BaseModel):
     description: str = ""
     backend: str
     model: str | None = None
-    mcp_servers: list[str] = []
+    capabilities: list[str] = []
     is_system: bool = False
     archived: bool = False
     pinned: bool = True
@@ -113,9 +113,11 @@ class ScheduleCreate(BaseModel):
     # Fires append into this session (one of the agent's live sessions)
     # instead of a fresh session each time.
     session: str | None = None
-    # A session caller's shorthand for `session` = itself: the fires land in
-    # the conversation the schedule was set up in.
-    in_session: bool = False
+    # Whether the fires land in the calling session itself: the conversation
+    # the schedule was set up in. Unset means yes for a session caller naming
+    # no `session` (schedule-tool.md §5), and no for anyone else; false gives
+    # each fire a fresh session.
+    in_session: bool | None = None
 
 
 class BgTaskSummary(BaseModel):
@@ -247,3 +249,122 @@ class LedgerEvent(BaseModel):
     kind: str
     text: str = ""
     ref: str | None = None
+
+
+# ------------------------------------------------- what `octo` replaced MCP with
+# (octo-cli.md §8). A write that sets turn machinery going answers with a
+# `note`: the one sentence of what happens next that the MCP tool's text used
+# to carry, so a model reading `octo`'s JSON knows to end its turn.
+
+
+class Delegation(BaseModel):
+    delegation_id: str
+    # The same id: a delegation runs in a child session of its own.
+    sub_session_id: str
+    parent_session_id: str
+    target_agent_id: str
+    target_agent_name: str
+    request: str
+    state: str
+    created_at: str
+    finished_at: str | None = None
+    error: str | None = None
+
+
+class DelegationStarted(Delegation):
+    note: str
+
+
+class DelegationStart(BaseModel):
+    agent: str = Field(min_length=1, description="The agent to ask, by name")
+    request: str = Field(min_length=1)
+    files: list[str] | None = None
+    session: str | None = Field(None, description="The asking session; a session's own by default")
+
+
+class DelegationFollowUp(BaseModel):
+    request: str = Field(min_length=1)
+
+
+class DelegationCancel(BaseModel):
+    reason: str | None = None
+
+
+class DelegationAnswer(BaseModel):
+    choice: str = Field(min_length=1)
+
+
+class DelegationAnswered(BaseModel):
+    delegation_id: str
+    question_id: str
+    choice: str
+    ok: bool = True
+
+
+class QuestionOption(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+    description: str = Field("", max_length=1000)
+
+
+class QuestionItem(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    header: str | None = Field(None, max_length=40)
+    multiSelect: bool = False  # noqa: N815 — the name the form and the stored question use
+    # The form always adds an "Other" with free text, so two named options
+    # are the fewest that make a choice.
+    options: list[QuestionOption] = Field(min_length=2, max_length=4)
+
+
+class QuestionAsk(BaseModel):
+    questions: list[QuestionItem] = Field(min_length=1, max_length=4)
+    session: str | None = Field(None, description="Whose person to ask; a session's own by default")
+
+
+class QuestionAsked(BaseModel):
+    question_id: str
+    session_id: str
+    note: str
+
+
+class ArtifactPublishV1(BaseModel):
+    """`octo artifacts publish <path> [--title]` — a file in the session's
+    working directory, for the person to look at."""
+
+    path: str = Field(min_length=1)
+    title: str | None = None
+    #: The session that publishes; a session caller's own by default.
+    session: str | None = None
+
+
+class ArtifactPublishedV1(BaseModel):
+    """The artifact, the link the conversation draws as a card (None when
+    the account's Artifacts app is archived), and a sentence for the agent."""
+
+    artifact: dict[str, Any]
+    link: dict[str, Any] | None = None
+    note: str
+
+
+class AppOpen(BaseModel):
+    """`octo apps open <app> [<target>] [--title]` — a link into one of the
+    account's apps, drawn in the conversation as a card. The app is the
+    path's; an empty body opens its front page."""
+
+    target: str = ""
+    title: str | None = None
+
+
+class AppOpened(BaseModel):
+    """The link Octopus validated — what the card draws, never what the model
+    passed in — and a sentence for the agent."""
+
+    link: dict[str, Any]
+    note: str
+
+
+class AppCall(BaseModel):
+    """`octo apps call <app> <tool> --json '{…}'` — one of an app's tools,
+    run on its backend for the calling session."""
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    session: str | None = None

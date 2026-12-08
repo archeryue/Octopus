@@ -1,6 +1,8 @@
 # The schedule an agent sets for itself
 
-> **Status:** shipped — `mcp__schedule__*` over session-scoped routes: an agent sets, lists, re-times and pauses its own schedules.
+> **Status:** shipped — An agent sets, lists, re-times and pauses its own schedules (now through `octo schedule`; first built as `mcp__schedule__*`).
+
+> **Since octo step 4 (2026-12-08):** the agent reaches this through `octo`, not MCP tools — `octo schedule create|list|update|delete` over `/api/v1/schedules`; fires still land in the asking conversation by default. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
 > **Implementation status: SHIPPED.** `server/mcp_servers/schedule.py`, the
 > session-scoped routes in `server/routers/schedules.py`, the explicit-

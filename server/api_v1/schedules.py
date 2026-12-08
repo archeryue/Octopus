@@ -1,10 +1,10 @@
 """`/api/v1/schedules` — the account's schedules (octo-cli.md §7.1).
 
-The same create / update / delete the SPA's `/api/schedules` and the
-`schedule` MCP namespace use (`routers/schedules.py`), behind one scope check.
-A session reads every schedule of its account and writes only its own
-agent's, which is what `mcp__schedule__*` already allowed it (schedule-tool.md
-§4).
+The same create / update / delete the SPA's `/api/schedules` uses
+(`routers/schedules.py`), behind one scope check. A session reads every
+schedule of its account and writes only its own agent's (schedule-tool.md §4);
+another agent is asked to schedule something through `octo agents ask`
+(octo-cli.md §8.2).
 """
 
 from __future__ import annotations
@@ -91,7 +91,14 @@ async def create_schedule(
         )
     own_agent_only(caller, agent_id)
     origin = req.session
-    if req.in_session:
+    # Inside a session, fires land in that conversation unless it says
+    # otherwise, so the user sees the run where they asked for it
+    # (schedule-tool.md §5). A person or the operator names one, or gets a
+    # fresh session per fire.
+    in_session = req.in_session
+    if in_session is None:
+        in_session = caller.session_id is not None and origin is None
+    if in_session:
         if caller.session_id is None:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,

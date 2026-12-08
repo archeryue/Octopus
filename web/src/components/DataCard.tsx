@@ -15,7 +15,6 @@ import { IconAlertTriangle, IconAppWindow, IconMaximize, IconSend } from "@table
 
 import { primeAppCookie } from "../api/applications";
 import {
-  appToolName,
   appToolOutcome,
   cardRows,
   newest,
@@ -342,10 +341,15 @@ export function DataCard({
 export function AppToolCard({
   sessionId,
   message,
+  app,
+  tool,
   onSend,
 }: {
   sessionId: string;
   message: Message;
+  /** The app and tool the call named (`lib/octoCall.ts`). */
+  app: string;
+  tool: string;
   onSend?: (text: string) => void;
 }) {
   const toolUseId = message.tool_use_id;
@@ -355,8 +359,7 @@ export function AppToolCard({
       : undefined
   );
   const outcome = appToolOutcome(result);
-  const name = appToolName(message.tool_name);
-  const label = name ? name.tool.replace(/_/g, " ") : "app tool";
+  const label = tool.replace(/_/g, " ") || "app tool";
 
   if (outcome.kind === "card") {
     return <DataCard sessionId={sessionId} record={outcome.card} onSend={onSend} />;
@@ -365,7 +368,7 @@ export function AppToolCard({
   if (outcome.kind === "pending") {
     return (
       <div className={cn(FRAME, "border-gray-300")} data-testid="app-data-card-pending">
-        <Header app={null} title={label} subtitle={name ? `${name.app} app` : ""} status={{ label: "Running", tone: "busy" }} />
+        <Header app={null} title={label} subtitle={`${app} app`} status={{ label: "Running", tone: "busy" }} />
       </div>
     );
   }

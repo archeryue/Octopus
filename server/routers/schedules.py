@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from ..auth import verify_token
 from ..deps import ScopeUser, SessionMgr
 from ..models import (
-    AgentScheduleRequest,
     CreateScheduleRequest,
     ScheduleInfo,
     UpdateScheduleRequest,
@@ -25,14 +24,6 @@ from ..sessions import SessionManager
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/schedules", tags=["schedules"])
-
-# Session-scoped schedule routes (`/api/sessions/{sid}/schedules`), the
-# surface the `schedule` MCP server calls from inside a turn
-# (schedule-tool.md §4). Separate router, same module: the scoping rule —
-# an agent sees and touches only its own schedules — is derived from the
-# session, but everything below it is the same create/update/delete code
-# the `/api/schedules` routes use.
-session_router = APIRouter(prefix="/api/sessions", tags=["schedules"])
 
 if TYPE_CHECKING:  # annotations only, so no import cycle at runtime
     from ..database import Database
@@ -295,150 +286,6 @@ async def delete_schedule(
     row = next((r for r in rows if r["id"] == schedule_id), None)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
-    await _get_runner().remove(schedule_id)
-    await _get_db().delete_schedule(schedule_id)
-    await _broadcast_change(user_id)
-
-
-# --------------------------------------------------------------------------- #
-# Session-scoped: an agent's own schedules (schedule-tool.md §4)
-# --------------------------------------------------------------------------- #
-
-
-def _session_agent_id(
-    session_manager: SessionManager, session_id: str, user_id: str | None
-) -> str:
-    """The agent that owns this session — the only agent these routes act for.
-
-    Scoping is derived, never passed: the caller is an MCP shim running inside
-    the turn, and the one thing it can be trusted with is which session it was
-    spawned for. An agent can therefore neither read nor rewrite another
-    agent's schedules through this surface.
-    """
-
-    session = session_manager.get_session(session_id, user_id)
-    if session is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"Session {session_id} not found"
-        )
-    if session.agent_id is None:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Session {session_id} is not bound to an agent",
-        )
-    return session.agent_id
-
-
-async def _owned_row(schedule_id: str, agent_id: str, user_id: str | None) -> dict:
-    # The agent id already came from a session this account owns; the agent
-    # filter is the tighter check, and the account scopes the read itself.
-    rows = await _get_db().load_schedules(user_id)
-    row = next(
-        (r for r in rows if r["id"] == schedule_id and r["agent_id"] == agent_id),
-        None,
-    )
-    if row is None:
-        # Another agent's schedule is reported as missing rather than
-        # forbidden: from inside this session it may as well not exist.
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
-    return row
-
-
-@session_router.get("/{session_id}/schedules", response_model=list[ScheduleInfo])
-async def list_session_schedules(
-    session_manager: SessionMgr,
-    session_id: str,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    agent_id = _session_agent_id(session_manager, session_id, user_id)
-    rows = await _get_db().load_schedules(user_id)
-    return [to_schedule_info(r) for r in rows if r["agent_id"] == agent_id]
-
-
-@session_router.post(
-    "/{session_id}/schedules",
-    response_model=ScheduleInfo,
-    status_code=status.HTTP_201_CREATED,
-)
-async def create_session_schedule(
-    session_manager: SessionMgr,
-    session_id: str,
-    req: AgentScheduleRequest,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """Create a schedule for this session's agent, with the recurrence stated
-    outright (no AI parse). `in_session` decides where the fires land: this
-    conversation, or a throwaway session per fire."""
-    agent_id = _session_agent_id(session_manager, session_id, user_id)
-    try:
-        parsed = build_explicit_schedule(
-            prompt=req.prompt,
-            name=req.name,
-            cron=req.cron,
-            interval_seconds=req.interval_seconds,
-            run_at=req.run_at,
-            tz=req.timezone,
-        )
-    except ScheduleParseError as e:
-        raise HTTPException(422, str(e))
-
-    row = await create_schedule_for_agent(
-        agent_id,
-        parsed.name,
-        parsed.prompt,
-        session_manager=session_manager,
-        interval_seconds=parsed.interval_seconds,
-        cron=parsed.cron,
-        tz=parsed.timezone,
-        recurrence_label=parsed.recurrence_label,
-        run_at=parsed.run_at,
-        origin_session_id=session_id if req.in_session else None, user_id=user_id,
-    )
-    return to_schedule_info(row)
-
-
-@session_router.patch(
-    "/{session_id}/schedules/{schedule_id}", response_model=ScheduleInfo
-)
-async def update_session_schedule(
-    session_manager: SessionMgr,
-    session_id: str,
-    schedule_id: str,
-    req: UpdateScheduleRequest,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    agent_id = _session_agent_id(session_manager, session_id, user_id)
-    existing = await _owned_row(schedule_id, agent_id, user_id)
-    try:
-        updates = schedule_updates(existing, req)
-    except ScheduleParseError as e:
-        raise HTTPException(422, str(e))
-    if not updates:
-        return to_schedule_info(existing)
-
-    await _get_db().update_schedule(schedule_id, **updates)
-    existing.update(updates)
-    await _get_runner().reschedule(existing)
-    await _broadcast_change(user_id)
-    return to_schedule_info(existing)
-
-
-@session_router.delete(
-    "/{session_id}/schedules/{schedule_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def delete_session_schedule(
-    session_manager: SessionMgr,
-    session_id: str,
-    schedule_id: str,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    agent_id = _session_agent_id(session_manager, session_id, user_id)
-    await _owned_row(schedule_id, agent_id, user_id)
     await _get_runner().remove(schedule_id)
     await _get_db().delete_schedule(schedule_id)
     await _broadcast_change(user_id)

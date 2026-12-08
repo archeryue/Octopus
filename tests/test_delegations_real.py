@@ -1,10 +1,10 @@
-"""Real-CLI agent-to-agent delegation tests (agent-collaboration.md §8).
+"""Real-CLI agent-to-agent delegation tests (agent-collaboration.md §8,
+octo-cli.md §8).
 
 Auto-skipped when the relevant binary (`claude` or `codex`) isn't on
 PATH. Each test sets up an in-memory DB, two or more freshly-created
-agents (Octo / Vera / Pete), boots SessionManager + DelegationManager
-without the FastAPI HTTP layer, then exercises a real delegation
-chain end-to-end.
+agents (Octo / Vera / Pete), boots SessionManager + DelegationManager,
+then exercises a real delegation chain end-to-end.
 
 The parent's `start_message` is wrapped so that the
 ``[agent-reply:…]`` / ``[agent-question:…]`` / ``[agent-error:…]``
@@ -14,16 +14,16 @@ parent's reply. This keeps each test to one real LLM call per real
 agent in the chain.
 
 A real FastAPI **is** served for each test, on an ephemeral port that
-`settings.port` is pointed at, carrying the two routers the in-turn MCP
-shims call back into: `questions` (for `mcp__ask__user`) and `delegations`
-(for `mcp__ask_agent__*`). Without it those shims time out — "failed to
-reach Octopus" — and any test whose model actually obeys an instruction to
-call one of them cannot pass. Those routes resolve the
-`session_manager` / `delegation_manager` module globals, so the bootstrap
-re-points the *router modules'* names at this test's own instances
-(monkeypatch, so it's undone per test) rather than binding the process-wide
-singletons — the managers stay per-test-isolated while the HTTP path and the
-test's direct calls still act on the same objects.
+`settings.port` is pointed at, carrying `/api/v1`: an agent delegates,
+asks and schedules with `octo` in its shell (`octo agents ask`, `octo
+ask`, `octo schedule create`), which calls those routes at
+`OCTO_API_BASE`. Without it every `octo` call fails "server unreachable",
+which reads like the model declining to do what it was asked. The routes
+take the session manager as a dependency, overridden with this test's own,
+and the v1 delegations module's `delegation_manager` is re-pointed at this
+test's instance (monkeypatch, so it's undone per test) — the managers stay
+per-test-isolated while the HTTP path and the test's direct calls act on
+the same objects.
 """
 
 from __future__ import annotations
@@ -32,13 +32,17 @@ import asyncio
 import glob
 import os
 
+import httpx
 import pytest
 
+from server import deps
 from server.agent_manager import AgentManager
 from server.config import settings
 from server.database import Database
 from server.delegations import DelegationManager
 from server.deps import get_session_manager
+from server.mcp_identity import mint
+from server.scheduler import ScheduleRunner
 from server.session_manager import SessionManager
 from tests.callback_api import start_callback_api
 
@@ -65,16 +69,21 @@ pytestmark = pytest.mark.real
 
 
 async def _bootstrap(tmp_path, monkeypatch):
-    """Common per-test setup: per-test agents dir, in-memory DB, the
-    SessionManager + DelegationManager **singletons** bound to it (the HTTP
-    routes resolve those, so private instances would leave the MCP shims
-    talking to a different object graph), an AgentManager, a working_dir for
-    the child sessions to inherit, and a live callback API.
+    """Common per-test setup: per-test agents dir, in-memory DB, a
+    SessionManager + DelegationManager bound to it, a schedule runner, an
+    AgentManager, a working_dir for the child sessions to inherit, and a live
+    callback API carrying `/api/v1` pointed at all of them.
 
     Returns `(db, mgr, dm, am, wd, teardown)`; call `await teardown()` in the
-    test's `finally`.
+    test's `finally`. The API's port is `settings.port`.
     """
+    # A turn learns who it is from what Octopus injects, never from a token
+    # the test runner happens to carry.
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    monkeypatch.delenv("OCTO_API_BASE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
+    deps.forget_accounts_exist()
     db = Database(":memory:")
     await db.initialize()
 
@@ -82,24 +91,25 @@ async def _bootstrap(tmp_path, monkeypatch):
     await mgr.initialize(db)
     dm = DelegationManager()
     dm.bind(session_mgr=mgr, db=db)
+    runner = ScheduleRunner(mgr, db)
+    await runner.initialize()
     am = AgentManager(db)
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
 
-    # Point the routes at THIS test's managers, which know about its in-memory
-    # DB. The session manager arrives as a FastAPI dependency (server/deps.py),
-    # so it is overridden per app rather than monkeypatched into each router
-    # module; the delegation manager is still a module global.
-    from server.routers import delegations as delegations_routes
-    from server.routers import questions as questions_routes
+    from server import api_v1
+    from server.api_v1 import delegations as v1_delegations
+    from server.routers import agents as agents_routes
+    from server.routers import schedules as schedules_routes
 
-    monkeypatch.setattr(delegations_routes, "delegation_manager", dm)
+    monkeypatch.setattr(v1_delegations, "delegation_manager", dm)
+    # `/api/v1` resolves an agent named in a request through it.
+    monkeypatch.setattr(agents_routes, "_manager", am)
+    monkeypatch.setattr(schedules_routes, "_db", db)
+    monkeypatch.setattr(schedules_routes, "_runner", runner)
 
-    # Both halves a real tool call needs reachable: the REST routes the shims
-    # post to, and the /mcp/* mounts the CLI itself connects to.
     api = await start_callback_api(
-        delegations_routes.router,
-        questions_routes.router,
+        api_v1.router,
         overrides={get_session_manager: lambda: mgr},
     )
     monkeypatch.setattr(settings, "port", api.port)
@@ -107,13 +117,25 @@ async def _bootstrap(tmp_path, monkeypatch):
     async def teardown() -> None:
         await api.stop()
         dm.shutdown()
+        await runner.shutdown()
         # Release any CLI process a finished turn is holding. Without this each
         # test leaves ~255MB of live `claude` behind for the rest of the run,
         # which is enough to get the suite OOM-killed (inline-steering.md §7).
         await mgr.stop_all_held_processes()
         await db.close()
+        deps.forget_accounts_exist()
 
     return db, mgr, dm, am, wd, teardown
+
+
+async def _octo_calls(db, session_id: str) -> list[tuple[str, str | None]]:
+    """The `octo` calls a session's turns made, as the harness read its shell
+    calls — the same `message.octo` the conversation's cards key on."""
+    return [
+        (m["octo"]["noun"], m["octo"]["verb"])
+        for m in await db.load_messages(session_id)
+        if m.get("type") == "tool_use" and m.get("octo")
+    ]
 
 
 def _intercept_parent_injections(
@@ -202,24 +224,21 @@ async def test_real_two_hop_claude_to_claude(tmp_path, monkeypatch):
 @pytest.mark.real_claude
 @pytest.mark.asyncio
 async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
-    """Real-LLM check that a child's ``ask`` MCP question bubbles up
-    to the parent's session as an injected ``[agent-question:…]`` turn.
+    """A child's `octo ask` question bubbles up to the parent's session as an
+    injected ``[agent-question:…]`` turn; the parent's answer (the
+    `octo delegations answer` path) reaches the child as a
+    ``[user-answer question=…]`` turn, and what the child does with it comes
+    back as the delegation's ``[agent-reply:…]``.
 
-    We can't easily run a *real* answer loop here (the ask MCP server
-    would block on a real long-poll waiting for a FastAPI we don't
-    spin up). Instead we let the model raise the question, capture
-    the inbound injection on the parent side, and then drain the
-    pending question programmatically the same way the route does —
-    that's the answer-path the production code takes."""
+    `octo ask` returns at once and the child ends its turn, so the delegation
+    must stay open across that turn — the answer-as-turn deferral."""
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         octo = await db.get_system_agent(user_id=None)
         assert octo is not None
         # Sonnet, not haiku: the assertion here is about Octopus's routing
-        # (child question → parent injection), and haiku paraphrases the
-        # question instead of calling `mcp__ask__user` often enough that the
-        # test used to skip itself on those runs. The model is a fixture
-        # detail, so pick one that follows the STRICT INSTRUCTION reliably
+        # (child question → parent injection → answer turn), and the model is
+        # a fixture detail, so pick one that follows the instruction reliably
         # and let a genuine routing regression fail loudly.
         await am.create_agent(name="Vera", model="sonnet", backend="claude-code", user_id=None)
         octo_sess = await mgr.create_session(
@@ -227,61 +246,56 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
         )
 
         captured = _intercept_parent_injections(mgr, octo_sess.id)
-        # We don't actually want Vera to wait for an answer (the real
-        # `ask` server's long-poll would hang the test). Force the
-        # pending question to be auto-answered via the manager's
-        # answer path as soon as we detect the question injection.
-        # In production this is what the parent agent does via the
-        # `answer_agent_question` tool.
         rec = await dm.start_delegation(
             parent_session_id=octo_sess.id,
             agent_name="Vera",
             request=(
                 # The request carries a real task, not a bare "ask a
                 # question": asked to perform a context-free instruction an
-                # agent can reasonably refuse it ("there's no underlying
-                # task"), and then the routing under test never runs. The
-                # decision genuinely belongs to a human, so asking is the
-                # correct move rather than an imposed one.
+                # agent can reasonably refuse it, and then the routing under
+                # test never runs. The decision genuinely belongs to a human,
+                # so asking is the correct move rather than an imposed one.
                 "I need a one-line status banner for our CLI and the colour "
                 "is a product decision I can't make for you. Before writing "
-                "anything, invoke the tool named `mcp__ask__user` exactly "
-                "once with this exact `questions` argument: "
-                "[{\"question\": \"which color do you prefer?\", "
-                "\"options\": [{\"label\": \"red\"}, "
-                "{\"label\": \"blue\"}]}]. "
-                "Do not paraphrase the question in prose before calling the "
-                "tool, and do not pick for me — the answer decides what I "
-                "write next."
+                "anything, run exactly this command once:\n"
+                "octo ask \"Which color do you prefer?\" --option \"red: warm\" "
+                "--option \"blue: cool\"\n"
+                "Then end your turn and wait. When the answer arrives, reply "
+                "with just the chosen colour word, in lower case, and nothing "
+                "else."
             ), user_id=None,
         )
 
-        # Wait either for a question injection or a terminal injection;
-        # whichever arrives first is the one to assert on.
         await _wait_for(lambda: bool(captured), timeout=180.0)
         first_prompt = captured[0][1]
-        # The child's question MUST come back as a question injection — that
-        # is the behaviour under test. Anything else (a paraphrase, a plain
-        # reply) is a real failure, not something to skip past.
-        if first_prompt.startswith("[agent-question:Vera "):
-            assert "delegation=" in first_prompt
-            assert "question_id=" in first_prompt
-            # Drain the pending question (mirrors the route).
-            child_sid = rec.delegation_id
-            child = mgr.get_session(child_sid, user_id=None)
-            assert child is not None
-            assert child._pending_questions, "no pending question in queue"
-            qid, _ = next(iter(child._pending_questions.items()))
-            await mgr._deliver_question_answer(
-                child, qid, "red", auto=False
+        if not first_prompt.startswith("[agent-question:Vera "):
+            pytest.fail(
+                "the child's question never reached the parent as an "
+                "[agent-question:Vera …] injection — the caller-chain routing "
+                f"is broken (or the model ignored the instruction). Parent got: "
+                f"{first_prompt[:300]!r}"
             )
-            return
-        pytest.fail(
-            "the child's question never reached the parent as an "
-            "[agent-question:Vera …] injection — the caller-chain routing is "
-            f"broken (or the model ignored a STRICT INSTRUCTION). Parent got: "
-            f"{first_prompt[:300]!r}"
-        )
+        assert f"delegation={rec.delegation_id}" in first_prompt
+        assert "question_id=" in first_prompt
+        assert "octo delegations answer" in first_prompt
+        assert ("ask", None) in await _octo_calls(db, rec.delegation_id)
+        # Still running: the child's turn ended on a question it waits on.
+        assert dm.get_delegation(rec.delegation_id).state == "running"
+
+        # Answer as the parent would, with `octo delegations answer`.
+        await dm.answer_pending_question(rec.delegation_id, "red", user_id=None)
+
+        def _replied() -> bool:
+            return any(p.startswith("[agent-reply:Vera ") for _, p in captured)
+
+        await _wait_for(_replied, timeout=180.0)
+        reply = next(p for _, p in captured if p.startswith("[agent-reply:Vera "))
+        assert "red" in reply.lower(), reply[:500]
+        child_prompts = [
+            m["content"] for m in await db.load_messages(rec.delegation_id)
+            if m.get("role") == "user" and isinstance(m.get("content"), str)
+        ]
+        assert any(c.startswith("[user-answer question=") for c in child_prompts), child_prompts
     finally:
         await teardown()
 
@@ -365,14 +379,14 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
             agent_name="Vera",
             request=(
                 "STRICT INSTRUCTION — two steps, no commentary:\n"
-                "Step 1: invoke the tool `mcp__ask_agent__ask` with "
-                "name=\"Pete\" and request=\"Reply with exactly the "
-                "5 characters HOP-7 and nothing else. No prose.\". "
-                "Do not write any prose before calling the tool.\n"
+                "Step 1: run exactly this command in your shell:\n"
+                "octo agents ask Pete \"Reply with exactly the 5 characters "
+                "HOP-7 and nothing else. No prose.\"\n"
+                "Do not write any prose before running it, then end your turn.\n"
                 "Step 2: when the [agent-reply:Pete ...] follow-up "
                 "turn arrives carrying Pete's text, reply with the "
                 "exact 5-character token HOP-7 — nothing else. Do "
-                "not paraphrase. Do not use any other tools."
+                "not paraphrase. Do not run anything else."
             ), user_id=None,
         )
 
@@ -380,8 +394,8 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
         # Allow generous time but cap so a runaway model doesn't park
         # the test indefinitely.
         #
-        # Vera injects into Octo more than once, by design: `ask_agent` is
-        # asynchronous, so her FIRST turn ends as soon as she's started Pete
+        # Vera injects into Octo more than once, by design: `octo agents ask`
+        # is asynchronous, so her FIRST turn ends as soon as she's started Pete
         # ("Delegation started to Pete … awaiting their reply") and the token
         # can only appear in a LATER turn — the one she takes after Pete's
         # `[agent-reply:Pete …]` lands in her own session. So wait for the
@@ -419,5 +433,86 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
         assert all(
             prompt.startswith("[agent-reply:Vera ") for _, prompt in captured
         ), [p[:120] for _, p in captured]
+        # And Vera reached Pete with `octo agents ask`, read as such.
+        vera_sid = next(r.delegation_id for r in dm._records.values() if r.target_agent_name == "Vera")
+        assert ("agents", "ask") in await _octo_calls(db, vera_sid)
+    finally:
+        await teardown()
+
+
+# ---------------------------------------------------------------------------
+# Scheduling through A2A: an agent schedules only itself
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param("claude-code", marks=pytest.mark.real_claude),
+        pytest.param("codex", marks=pytest.mark.real_codex),
+    ],
+)
+@pytest.mark.asyncio
+async def test_real_an_agent_has_another_schedule_itself_through_a2a(tmp_path, monkeypatch, backend):
+    """A schedule is always its own agent's (octo-cli.md §8.2): to have
+    another agent run something on a schedule, an agent asks it. Octo, a real
+    turn, asks Vera with `octo agents ask`; Vera, a real turn, sets the
+    schedule with `octo schedule create`; it is Vera's, not Octo's. And Octo
+    cannot set one for Vera itself."""
+    db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        model = "sonnet" if backend == "claude-code" else None
+        asker = await am.create_agent(name="Asker", model=model, backend=backend, user_id=None)
+        vera = await am.create_agent(name="Vera", model=model, backend=backend, user_id=None)
+        asker_sess = await mgr.create_session(
+            agent_id=asker["id"], name="asker", working_dir=wd, backend=backend
+        )
+        captured = _intercept_parent_injections(mgr, asker_sess.id)
+
+        # Directly, the asker is refused: Vera's schedules are hers to set.
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{settings.port}", timeout=30) as c:
+            direct = await c.post(
+                "/api/v1/schedules",
+                headers={"Authorization": f"Bearer {mint(asker_sess.id, None, None)}"},
+                json={"agent": "Vera", "prompt": "p", "interval_seconds": 3600},
+            )
+        assert direct.status_code in (403, 404), direct.text
+        assert await db.load_schedules(user_id=None) == []
+
+        async for _event in mgr.send_message(
+            asker_sess.id,
+            "Ask the agent Vera, with exactly one `octo agents ask` command, to "
+            "set herself a recurring schedule with `octo schedule create` that "
+            "runs every 2 hours with the task 'summarise the open issues', and "
+            "to reply DONE once it is set. Don't try to create the schedule "
+            "yourself. Once you've asked, end your turn.",
+        ):
+            pass
+        assert ("agents", "ask") in await _octo_calls(db, asker_sess.id), [
+            (m.get("tool_name"), m.get("tool_input"))
+            for m in await db.load_messages(asker_sess.id) if m.get("type") == "tool_use"
+        ]
+
+        def _replied() -> bool:
+            return any(p.startswith("[agent-reply:Vera ") for _, p in captured)
+
+        try:
+            await _wait_for(_replied, timeout=300.0)
+        except AssertionError:
+            raise AssertionError(
+                f"Vera never replied. Injections: {[p[:200] for _, p in captured]!r}; "
+                f"schedules: {await db.load_schedules(user_id=None)!r}"
+            ) from None
+
+        rows = await db.load_schedules(user_id=None)
+        assert len(rows) == 1, rows
+        row = rows[0]
+        assert row["agent_id"] == vera["id"], "the schedule is not Vera's"
+        assert row["agent_id"] != asker["id"]
+        assert row["interval_seconds"] == 7200, row
+        # Set up in Vera's delegation session, so that is where it fires.
+        vera_sid = next(r.delegation_id for r in dm._records.values() if r.target_agent_name == "Vera")
+        assert row["origin_session_id"] == vera_sid
+        assert ("schedule", "create") in await _octo_calls(db, vera_sid)
     finally:
         await teardown()

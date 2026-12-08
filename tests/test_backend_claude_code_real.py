@@ -168,13 +168,11 @@ async def test_real_tool_use_then_tool_result():
 #
 # Under the VM0-shape backend (--dangerously-skip-permissions + the
 # built-in AUQ disabled via --disallowedTools), AUQ no longer flows
-# through the CLI control protocol. The model uses the
-# `mcp__ask__user` MCP tool instead, which calls back into the
-# Octopus FastAPI process over HTTP. Verifying that round-trip needs
-# a live uvicorn + REST + frontend submission; it's covered by the
-# Playwright e2e (`web/e2e/new-features.spec.ts`), not by a backend
-# unit test. Keeping a unit test here would just mock the entire
-# host out and prove nothing.
+# through the CLI control protocol. The model asks with `octo ask`
+# instead (octo-cli.md §8), which calls `/api/v1/questions` on the
+# Octopus FastAPI process; the answer comes back as a new turn. That
+# round-trip, with a real model, is `tests/test_octo_actions_real.py`;
+# the form itself is the Playwright e2e (`web/e2e/new-features.spec.ts`).
 
 
 # ---------------------------------------------------------------------------

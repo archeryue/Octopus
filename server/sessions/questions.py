@@ -29,13 +29,18 @@ class QuestionsMixin(SessionManagerBase):
         self,
         session_id: str,
         questions: list[dict[str, Any]],
+        *,
+        answer_as_turn: bool = False,
     ) -> str | None:
-        """Called by the ask MCP server (via REST) when the model invokes
-        `mcp__ask__user`. Generates a question_id, records the pending
-        question, broadcasts the `question_request` WS event so the
-        frontend renders the form, and schedules the auto-answer
-        timeout. Returns the question_id (which the MCP server then
-        passes to the long-poll endpoint).
+        """Record a question for the session's person: generates a
+        question_id, records the pending question, broadcasts the
+        `question_request` WS event so the frontend renders the form, and
+        schedules the auto-answer timeout. Returns the question_id.
+
+        `answer_as_turn` is an agent's own question (`octo ask`, octo-cli.md
+        §8.3): its answer starts a new turn. Otherwise something waits for the
+        answer inside its own call (`wait_for_question_answer`), as a
+        connector action's confirmation does.
         """
         session = self.sessions.get(session_id)
         if session is None:
@@ -44,6 +49,7 @@ class QuestionsMixin(SessionManagerBase):
         session._pending_questions[question_id] = PendingQuestion(
             question_id=question_id,
             questions=questions,
+            answer_as_turn=answer_as_turn,
         )
         session._pending_question_events[question_id] = asyncio.Event()
 
@@ -76,11 +82,12 @@ class QuestionsMixin(SessionManagerBase):
         question_id: str,
         timeout: float = 60.0,
     ) -> str | None:
-        """Long-poll waiter used by the ask MCP server's HTTP loop.
+        """Long-poll waiter behind `GET …/questions/{qid}/answer`, which a
+        connector action's call loops on while it waits for the Confirm.
 
         Returns the answer text when the user (or auto-answer) submits,
-        None on timeout. The MCP server retries on None until it gets
-        an answer or hits its own outer limit.
+        None on timeout. The caller retries on None until it gets an answer
+        or hits its own outer limit.
         """
         session = self.sessions.get(session_id)
         if session is None:
@@ -164,10 +171,12 @@ class QuestionsMixin(SessionManagerBase):
     ) -> bool:
         """Common path for both human and timeout-driven answers.
 
-        Sets the per-question Event so the ask MCP server's long-poll
-        unblocks and returns the answer to the model. Persists the
-        user-visible question_answer chat entry, broadcasts the WS
-        event with the `auto` flag set when the timeout fired.
+        Sets the per-question Event so a waiter's long-poll unblocks.
+        Persists the user-visible question_answer chat entry, broadcasts the
+        WS event with the `auto` flag set when the timeout fired. For an
+        agent's own question (`answer_as_turn`), the answer then reaches the
+        model as a new turn, through the same path a bg result and an agent's
+        reply take.
         """
         self._cancel_question_timer(session, question_id)
 
@@ -206,8 +215,34 @@ class QuestionsMixin(SessionManagerBase):
         # the answers dict directly. We clean up at session reset /
         # delete / archive instead of immediately, since a stale
         # answer dict entry is cheap.
-        session._pending_questions.pop(question_id, None)
+        pending = session._pending_questions.pop(question_id, None)
+        if pending is not None and pending.answer_as_turn:
+            await self._answer_as_turn(session, question_id, answer_text)
         return True
+
+    # The marker an answer's turn starts with: what the harness guides tell
+    # the model to expect, and what the UI reads as a turn nobody typed
+    # (web/src/lib/injectedTurns.ts).
+    USER_ANSWER_PREFIX = "[user-answer"
+
+    async def _answer_as_turn(self, session: Session, question_id: str, answer_text: str) -> None:
+        """Start the turn that hands an `octo ask` answer to the model.
+
+        Queued behind a turn still running, as every injection is
+        (`start_message`), so an answer given while the asking turn is still
+        wrapping up arrives right after it. A session that has gone since
+        has nowhere to take it; that is logged, not raised, because the
+        person's answer is already recorded in the transcript.
+        """
+        prompt = f"{self.USER_ANSWER_PREFIX} question={question_id}]\n{answer_text}"
+        try:
+            await self.start_message(session.id, prompt)
+        except Exception:
+            logger.exception(
+                "Could not deliver the answer to question %s in session %s",
+                question_id,
+                session.id,
+            )
 
     def _schedule_question_timeout(self, session: Session, question_id: str) -> None:
         timeout = settings.ask_user_question_timeout_seconds

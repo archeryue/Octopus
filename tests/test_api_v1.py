@@ -90,9 +90,9 @@ async def world(tmp_path, monkeypatch):
         agent = await mgr.create_agent(
             name=f"{name}-agent",
             user_id=user["id"],
-            mcp_servers=["ask", "bg", "schedule"],
+            capabilities=["bg", "ask", "schedule"],
         )
-        bare = await mgr.create_agent(name=f"{name}-bare", user_id=user["id"], mcp_servers=["ask"])
+        bare = await mgr.create_agent(name=f"{name}-bare", user_id=user["id"], capabilities=["ask"])
         workspace = str(paths_for(user["id"]).ensure().workspace)
         session = await session_manager.create_session(agent["id"], f"{name}'s work", workspace)
         bare_session = await session_manager.create_session(bare["id"], f"{name}'s bare", workspace)
@@ -197,23 +197,44 @@ async def test_a_person_has_every_scope_but_monitor_is_an_admins(world):
     assert archer["server"]["release"]
 
 
-async def test_a_session_bearer_is_that_session_with_scopes_from_its_agents_tools(world):
+_READS = {
+    "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
+    "delegations:read", "artifacts:read", "apps:read",
+}
+
+
+async def test_a_session_bearer_is_that_session_with_scopes_from_its_agents_capabilities(world):
+    """Every session reads its account; it writes only through what its
+    agent may do (octo-cli.md §8.2) — Vera's agent has bg, ask and schedule,
+    her bare one only ask."""
     c = world["c"]
     me = (await c.get(f"{PREFIX}/whoami", headers=_as(world["vera"]["session_token"]))).json()
     assert me["kind"] == "session"
     assert me["session_id"] == world["vera"]["session"].id
     assert me["agent_id"] == world["vera"]["agent"]["id"]
     assert me["user_id"] == world["vera"]["user"]["id"]
-    assert set(me["scopes"]) == {
-        "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
-        "schedules:write", "bg:write",
-    }
+    assert set(me["scopes"]) == _READS | {"schedules:write", "bg:write", "questions:write"}
     bare = (await c.get(f"{PREFIX}/whoami", headers=_as(world["vera"]["bare_token"]))).json()
-    assert set(bare["scopes"]) == {
-        "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
-    }
+    assert set(bare["scopes"]) == _READS | {"questions:write"}
     admin = (await c.get(f"{PREFIX}/whoami", headers=_as(world["archer"]["session_token"]))).json()
     assert "monitor:read" in admin["scopes"]
+
+
+async def test_each_capability_grants_exactly_its_write_scope(world):
+    """Turned on alone, each capability adds its one scope and nothing else,
+    and the change reaches the session's live bearer without a new one."""
+    from server.capabilities import CAPABILITIES, CAPABILITY_SCOPES
+
+    c, vera = world["c"], world["vera"]
+    for cap in CAPABILITIES:
+        await world["db"].update_agent(vera["bare"]["id"], capabilities=[cap])
+        got = (await c.get(f"{PREFIX}/whoami", headers=_as(vera["bare_token"]))).json()
+        assert set(got["scopes"]) == _READS | {CAPABILITY_SCOPES[cap]}, cap
+    await world["db"].update_agent(vera["bare"]["id"], capabilities=[])
+    got = (await c.get(f"{PREFIX}/whoami", headers=_as(vera["bare_token"]))).json()
+    assert set(got["scopes"]) == _READS
+    assert set(CAPABILITY_SCOPES) == set(CAPABILITIES)
+    assert len(set(CAPABILITY_SCOPES.values())) == len(CAPABILITIES)
 
 
 async def test_a_connector_installations_bearer_does_not_open_v1(world):

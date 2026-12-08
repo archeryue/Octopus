@@ -1,7 +1,7 @@
 /**
  * Live status chip for a cross-turn background task.
  *
- * Rendered inside ToolUseBlock when the tool is `mcp__bg__run`. The
+ * Rendered inside ToolUseBlock for an `octo bg run` call (or an older `mcp__bg__run`). The
  * tool_use itself shows the model's request (command + description);
  * the chip shows the LIVE state (running spinner, completed/failed
  * badge, exit code, last-line output preview) and exposes a Cancel
@@ -78,7 +78,7 @@ export function BgTaskChipPlaceholder({ label }: { label: string }) {
   );
 }
 
-/** A `mcp__bg__run` call that started nothing — the model's arguments were
+/** A bg run call that started nothing — the model's arguments were
  * rejected, or the tool refused — and so has no task to wait for. Same two
  * rows as every other chip state (chat-scroll.md §5.3). */
 export function BgTaskChipNotStarted({ reason }: { reason: string }) {

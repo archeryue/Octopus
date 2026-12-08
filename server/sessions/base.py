@@ -205,6 +205,11 @@ class PendingQuestion:
 
     question_id: str
     questions: list[dict[str, Any]]
+    # An agent's question through `octo ask` (octo-cli.md §8.3): the call
+    # returned at once and the turn ended, so the answer reaches the model as
+    # a new turn. False for a question something is still waiting on inside
+    # its own call (a connector action's confirmation long-polls it).
+    answer_as_turn: bool = False
 
 
 @dataclass(frozen=True)
@@ -244,7 +249,7 @@ class Session:
     # 'application' | 'app'. Scheduler fires auto-archive on idle (§5.6); user
     # sessions
     # persist. 'delegation' sessions auto-archive on idle too — they're a
-    # transient child spawned by an agent-to-agent ask_agent call
+    # transient child spawned by an agent-to-agent delegation (`octo agents ask`)
     # (agent-collaboration.md §5.2).
     origin: str = "user"
     # Which AI backend drives this session ('claude-code' | 'codex').
@@ -311,15 +316,12 @@ class Session:
     # question_id -> background timer that auto-answers if the user
     # never replies (see SessionManager._schedule_question_timeout).
     _question_timers: dict[str, asyncio.Task] = field(default_factory=dict, repr=False)
-    # AUQ delivery coordination for the new MCP-based flow. The
-    # `mcp__ask__user` tool (server/mcp_servers/ask.py) creates a
-    # pending question via REST, then HTTP-long-polls the answer
-    # endpoint, which awaits the Event below. The user's UI submit
-    # sets `_pending_question_answers[q_id]` and signals the Event;
-    # the long-poll unblocks and returns the answer to the MCP tool,
-    # which returns it as the tool result so the model can continue.
-    # Replaces the old --permission-prompt-tool=stdio deny-channel
-    # hack that exposed us to the CLI's premature-exit bug.
+    # Delivery of an answer to a caller waiting inside its own call (a
+    # connector action's Confirm): it long-polls the answer endpoint, which
+    # awaits the Event below. The UI submit sets
+    # `_pending_question_answers[q_id]` and signals the Event; the long-poll
+    # unblocks and the call carries on. An agent's own `octo ask` waits on
+    # neither: its answer starts the next turn (`PendingQuestion.answer_as_turn`).
     _pending_question_events: dict[str, asyncio.Event] = field(default_factory=dict, repr=False)
     _pending_question_answers: dict[str, str] = field(default_factory=dict, repr=False)
     # question_id -> how it was answered (QuestionOutcome), for host-side
@@ -464,6 +466,18 @@ class SessionManagerBase:
         raise NotImplementedError  # provided by a mixin
 
     def _schedule_question_timeout(self, session: Session, question_id: str) -> None:
+        raise NotImplementedError  # provided by a mixin
+
+    async def start_message(
+        self,
+        session_id: str,
+        prompt: str,
+        attachment_ids: list[str] | None = None,
+        *,
+        steerable: bool = False,
+        interactive: bool = False,
+        unblocks: bool = False,
+    ) -> None:
         raise NotImplementedError  # provided by a mixin
 
     def _start_turn_watchdog(

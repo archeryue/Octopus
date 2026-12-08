@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../stores/sessionStore";
-import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL } from "./appLink";
-import { BG_RUN_TOOL, cardedResultIds, prependShift, shownMessages } from "./cardedTools";
+import { cardedResultIds, prependShift, shownMessages } from "./cardedTools";
+import { APPS_OPEN_TOOL, ARTIFACTS_PUBLISH_TOOL, BG_RUN_TOOL } from "./octoCall";
 
 const call = (id: string, tool: string): Message => ({
   role: "assistant",
@@ -29,6 +29,47 @@ describe("cardedResultIds", () => {
       call("read", "Read"),
     ]);
     expect([...ids].sort()).toEqual(["bg", "open", "pub"]);
+  });
+});
+
+describe("octo calls (octo-cli.md §8.4)", () => {
+  const octo = (id: string, noun: string, verb: string | null, args: Record<string, unknown> = {}): Message => ({
+    role: "assistant",
+    type: "tool_use",
+    tool_name: "Bash",
+    tool_use_id: id,
+    tool_input: { command: `octo ${noun} ${verb ?? ""}` },
+    octo: { noun, verb, args },
+  });
+
+  it("cards the same calls by what the shell command asked for", () => {
+    const ids = cardedResultIds([
+      octo("bg", "bg", "run", { command: ["pytest -q"] }),
+      octo("open", "apps", "open", { app: "sapphire" }),
+      octo("pub", "artifacts", "publish", { path: "r.md" }),
+      octo("ask", "agents", "ask", { agent: "Vera", request: "look" }),
+      octo("list", "bg", "list"),
+      { role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: "sh", tool_input: { command: "ls" } },
+    ]);
+    expect([...ids].sort()).toEqual(["bg", "open", "pub"]);
+  });
+
+  it("leaves an app tool's result to its card the same way", () => {
+    const card = { id: "c_1", app: "a1", version: 1, card: { layout: "list", title: "x" }, shape: { layout: "list", rows: 1, fields: 0, actions: false } };
+    const msgs = [
+      octo("drew", "apps", "call", { app: "sapphire", tool: "search_notes" }),
+      result("drew", JSON.stringify({ text: "3 notes", card })),
+      octo("said", "apps", "call", { app: "sapphire", tool: "search_notes" }),
+      result("said", JSON.stringify({ text: "nothing found", card: null })),
+    ];
+    expect([...cardedResultIds(msgs)]).toEqual(["drew"]);
+  });
+
+  it("does not show the turn that hands an answer already on screen to the agent", () => {
+    const answered: Message = { role: "assistant", type: "question_answer", content: "Postgres" };
+    const handoff: Message = { role: "user", type: "text", content: "[user-answer question=q1]\nPostgres" };
+    const typed: Message = { role: "user", type: "text", content: "Postgres, as I said" };
+    expect(shownMessages([answered, handoff, typed])).toEqual([answered, typed]);
   });
 });
 

@@ -74,8 +74,9 @@ def test_claude_merges_connector_mcp_entry():
     assert scope.session_id == "s1"
     assert scope.installation_id == inst.id, "the call must know WHICH account"
 
-    # Built-ins still present.
-    assert {"bg", "ask"} <= set(cfg)
+    # And nothing else: Octopus's own features are `octo`, not MCP
+    # (octo-cli.md §8).
+    assert set(cfg) == {key}
 
 
 def test_claude_appends_connector_blurb():
@@ -93,9 +94,10 @@ def test_claude_no_connectors_unchanged():
     run = get_harness("claude-code").create_run(RunConfig(session_id="s1"))
     argv, _ = run.build_argv("hi", "/tmp", None)
     cfg = json.loads(_arg_after(argv, "--mcp-config"))["mcpServers"]
-    # The default built-in MCP set (agent-collaboration.md §5.1,
-    # schedule-tool.md §4, apps-in-the-conversation.md §6.3 and §9).
-    assert set(cfg) == {"bg", "ask", "ask_agent", "schedule", "apps", "artifacts"}
+    # No connectors, no MCP servers: Octopus's own features are `octo`
+    # commands (octo-cli.md §8), and `--strict-mcp-config` keeps the user's
+    # own MCP config out of the turn.
+    assert cfg == {}
     assert "== Connectors ==" not in _arg_after(argv, "--append-system-prompt")
 
 

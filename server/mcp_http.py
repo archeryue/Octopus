@@ -1,13 +1,16 @@
-"""Serving the MCP tool namespaces from the main app instead of spawning them.
+"""Serving the connector MCP namespaces from the main app instead of spawning them.
 
 Each namespace used to be a subprocess the CLI launched over stdio: seven per
 session, ~39 MB PSS each, ~85% of Octopus's own memory and ~247 ms of import
 cost apiece on the session-start path (docs/plans/polish-2026-09.md §4 B1;
 `mcp_sidecar_count` on the monitor page is now the live version of that
-measurement, and reads 0). The tool definitions are unchanged;
-only the transport is. Both CLIs speak streamable-HTTP, and because each
+measurement, and reads 0). Both CLIs speak streamable-HTTP, and because each
 namespace keeps its own mount, the config key — and therefore every
 `mcp__<key>__<tool>` name — is preserved exactly.
+
+Only connectors are served here: outside services reached with an
+installation's credentials. Octopus's own interface is `octo` over `/api/v1`
+(octo-cli.md §8); the six namespaces that were it are gone.
 
 Connector namespaces mount once per *kind*, not per installation: the config
 key stays per-installation (`gmail_e255c1`, so the tool name does not move)
@@ -31,17 +34,6 @@ from starlette.types import Receive, Scope, Send
 from .mcp_identity import reset_current_scope, set_current_scope
 
 logger = logging.getLogger(__name__)
-
-# Namespace key -> module path. The keys match assembly's builtin set, because
-# they are what the tool names are built from.
-_BUILTIN_MODULES: dict[str, str] = {
-    "bg": "server.mcp_servers.bg",
-    "ask": "server.mcp_servers.ask",
-    "ask_agent": "server.mcp_servers.ask_agent",
-    "schedule": "server.mcp_servers.schedule",
-    "apps": "server.mcp_servers.apps",
-    "artifacts": "server.mcp_servers.artifacts",
-}
 
 # Connector kind -> module path. One mount per kind; the installation comes
 # from the request scope.
@@ -102,14 +94,13 @@ def _offload_sync_tools(server: Any) -> None:
 
     As stdio subprocesses the bodies were correct: a blocking call from another
     process cannot starve the server. Moving the transport in-process is what
-    made them wrong, so the fix belongs here rather than in nine tool modules —
+    made them wrong, so the fix belongs here rather than in each tool module —
     and threading a sync handler is what FastAPI does for a `def` endpoint.
 
-    The bound is anyio's default thread limiter (40). `mcp__ask__user` can hold
-    its thread for as long as a human takes to answer, so the real ceiling is
-    concurrent *blocking* tool calls, not sessions; far above anything one box
-    runs, and the alternative — rewriting every body onto an async client — buys
-    nothing until that ceiling is in sight.
+    The bound is anyio's default thread limiter (40). A connector action
+    waiting on the person's Confirm can hold its thread for as long as they
+    take, so the real ceiling is concurrent *blocking* tool calls, not
+    sessions; far above anything one box runs.
     """
     tools = getattr(getattr(server, "_tool_manager", None), "_tools", None)
     if not tools:  # pragma: no cover - a namespace with no tools
@@ -134,7 +125,7 @@ def build_servers(*, fresh: bool = False) -> dict[str, Any]:
     """
     servers = {
         name: _load(path, fresh=fresh)
-        for name, path in {**_BUILTIN_MODULES, **_CONNECTOR_MODULES}.items()
+        for name, path in _CONNECTOR_MODULES.items()
     }
     for server in servers.values():
         _offload_sync_tools(server)

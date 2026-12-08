@@ -1,11 +1,11 @@
 """App tools and live cards (docs/plans/app-tools-and-cards.md).
 
 An Application declares tools in its `octopus.json`; its backend runs them;
-the agent calls them as `mcp__apps__<app>__<tool>`; and each call's result is
-text for the model plus, when the app draws one, a card for the user, which
-the app may update after the call. This module is all of that except the
-transport: the routes (`routers/applications.py`) and the MCP namespace
-(`mcp_servers/apps.py`) are thin over it.
+the agent calls them with `octo apps call <app> <tool>`; and each call's
+result is text for the model plus, when the app draws one, a card for the
+user, which the app may update after the call. This module is all of that
+except the transport: the routes (`api_v1/apps.py`, `routers/applications.py`)
+are thin over it.
 
 Three rules carry the design:
 
@@ -54,8 +54,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# `mcp__apps__` + `<app>__<tool>` stays within the 64 characters both CLIs
-# pass through as a tool name: 11 + 19 + 2 + 32.
+# An app's key in a qualified tool name, `<app>__<tool>`. Sized when the name
+# was an MCP tool's (`mcp__apps__` + it, within the 64 characters both CLIs
+# allow); kept, so the names agents have already seen do not change.
 APP_KEY_MAX = 19
 _KEY_CHARS = re.compile(r"[^a-z0-9]+")
 

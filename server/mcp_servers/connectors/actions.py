@@ -10,7 +10,7 @@ sees `mcp__<kind>_<id6>__<action>`, like any connector tool.
 The credentials never come here. The host runs the action (`connector_actions`)
 and returns text. For an action marked `confirm`, this module first has the
 host ask the user — in words the host chooses, not the model — waits for the
-answer like `mcp__ask__user` does, and then presents that question's id. The
+answer on the question's long-poll, and then presents that question's id. The
 host decides whether it counts.
 """
 

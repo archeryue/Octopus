@@ -21,14 +21,15 @@ import { startedBgChip } from "./bgChip";
  *
  *   1. requests carry a session bearer, and `OCTOPUS_AUTH_TOKEN` opens nothing;
  *   2. a working directory has to resolve inside the account's own workspace;
- *   3. a tool calling back into Octopus presents the signed MCP scope rather
- *      than the install token — get this wrong and *every tool an agent has*
- *      fails on the first account's first turn;
+ *   3. `octo` calling back into Octopus presents the session's signed bearer
+ *      (`OCTO_TOKEN`) rather than the install token — get this wrong and
+ *      *everything an agent does through Octopus* fails on the first
+ *      account's first turn;
  *   4. the broadcast bus routes frames by owner, so a turn's events have to
  *      reach the browser that started it.
  *
- * So: claim the install, sign in as the account, and make the model use
- * `mcp__bg__run` — the tool that reaches furthest back into the server. If the
+ * So: claim the install, sign in as the account, and make the model run
+ * `octo bg run` — the call that reaches furthest back into the server. If the
  * chip completes and the injected follow-up turn lands, all four hold.
  */
 
@@ -40,7 +41,7 @@ const OWNER = { username: "archer", password: "owner-password-1" };
 const SENTINEL = "ACCOUNTS-BG-OK-41907";
 
 test.describe("A real turn under an account @llm", () => {
-  test("bg_run round-trips for an account that owns its session", async ({
+  test("octo bg run round-trips for an account that owns its session", async ({
     page,
     request,
   }) => {
@@ -103,21 +104,21 @@ test.describe("A real turn under an account @llm", () => {
       "Account Bg Run"
     );
 
-    // 4. The turn. `mcp__bg__run` is the probe because it is the tool that
-    //    calls furthest back into the server: the namespace HTTP-POSTs to
-    //    `/api/sessions/{id}/bg-tasks` with the bearer it was given, and that
-    //    route is scoped to the session's owner.
+    // 4. The turn. `octo bg run` is the probe because it is the call that
+    //    reaches furthest back into the server: `octo` POSTs `/api/v1/bg`
+    //    with the session bearer the turn was given, and that route is scoped
+    //    to the session's owner.
     const prompt =
-      "Use the mcp__bg__run tool RIGHT NOW with command=" +
-      `'sleep 3 && echo ${SENTINEL}' and description='accounts probe'. ` +
-      "After calling it, say 'started' and end your turn. When the " +
+      "Run this in your shell RIGHT NOW, exactly: " +
+      `octo bg run 'sleep 3 && echo ${SENTINEL}' --description 'accounts probe'\n` +
+      "After running it, say 'started' and end your turn. When the " +
       "follow-up bg-task-result turn arrives, reply by echoing " +
       `'${SENTINEL}' verbatim.`;
     await page.locator(".chat-input-bar textarea").fill(prompt);
     await page.locator("button.btn-send").click();
 
-    // The chip appearing at all means the tool call reached the REST route
-    // with a bearer it accepted — i.e. the MCP scope works as a credential.
+    // The chip appearing at all means `octo` reached the route with a bearer
+    // it accepted — i.e. the session's bearer works as a credential.
     const chip = startedBgChip(page);
     await expect(chip).toBeVisible({ timeout: 90_000 });
     await expect(chip).toContainText(/bg · completed/i, { timeout: 60_000 });

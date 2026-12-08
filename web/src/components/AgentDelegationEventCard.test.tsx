@@ -100,12 +100,10 @@ describe("AgentDelegationEventCard", () => {
     expect(
       screen.queryByRole("button", { name: /Dashboard\.tsx/ })
     ).toBeNull();
-    // The "decide" hint to the parent agent surfaces with the
-    // actual MCP tool name (`mcp__ask_agent__answer`) — was
-    // `answer_agent_question` for one release; Vera caught the
-    // mismatch with the real exported tool name.
+    // The "decide" hint names the real command the agent answers with
+    // (it named a tool that did not exist for one release; Vera caught it).
     expect(
-      screen.getByText(/mcp__ask_agent__answer/i)
+      screen.getByText(/octo delegations answer/i)
     ).toBeInTheDocument();
   });
 

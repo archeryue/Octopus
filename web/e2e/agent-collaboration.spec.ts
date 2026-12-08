@@ -2,15 +2,13 @@
  * End-to-end coverage of agent-to-agent delegation (agent-collaboration.md).
  *
  * This is the deterministic counterpart to `tests/test_delegations_real.py`
- * — that suite verifies the chain primitive against the real `claude` CLI,
- * but its question-loop / 3-hop cases can't exercise the full MCP HTTP
- * shim because there's no live FastAPI in the unit-test process. This
- * spec runs against Playwright's auto-started backend (with the real
- * `claude` binary) so the `mcp__ask_agent__*` tools actually reach
- * the delegations routes.
+ * — that suite verifies the chain against the real CLIs; this spec runs
+ * against Playwright's auto-started backend (with the real `claude`
+ * binary) so `octo agents ask` reaches `/api/v1/delegations` and the
+ * cards are checked in a real browser.
  *
  * What this spec covers end-to-end:
- *   1. A real LLM call to `mcp__ask_agent__ask` spawns Vera's child
+ *   1. A real model running `octo agents ask` spawns Vera's child
  *      session, the request card renders inline with the tool_use, and
  *      transitions running → replied.
  *   2. Vera's reply lands as a `[agent-reply:Vera delegation=…]` turn
@@ -128,15 +126,15 @@ test.describe("Agent-to-agent delegation @llm", () => {
   // Three real LLM hops can take ~45-90 s; allow plenty of headroom
   // so the test never flakes on transient latency.
   test.setTimeout(240_000);
-  // Haiku is occasionally non-deterministic about invoking
-  // mcp__ask_agent__ask under load — when the spec runs as the last
+  // Haiku is occasionally non-deterministic about running
+  // `octo agents ask` under load — when the spec runs as the last
   // step of the full e2e suite (~3 min in), the model has sometimes
   // declined the tool call. The full chain itself is solid (passes
   // reliably in isolation in ~20 s); one retry rides over that LLM
   // duck without papering over a real defect.
   test.describe.configure({ retries: 1 });
 
-  test("ask_agent → reply card + Open child + Delegated-from banner", async ({
+  test("octo agents ask → reply card + Open child + Delegated-from banner", async ({
     page,
     request,
   }) => {
@@ -161,15 +159,15 @@ test.describe("Agent-to-agent delegation @llm", () => {
       .click();
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Delegation E2E");
 
-    // Force the model to invoke `mcp__ask_agent__ask` directly. The
-    // request to Vera asks for the exact sentinel so the [agent-reply]
-    // injection has a stable string to assert against.
+    // Tell the model the exact `octo agents ask` to run. The request to
+    // Vera asks for the exact sentinel so the [agent-reply] injection has a
+    // stable string to assert against.
     const prompt =
-      "Use the `mcp__ask_agent__ask` tool RIGHT NOW with " +
-      'name="E2E DelegTarget" and ' +
-      `request="Reply with exactly the 8 characters ${SENTINEL} and ` +
-      'nothing else. No prose, no punctuation.". ' +
-      "After calling the tool say 'asked' and end your turn. When " +
+      "Run this in your shell RIGHT NOW, exactly: " +
+      "octo agents ask 'E2E DelegTarget' " +
+      `'Reply with exactly the 8 characters ${SENTINEL} and nothing else. ` +
+      "No prose, no punctuation.'\n" +
+      "After running it say 'asked' and end your turn. When " +
       `the follow-up [agent-reply:...] turn arrives, repeat ${SENTINEL} ` +
       "verbatim and stop.";
 
@@ -177,7 +175,7 @@ test.describe("Agent-to-agent delegation @llm", () => {
     await page.locator("button.btn-send").click();
 
     // 1. The inline delegation-request card appears next to the
-    //    tool_use block once the model invokes ask_agent.
+    //    shell call once the model runs `octo agents ask`.
     const requestCard = page.locator(".agent-delegation-request").first();
     await expect(requestCard).toBeVisible({ timeout: 120_000 });
     await expect(requestCard).toContainText(/Asked E2E DelegTarget/i);

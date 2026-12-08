@@ -1,184 +1,68 @@
 """Shared per-turn context assembly — the de-duplicated middle.
 
-Both harnesses need the same three things computed before rendering argv:
-the callback env our in-app MCP servers use to reach the host, the
-selected set of MCP servers (built-ins per the agent's choice + connector
-installations), and the composed system prompt (persona + the harness's
-in-app-tools blurb + the connectors blurb). This module owns all three so
-adding a new in-app tool (e.g. memory) is a single-point change rather
-than an edit in every profile. The profile's `build_turn_argv` only
-*renders* the neutral result.
+Both harnesses need the same two things computed before rendering argv: the
+MCP servers a turn is given — one per connector installation the agent has
+(octo-cli.md §8: Octopus's own interface is `octo`, not MCP) — and the composed
+system prompt (persona + the `octo` guide for the agent's capabilities + the
+connectors blurb + memory and fork notes). This module owns both, so a change
+to either is one edit rather than one per profile. The profile's
+`build_turn_argv` only *renders* the neutral result.
 """
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 from typing import Any
 
 from .profile import McpServerEntry
 
-# Repo root (contains the `server/` package): needed to launch each MCP
-# server via `-m server.mcp_servers.<name>` and to set PYTHONPATH so the
-# import resolves regardless of the child's cwd.
-_REPO_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 
-# In-app MCP servers the agent can enable (subset of these; None = all).
-_BUILTIN_MODULES = {
-    "bg": "server.mcp_servers.bg",
-    "ask": "server.mcp_servers.ask",
-    # Agent-to-agent delegation (agent-collaboration.md §5.1). Same
-    # callback-env shape as ask/bg — talks to the FastAPI delegations
-    # routes which sit in front of DelegationManager.
-    "ask_agent": "server.mcp_servers.ask_agent",
-    # The agent's own schedules (schedule-tool.md §4). Thin shim to the
-    # session-scoped /api/sessions/{sid}/schedules routes.
-    "schedule": "server.mcp_servers.schedule",
-    # The user's Applications, from a conversation (apps-in-the-conversation.md
-    # §9): list them, and hand the user a link card into one.
-    "apps": "server.mcp_servers.apps",
-    # Artifacts (apps-in-the-conversation.md §6.3): publish a file the user is
-    # meant to look at; it shows as a card and stays in the Artifacts app.
-    "artifacts": "server.mcp_servers.artifacts",
-}
-
-
-def repo_root() -> str:
-    return _REPO_ROOT
-
-
-def build_callback_env(session_id: str | None, user_id: str | None) -> dict[str, str]:
-    """The env our bg/ask MCP servers use to call back into FastAPI — at this
-    server as seen from the runtime the turn runs in (runtime-providers.md §7)."""
+def callback_identity(user_id: str | None) -> str:
+    """What every connector entry's URL and bearer are derived from: the
+    server as the tenant's runtime reaches it, and the key bearers are signed
+    with. Part of a held process's spawn signature — a process reused after
+    either moved would call a socket that is not there, or present bearers
+    nothing verifies."""
     from ..config import settings as _settings  # local import: avoid cycle at load
     from ..runtime import get_runtime
 
-    env: dict[str, str] = {
-        "OCTOPUS_API_BASE": get_runtime().callback_base(user_id),
-        "OCTOPUS_AUTH_TOKEN": _settings.auth_token,
-        "PYTHONPATH": _REPO_ROOT,
-    }
-    if session_id:
-        env["OCTOPUS_SESSION_ID"] = session_id
-    return env
+    return f"{get_runtime().callback_base(user_id)}|{_settings.auth_token}"
 
 
 def select_mcp_servers(
-    mcp_servers: list[str] | None,
     connectors: list[tuple[Any, Any]],
-    callback_env: dict[str, str],
-    session_id: str | None = None,
-    *, user_id: str | None,
-) -> list[McpServerEntry]:
-    """The built-in servers the agent enabled (None = all builtins) plus one
-    entry per enabled connector installation. Order is stable: bg, ask, then
-    connectors — so rendered argv is deterministic for tests. Unknown names in
-    `mcp_servers` (e.g. a legacy `"viewer"` from before the viewer became a
-    client-only flow) are silently filtered.
-
-    With a `session_id` the entries are **streamable-HTTP**, pointing at the
-    namespaces this app already serves — nothing is spawned
-    (polish-2026-09.md §4 B1). Without one there is no session to scope a
-    bearer to, so they fall back to the stdio form; `build_argv` uses that for
-    argv inspection, and it is the only remaining caller of the old shape.
-    """
-    if session_id:
-        return _http_entries(mcp_servers, connectors, session_id, user_id)
-    builtin_specs: dict[str, dict[str, Any]] = {
-        "bg": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["bg"]],
-            "env": dict(callback_env),
-        },
-        "ask": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["ask"]],
-            "env": dict(callback_env),
-        },
-        "ask_agent": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["ask_agent"]],
-            "env": dict(callback_env),
-        },
-        "schedule": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["schedule"]],
-            "env": dict(callback_env),
-        },
-        "apps": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["apps"]],
-            "env": dict(callback_env),
-        },
-        "artifacts": {
-            "command": sys.executable,
-            "args": ["-m", _BUILTIN_MODULES["artifacts"]],
-            "env": dict(callback_env),
-        },
-    }
-    if mcp_servers is not None:
-        selected = {k: v for k, v in builtin_specs.items() if k in mcp_servers}
-    else:
-        selected = builtin_specs
-
-    entries: list[McpServerEntry] = [
-        McpServerEntry(key=key, command=spec["command"], args=spec["args"], env=spec["env"])
-        for key, spec in selected.items()
-    ]
-
-    # No connectors here. A connector's tools need the installation's token,
-    # which only a session-scoped bearer can fetch (`_http_entries`); the
-    # stdio sidecar that once read it from `OCTOPUS_INSTALLATION_ID` had no
-    # production caller and is gone (multi-tenancy-gaps.md C8).
-    return entries
-
-
-def _http_entries(
-    mcp_servers: list[str] | None,
-    connectors: list[tuple[Any, Any]],
-    session_id: str,
+    session_id: str | None,
+    *,
     user_id: str | None,
 ) -> list[McpServerEntry]:
-    """The same namespaces, served over HTTP by this process.
+    """One streamable-HTTP entry per enabled connector installation, pointing
+    at the namespace this app serves for its kind — nothing is spawned
+    (polish-2026-09.md §4 B1).
 
-    Two things stay exactly as they were, deliberately. The **key** is
-    unchanged, because both CLIs build the tool name from it — a different key
-    would rename every `mcp__<key>__<tool>` and invalidate every prompt that
-    documents them. And connector keys stay per-installation even though all
-    installations of a kind share one URL: the key and the URL are independent,
-    so the name can stay stable while the mount is shared, and which
-    installation a call belongs to comes from its bearer instead.
+    A connector's tools need the installation's token, which only a
+    session-scoped bearer can fetch, so without a session there are none.
     """
+    if not session_id:
+        return []
     from ..mcp_http import mount_path
     from ..mcp_identity import mint
     from ..runtime import get_runtime
 
     # Where the CLI, running in the tenant's runtime, reaches this server.
     base = get_runtime().callback_base(user_id)
-
-    def entry(key: str, namespace: str, installation_id: str | None = None) -> McpServerEntry:
-        return McpServerEntry(
-            key=key,
-            url=f"{base}{mount_path(namespace)}/mcp",
-            # The bearer carries whose call this is as well as which session
-            # (multi-tenancy.md §7), so a tool body has an owner without a
-            # round trip and the signature covers it.
-            credential=mint(session_id, installation_id, user_id),
+    # Connector keys stay per-installation even though all installations of a
+    # kind share one URL: the key is what both CLIs build tool names from, so
+    # it stays stable while the mount is shared, and which installation a call
+    # belongs to comes from its bearer instead. The bearer also carries whose
+    # call this is (multi-tenancy.md §7), so a tool body has an owner without
+    # a round trip and the signature covers it.
+    return [
+        McpServerEntry(
+            key=connector.mcp_key(installation),
+            url=f"{base}{mount_path(_connector_namespace(connector))}/mcp",
+            credential=mint(session_id, _installation_id(installation), user_id),
         )
-
-    names = list(_BUILTIN_MODULES) if mcp_servers is None else [
-        n for n in _BUILTIN_MODULES if n in mcp_servers
+        for connector, installation in connectors
     ]
-    entries = [entry(n, n) for n in names]
-    for connector, installation in connectors:
-        entries.append(
-            entry(
-                connector.mcp_key(installation),
-                _connector_namespace(connector),
-                _installation_id(installation),
-            )
-        )
-    return entries
 
 
 def _installation_id(installation: Any) -> str | None:
@@ -238,13 +122,13 @@ transient state. Use your normal file-read/-write tools for these files."""
 
 def compose_system_prompt(
     persona: str | None,
-    tools_prompt: str,
+    octo_guide: str,
     connectors: list[tuple[Any, Any]],
     memory_dir: str | None = None,
     inject_memory: bool = False,
     fork_note: str | None = None,
 ) -> str:
-    """persona (if any) ahead of the harness's in-app-tools blurb, then the
+    """persona (if any) ahead of the `octo` guide, then the
     connectors blurb (if any), then the memory blurb (when the harness has no
     native memory and an agent memory dir exists), then the fork first-turn
     note (session-rewind.md §5.6.4 — framing the model needs to read the
@@ -252,9 +136,9 @@ def compose_system_prompt(
     prompts across resume."""
     from ..connectors.base import render_connectors_blurb
 
-    out = tools_prompt
+    out = octo_guide
     if persona:
-        out = f"{persona}\n\n{tools_prompt}"
+        out = f"{persona}\n\n{octo_guide}"
     if connectors:
         out = f"{out}\n\n{render_connectors_blurb(connectors)}"
     if inject_memory and memory_dir:

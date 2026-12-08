@@ -1,16 +1,16 @@
-"""Real-CLI tests for the `artifacts` MCP namespace
-(apps-in-the-conversation.md §6.3).
+"""Real-CLI tests for `octo artifacts publish` (apps-in-the-conversation.md
+§6.3, octo-cli.md §8).
 
 The claim is that a *model*, having made something for the user to look at,
-publishes it — with nothing but the tool's docstring and the system-prompt
-blurb to go on — and that what it publishes is the file it wrote, as the
-conversation's card will read it: the call's own tool_result, carrying the
-artifact and a link into the account's Artifacts app.
+publishes it — with nothing but the `octo` guide in its system prompt to go
+on — and that what it publishes is the file it wrote, as the conversation's
+card will read it: the stored call's `octo` (the harness's reading of the shell
+command) and the JSON object line the command printed, carrying the artifact
+and a link into the account's Artifacts app.
 
-A real FastAPI is served on an ephemeral port carrying the session-scoped
-artifacts routes and the MCP mounts, as in `test_apps_mcp_real.py`. The
-install's bundled apps are synced first, so the Artifacts app the link points
-into is the real one.
+A real FastAPI is served on an ephemeral port carrying `/api/v1`, as in
+`test_octo_real.py`. The install's bundled apps are synced first, so the
+Artifacts app the link points into is the real one.
 """
 
 from __future__ import annotations
@@ -21,12 +21,11 @@ import os
 
 import pytest
 
-from server import bundled_apps
+from server import api_v1, bundled_apps, deps
 from server.applications import application_manager
 from server.config import settings
 from server.database import Database
 from server.routers import applications as applications_routes
-from server.routers import artifacts as artifacts_routes
 from server.session_manager import session_manager
 from tests.callback_api import start_callback_api
 
@@ -42,17 +41,23 @@ pytestmark = pytest.mark.real
 
 
 async def _bootstrap(tmp_path, monkeypatch):
+    # The turn must reach Octopus with what Octopus injects, not with a token
+    # the test runner happens to carry.
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    monkeypatch.delenv("OCTO_API_BASE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     monkeypatch.setattr(settings, "applications_dir", str(tmp_path / "applications"))
     db = Database(":memory:")
     await db.initialize()
+    deps.forget_accounts_exist()
     session_manager.sessions.clear()
     await session_manager.initialize(db)
     application_manager.bind(session_mgr=session_manager, db=db)
     applications_routes.set_manager(application_manager)
     await bundled_apps.sync(db)
 
-    api = await start_callback_api(artifacts_routes.session_router)
+    api = await start_callback_api(api_v1.router)
     monkeypatch.setattr(settings, "port", api.port)
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
@@ -62,6 +67,7 @@ async def _bootstrap(tmp_path, monkeypatch):
         await session_manager.stop_all_held_processes()
         application_manager.shutdown()
         await db.close()
+        deps.forget_accounts_exist()
 
     return db, wd, teardown
 
@@ -71,34 +77,58 @@ async def _turn(session_id: str, prompt: str) -> None:
         pass
 
 
-async def _published(db, session_id: str) -> list[dict]:
-    """What each `mcp__artifacts__publish` call answered — read the way the
-    card reads it: the result of each publish call, by tool_use_id."""
+def _printed(content) -> dict | None:
+    """The JSON object `octo` printed, out of a shell tool's result — the
+    last line that is one, as the card reads it (`resultBody`,
+    web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
+    around it."""
+    text = content if isinstance(content, str) else json.dumps(content)
+    if isinstance(content, list):  # a content-block list
+        text = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                body = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(body, dict):
+                return body
+    return None
+
+
+async def _published(db, session_id: str) -> list[tuple[dict, dict]]:
+    """Every `octo artifacts publish` in this session that published, as
+    `(octo, answer)` — joined by tool_use_id, as the card reads it."""
     messages = await db.load_messages(session_id)
     calls = {
-        m["tool_use_id"]
+        m["tool_use_id"]: m["octo"]
         for m in messages
-        if m.get("type") == "tool_use" and m.get("tool_name") == "mcp__artifacts__publish"
+        if m.get("type") == "tool_use"
+        and (m.get("octo") or {}).get("noun") == "artifacts"
+        and m["octo"].get("verb") == "publish"
     }
     out = []
     for m in messages:
         if m.get("type") != "tool_result" or m.get("tool_use_id") not in calls:
             continue
-        content = m.get("content")
-        text = content if isinstance(content, str) else json.dumps(content)
-        body = json.loads(text)
-        if isinstance(body, dict) and isinstance(body.get("result"), str):
-            body = json.loads(body["result"])
-        if isinstance(body, list):  # a content-block list from some CLIs
-            body = json.loads(body[0]["text"])
-        out.append(body)
+        body = _printed(m.get("content"))
+        if body and isinstance(body.get("artifact"), dict):
+            out.append((calls[m["tool_use_id"]], body))
     return out
 
 
 async def _check(db, session_id: str, wd: str, name: str) -> None:
     answers = await _published(db, session_id)
-    assert answers, "the model never published anything"
-    answer = answers[-1]
+    if not answers:
+        trail = [
+            (m.get("type"), m.get("tool_input") or str(m.get("content"))[:400], m.get("octo"))
+            for m in await db.load_messages(session_id)
+            if m.get("type") in ("tool_use", "tool_result")
+        ]
+        raise AssertionError(f"the model never published with `octo artifacts publish`: {trail}")
+    call, answer = answers[-1]
+    assert os.path.basename(call["args"]["path"]) == name, call
     assert answer["artifact"]["name"] == name, answer
     assert answer["artifact"]["exists"] is True
     assert os.path.isfile(os.path.join(wd, answer["artifact"]["path"]))
@@ -133,7 +163,7 @@ async def test_real_claude_publishes_what_it_made(tmp_path, monkeypatch):
 @pytest.mark.real_codex
 @pytest.mark.asyncio
 async def test_real_codex_publishes_what_it_made(tmp_path, monkeypatch):
-    """The same namespace on the other harness, learned from its own blurb."""
+    """The same on the other harness, learned from the same guide."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         from server.agent_manager import AgentManager
@@ -144,9 +174,8 @@ async def test_real_codex_publishes_what_it_made(tmp_path, monkeypatch):
         )
         await _turn(
             session.id,
-            "Create the file sky.md containing a three-line markdown summary of "
-            "why the sky is blue, then call mcp__artifacts__publish so I can "
-            "read it.",
+            "Write a three-line markdown summary of why the sky is blue to "
+            "sky.md, then publish it for me to read. Keep it short.",
         )
         await _check(db, session.id, wd, "sky.md")
     finally:

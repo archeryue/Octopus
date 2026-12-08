@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { useSessionStore } from "./sessionStore";
+import { useSessionStore, type Agent } from "./sessionStore";
 
 describe("sessionStore", () => {
   beforeEach(() => {
@@ -224,7 +224,7 @@ describe("sessionStore", () => {
       model: null,
       credential_id: null,
       backend: "claude-code" as const,
-      mcp_servers: ["ask", "bg"],
+      capabilities: ["bg", "ask"] as Agent["capabilities"],
       tool_allow: "",
       tool_deny: "",
       subagents: [],

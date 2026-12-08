@@ -4,14 +4,17 @@
     never another site, an absolute path, a climb out of the directory, or the
     app's own server prefixes.
   * `octopus.json` — read leniently, live, through the runtime.
-  * The routes: the manifest the panel asks for, and the session-scoped pair
-    behind `mcp__apps__list` / `open`, including that one account's agent can
-    neither see nor link another account's apps.
-  * The MCP surface itself, with httpx mocked (as `test_schedule_mcp.py`).
+  * The routes: the manifest the panel asks for, and `/api/v1/apps` behind
+    `octo apps list` / `open` (octo-cli.md §8), including that one account's
+    agent can neither see nor link another account's apps, and that linking is
+    the `apps` capability while listing is a read every session has.
+  * `octo apps list` / `open` themselves, run against the app: the JSON a
+    card is drawn from, the pages in words, and a refusal in the route's words.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 
@@ -30,6 +33,8 @@ from server.applications import application_manager as singleton_application_man
 from server.config import settings
 from server.database import Database
 from server.main import app
+from server.mcp_identity import mint
+from server.octo import cli
 from server.routers import agents as agents_mod
 from server.routers import applications as applications_mod
 from server.session_manager import session_manager
@@ -37,6 +42,61 @@ from tests.test_tenant_isolation import two_accounts  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def _as(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def run_octo(client: AsyncClient, token: str, *argv: str) -> tuple[int, object, str]:
+    """`octo` as an agent runs it, with each request carried through `client`
+    into the app on this test's loop: (exit code, stdout parsed as JSON when it
+    is, stderr)."""
+    loop = asyncio.get_running_loop()
+
+    def transport(method, url, headers, body, timeout=None):
+        fut = asyncio.run_coroutine_threadsafe(
+            client.request(method, url.removeprefix("http://test"), headers=headers, content=body),
+            loop,
+        )
+        resp = fut.result(timeout=30)
+        return resp.status_code, resp.content
+
+    saved = {k: os.environ.get(k) for k in ("OCTO_API_BASE", "OCTO_TOKEN")}
+    os.environ.update({"OCTO_API_BASE": "http://test", "OCTO_TOKEN": token})
+    try:
+        code = await asyncio.to_thread(cli.main, list(argv), transport)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return code, *_captured()
+
+
+_CAPTURE: list = []
+
+
+def _captured() -> tuple[object, str]:
+    out, err = _CAPTURE[-1].readouterr()
+    out = out.strip()
+    try:
+        return (json.loads(out) if out else None), err
+    except ValueError:
+        return out, err
+
+
+@pytest.fixture(autouse=True)
+def _octo_capture(capsys, monkeypatch, tmp_path):
+    """`run_octo` reads what `octo` printed through this test's capsys; and
+    no ambient OCTO_* or `octo login` config decides what a run sees."""
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    monkeypatch.delenv("OCTO_API_BASE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "octo-config"))
+    _CAPTURE.append(capsys)
+    yield
+    _CAPTURE.pop()
 
 
 # --------------------------------------------------------------- targets
@@ -167,6 +227,9 @@ async def client(tmp_path, monkeypatch):
         )
         assert r.status_code in (200, 201), r.text
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
+        # The session's own bearer, as `octo` inside its turns carries it.
+        c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
+        c.session = _as(c.bearer)  # type: ignore[attr-defined]
         yield c
     singleton_application_manager.shutdown()
     await db.close()
@@ -216,7 +279,7 @@ async def test_an_agent_lists_the_live_apps_with_their_pages(client):
     gone = await _create(client, "Gone")
     await client.post(f"/api/applications/{gone['id']}/archive", headers=HEADERS)
 
-    r = await client.get(f"/api/sessions/{client.sid}/apps", headers=HEADERS)
+    r = await client.get("/api/v1/apps", headers=client.session)
     assert r.status_code == 200
     by_name = {a["name"]: a for a in r.json()}
     assert set(by_name) == {"Sapphire", "Plain"}
@@ -230,17 +293,18 @@ async def test_an_agent_lists_the_live_apps_with_their_pages(client):
 @pytest.mark.asyncio
 async def test_open_answers_a_validated_link(client):
     row = await _create(client, "Sapphire", SAPPHIRE)
-    url = f"/api/sessions/{client.sid}/apps/open"
 
-    by_id = await client.post(url, json={"app": row["id"]}, headers=HEADERS)
-    assert by_id.json() == {"app": row["id"], "target": "", "title": "Sapphire", "subtitle": None}
+    by_id = await client.post(f"/api/v1/apps/{row['id']}/open", headers=client.session)
+    assert by_id.status_code == 200, by_id.text
+    assert by_id.json()["link"] == {"app": row["id"], "target": "", "title": "Sapphire", "subtitle": None}
+    assert "card" in by_id.json()["note"]
 
     by_name = await client.post(
-        url,
-        json={"app": " sapphire ", "target": " #/note/inbox%2Ftoday.md ", "title": "Today"},
-        headers=HEADERS,
+        "/api/v1/apps/%20sapphire%20/open",
+        json={"target": " #/note/inbox%2Ftoday.md ", "title": "Today"},
+        headers=client.session,
     )
-    assert by_name.json() == {
+    assert by_name.json()["link"] == {
         "app": row["id"],
         "target": "#/note/inbox%2Ftoday.md",
         "title": "Today",
@@ -253,23 +317,38 @@ async def test_open_refuses_what_it_cannot_link_and_says_what_exists(client):
     await _create(client, "Sapphire")
     gone = await _create(client, "Gone")
     await client.post(f"/api/applications/{gone['id']}/archive", headers=HEADERS)
-    url = f"/api/sessions/{client.sid}/apps/open"
 
-    missing = await client.post(url, json={"app": "Notion"}, headers=HEADERS)
+    missing = await client.post("/api/v1/apps/Notion/open", headers=client.session)
     assert missing.status_code == 404
     assert "'Sapphire'" in missing.json()["detail"]
     assert "Gone" not in missing.json()["detail"]
-    archived = await client.post(url, json={"app": gone["id"]}, headers=HEADERS)
+    archived = await client.post(f"/api/v1/apps/{gone['id']}/open", headers=client.session)
     assert archived.status_code == 404
 
-    bad = await client.post(url, json={"app": "Sapphire", "target": "https://x/"}, headers=HEADERS)
+    bad = await client.post(
+        "/api/v1/apps/Sapphire/open", json={"target": "https://x/"}, headers=client.session
+    )
     assert bad.status_code == 422
     assert "relative to the app" in bad.json()["detail"]
 
-    no_session = await client.post(
-        "/api/sessions/nope/apps/open", json={"app": "Sapphire"}, headers=HEADERS
-    )
-    assert no_session.status_code == 404
+
+@pytest.mark.asyncio
+async def test_listing_is_a_read_and_linking_is_the_apps_capability(client):
+    """Every session may see the apps; only an agent with `apps` may put a
+    link card in front of the person (octo-cli.md §8.2). An ended session's
+    bearer opens nothing."""
+    await _create(client, "Sapphire", SAPPHIRE)
+    await client.patch(f"/api/agents/{client.agent_id}", json={"capabilities": ["bg"]}, headers=HEADERS)
+    assert (await client.get("/api/v1/apps", headers=client.session)).status_code == 200
+    assert (await client.get("/api/v1/apps/Sapphire/tools", headers=client.session)).status_code == 200
+    refused = await client.post("/api/v1/apps/Sapphire/open", headers=client.session)
+    assert refused.status_code == 403 and "apps:write" in refused.json()["detail"]
+
+    await client.patch(f"/api/agents/{client.agent_id}", json={"capabilities": ["apps"]}, headers=HEADERS)
+    assert (await client.post("/api/v1/apps/Sapphire/open", headers=client.session)).status_code == 200
+
+    await client.post(f"/api/sessions/{client.sid}/archive", headers=HEADERS)
+    assert (await client.get("/api/v1/apps", headers=client.session)).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -289,137 +368,89 @@ async def test_an_agent_cannot_see_or_link_another_accounts_apps(two_accounts, t
         agent_id=ctx["archer"]["agent"]["id"],
         user_id=ctx["archer"]["user"]["id"],
     )
-    vera = {"Authorization": f"Bearer {ctx['vera']['token']}"}
-    vera_sid = ctx["vera"]["session"].id
-    archer_sid = ctx["archer"]["session"].id
+    vera_session = _as(mint(ctx["vera"]["session"].id, None, ctx["vera"]["user"]["id"]))
+    vera_person = _as(ctx["vera"]["token"])
     try:
-        listed = await c.get(f"/api/sessions/{vera_sid}/apps", headers=vera)
-        assert listed.status_code == 200
-        # Only her own: the apps that ship with Octopus, none of Archer's.
-        assert sorted(a["name"] for a in listed.json()) == ["AgentBoard", "Artifacts"]
-        opened = await c.post(
-            f"/api/sessions/{vera_sid}/apps/open", json={"app": archers["id"]}, headers=vera
-        )
-        assert opened.status_code == 404
-        assert "Archer" not in opened.json()["detail"]
-        # Nor through Archer's session, nor the manifest route.
-        assert (await c.get(f"/api/sessions/{archer_sid}/apps", headers=vera)).status_code == 404
+        for who in (vera_session, vera_person):
+            listed = await c.get("/api/v1/apps", headers=who)
+            assert listed.status_code == 200
+            # Only her own: the apps that ship with Octopus, none of Archer's.
+            assert sorted(a["name"] for a in listed.json()) == ["AgentBoard", "Artifacts"]
+            opened = await c.post(f"/api/v1/apps/{archers['id']}/open", headers=who)
+            assert opened.status_code == 404
+            assert "Archer" not in opened.json()["detail"]
+            by_name = await c.post("/api/v1/apps/Archer's notes/open", headers=who)
+            assert by_name.status_code == 404
+            tools = await c.get(f"/api/v1/apps/{archers['id']}/tools", headers=who)
+            assert tools.status_code == 404
+        # Nor through the panel's manifest route.
         assert (
-            await c.get(f"/api/applications/{archers['id']}/manifest", headers=vera)
+            await c.get(f"/api/applications/{archers['id']}/manifest", headers=vera_person)
         ).status_code == 404
     finally:
         singleton_application_manager.shutdown()
 
 
-# ------------------------------------------------------------ MCP surface
-
-
-def _call(tool: str, **kwargs):
-    from server.mcp_servers import apps as srv
-
-    fn = getattr(srv, tool)
-    try:
-        return fn(**kwargs)
-    except TypeError:
-        return fn.fn(**kwargs)  # type: ignore[attr-defined]
-
-
-@pytest.fixture
-def env(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s1")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-
-class FakeResp:
-    def __init__(self, status_code=200, payload=None, text=""):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = text
-
-    def json(self):
-        if self._payload is None:
-            raise ValueError("no json")
-        return self._payload
-
-
-def test_list_describes_each_app_and_its_pages(env, monkeypatch):
-    import httpx
-
-    sent = {}
-
-    def fake_get(url, headers=None, timeout=None):
-        sent.update(url=url, headers=headers)
-        return FakeResp(
-            payload=[
-                {"id": "a1", "name": "Sapphire", "description": "Notes vault\nmore", "status": "ready",
-                 "links": [{"target": "#/note/{path}", "describe": "A note"}]},
-                {"id": "a2", "name": "Board", "description": "", "status": "building", "links": []},
-            ]
-        )
-
-    monkeypatch.setattr(httpx, "get", fake_get)
-    out = _call("list_apps")
-    assert sent["url"] == "http://x/api/sessions/s1/apps"
-    assert sent["headers"] == {"Authorization": "Bearer t"}
-    assert "[a1] Sapphire\n    Notes vault\n    page: #/note/{path} — A note" in out
-    assert "[a2] Board (building)" in out
-    assert "front page only" in out
-
-
-def test_list_with_no_apps_says_so(env, monkeypatch):
-    import httpx
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: FakeResp(payload=[]))
-    assert _call("list_apps") == "The user has no Applications yet."
-
-
-def test_open_answers_the_link_as_json_for_the_card(env, monkeypatch):
-    import httpx
-
-    sent = {}
-    link = {"app": "a1", "target": "#/note/x", "title": "X", "subtitle": "Sapphire"}
-
-    def fake_post(url, json=None, headers=None, timeout=None):
-        sent.update(url=url, body=json)
-        return FakeResp(payload=link)
-
-    monkeypatch.setattr(httpx, "post", fake_post)
-    out = _call("open_app", app="Sapphire", target="#/note/x", title="X")
-    assert sent["url"] == "http://x/api/sessions/s1/apps/open"
-    assert sent["body"] == {"app": "Sapphire", "target": "#/note/x", "title": "X"}
-    assert json.loads(out)["link"] == link
-
-
-def test_open_relays_a_refusal_in_the_routes_words(env, monkeypatch):
-    import httpx
-
-    monkeypatch.setattr(
-        httpx,
-        "post",
-        lambda *a, **k: FakeResp(422, {"detail": "target must be relative to the app"}),
-    )
-    out = _call("open_app", app="Sapphire", target="https://x")
-    assert out == "Error: couldn't open 'Sapphire': target must be relative to the app"
-
-
-def test_open_needs_an_app(env):
-    assert _call("open_app", app=" ").startswith("Error: `app` is required")
-
-
-def test_without_a_session_nothing_is_called(monkeypatch):
-    for var in ("OCTOPUS_API_BASE", "OCTOPUS_SESSION_ID", "OCTOPUS_AUTH_TOKEN"):
-        monkeypatch.delenv(var, raising=False)
-    from server.mcp_servers import _host
-
-    assert _call("list_apps") == _host.NO_SCOPE
-    assert _call("open_app", app="x") == _host.NO_SCOPE
+# ------------------------------------------------------------ `octo apps`
 
 
 @pytest.mark.asyncio
-async def test_exposed_tool_names_are_the_short_forms():
-    from server.mcp_servers.apps import mcp
+async def test_octo_apps_list_describes_each_app_and_its_pages(client):
+    sapphire = await _create(client, "Sapphire", SAPPHIRE)
+    await _create(client, "Plain")
 
-    tools = await mcp.list_tools()
-    assert {t.name for t in tools} == {"list", "open"}
-    assert all((t.description or "").strip() for t in tools)
+    code, apps, _ = await run_octo(client, client.bearer, "apps", "list")
+    assert code == cli.EXIT_OK
+    assert {a["name"] for a in apps} >= {"Sapphire", "Plain"}
+
+    code, text, _ = await run_octo(client, client.bearer, "--human", "apps", "list")
+    assert code == cli.EXIT_OK
+    assert (
+        f"Sapphire [{sapphire['id']}] — {sapphire['status']}\n"
+        "  Sapphire, for notes\n"
+        "  page: #/note/{path} — A note, by vault path"
+    ) in text
+
+
+@pytest.mark.asyncio
+async def test_octo_apps_list_with_no_apps_says_so(client):
+    code, text, _ = await run_octo(client, client.bearer, "--human", "apps", "list")
+    assert code == cli.EXIT_OK
+    assert text == "(no apps)"
+
+
+@pytest.mark.asyncio
+async def test_octo_apps_open_prints_the_link_the_card_reads(client):
+    row = await _create(client, "Sapphire", SAPPHIRE)
+    code, out, _ = await run_octo(
+        client, client.bearer, "apps", "open", "Sapphire", "#/note/x", "--title", "X"
+    )
+    assert code == cli.EXIT_OK
+    assert out["link"] == {"app": row["id"], "target": "#/note/x", "title": "X", "subtitle": "Sapphire"}
+    assert out["note"]
+
+
+@pytest.mark.asyncio
+async def test_octo_apps_open_relays_a_refusal_in_the_routes_words(client):
+    await _create(client, "Sapphire")
+    code, out, err = await run_octo(client, client.bearer, "apps", "open", "Sapphire", "https://x")
+    assert code == cli.EXIT_USAGE and out is None
+    error = json.loads(err)["error"]
+    assert error["status"] == 422 and "relative to the app" in error["message"]
+
+    code, _, err = await run_octo(client, client.bearer, "apps", "open", "Notion")
+    assert code == cli.EXIT_NOT_FOUND
+    assert "'Sapphire'" in json.loads(err)["error"]["message"]
+
+
+def test_octo_apps_open_needs_an_app(capsys):
+    with pytest.raises(SystemExit) as usage:
+        cli.main(["apps", "open"])
+    assert usage.value.code == cli.EXIT_USAGE
+
+
+@pytest.mark.asyncio
+async def test_without_a_bearer_nothing_is_called(client):
+    code, _, err = await run_octo(client, "", "apps", "list")
+    assert code in (cli.EXIT_USAGE, cli.EXIT_FORBIDDEN)
+    assert err

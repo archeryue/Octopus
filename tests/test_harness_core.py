@@ -57,7 +57,7 @@ def _stream_profile(
     return RuntimeProfile(
         backend="fake",
         binary=sys.executable,
-        tools_prompt="TOOLS",
+        shell_note="",
         credential_style="env_secret",
         premature_exit_recovery=False,
         stdin_mode=stdin_mode,
@@ -201,56 +201,50 @@ async def test_engine_resolves_binary_from_fallback_dir(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_callback_env_has_session_id_when_present():
-    env = assembly.build_callback_env("sess-123", None)
-    assert env["OCTOPUS_SESSION_ID"] == "sess-123"
-    assert env["OCTOPUS_API_BASE"].startswith("http://127.0.0.1:")
-    assert "OCTOPUS_AUTH_TOKEN" in env
-    assert "OCTOPUS_SESSION_ID" not in assembly.build_callback_env(None, None)
+class _FakeConnector:
+    kind = "github"
+    mcp_namespace = "github"
+
+    def mcp_key(self, inst):
+        return f"github_{inst.id}"
 
 
-def test_select_mcp_servers_all_by_default():
-    env = assembly.build_callback_env("s", None)
-    entries = assembly.select_mcp_servers(None, [], env, user_id=None)
-    assert [e.key for e in entries] == ["bg", "ask", "ask_agent", "schedule", "apps", "artifacts"]
-    bg = next(e for e in entries if e.key == "bg")
-    assert bg.env["OCTOPUS_SESSION_ID"] == "s"
-    ask_agent_entry = next(e for e in entries if e.key == "ask_agent")
-    assert ask_agent_entry.env["OCTOPUS_SESSION_ID"] == "s"
-    assert ask_agent_entry.args[-1] == "server.mcp_servers.ask_agent"
-
-
-def test_select_mcp_servers_subset():
-    env = assembly.build_callback_env("s", None)
-    entries = assembly.select_mcp_servers(["ask"], [], env, user_id=None)
-    assert [e.key for e in entries] == ["ask"]
-
-
-def test_select_mcp_servers_silently_drops_unknown_legacy_names():
-    # Existing agents may still carry "viewer" in their stored mcp_servers list
-    # from before it became a client-only flow. Assembly should treat unknown
-    # names as no-ops rather than failing, so old rows keep working.
-    env = assembly.build_callback_env("s", None)
-    entries = assembly.select_mcp_servers(["viewer", "bg"], [], env, user_id=None)
-    assert [e.key for e in entries] == ["bg"]
+def test_a_turn_is_given_its_connectors_and_nothing_else():
+    """Octopus's own features are `octo` (octo-cli.md §8), so the MCP set of a
+    turn is exactly its enabled connector installations: none without any."""
+    assert assembly.select_mcp_servers([], "s", user_id=None) == []
+    inst = type("I", (), {"id": "abc123"})()
+    entries = assembly.select_mcp_servers([(_FakeConnector(), inst)], "s", user_id=None)
+    assert [e.key for e in entries] == ["github_abc123"]
+    assert entries[0].url.endswith("/mcp/github/mcp")
+    assert entries[0].credential
 
 
 def test_connectors_need_a_session_scoped_bearer():
     """Without a session there is no bearer to fetch an installation's token
-    with, so no connector entry — the stdio form that read it from the spawn
-    environment is gone (C8). With one, every connector is an HTTP entry."""
-    class _FakeConnector:
-        kind = "github"
-
-        def mcp_key(self, inst):
-            return f"github_{inst}"
-
+    with, so no connector entry. With one, every connector is an HTTP entry."""
     inst = type("I", (), {"id": "abc123"})()
-    env = assembly.build_callback_env("s", None)
-    entries = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), "abc123")], env, user_id=None)
-    assert [e.key for e in entries] == ["bg"]
-    scoped = assembly.select_mcp_servers(["bg"], [(_FakeConnector(), inst)], env, session_id="s", user_id=None)
-    assert all(e.url for e in scoped) and len(scoped) == 2
+    assert assembly.select_mcp_servers([(_FakeConnector(), inst)], None, user_id=None) == []
+    scoped = assembly.select_mcp_servers(
+        [(_FakeConnector(), inst), (_FakeConnector(), type("I", (), {"id": "def456"})())],
+        "s", user_id=None,
+    )
+    assert all(e.url and e.credential for e in scoped) and len(scoped) == 2
+
+
+def test_callback_identity_follows_the_port_and_the_token():
+    from server.config import settings
+
+    original_port, original_token = settings.port, settings.auth_token
+    try:
+        ref = assembly.callback_identity(None)
+        settings.port = original_port + 1
+        assert assembly.callback_identity(None) != ref
+        settings.port = original_port
+        settings.auth_token = original_token + "-rotated"
+        assert assembly.callback_identity(None) != ref
+    finally:
+        settings.port, settings.auth_token = original_port, original_token
 
 
 def test_compose_system_prompt_orders_persona_then_tools():
@@ -627,14 +621,14 @@ def test_spawn_signature_changes_with_anything_baked_in_at_spawn():
     """Persona, model, tool policy, MCP set and working dir are all argv or env
     at spawn and cannot change afterwards — each must force a respawn."""
     profile = _sig_profile()
-    base = dict(system_prompt="P", model="m", mcp_servers=["bg"],
+    base = dict(system_prompt="P", model="m", capabilities=["bg"],
                 tool_allow=["Read"], tool_deny=["Write"], memory_dir="/m")
     ref = Harness(profile).create_run(RunConfig(**base)).spawn_signature("/tmp", None)
 
     for field, value in [
         ("system_prompt", "DIFFERENT"),
         ("model", "other-model"),
-        ("mcp_servers", ["bg", "ask"]),
+        ("capabilities", ["bg", "ask"]),
         ("tool_allow", ["Read", "Glob"]),
         ("tool_deny", []),
         ("memory_dir", "/other"),
@@ -662,7 +656,7 @@ def test_spawn_signature_follows_where_the_mcp_namespaces_are_served():
     from server.config import settings
 
     profile = _sig_profile()
-    cfg = RunConfig(system_prompt="P", model="m", mcp_servers=["bg"], session_id="s1")
+    cfg = RunConfig(system_prompt="P", model="m", capabilities=["bg"], session_id="s1")
     run = Harness(profile).create_run(cfg)
 
     original_port = settings.port
@@ -682,15 +676,15 @@ def test_spawn_signature_follows_where_the_mcp_namespaces_are_served():
         settings.port = original_port
         settings.auth_token = original_token
 
-    # A session-less run renders stdio entries instead — and those carry the
-    # same base URL in their spawn environment, so it follows the port too.
-    stdio = Harness(profile).create_run(
-        RunConfig(system_prompt="P", model="m", mcp_servers=["bg"])
+    # A session-less run has no connector entries, but `octo` in it still
+    # calls back to this server, so its signature follows the port too.
+    sessionless = Harness(profile).create_run(
+        RunConfig(system_prompt="P", model="m", capabilities=["bg"])
     )
-    before = stdio.spawn_signature("/tmp", None)
+    before = sessionless.spawn_signature("/tmp", None)
     settings.port = 45999
     try:
-        assert stdio.spawn_signature("/tmp", None) != before
+        assert sessionless.spawn_signature("/tmp", None) != before
     finally:
         settings.port = original_port
 

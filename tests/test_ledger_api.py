@@ -28,10 +28,13 @@ from tests.test_octo_cli import _no_ambient_octo, octo  # noqa: F401  (fixture)
 
 
 @pytest.fixture
-async def board(world):  # noqa: F811
+async def board(world, monkeypatch):  # noqa: F811
     """`world` with the Ledger running and some work in it: Vera's two
-    sessions have each had a turn, her bare agent has a schedule and its
-    session a finished background task."""
+    sessions have each had a turn, her bare agent has a schedule, and its
+    session a finished background task, a delegation it started and an
+    artifact it published."""
+    from server.delegations import delegation_manager
+
     db = world["db"]
     ledger = LedgerManager()
     ledger.bind(session_manager, db)
@@ -60,12 +63,35 @@ async def board(world):  # noqa: F811
         if (await c.get(f"{PREFIX}/bg/{task.json()['id']}", headers=_as(vera["token"]))).json()["status"] != "running":
             break
         await asyncio.sleep(0.05)
+    # The delegation's child turn is recorded, not run.
+    async def start_message(sid, prompt, attachment_ids=None, **kw):
+        return None
+
+    monkeypatch.setattr(session_manager, "start_message", start_message)
+    delegation_manager.bind(session_mgr=session_manager, db=db)
+    asked = await c.post(
+        f"{PREFIX}/delegations", headers=_as(vera["token"]),
+        json={"agent": "vera-agent", "request": "bare's request", "session": vera["bare_session"].id},
+    )
+    assert asked.status_code == 201, asked.text
+    report = f"{vera['bare_session'].working_dir}/bare-report.md"
+    with open(report, "w") as f:
+        f.write("# bare\n")
+    published = await c.post(
+        f"{PREFIX}/artifacts", headers=_as(vera["token"]),
+        json={"path": "bare-report.md", "session": vera["bare_session"].id},
+    )
+    assert published.status_code == 201, published.text
     await ledger.drain()
     world["ledger"] = ledger
     world["bare_schedule"] = made.json()["id"]
     world["bare_task"] = task.json()["id"]
+    world["bare_delegation"] = asked.json()["delegation_id"]
+    world["bare_artifact"] = published.json()["artifact"]["id"]
     yield world
     await ledger.stop()
+    delegation_manager.shutdown()
+    delegation_manager._records.clear()
 
 
 async def _set(world, agent_key: str, **fields):  # noqa: F811
@@ -260,6 +286,8 @@ def _fill(world, path: str) -> str:  # noqa: F811
         "agent": vera["bare"]["id"],
         "schedule_id": world["bare_schedule"],
         "task_id": world["bare_task"],
+        "delegation_id": world["bare_delegation"],
+        "artifact_id": world["bare_artifact"],
     }
     def sub(m: re.Match[str]) -> str:
         name = m.group(1)
@@ -277,6 +305,9 @@ _NOT_AGENT_WORK = {
     # Install telemetry, an admin's alone (multi-tenancy.md §8); it carries
     # counts, timings and error codes, never a transcript.
     f"{PREFIX}/monitor/": "install telemetry",
+    # The account's Applications: the person's, not any agent's work.
+    f"{PREFIX}/apps": "the account's apps",
+    f"{PREFIX}/apps/": "the account's apps",
 }
 
 
@@ -301,6 +332,8 @@ def test_the_sweep_covers_every_v1_read():
         f"{PREFIX}/schedules", f"{PREFIX}/schedules/{{schedule_id}}",
         f"{PREFIX}/ledger", f"{PREFIX}/ledger/{{session_id}}",
         f"{PREFIX}/ledger/{{session_id}}/events",
+        f"{PREFIX}/delegations", f"{PREFIX}/delegations/{{delegation_id}}",
+        f"{PREFIX}/artifacts", f"{PREFIX}/artifacts/{{artifact_id}}",
     } <= reads
 
 
@@ -313,14 +346,19 @@ async def test_no_v1_read_returns_a_private_agents_work(board, private):
     if private:
         await _set(board, "bare", ledger_shared=False)
     h = _as(vera["session_token"])
+    # Not the delegation's id: it names the child session, which is the
+    # asked agent's (Vera's main one) and so hers to see. What the bare agent
+    # asked is its own work, and the sweep checks the delegation is hidden
+    # through the session it was asked from.
     hidden = {
         vera["bare_session"].id, vera["bare"]["id"], board["bare_schedule"], board["bare_task"],
+        board["bare_artifact"],
     }
     for path in _v1_reads():
         has_params = "{" in path
         url = _fill(board, path)
         params = {}
-        if path == f"{PREFIX}/bg":
+        if path in (f"{PREFIX}/bg", f"{PREFIX}/delegations", f"{PREFIX}/artifacts"):
             params = {"session": vera["bare_session"].id}
         r = await c.get(url, headers=h, params=params)
         if private and (has_params or params):
@@ -386,10 +424,14 @@ async def test_octo_ledger_human_table(board, capsys):
 
 
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
-def test_the_tools_prompt_gains_one_sentence_and_nothing_else_changes(backend):
+@pytest.mark.parametrize("capabilities", [(), ("bg",), ("bg", "schedule", "delegate", "ask", "artifacts", "apps")])
+def test_the_octo_guide_gains_one_sentence_and_nothing_else_changes(backend, capabilities):
     """The only thing the Ledger adds to a turn is the sentence naming `octo
-    ledger`; argv and env are built without it."""
-    prompt = get_harness(backend).profile.tools_prompt
+    ledger` in the `octo` guide — once, whatever the agent may do, since a read
+    needs no capability; argv and env are built without it."""
+    from server.harness.octo_guide import render_octo_guide
+
+    prompt = render_octo_guide(capabilities, shell_note=get_harness(backend).profile.shell_note)
     flat = " ".join(prompt.split())
     assert flat.count("`octo ledger list` is the Ledger") == 1
     assert "octo ledger show <session>" in flat
@@ -425,3 +467,31 @@ async def test_a_turns_argv_and_env_are_the_same_with_the_ledger_running(backend
     finally:
         await ledger.stop()
         await db.close()
+
+
+async def test_a_delegations_child_names_its_asking_session_only_to_who_may_read_it(board):
+    """The child of a delegation is the asked agent's session, so a session
+    of that agent reads it; the session that asked is named on it only while
+    its own agent is readable too."""
+    c, vera = board["c"], board["vera"]
+    h = _as(vera["session_token"])
+    child = board["bare_delegation"]
+    bare_sid = vera["bare_session"].id
+    # The child's turn was recorded, not run; give the Ledger one to see.
+    await session_manager._broadcast({"type": "user_message", "session_id": child, "content": "go"})
+    await board["ledger"].drain()
+
+    async def pointers() -> tuple:
+        shown = (await c.get(f"{PREFIX}/sessions/{child}", headers=h)).json()
+        listed = next(
+            s for s in (await c.get(f"{PREFIX}/sessions", headers=h)).json()["items"] if s["id"] == child
+        )
+        item = (await c.get(f"{PREFIX}/ledger/{child}", headers=h)).json()
+        return shown["parent_session_id"], listed["parent_session_id"], item["parent_session_id"]
+
+    assert await pointers() == (bare_sid, bare_sid, bare_sid)
+    await _set(board, "bare", ledger_shared=False)
+    assert await pointers() == (None, None, None)
+    # The person sees everything of their own.
+    person = (await c.get(f"{PREFIX}/sessions/{child}", headers=_as(vera["token"]))).json()
+    assert person["parent_session_id"] == bare_sid

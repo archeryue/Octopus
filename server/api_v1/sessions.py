@@ -96,6 +96,7 @@ async def list_sessions(
     if origin is not None:
         items = [s for s in items if s.origin == origin]
     page, nxt = page_descending(items, lambda s: (s.created_at, s.id), cursor, limit)
+    page = [await _refs_shown(session_manager, caller, s) for s in page]
     return Page[SessionSummary](items=page, next_cursor=nxt)
 
 
@@ -119,6 +120,31 @@ async def require_readable_session(
     readable_agent_only(caller, agent_id, "Session")
 
 
+async def session_ref(
+    session_manager: SessionManager, caller: Caller, session_id: str | None
+) -> str | None:
+    """A session id as another record points at it — a delegation's asking
+    session, a fork's source — shown only to a caller who may read that
+    session. A delegation's child belongs to the agent that was asked, so a
+    session of that agent sees it, but the session that asked may be a private
+    agent's (ledger-and-agentboard.md §5): the pointer is the private agent's
+    work, and goes."""
+    if not session_id or caller.readable_agents is None:
+        return session_id
+    try:
+        await require_readable_session(session_manager, caller, session_id)
+    except HTTPException:
+        return None
+    return session_id
+
+
+async def _refs_shown(
+    session_manager: SessionManager, caller: Caller, s: SessionSummary
+) -> SessionSummary:
+    parent = await session_ref(session_manager, caller, s.parent_session_id)
+    return s if parent == s.parent_session_id else s.model_copy(update={"parent_session_id": parent})
+
+
 @router.get("/{session_id}", response_model=SessionShow)
 async def show_session(
     session_manager: SessionMgr,
@@ -129,10 +155,12 @@ async def show_session(
     s = session_manager.get_session(session_id, caller.user_id)
     if s is not None:
         return SessionShow(
-            **_live_summary(s).model_dump(),
+            **(await _refs_shown(session_manager, caller, _live_summary(s))).model_dump(),
             working_dir=s.working_dir,
             delegation_request=s.delegation_request,
-            forked_from_session_id=s.forked_from_session_id,
+            forked_from_session_id=await session_ref(
+                session_manager, caller, s.forked_from_session_id
+            ),
             queued_messages=len(s._pending_queue),
             pending_questions=len(s._pending_questions),
         )
@@ -145,10 +173,12 @@ async def show_session(
     )
     row = {**row, "message_count": await db.count_messages(session_id)}
     return SessionShow(
-        **_archived_summary(row).model_dump(),
+        **(await _refs_shown(session_manager, caller, _archived_summary(row))).model_dump(),
         working_dir=row["working_dir"],
         delegation_request=row.get("delegation_request"),
-        forked_from_session_id=row.get("forked_from_session_id"),
+        forked_from_session_id=await session_ref(
+            session_manager, caller, row.get("forked_from_session_id")
+        ),
     )
 
 

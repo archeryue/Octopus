@@ -11,7 +11,18 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..instance import instance
-from . import agents, bg, ledger, monitor, schedules, sessions
+from . import (
+    agents,
+    apps,
+    artifacts,
+    bg,
+    delegations,
+    ledger,
+    monitor,
+    questions,
+    schedules,
+    sessions,
+)
 from .caller import AnyCaller
 from .models import ServerRelease, WhoAmI
 
@@ -29,5 +40,16 @@ async def whoami(caller: AnyCaller):
     )
 
 
-for _module in (agents, sessions, schedules, bg, ledger, monitor):
+for _module in (
+    agents,
+    sessions,
+    schedules,
+    bg,
+    delegations,
+    questions,
+    artifacts,
+    apps,
+    ledger,
+    monitor,
+):
     router.include_router(_module.router)

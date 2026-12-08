@@ -412,11 +412,12 @@ async def test_answer_question_unknown_returns_false(manager):
 @pytest.mark.asyncio
 async def test_answer_question_sets_event_and_broadcasts(manager):
     """VM0-shape Q&A: answer_question formats the answers, stores the
-    text in `_pending_question_answers`, sets the asyncio.Event that
-    wakes the mcp__ask__user long-poll, persists the chat entry, and
-    broadcasts the question_answer WS event. The backend is no longer
-    involved — AUQ flows entirely through the question state in
-    session_manager."""
+    text in `_pending_question_answers`, sets the asyncio.Event that wakes a
+    question's long-poll (a connector's confirm waits on it), persists the
+    chat entry, and broadcasts the question_answer WS event. The backend is
+    not involved — questions flow entirely through the question state in
+    session_manager. (An `octo ask` question is answered as a turn instead:
+    tests/test_octo_questions.py.)"""
     from server.session_manager import PendingQuestion
 
     session = await _new(manager,"Q")
@@ -427,10 +428,8 @@ async def test_answer_question_sets_event_and_broadcasts(manager):
 
     manager.on_broadcast("test", cb)
 
-    # Simulate what the new flow does on `mcp__ask__user`:
-    #   the ask MCP server's POST → create_pending_question creates
-    #   the PendingQuestion + Event. Here we set them up manually so
-    #   we can exercise answer_question() in isolation.
+    # What create_pending_question makes — the PendingQuestion + Event —
+    # set up by hand, so answer_question() is exercised in isolation.
     session._pending_questions["q-1"] = PendingQuestion(
         question_id="q-1",
         questions=[{"question": "Pick one", "options": [{"label": "A"}]}],
@@ -911,7 +910,8 @@ async def test_credential_env_var_reaches_spawned_subprocess(manager):
 @pytest.mark.asyncio
 async def test_make_run_applies_agent_config(manager):
     """_make_run builds a run whose argv reflects the agent's system prompt /
-    model / MCP set / tool allow-deny (agent-refactor.md §5.2)."""
+    model / capabilities / tool allow-deny (agent-refactor.md §5.2,
+    octo-cli.md §8.2)."""
     import json as _json
     import uuid as _uuid
     from datetime import datetime
@@ -925,7 +925,7 @@ async def test_make_run_applies_agent_config(manager):
         updated_at=now,
         system_prompt="You are a pirate.",
         model="claude-opus-4-7",
-        mcp_servers=["ask"],
+        capabilities=["ask"],
         tool_allow="Read\nGrep",
         tool_deny="Bash", user_id=None,
     )
@@ -939,15 +939,18 @@ async def test_make_run_applies_agent_config(manager):
     # agent persona is appended ahead of the Octopus tools section
     ap = argv[argv.index("--append-system-prompt") + 1]
     assert "You are a pirate." in ap
-    assert "Octopus in-app tools" in ap
+    assert "== Octopus: the `octo` command ==" in ap
+    # The guide carries a section for the one capability, and none for the rest.
+    assert "Asking the user — `octo ask" in ap
+    assert "octo bg run" not in ap and "octo schedule create" not in ap
     # deny = always-on AskUserQuestion + agent deny; allow = agent allow
     dis = argv[argv.index("--disallowedTools") + 1]
     assert "AskUserQuestion" in dis and "Bash" in dis
     allow = argv[argv.index("--allowedTools") + 1]
     assert "Read" in allow and "Grep" in allow
-    # only the selected MCP server is registered
+    # no connectors, so no MCP servers at all
     cfg = _json.loads(argv[argv.index("--mcp-config") + 1])
-    assert set(cfg["mcpServers"].keys()) == {"ask"}
+    assert cfg["mcpServers"] == {}
 
 
 @pytest.mark.asyncio

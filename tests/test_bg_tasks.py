@@ -4,15 +4,14 @@ Covers:
   * `BgTaskManager` lifecycle — spawn/cancel/timeout/cap/persist
   * `mark_in_flight_bg_tasks_interrupted` on startup
   * `render_delivery_prompt` shape (the synthesized text we inject)
-  * REST endpoints (`POST /bg-tasks`, list, get, cancel)
+  * The way in: `POST /api/v1/bg` with a session's bearer, which `octo bg
+    run` sends (octo-cli.md §8), and the SPA's session-scoped reads and
+    cancel, which stay
   * `SessionManager.deliver_bg_result` glue — verifies the synthesized
     prompt flows through `start_message` and broadcasts a user_message
-  * `ClaudeCodeBackend.build_args` registers the bg MCP server
-
-The MCP tool unit tests (bg_run/cancel/list) live inline below; they
-invoke the FastMCP-wrapped function directly (no real stdio loop)
-with httpx mocked so we don't need a live FastAPI to verify the tool's
-request shape.
+  * `octo bg` from the CLI end to end, and what a turn is given to reach it:
+    the `octo` identity in its env and the guide in its system prompt — no
+    `bg` MCP server any more
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ import json
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from server.api_v1 import PREFIX
 from server.bg_tasks import (
     MAX_STREAM_BYTES,
     BgTaskError,
@@ -33,7 +33,9 @@ from server.bg_tasks import (
 )
 from server.database import Database
 from server.main import app
+from server.mcp_identity import mint
 from server.session_manager import session_manager
+from tests.test_api_v1 import world  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
@@ -441,22 +443,31 @@ async def api_client(tmp_path):
     await db.close()
 
 
+async def _rest_session(wd):
+    """A live session of the install's system agent (pre-accounts era) and the
+    bearer its own `octo` would carry."""
+    agent = await session_manager.db.get_system_agent(user_id=None)
+    sess = await session_manager.create_session(agent["id"], name="rest", working_dir=str(wd))
+    return sess, {"Authorization": f"Bearer {mint(sess.id, None, None)}"}
+
+
+async def _start(client, octo_headers, **body):
+    r = await client.post(f"{PREFIX}/bg", json=body, headers=octo_headers)
+    return r
+
+
 async def test_rest_start_and_get_bg_task(api_client):
     client, wd = api_client
-    sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
-    )
-    r = await client.post(
-        f"/api/sessions/{sess.id}/bg-tasks",
-        json={"command": "echo hello", "description": "say hi"},
-        headers=HEADERS,
-    )
-    assert r.status_code == 201
+    sess, octo = await _rest_session(wd)
+    r = await _start(client, octo, command="echo hello", description="say hi")
+    assert r.status_code == 201, r.text
     body = r.json()
     task_id = body["id"]
     assert body["status"] == "running"
+    assert body["session_id"] == sess.id
+    assert body["description"] == "say hi"
 
-    # Wait for the task to finish.
+    # Wait for the task to finish — read through the SPA's route.
     for _ in range(100):
         g = await client.get(
             f"/api/sessions/{sess.id}/bg-tasks/{task_id}", headers=HEADERS
@@ -472,43 +483,27 @@ async def test_rest_start_and_get_bg_task(api_client):
 
 async def test_rest_rejects_empty_command(api_client):
     client, wd = api_client
-    sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
-    )
-    r = await client.post(
-        f"/api/sessions/{sess.id}/bg-tasks",
-        json={"command": "  "},
-        headers=HEADERS,
-    )
-    assert r.status_code == 400
+    _, octo = await _rest_session(wd)
+    r = await _start(client, octo, command="  ")
+    assert r.status_code == 422
+    assert "non-empty" in r.json()["detail"]
 
 
 async def test_rest_list(api_client):
     client, wd = api_client
-    sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
-    )
-    await client.post(
-        f"/api/sessions/{sess.id}/bg-tasks",
-        json={"command": "true"},
-        headers=HEADERS,
-    )
+    sess, octo = await _rest_session(wd)
+    await _start(client, octo, command="true")
     r = await client.get(f"/api/sessions/{sess.id}/bg-tasks", headers=HEADERS)
     assert r.status_code == 200
     assert len(r.json()) == 1
+    listed = (await client.get(f"{PREFIX}/bg", headers=octo)).json()["items"]
+    assert len(listed) == 1
 
 
 async def test_rest_cancel_running(api_client):
     client, wd = api_client
-    sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
-    )
-    start = await client.post(
-        f"/api/sessions/{sess.id}/bg-tasks",
-        json={"command": "sleep 30"},
-        headers=HEADERS,
-    )
-    task_id = start.json()["id"]
+    sess, octo = await _rest_session(wd)
+    task_id = (await _start(client, octo, command="sleep 30")).json()["id"]
     # Give it a moment to enter `running` state.
     await asyncio.sleep(0.05)
     r = await client.post(
@@ -518,17 +513,22 @@ async def test_rest_cancel_running(api_client):
     assert r.json()["cancelled"] is True
 
 
+async def test_v1_cancel_running(api_client):
+    """`octo bg cancel` — the session's own bearer cancels its own task."""
+    client, wd = api_client
+    _, octo = await _rest_session(wd)
+    task_id = (await _start(client, octo, command="sleep 30")).json()["id"]
+    await asyncio.sleep(0.05)
+    r = await client.post(f"{PREFIX}/bg/{task_id}/cancel", headers=octo)
+    assert r.status_code == 200
+    assert r.json() == {"task_id": task_id, "cancelled": True}
+    assert (await client.post(f"{PREFIX}/bg/nope/cancel", headers=octo)).status_code == 404
+
+
 async def test_rest_cancel_already_finished(api_client):
     client, wd = api_client
-    sess = await session_manager.create_session(
-        (await session_manager.db.get_system_agent(user_id=None))["id"], name="rest", working_dir=str(wd)
-    )
-    start = await client.post(
-        f"/api/sessions/{sess.id}/bg-tasks",
-        json={"command": "true"},
-        headers=HEADERS,
-    )
-    task_id = start.json()["id"]
+    sess, octo = await _rest_session(wd)
+    task_id = (await _start(client, octo, command="true")).json()["id"]
     # Let it complete.
     for _ in range(40):
         g = await client.get(
@@ -547,12 +547,18 @@ async def test_rest_cancel_already_finished(api_client):
 
 async def test_rest_session_required(api_client):
     client, _ = api_client
+    # A bearer for a session that is not live: nothing to deliver the result to.
     r = await client.post(
-        "/api/sessions/no-such/bg-tasks",
+        f"{PREFIX}/bg",
         json={"command": "true"},
-        headers=HEADERS,
+        headers={"Authorization": f"Bearer {mint('no-such', None, None)}"},
     )
-    assert r.status_code == 404
+    assert r.status_code in (401, 404)
+    # The SPA's start route is gone: an agent starts a task through `octo`.
+    gone = await client.post(
+        "/api/sessions/no-such/bg-tasks", json={"command": "true"}, headers=HEADERS
+    )
+    assert gone.status_code in (404, 405)
 
 
 # ---------------------------------------------------------------------------
@@ -645,196 +651,123 @@ async def test_deliver_bg_result_returns_false_for_missing_session():
 
 
 # ---------------------------------------------------------------------------
-# MCP tool surface
+# `octo bg`, end to end
 # ---------------------------------------------------------------------------
 
 
-def _call(name: str, **kwargs):
-    """Invoke a FastMCP-wrapped tool function directly."""
-    from server.mcp_servers import bg as bg_mcp
+async def test_octo_bg_run_show_and_cancel(world, capsys):  # noqa: F811
+    """What `mcp__bg__run` / `list` / `cancel` did, as `octo bg` does it: the
+    command and its description reach the task, the answer is JSON with the
+    task's id (which the chip reads), and a refusal is an exit code and the
+    server's own words on stderr."""
+    from tests.test_octo_cli import octo
 
-    fn = getattr(bg_mcp, name)
-    # FastMCP wraps; the underlying callable lives at .fn on newer
-    # versions, while older versions expose the function directly.
-    try:
-        return fn(**kwargs)
-    except TypeError:
-        return fn.fn(**kwargs)  # type: ignore[attr-defined]
-
-
-def test_mcp_bg_run_misconfigured(monkeypatch):
-    monkeypatch.delenv("OCTOPUS_API_BASE", raising=False)
-    monkeypatch.delenv("OCTOPUS_SESSION_ID", raising=False)
-    monkeypatch.delenv("OCTOPUS_AUTH_TOKEN", raising=False)
-    out = _call("bg_run", command="echo hi")
-    assert "misconfigured" in out.lower()
-
-
-def test_mcp_bg_run_rejects_empty(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-    out = _call("bg_run", command="   ")
-    assert "non-empty" in out
-
-
-def test_mcp_bg_run_success(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-    posted: dict = {}
-
-    class FakeResp:
-        status_code = 201
-        text = ""
-
-        def json(self):
-            return {"id": "task-9", "description": posted.get("description")}
-
-    def fake_post(url, json=None, headers=None, timeout=None):  # noqa: ARG001
-        posted["url"] = url
-        posted["description"] = (json or {}).get("description")
-        posted["command"] = (json or {}).get("command")
-        return FakeResp()
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "post", fake_post)
-    out = _call("bg_run", command="echo hi", description="say hi")
-    assert "Started bg task `task-9`" in out
-    assert posted["command"] == "echo hi"
-    assert posted["description"] == "say hi"
-    assert posted["url"].endswith("/api/sessions/s/bg-tasks")
-
-
-def test_mcp_bg_cancel_handles_404(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-    class R:
-        status_code = 404
-        text = ""
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "post", lambda *a, **k: R())
-    out = _call("bg_cancel", task_id="t1")
-    assert "No bg task" in out
-
-
-def test_mcp_bg_list_empty(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-    class R:
-        status_code = 200
-
-        def json(self):
-            return []
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: R())
-    out = _call("bg_list")
-    assert "No background tasks" in out
-
-
-def test_mcp_bg_list_summary(monkeypatch):
-    monkeypatch.setenv("OCTOPUS_API_BASE", "http://x")
-    monkeypatch.setenv("OCTOPUS_SESSION_ID", "s")
-    monkeypatch.setenv("OCTOPUS_AUTH_TOKEN", "t")
-
-    class R:
-        status_code = 200
-
-        def json(self):
-            return [
-                {
-                    "id": "t1",
-                    "status": "running",
-                    "description": "one",
-                    "exit_code": None,
-                },
-                {
-                    "id": "t2",
-                    "status": "completed",
-                    "description": None,
-                    "exit_code": 0,
-                },
-            ]
-
-    import httpx
-
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: R())
-    out = _call("bg_list")
-    assert "t1" in out and "t2" in out
-    assert "running" in out and "completed" in out
-
-
-# ---------------------------------------------------------------------------
-# build_args integration
-# ---------------------------------------------------------------------------
-
-
-def test_build_args_registers_bg_mcp_over_http_scoped_to_the_session(tmp_path):
-    """The bg namespace reaches the model as an HTTP server this app hosts, not
-    a subprocess to spawn (docs/plans/polish-2026-09.md §4 B1).
-
-    Two things this pins. The key is still `bg`, because both CLIs build the
-    tool name from it — change the key and `mcp__bg__run` silently becomes
-    something else, breaking every prompt that names it. And the entry is scoped
-    to *this* session: with one endpoint serving every session, the identity
-    that used to arrive as OCTOPUS_SESSION_ID in a spawn environment now has to
-    travel with the request.
-    """
-    from server.harness import RunConfig, get_harness
-    from server.mcp_identity import verify
-
-    run = get_harness("claude-code").create_run(RunConfig(session_id="sess-xyz"))
-    argv, spawn = run.build_argv(
-        prompt="hi", working_dir=str(tmp_path), resume_id=None, credential=None
+    t = world["vera"]["session_token"]
+    code, started, _ = await octo(
+        world, capsys, "bg", "run", "sleep 30", "--description", "wait a while", token=t
     )
-    cfg_idx = argv.index("--mcp-config") + 1
-    cfg = json.loads(argv[cfg_idx])
-    assert "bg" in cfg["mcpServers"], "the key is what the tool name is built from"
+    assert code == 0, started
+    assert started["status"] == "running" and started["description"] == "wait a while"
+    assert started["session_id"] == world["vera"]["session"].id
 
-    entry = cfg["mcpServers"]["bg"]
-    assert entry["type"] == "http"
-    assert entry["url"].endswith("/mcp/bg/mcp")
-    assert "command" not in entry and "args" not in entry, "nothing is spawned"
+    code, shown, _ = await octo(world, capsys, "bg", "show", started["id"], token=t)
+    assert code == 0 and shown["command"] == "sleep 30"
 
-    bearer = entry["headers"]["Authorization"].removeprefix("Bearer ")
-    scope = verify(bearer)
-    assert scope is not None and scope.session_id == "sess-xyz"
+    code, cancelled, _ = await octo(world, capsys, "bg", "cancel", started["id"], token=t)
+    assert code == 0 and cancelled == {"task_id": started["id"], "cancelled": True}
+
+    code, _, err = await octo(world, capsys, "bg", "cancel", "no-such-task", token=t)
+    assert code == 3, err
+    assert "not found" in err.lower()
+
+    code, _, err = await octo(world, capsys, "bg", "run", "  ", token=t)
+    assert code != 0
+    assert "non-empty" in err
 
 
-def test_build_args_omits_session_env_when_none(tmp_path):
+async def test_octo_bg_run_needs_the_bg_capability(world, capsys):  # noqa: F811
+    from tests.test_octo_cli import octo
+
+    code, _, err = await octo(
+        world, capsys, "bg", "run", "true", token=world["vera"]["bare_token"]
+    )
+    assert code == 4, err
+    assert "bg:write" in err
+    # Reading stays open.
+    code, listed, _ = await octo(world, capsys, "bg", "list", token=world["vera"]["bare_token"])
+    assert code == 0 and listed["items"] == []
+
+
+# ---------------------------------------------------------------------------
+# What a turn is given
+# ---------------------------------------------------------------------------
+
+
+def test_a_turn_has_no_bg_mcp_server(tmp_path):
+    """Background tasks are `octo bg run`, not an MCP namespace: a turn's MCP
+    config holds its connectors and nothing of Octopus's own."""
     from server.harness import RunConfig, get_harness
 
-    run = get_harness("claude-code").create_run(RunConfig())  # no session_id
+    run = get_harness("claude-code").create_run(
+        RunConfig(session_id="sess-xyz", capabilities=["bg"])
+    )
     argv, _ = run.build_argv(
         prompt="hi", working_dir=str(tmp_path), resume_id=None, credential=None
     )
     cfg = json.loads(argv[argv.index("--mcp-config") + 1])
-    env = cfg["mcpServers"]["bg"]["env"]
-    assert "OCTOPUS_SESSION_ID" not in env
+    assert cfg["mcpServers"] == {}
 
 
-def test_build_args_system_prompt_teaches_bg_usage(tmp_path):
+def test_a_turn_carries_its_sessions_octo_identity(tmp_path):
+    """The identity the MCP entry used to carry in its header now rides in the
+    turn's env, where every shell the CLI starts inherits it."""
     from server.harness import RunConfig, get_harness
+    from server.mcp_identity import verify
 
-    run = get_harness("claude-code").create_run(RunConfig(session_id="s"))
-    argv, _ = run.build_argv(
+    run = get_harness("claude-code").create_run(RunConfig(session_id="sess-xyz"))
+    _, spawn = run.build_argv(
         prompt="hi", working_dir=str(tmp_path), resume_id=None, credential=None
     )
-    sp = argv[argv.index("--append-system-prompt") + 1]
-    assert "mcp__bg__run" in sp
-    # Bright-line rule (replaced the older "≥30s" heuristic): the
-    # prompt now lists categories like test suites / builds /
-    # installs that must always use bg_run.
-    assert "Use bg_run unconditionally" in sp
+    scope = verify(spawn["env"]["OCTO_TOKEN"])
+    assert scope is not None and scope.session_id == "sess-xyz"
+    assert spawn["env"]["OCTO_API_BASE"].startswith("http://")
+
+
+def test_a_turn_without_a_session_has_no_octo_identity(tmp_path):
+    from server.harness import RunConfig, get_harness
+
+    run = get_harness("claude-code").create_run(RunConfig())  # no session_id
+    _, spawn = run.build_argv(
+        prompt="hi", working_dir=str(tmp_path), resume_id=None, credential=None
+    )
+    assert "OCTO_TOKEN" not in (spawn.get("env") or {})
+
+
+def test_the_system_prompt_teaches_bg_usage_only_with_the_capability(tmp_path):
+    from server.harness import RunConfig, get_harness
+
+    def prompt_of(capabilities):
+        run = get_harness("claude-code").create_run(
+            RunConfig(session_id="s", capabilities=capabilities)
+        )
+        argv, _ = run.build_argv(
+            prompt="hi", working_dir=str(tmp_path), resume_id=None, credential=None
+        )
+        return argv[argv.index("--append-system-prompt") + 1]
+
+    sp = prompt_of(["bg"])
+    assert 'octo bg run <command> --description' in sp
+    assert "[bg-task-result]" in sp
+    # Bright-line rule (replaced the older "≥30s" heuristic): test suites,
+    # builds and installs always go to the background, and Claude's own note
+    # on its Bash tool says why.
+    assert "test suites" in sp
+    assert "Use `octo bg run` unconditionally" in sp
+    assert "mcp__bg__run" not in sp
+
+    without = prompt_of(["ask"])
+    assert "octo bg run" not in without
+    assert "octo bg list" in without, "reading is always open"
 
 
 async def test_a_bg_command_does_not_see_the_servers_configuration(manager, db, tmp_path, monkeypatch):

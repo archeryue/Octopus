@@ -641,51 +641,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sessions/{session_id}/apps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Session Apps
-         * @description The account's live applications, each with the pages its manifest
-         *     declares and the tools its backend runs — what `mcp__apps__list` shows
-         *     the model, and what the namespace offers as `mcp__apps__<app>__<tool>`.
-         */
-        get: operations["list_session_apps_api_sessions__session_id__apps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/apps/{app_ref}/tools/{tool}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Call Session App Tool
-         * @description Run one of an app's tools on its backend (app-tools-and-cards.md §5):
-         *     text for the model, and the card the app drew, if it drew one. `app_ref`
-         *     is the app's id, its name, or the `<app>` part of a qualified tool name;
-         *     `tool` is the bare name or the qualified one.
-         */
-        post: operations["call_session_app_tool_api_sessions__session_id__apps__app_ref__tools__tool__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sessions/{session_id}/cards": {
         parameters: {
             query?: never;
@@ -702,28 +657,6 @@ export interface paths {
         get: operations["list_session_cards_api_sessions__session_id__cards_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/apps/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Open Session App
-         * @description A link into one of the account's apps, validated — what the
-         *     conversation renders as a card. Opening it is the user's click; nothing
-         *     here moves their screen.
-         */
-        post: operations["open_session_app_api_sessions__session_id__apps_open_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1196,33 +1129,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sessions/{session_id}/artifacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Session Artifacts
-         * @description `mcp__artifacts__list` — this conversation's artifacts, or with
-         *     `session_only=false` every one of the account's.
-         */
-        get: operations["list_session_artifacts_api_sessions__session_id__artifacts_get"];
-        put?: never;
-        /**
-         * Publish Session Artifact
-         * @description `mcp__artifacts__publish` — a file from this session's working
-         *     directory, published by its agent. The answer carries the link the
-         *     conversation draws as a card (§6.5).
-         */
-        post: operations["publish_session_artifact_api_sessions__session_id__artifacts_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sessions/{session_id}/showme/resolve": {
         parameters: {
             query?: never;
@@ -1303,15 +1209,7 @@ export interface paths {
          */
         get: operations["list_bg_tasks_api_sessions__session_id__bg_tasks_get"];
         put?: never;
-        /**
-         * Start Bg Task
-         * @description Start a new background task. Called by the bg MCP server.
-         *
-         *     Returns the freshly-created task row so the MCP tool can echo the
-         *     task_id back to the model. The subprocess is already running by the
-         *     time this returns — callers don't wait for completion.
-         */
-        post: operations["start_bg_task_api_sessions__session_id__bg_tasks_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1372,19 +1270,7 @@ export interface paths {
          */
         get: operations["list_delegations_api_sessions__session_id__delegations_get"];
         put?: never;
-        /**
-         * Start Delegation
-         * @description Spawn a child session under the named agent and start its first
-         *     turn. Returns immediately — the reply arrives later as a turn
-         *     injected into the parent session.
-         *
-         *     Status codes:
-         *     - 201 Created with the delegation record on success
-         *     - 404 if the parent session is gone or the target agent name
-         *       doesn't resolve
-         *     - 409 on cycle, depth, self-delegation, or ambiguous name
-         */
-        post: operations["start_delegation_api_sessions__session_id__delegations_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1414,91 +1300,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sessions/{session_id}/delegations/{delegation_id}/follow-up": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Follow Up Delegation
-         * @description Continue a prior delegation with a new request in the SAME
-         *     child session. The target agent keeps her in-session transcript,
-         *     so review/iteration rounds don't make her re-read everything
-         *     (agent-collaboration.md §5.x).
-         *
-         *     Status codes:
-         *     - 201 Created on a successful new round (state flips to
-         *       "running" again; reply arrives as a fresh `[agent-reply:…]`
-         *       injection when the child finishes)
-         *     - 404 if the parent session is no longer live (archived /
-         *       deleted between rounds; the model must be invoked from a
-         *       live session for the reply to land somewhere visible) or if
-         *       the delegation doesn't belong to this parent
-         *     - 409 if the delegation is still running (wait for its terminal
-         *       first), or if the child session is hard-deleted (start a
-         *       fresh `ask` instead)
-         */
-        post: operations["follow_up_delegation_api_sessions__session_id__delegations__delegation_id__follow_up_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/delegations/{delegation_id}/answer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Answer Delegation Question
-         * @description Parent-side answer to a question the child agent raised via
-         *     its own `ask` MCP tool. The child's pending question is drained
-         *     with the parent's chosen label, the child's long-poll wakes, and
-         *     the child resumes (agent-collaboration.md §5.5).
-         *
-         *     Status codes:
-         *     - 200 OK on successful answer
-         *     - 404 if the delegation isn't ours
-         *     - 409 if there's no pending question, or the human UI raced us
-         */
-        post: operations["answer_delegation_question_api_sessions__session_id__delegations__delegation_id__answer_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/questions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Question
-         * @description Called by the MCP server. Creates a pending question, broadcasts
-         *     the WS event so the frontend renders the form, returns the
-         *     question_id the MCP server should long-poll on.
-         */
-        post: operations["create_question_api_sessions__session_id__questions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/sessions/{session_id}/questions/{question_id}/answer": {
         parameters: {
             query?: never;
@@ -1508,9 +1309,9 @@ export interface paths {
         };
         /**
          * Wait For Answer
-         * @description MCP-server-facing long-poll. Returns when the user (or the
-         *     session-level auto-answer timeout) submits. 408 on per-call
-         *     timeout — the MCP server should loop and retry.
+         * @description The connector action's long-poll. Returns when the person (or the
+         *     session-level auto-answer timeout) submits. 408 on per-call timeout —
+         *     the caller loops and retries.
          */
         get: operations["wait_for_answer_api_sessions__session_id__questions__question_id__answer_get"];
         put?: never;
@@ -1518,8 +1319,8 @@ export interface paths {
          * Submit Answer
          * @description Frontend-facing. The user pressed submit; route into the
          *     session_manager which formats the answer, persists the chat
-         *     entry, broadcasts the question_answer WS event, and sets the
-         *     Event that wakes the MCP server's long-poll.
+         *     entry, broadcasts the question_answer WS event, and delivers the
+         *     answer — waking a long-poll, or starting the agent's next turn.
          */
         post: operations["submit_answer_api_sessions__session_id__questions__question_id__answer_post"];
         delete?: never;
@@ -1567,47 +1368,6 @@ export interface paths {
         head?: never;
         /** Update Schedule */
         patch: operations["update_schedule_api_schedules__schedule_id__patch"];
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/schedules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Session Schedules */
-        get: operations["list_session_schedules_api_sessions__session_id__schedules_get"];
-        put?: never;
-        /**
-         * Create Session Schedule
-         * @description Create a schedule for this session's agent, with the recurrence stated
-         *     outright (no AI parse). `in_session` decides where the fires land: this
-         *     conversation, or a throwaway session per fire.
-         */
-        post: operations["create_session_schedule_api_sessions__session_id__schedules_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/schedules/{schedule_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Session Schedule */
-        delete: operations["delete_session_schedule_api_sessions__session_id__schedules__schedule_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Session Schedule */
-        patch: operations["update_session_schedule_api_sessions__session_id__schedules__schedule_id__patch"];
         trace?: never;
     };
     "/api/credentials": {
@@ -2749,6 +2509,226 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/delegations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Delegations */
+        get: operations["list_delegations_api_v1_delegations_get"];
+        put?: never;
+        /** Start Delegation */
+        post: operations["start_delegation_api_v1_delegations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delegations/{delegation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show Delegation */
+        get: operations["show_delegation_api_v1_delegations__delegation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delegations/{delegation_id}/follow-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Follow Up Delegation */
+        post: operations["follow_up_delegation_api_v1_delegations__delegation_id__follow_up_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delegations/{delegation_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Delegation */
+        post: operations["cancel_delegation_api_v1_delegations__delegation_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delegations/{delegation_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer Delegation */
+        post: operations["answer_delegation_api_v1_delegations__delegation_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask */
+        post: operations["ask_api_v1_questions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Artifacts
+         * @description Artifacts, newest first — only those of agents this caller may read.
+         *     Inside a session it starts at that conversation's, as the person sees them
+         *     on its cards; `everywhere` widens it to the account.
+         */
+        get: operations["list_artifacts_api_v1_artifacts_get"];
+        put?: never;
+        /** Publish Artifact */
+        post: operations["publish_artifact_api_v1_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show Artifact */
+        get: operations["show_artifact_api_v1_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Apps */
+        get: operations["list_apps_api_v1_apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List App Tools */
+        get: operations["list_app_tools_api_v1_apps__app__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open App
+         * @description A link into one of the account's apps, validated. Opening it is the
+         *     person's click; nothing here moves their screen.
+         */
+        post: operations["open_app_api_v1_apps__app__open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app}/tools/{tool}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Call App Tool
+         * @description Run one of an app's tools on its backend, for a session: the card it
+         *     draws belongs to that conversation. `tool` is the app's own name for it,
+         *     or the qualified `<app>__<tool>` `octo apps tools` shows.
+         */
+        post: operations["call_app_tool_api_v1_apps__app__tools__tool__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ledger": {
         parameters: {
             query?: never;
@@ -3022,14 +3002,8 @@ export interface components {
             credential_id?: string | null;
             /** @default claude-code */
             backend: components["schemas"]["BackendKind"];
-            /**
-             * Mcp Servers
-             * @default [
-             *       "ask",
-             *       "bg"
-             *     ]
-             */
-            mcp_servers: string[];
+            /** Capabilities */
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps")[] | null;
             /**
              * Tool Allow
              * @default
@@ -3081,10 +3055,10 @@ export interface components {
             /** @default claude-code */
             backend: components["schemas"]["BackendKind"];
             /**
-             * Mcp Servers
+             * Capabilities
              * @default []
              */
-            mcp_servers: string[];
+            capabilities: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps")[];
             /**
              * Tool Allow
              * @default
@@ -3137,35 +3111,6 @@ export interface components {
              */
             active_session_count: number;
         };
-        /**
-         * AgentScheduleRequest
-         * @description A schedule an agent sets for itself (schedule-tool.md §3).
-         *
-         *     Recurrence is stated outright — exactly one of `cron` (+`timezone`),
-         *     `interval_seconds`, or `run_at` (ISO datetime, fires once). Bounds are
-         *     checked in `schedule_ai.build_explicit_schedule` rather than here, so the
-         *     caller gets one sentence explaining what to pass instead of a pydantic
-         *     constraint dump.
-         */
-        AgentScheduleRequest: {
-            /** Prompt */
-            prompt: string;
-            /** Name */
-            name?: string | null;
-            /** Cron */
-            cron?: string | null;
-            /** Interval Seconds */
-            interval_seconds?: number | null;
-            /** Run At */
-            run_at?: string | null;
-            /** Timezone */
-            timezone?: string | null;
-            /**
-             * In Session
-             * @default true
-             */
-            in_session: boolean;
-        };
         /** AgentSummary */
         AgentSummary: {
             /** Id */
@@ -3182,10 +3127,10 @@ export interface components {
             /** Model */
             model?: string | null;
             /**
-             * Mcp Servers
+             * Capabilities
              * @default []
              */
-            mcp_servers: string[];
+            capabilities: string[];
             /**
              * Is System
              * @default false
@@ -3226,8 +3171,8 @@ export interface components {
             /** Credential Id */
             credential_id?: string | null;
             backend?: components["schemas"]["BackendKind"] | null;
-            /** Mcp Servers */
-            mcp_servers?: string[] | null;
+            /** Capabilities */
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps")[] | null;
             /** Tool Allow */
             tool_allow?: string | null;
             /** Tool Deny */
@@ -3238,20 +3183,6 @@ export interface components {
             ledger_sees_others?: boolean | null;
             /** Ledger Shared */
             ledger_shared?: boolean | null;
-        };
-        /**
-         * AnswerDelegationQuestionRequest
-         * @description Body for the parent's `answer_agent_question` tool call.
-         *
-         *     `choice` is the label the parent's model picked from the option
-         *     list rendered in the `[agent-question:…]` injection. We deliberately
-         *     don't expose `question_id` at the MCP boundary: a child rarely
-         *     has more than one pending question, and the manager picks the
-         *     oldest if it does.
-         */
-        AnswerDelegationQuestionRequest: {
-            /** Choice */
-            choice: string;
         };
         /**
          * AnswerItem
@@ -3313,6 +3244,19 @@ export interface components {
             conversation_id?: string | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * AppCall
+         * @description `octo apps call <app> <tool> --json '{…}'` — one of an app's tools,
+         *     run on its backend for the calling session.
+         */
+        AppCall: {
+            /** Arguments */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** Session */
+            session?: string | null;
         };
         /**
          * AppCard
@@ -3534,12 +3478,12 @@ export interface components {
             tools?: components["schemas"]["AppToolSpec"][];
         };
         /**
-         * AppOpenRequest
-         * @description `mcp__apps__open` — the app by id or by name, and the page in it.
+         * AppOpen
+         * @description `octo apps open <app> [<target>] [--title]` — a link into one of the
+         *     account's apps, drawn in the conversation as a card. The app is the
+         *     path's; an empty body opens its front page.
          */
-        AppOpenRequest: {
-            /** App */
-            app: string;
+        AppOpen: {
             /**
              * Target
              * @default
@@ -3549,8 +3493,21 @@ export interface components {
             title?: string | null;
         };
         /**
+         * AppOpened
+         * @description The link Octopus validated — what the card draws, never what the model
+         *     passed in — and a sentence for the agent.
+         */
+        AppOpened: {
+            /** Link */
+            link: {
+                [key: string]: unknown;
+            };
+            /** Note */
+            note: string;
+        };
+        /**
          * AppSummary
-         * @description What `mcp__apps__list` tells an agent about one application (§9).
+         * @description What `octo apps list` tells an agent about one application (§9).
          */
         AppSummary: {
             /** Id */
@@ -3567,13 +3524,6 @@ export interface components {
             links?: components["schemas"]["AppLinkTemplate"][];
             /** Tools */
             tools?: components["schemas"]["AppToolSummary"][];
-        };
-        /** AppToolCallRequest */
-        AppToolCallRequest: {
-            /** Arguments */
-            arguments?: {
-                [key: string]: unknown;
-            };
         };
         /**
          * AppToolCallResult
@@ -3606,7 +3556,8 @@ export interface components {
         /**
          * AppToolSummary
          * @description One of an app's tools as an agent sees it (§4): `name` is the app's
-         *     own, `qualified` the name it has in the `apps` namespace.
+         *     own, `qualified` the name unique across the account's apps
+         *     (`<app>__<tool>`); `octo apps call` takes either.
          */
         AppToolSummary: {
             /** Name */
@@ -3764,6 +3715,19 @@ export interface components {
             title?: string | null;
         };
         /**
+         * ArtifactPublishV1
+         * @description `octo artifacts publish <path> [--title]` — a file in the session's
+         *     working directory, for the person to look at.
+         */
+        ArtifactPublishV1: {
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+            /** Session */
+            session?: string | null;
+        };
+        /**
          * ArtifactPublished
          * @description The artifact, and the card it is shown as: a link to it in the
          *     account's Artifacts app — None when that app is archived.
@@ -3771,6 +3735,23 @@ export interface components {
         ArtifactPublished: {
             artifact: components["schemas"]["ArtifactRead"];
             link?: components["schemas"]["AppLink"] | null;
+        };
+        /**
+         * ArtifactPublishedV1
+         * @description The artifact, the link the conversation draws as a card (None when
+         *     the account's Artifacts app is archived), and a sentence for the agent.
+         */
+        ArtifactPublishedV1: {
+            /** Artifact */
+            artifact: {
+                [key: string]: unknown;
+            };
+            /** Link */
+            link?: {
+                [key: string]: unknown;
+            } | null;
+            /** Note */
+            note: string;
         };
         /**
          * ArtifactRead
@@ -4375,17 +4356,6 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /**
-         * CreateQuestionRequest
-         * @description Body for POST /questions. The schema mirrors the existing
-         *     AskUserQuestion tool input so the model's call shape is unchanged.
-         */
-        CreateQuestionRequest: {
-            /** Questions */
-            questions: {
-                [key: string]: unknown;
-            }[];
-        };
         /** CreateScheduleRequest */
         CreateScheduleRequest: {
             /** Name */
@@ -4480,6 +4450,100 @@ export interface components {
             /** Client Secret */
             client_secret: string;
         };
+        /** Delegation */
+        Delegation: {
+            /** Delegation Id */
+            delegation_id: string;
+            /** Sub Session Id */
+            sub_session_id: string;
+            /** Parent Session Id */
+            parent_session_id: string;
+            /** Target Agent Id */
+            target_agent_id: string;
+            /** Target Agent Name */
+            target_agent_name: string;
+            /** Request */
+            request: string;
+            /** State */
+            state: string;
+            /** Created At */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** DelegationAnswer */
+        DelegationAnswer: {
+            /** Choice */
+            choice: string;
+        };
+        /** DelegationAnswered */
+        DelegationAnswered: {
+            /** Delegation Id */
+            delegation_id: string;
+            /** Question Id */
+            question_id: string;
+            /** Choice */
+            choice: string;
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+        };
+        /** DelegationCancel */
+        DelegationCancel: {
+            /** Reason */
+            reason?: string | null;
+        };
+        /** DelegationFollowUp */
+        DelegationFollowUp: {
+            /** Request */
+            request: string;
+        };
+        /** DelegationStart */
+        DelegationStart: {
+            /**
+             * Agent
+             * @description The agent to ask, by name
+             */
+            agent: string;
+            /** Request */
+            request: string;
+            /** Files */
+            files?: string[] | null;
+            /**
+             * Session
+             * @description The asking session; a session's own by default
+             */
+            session?: string | null;
+        };
+        /** DelegationStarted */
+        DelegationStarted: {
+            /** Delegation Id */
+            delegation_id: string;
+            /** Sub Session Id */
+            sub_session_id: string;
+            /** Parent Session Id */
+            parent_session_id: string;
+            /** Target Agent Id */
+            target_agent_id: string;
+            /** Target Agent Name */
+            target_agent_name: string;
+            /** Request */
+            request: string;
+            /** State */
+            state: string;
+            /** Created At */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Note */
+            note: string;
+        };
         /** DrainRequest */
         DrainRequest: {
             /** On */
@@ -4553,20 +4617,6 @@ export interface components {
             renderable: boolean;
             /** Inline */
             inline: boolean;
-        };
-        /**
-         * FollowUpDelegationRequest
-         * @description Body for the continuation mode of `mcp__ask_agent__ask`
-         *     (delegation_id passed in place of name): continue a prior
-         *     delegation with a new request in the SAME child session, so the
-         *     target agent keeps her in-session transcript across rounds.
-         *
-         *     The original brief lives in the child's transcript; we don't
-         *     repeat it — only the new request is needed.
-         */
-        FollowUpDelegationRequest: {
-            /** Request */
-            request: string;
         };
         /**
          * ForkRevertRecord
@@ -4927,6 +4977,10 @@ export interface components {
             attachments: components["schemas"]["AttachmentMetadata"][];
             /** Seq */
             seq?: number | null;
+            /** Octo */
+            octo?: {
+                [key: string]: unknown;
+            } | null;
             /** Created At */
             created_at?: string | null;
         };
@@ -5056,10 +5110,24 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** Page[ArtifactRead] */
+        Page_ArtifactRead_: {
+            /** Items */
+            items: components["schemas"]["ArtifactRead"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** Page[BgTaskSummary] */
         Page_BgTaskSummary_: {
             /** Items */
             items: components["schemas"]["BgTaskSummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[Delegation] */
+        Page_Delegation_: {
+            /** Items */
+            items: components["schemas"]["Delegation"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -5123,6 +5191,49 @@ export interface components {
             /** Ids */
             ids: string[];
         };
+        /** QuestionAsk */
+        QuestionAsk: {
+            /** Questions */
+            questions: components["schemas"]["QuestionItem"][];
+            /**
+             * Session
+             * @description Whose person to ask; a session's own by default
+             */
+            session?: string | null;
+        };
+        /** QuestionAsked */
+        QuestionAsked: {
+            /** Question Id */
+            question_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Note */
+            note: string;
+        };
+        /** QuestionItem */
+        QuestionItem: {
+            /** Question */
+            question: string;
+            /** Header */
+            header?: string | null;
+            /**
+             * Multiselect
+             * @default false
+             */
+            multiSelect: boolean;
+            /** Options */
+            options: components["schemas"]["QuestionOption"][];
+        };
+        /** QuestionOption */
+        QuestionOption: {
+            /** Label */
+            label: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
         /** RegisterRequest */
         RegisterRequest: {
             /** Invite Code */
@@ -5167,11 +5278,8 @@ export interface components {
             timezone?: string | null;
             /** Session */
             session?: string | null;
-            /**
-             * In Session
-             * @default false
-             */
-            in_session: boolean;
+            /** In Session */
+            in_session?: boolean | null;
         };
         /**
          * ScheduleFromTextRequest
@@ -5250,16 +5358,6 @@ export interface components {
             draining_since?: string | null;
             /** Accounts */
             accounts: boolean;
-        };
-        /**
-         * SessionArtifactPublish
-         * @description `mcp__artifacts__publish` — a file in the session's working directory.
-         */
-        SessionArtifactPublish: {
-            /** Path */
-            path: string;
-            /** Title */
-            title?: string | null;
         };
         /** SessionDetail */
         SessionDetail: {
@@ -5561,22 +5659,6 @@ export interface components {
             path?: string | null;
             /** Message */
             message?: string | null;
-        };
-        /** StartBgTaskRequest */
-        StartBgTaskRequest: {
-            /** Command */
-            command: string;
-            /** Description */
-            description?: string | null;
-        };
-        /** StartDelegationRequest */
-        StartDelegationRequest: {
-            /** Agent Name */
-            agent_name: string;
-            /** Request */
-            request: string;
-            /** Files */
-            files?: string[] | null;
         };
         /**
          * SubagentDefinition
@@ -7266,78 +7348,6 @@ export interface operations {
             };
         };
     };
-    list_session_apps_api_sessions__session_id__apps_get: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppSummary"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    call_session_app_tool_api_sessions__session_id__apps__app_ref__tools__tool__post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-                app_ref: string;
-                tool: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AppToolCallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppToolCallResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_session_cards_api_sessions__session_id__cards_get: {
         parameters: {
             query?: {
@@ -7358,43 +7368,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppCardRecord"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    open_session_app_api_sessions__session_id__apps_open_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AppOpenRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AppLink"];
                 };
             };
             /** @description Validation Error */
@@ -8302,77 +8275,6 @@ export interface operations {
             };
         };
     };
-    list_session_artifacts_api_sessions__session_id__artifacts_get: {
-        parameters: {
-            query?: {
-                session_only?: boolean;
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactRead"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    publish_session_artifact_api_sessions__session_id__artifacts_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SessionArtifactPublish"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactPublished"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     resolve_showme_api_sessions__session_id__showme_resolve_post: {
         parameters: {
             query?: {
@@ -8514,45 +8416,6 @@ export interface operations {
             };
         };
     };
-    start_bg_task_api_sessions__session_id__bg_tasks_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartBgTaskRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_bg_task_api_sessions__session_id__bg_tasks__task_id__get: {
         parameters: {
             query?: {
@@ -8660,45 +8523,6 @@ export interface operations {
             };
         };
     };
-    start_delegation_api_sessions__session_id__delegations_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StartDelegationRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     cancel_delegation_api_sessions__session_id__delegations__delegation_id__cancel_post: {
         parameters: {
             query?: {
@@ -8719,125 +8543,6 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    follow_up_delegation_api_sessions__session_id__delegations__delegation_id__follow_up_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-                delegation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FollowUpDelegationRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    answer_delegation_question_api_sessions__session_id__delegations__delegation_id__answer_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-                delegation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AnswerDelegationQuestionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_question_api_sessions__session_id__questions_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateQuestionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9039,146 +8744,6 @@ export interface operations {
             };
             header?: never;
             path: {
-                schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateScheduleRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScheduleInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_session_schedules_api_sessions__session_id__schedules_get: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScheduleInfo"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_session_schedule_api_sessions__session_id__schedules_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentScheduleRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScheduleInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_session_schedule_api_sessions__session_id__schedules__schedule_id__delete: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-                schedule_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_session_schedule_api_sessions__session_id__schedules__schedule_id__patch: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
                 schedule_id: string;
             };
             cookie?: never;
@@ -11508,6 +11073,474 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BgCancel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_delegations_api_v1_delegations_get: {
+        parameters: {
+            query?: {
+                /** @description Whose delegations; a session's own by default */
+                session?: string | null;
+                /** @description At most this many items */
+                limit?: number;
+                /** @description `next_cursor` from the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Delegation_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_delegation_api_v1_delegations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegationStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelegationStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_delegation_api_v1_delegations__delegation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                delegation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Delegation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_up_delegation_api_v1_delegations__delegation_id__follow_up_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                delegation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegationFollowUp"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelegationStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_delegation_api_v1_delegations__delegation_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                delegation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DelegationCancel"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Delegation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_delegation_api_v1_delegations__delegation_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                delegation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelegationAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelegationAnswered"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_api_v1_questions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAsk"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAsked"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifacts_api_v1_artifacts_get: {
+        parameters: {
+            query?: {
+                /** @description Only this conversation's (inside a session: its own, the default) */
+                session?: string | null;
+                /** @description Every conversation's, not one session's */
+                everywhere?: boolean;
+                /** @description Only those of this agent's sessions (an id) */
+                agent?: string | null;
+                /** @description markdown, code, text, image, pdf, html, table, file */
+                kind?: string | null;
+                /** @description Words in the title or the path */
+                q?: string | null;
+                /** @description At most this many items */
+                limit?: number;
+                /** @description `next_cursor` from the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ArtifactRead_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_artifact_api_v1_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactPublishV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPublishedV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_artifact_api_v1_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_apps_api_v1_apps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSummary"][];
+                };
+            };
+        };
+    };
+    list_app_tools_api_v1_apps__app__tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppToolSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_app_api_v1_apps__app__open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AppOpen"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppOpened"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    call_app_tool_api_v1_apps__app__tools__tool__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppCall"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppToolCallResult"];
                 };
             };
             /** @description Validation Error */

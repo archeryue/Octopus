@@ -20,6 +20,7 @@ from .agents import readable_agent
 from .caller import Caller, readable_agent_only, require
 from .models import LedgerEvent, LedgerItem, LedgerItemShow, LedgerPage
 from .paging import CursorParam, Limit, Page, decode_cursor, encode_cursor, window_start
+from .sessions import session_ref
 
 router = APIRouter(prefix="/ledger", tags=["v1"])
 
@@ -40,10 +41,21 @@ async def _agents(session_manager: Any, caller: Caller) -> dict[str, dict[str, A
     return {r["id"]: r for r in rows}
 
 
-def _row(item: dict[str, Any], agents: dict[str, dict[str, Any]], *, show: bool) -> Any:
+async def _row(
+    session_manager: Any,
+    caller: Caller,
+    item: dict[str, Any],
+    agents: dict[str, dict[str, Any]],
+    *,
+    show: bool,
+) -> Any:
     agent = agents.get(item.get("agent_id") or "")
     fields = {
         **{k: item[k] for k in LedgerItem.model_fields if k in item},
+        # The session it came from, only if this caller may read that one.
+        "parent_session_id": await session_ref(
+            session_manager, caller, item.get("parent_session_id")
+        ),
         "agent_name": agent["name"] if agent else None,
         "agent_avatar": agent.get("avatar") if agent else None,
         "files_count": len(item["files_touched"]),
@@ -130,7 +142,7 @@ async def list_ledger(
     page, more = rows[:limit], len(rows) > limit
     agents = await _agents(session_manager, caller)
     return LedgerPage(
-        items=[_row(r, agents, show=False) for r in page],
+        items=[await _row(session_manager, caller, r, agents, show=False) for r in page],
         next_cursor=(
             encode_cursor((page[-1]["last_activity_at"], page[-1]["session_id"]))
             if more and page else None
@@ -156,7 +168,9 @@ async def show_ledger_item(
     session_id: str,
 ):
     item = await _readable_item(session_manager, caller, session_id)
-    return _row(item, await _agents(session_manager, caller), show=True)
+    return await _row(
+        session_manager, caller, item, await _agents(session_manager, caller), show=True
+    )
 
 
 @router.get("/{session_id}/events", response_model=Page[LedgerEvent])

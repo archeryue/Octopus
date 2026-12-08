@@ -5,57 +5,26 @@
  * Two pure pieces, kept apart from any component so they can be pinned on
  * their own:
  *
- *  - `appLinkOutcome` — what became of one `mcp__apps__open` call, read from
- *    its own tool_result (the pattern `bgRunOutcome.ts` set). The card draws
- *    the link Octopus validated and answered with, never the model's input.
- *    `artifactOutcome` is the same for `mcp__artifacts__publish` (§6.5),
- *    whose answer is the artifact and a link to it in the Artifacts app.
+ *  - `appLinkOutcome` — what became of one `octo apps open` call (or an older
+ *    transcript's `mcp__apps__open`), read from its own tool_result (the
+ *    pattern `bgRunOutcome.ts` set). The card draws the link Octopus
+ *    validated and answered with, never the model's input. `artifactOutcome`
+ *    is the same for `octo artifacts publish` (§6.5), whose answer is the
+ *    artifact and a link to it in the Artifacts app.
  *  - `readAppMessage` — the app ↔ Octopus message protocol (§4.3). Only these
  *    shapes are accepted; anything else an app posts is ignored.
  */
 
 import type { AppLink, ArtifactRead } from "../api";
 import type { Message } from "../stores/sessionStore";
+import { refusalReason, resultBody } from "./octoCall";
 
 export type { AppLink };
-
-export const APPS_OPEN_TOOL = "mcp__apps__open";
-export const ARTIFACTS_PUBLISH_TOOL = "mcp__artifacts__publish";
 
 export type AppLinkOutcome =
   | { kind: "pending" }
   | { kind: "opened"; link: AppLink }
   | { kind: "refused"; reason: string };
-
-/** The tool's text, out of whichever envelope a CLI stored it in — a
- * structured result (`{"result": "…"}`), or the MCP content list a tool
- * that answers with plain content leaves (`[{"type": "text", "text": "…"}]`,
- * what Claude Code records for an app's tool) — or the tool's own JSON
- * object when it is not wrapped. */
-export function unwrap(text: string): unknown {
-  let body: unknown = text.trim();
-  for (let i = 0; i < 3 && typeof body === "string"; i++) {
-    try {
-      body = JSON.parse(body);
-    } catch {
-      return body;
-    }
-    if (body && typeof body === "object" && "result" in body && typeof (body as { result: unknown }).result === "string") {
-      body = (body as { result: string }).result;
-    } else if (isTextBlocks(body)) {
-      body = body.map((b) => b.text).join("");
-    }
-  }
-  return body;
-}
-
-function isTextBlocks(v: unknown): v is { type: "text"; text: string }[] {
-  return (
-    Array.isArray(v) &&
-    v.length > 0 &&
-    v.every((b) => b && typeof b === "object" && (b as { type?: unknown }).type === "text" && typeof (b as { text?: unknown }).text === "string")
-  );
-}
 
 function isLink(v: unknown): v is AppLink {
   if (!v || typeof v !== "object") return false;
@@ -72,14 +41,12 @@ function isLink(v: unknown): v is AppLink {
 export function appLinkOutcome(result: Message | undefined): AppLinkOutcome {
   if (!result) return { kind: "pending" };
   const text = result.content ?? "";
-  const body = unwrap(text);
+  const body = resultBody(text);
   if (!result.is_error && body && typeof body === "object" && "link" in body) {
     const link = (body as { link: unknown }).link;
     if (isLink(link)) return { kind: "opened", link: { ...link, target: link.target ?? "" } };
   }
-  const said = typeof body === "string" ? body : text;
-  const line = said.split("\n").find((l) => l.trim())?.trim() ?? "";
-  return { kind: "refused", reason: line.slice(0, 200) || "the app could not be linked" };
+  return { kind: "refused", reason: refusalReason(text, "the app could not be linked") };
 }
 
 export type ArtifactOutcome =
@@ -92,7 +59,7 @@ export type ArtifactOutcome =
 export function artifactOutcome(result: Message | undefined): ArtifactOutcome {
   if (!result) return { kind: "pending" };
   const text = result.content ?? "";
-  const body = unwrap(text);
+  const body = resultBody(text);
   if (!result.is_error && body && typeof body === "object" && "artifact" in body) {
     const a = (body as { artifact: unknown }).artifact as Record<string, unknown> | null;
     const link = (body as { link?: unknown }).link;
@@ -108,9 +75,7 @@ export function artifactOutcome(result: Message | undefined): ArtifactOutcome {
       };
     }
   }
-  const said = typeof body === "string" ? body : text;
-  const line = said.split("\n").find((l) => l.trim())?.trim() ?? "";
-  return { kind: "refused", reason: line.slice(0, 200) || "the file could not be published" };
+  return { kind: "refused", reason: refusalReason(text, "the file could not be published") };
 }
 
 // ------------------------------------------------------------ the protocol

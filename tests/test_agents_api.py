@@ -54,12 +54,39 @@ async def test_default_agent_present(client):
     system = [a for a in agents if a["is_system"]]
     assert len(system) == 1
     assert system[0]["name"] == "Octo"
-    # Default built-in MCP set: ask (user questions) + bg (cross-turn
-    # shell) + ask_agent (delegate to another agent —
-    # agent-collaboration.md §5.1). ask_agent landed alongside the
-    # collaboration feature; the migration backfills it into any
-    # pre-existing agent rows too.
-    assert system[0]["mcp_servers"] == ["ask", "bg", "ask_agent", "schedule", "apps", "artifacts"]
+    # Every capability: what it may do through `octo` (octo-cli.md §8.2).
+    assert system[0]["capabilities"] == ["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
+    assert "mcp_servers" not in system[0]
+
+
+def test_the_api_type_names_every_capability_and_nothing_else():
+    """`models.Capability` is what the API accepts; `capabilities.CAPABILITIES`
+    is what the server grants scopes for. One without the other is a
+    checkbox that does nothing or a capability nobody can turn on."""
+    import typing
+
+    from server.capabilities import CAPABILITIES
+    from server.models import Capability
+
+    assert typing.get_args(Capability) == CAPABILITIES
+
+
+@pytest.mark.asyncio
+async def test_capabilities_are_set_kept_in_order_and_refused_when_unknown(client):
+    made = await _create_agent(client, "Narrow", capabilities=["apps", "bg"])
+    assert made["capabilities"] == ["bg", "apps"]
+    got = await client.patch(
+        f"/api/agents/{made['id']}", json={"capabilities": []}, headers=HEADERS
+    )
+    assert got.status_code == 200 and got.json()["capabilities"] == []
+    bad = await client.patch(
+        f"/api/agents/{made['id']}", json={"capabilities": ["research"]}, headers=HEADERS
+    )
+    assert bad.status_code == 422
+    # Omitted on create: every one.
+    assert (await _create_agent(client, "Wide"))["capabilities"] == list(
+        ("bg", "schedule", "delegate", "ask", "artifacts", "apps")
+    )
 
 
 @pytest.mark.asyncio

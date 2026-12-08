@@ -14,8 +14,9 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from ..capabilities import CAPABILITIES
+from ..capabilities import normalize as _normalize_capabilities
 from .base import DatabaseBase, _load_json_list, logger
-from .schema import _DEFAULT_MCP_SERVERS
 
 
 class AgentsMixin(DatabaseBase):
@@ -76,10 +77,9 @@ class AgentsMixin(DatabaseBase):
 
     @staticmethod
     def _row_to_agent(row: sqlite3.Row) -> dict[str, Any]:
-        try:
-            mcp_servers = json.loads(row[7]) if row[7] else []
-        except (json.JSONDecodeError, TypeError):
-            mcp_servers = []
+        capabilities = _normalize_capabilities(
+            c for c in _load_json_list(row[7]) if isinstance(c, str)
+        )
         agent = {
             "id": row[0],
             "name": row[1],
@@ -88,7 +88,7 @@ class AgentsMixin(DatabaseBase):
             "system_prompt": row[4] or "",
             "model": row[5],
             "credential_id": row[6],
-            "mcp_servers": mcp_servers,
+            "capabilities": capabilities,
             "tool_allow": row[8] or "",
             "tool_deny": row[9] or "",
             "is_system": bool(row[10]),
@@ -126,7 +126,7 @@ class AgentsMixin(DatabaseBase):
         model: str | None = None,
         credential_id: str | None = None,
         backend: str = "claude-code",
-        mcp_servers: list[str] | None = None,
+        capabilities: list[str] | None = None,
         tool_allow: str = "",
         tool_deny: str = "",
         is_system: bool = False,
@@ -136,20 +136,22 @@ class AgentsMixin(DatabaseBase):
         ledger_shared: bool = True,
     ) -> None:
         await self._ensure_connected()
-        servers_json = json.dumps(
-            mcp_servers if mcp_servers is not None else _DEFAULT_MCP_SERVERS
+        capabilities_json = json.dumps(
+            _normalize_capabilities(capabilities)
+            if capabilities is not None
+            else list(CAPABILITIES)
         )
         await self.conn.execute(
             "INSERT INTO agents "
             "(id, name, description, avatar, system_prompt, model, "
-            " credential_id, backend, mcp_servers, tool_allow, tool_deny, "
+            " credential_id, backend, capabilities, tool_allow, tool_deny, "
             " is_system, archived, created_at, updated_at, subagents, user_id, "
             " ledger_sees_others, ledger_shared, pinned, pin_order) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1, "
             f" {self._NEXT_PIN_ORDER.format(table='agents')})",
             (
                 agent_id, name, description, avatar, system_prompt, model,
-                credential_id, backend or "claude-code", servers_json,
+                credential_id, backend or "claude-code", capabilities_json,
                 tool_allow, tool_deny, int(bool(is_system)),
                 created_at, updated_at, json.dumps(subagents or []), user_id,
                 int(bool(ledger_sees_others)), int(bool(ledger_shared)),
@@ -328,7 +330,7 @@ class AgentsMixin(DatabaseBase):
         await self._ensure_connected()
         allowed = {
             "name", "description", "avatar", "system_prompt", "model",
-            "credential_id", "backend", "mcp_servers", "tool_allow", "tool_deny",
+            "credential_id", "backend", "capabilities", "tool_allow", "tool_deny",
             "subagents",
             "archived",
             "ledger_sees_others", "ledger_shared",
@@ -344,7 +346,9 @@ class AgentsMixin(DatabaseBase):
         for k, v in fields.items():
             if v is None and k not in nullable:
                 continue
-            if k in ("mcp_servers", "subagents"):
+            if k == "capabilities":
+                updates[k] = json.dumps(_normalize_capabilities(v or []))
+            elif k == "subagents":
                 updates[k] = json.dumps(v if v is not None else [])
             elif k in ("archived", "ledger_sees_others", "ledger_shared"):
                 updates[k] = int(bool(v))

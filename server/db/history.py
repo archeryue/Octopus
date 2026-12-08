@@ -118,7 +118,19 @@ def _as_message(row: HistoryRow) -> dict[str, Any]:
         "git_head": row.git_head,
         "git_status_clean": row.git_status_clean,
         "created_at": row.created_at,
+        "octo": _octo_call(row),
     }
+
+
+def _octo_call(row: HistoryRow) -> dict[str, Any] | None:
+    """The `octo` command a stored tool call ran, read by the harness that
+    knows shell calls (octo-cli.md §8.4). Imported here, not at the top: the
+    harness package reaches back into the database layer."""
+    if row.type != "tool_use":
+        return None
+    from ..harness import octo_call
+
+    return octo_call.of_message(row.tool_name, row.tool_input)
 
 
 def _ends_a_turn(row: HistoryRow) -> bool:

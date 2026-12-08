@@ -137,8 +137,8 @@ class GmailConnector(ConnectorBase):
         "Read and triage the linked Gmail account: search, read messages, "
         "manage labels, and draft replies. Composing a draft is safe. "
         "Before calling send_draft, ALWAYS show the drafted message and get "
-        "an explicit yes via mcp__ask__user in the same turn — never send "
-        "without the user's OK."
+        "the user's explicit yes first — ask with `octo ask` and send only "
+        "once their answer says yes — never send without the user's OK."
     )
     setup_url = "https://console.cloud.google.com/apis/credentials"
     setup_steps = (

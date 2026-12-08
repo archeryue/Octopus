@@ -15,8 +15,8 @@ Three bearers open this surface:
 - **A session's MCP scope** (`mcp_identity.mint` without an installation) — an
   agent inside a turn, and every process that turn or its bg tasks start. It
   reads across its account; it writes only to its own agent and its own
-  session, and only where its agent was given the matching tool (`schedule`,
-  `bg`). The bearer stops working when its session is archived or deleted,
+  session, and only where its agent has the matching capability
+  (`server/capabilities.py`). The bearer stops working when its session is archived or deleted,
   on top of its expiry and the disabled-account check every scope bearer
   gets — the revocation §4 asked for, with no state to keep.
 
@@ -37,14 +37,14 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .. import deps
+from ..capabilities import CAPABILITY_SCOPES
 from ..config import settings
 from ..deps import SessionMgr
 
 CallerKind = Literal["person", "operator", "session"]
 
-# Every scope (octo-cli.md §2.3, §7.1; `ledger:read` from
-# ledger-and-agentboard.md §4.1). Later ones — apps:data — arrive with the
-# routes that need them.
+# Every scope (octo-cli.md §2.3, §7.1, §8.2; `ledger:read` from
+# ledger-and-agentboard.md §4.1).
 SCOPES: tuple[str, ...] = (
     "agents:read",
     "sessions:read",
@@ -53,17 +53,29 @@ SCOPES: tuple[str, ...] = (
     "bg:read",
     "bg:write",
     "ledger:read",
+    "delegations:read",
+    "delegations:write",
+    "questions:write",
+    "artifacts:read",
+    "artifacts:write",
+    "apps:read",
+    "apps:write",
     "monitor:read",
 )
 
-# What every session may do, whatever its agent's tools.
+# What every session may do, whatever its agent's capabilities.
 _SESSION_READS = frozenset(
-    {"agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read"}
+    {
+        "agents:read",
+        "sessions:read",
+        "schedules:read",
+        "bg:read",
+        "ledger:read",
+        "delegations:read",
+        "artifacts:read",
+        "apps:read",
+    }
 )
-# A write a session gets only when its agent has the tool that does the same
-# thing in a turn: an agent not trusted to schedule itself through
-# `mcp__schedule__create` is not trusted to through `octo schedule create`.
-_TOOL_SCOPES = {"schedule": "schedules:write", "bg": "bg:write"}
 
 _ALL = frozenset(SCOPES)
 _NON_ADMIN = _ALL - {"monitor:read"}
@@ -136,14 +148,14 @@ async def _session_caller(
         # Archived, deleted, or never this account's: the bearer is spent.
         raise _unauthorized("This session is no longer live")
 
-    tools: set[str] = set()
+    capabilities: set[str] = set()
     sees_others = True
     readable: frozenset[str] | None = None
     db = session_manager.db
     if session.agent_id and db is not None:
         agent = await db.get_agent(session.agent_id, user_id=user_id)
         if agent is not None:
-            tools = set(agent.get("mcp_servers") or [])
+            capabilities = set(agent.get("capabilities") or [])
             sees_others = bool(agent.get("ledger_sees_others", True))
         if sees_others:
             others = await db.load_agents(include_archived=True, user_id=user_id)
@@ -165,7 +177,10 @@ async def _session_caller(
             is_admin = bool(user.get("is_admin"))
 
     scopes = set(_SESSION_READS)
-    scopes.update(scope for tool, scope in _TOOL_SCOPES.items() if tool in tools)
+    # A write only where the agent has the capability that does it.
+    scopes.update(
+        scope for capability, scope in CAPABILITY_SCOPES.items() if capability in capabilities
+    )
     if is_admin:
         scopes.add("monitor:read")
     return Caller(
@@ -260,3 +275,16 @@ def own_agent_only(caller: Caller, agent_id: str) -> None:
     """A session's writes reach its own agent alone (schedule-tool.md §4)."""
     if caller.kind == "session" and agent_id != caller.agent_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+
+
+def session_for(caller: Caller, session: str | None) -> str:
+    """The session a call is about: the one it names, else a session caller's
+    own. A person or the operator has no session of their own, so must name
+    one."""
+    if session is not None:
+        return session
+    if caller.session_id is not None:
+        return caller.session_id
+    raise HTTPException(
+        status.HTTP_422_UNPROCESSABLE_CONTENT, "Name the session (`session`)."
+    )

@@ -1,10 +1,8 @@
 """REST endpoints for cross-turn background tasks.
 
 The frontend uses these to render the chip + popover (list/get
-endpoints) and to wire up the cancel button. The MCP server in
-`server/mcp_servers/bg.py` uses the POST endpoint to start tasks —
-it's a child of the `claude` CLI and can't reach the in-process
-manager any other way.
+endpoints) and to wire up the cancel button. A task is started by an
+agent's `octo bg run` (`POST /api/v1/bg`, octo-cli.md §7–8), not here.
 
 Auth: same bearer token as every other API surface.
 """
@@ -14,19 +12,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 
 from ..auth import verify_token
-from ..bg_tasks import BgTaskError, BgTaskRecord, bg_task_manager
+from ..bg_tasks import BgTaskRecord, bg_task_manager
 from ..deps import ScopeUser, SessionMgr
 from ..sessions import Session, SessionManager
 
 router = APIRouter(prefix="/api/sessions", tags=["bg-tasks"])
-
-
-class StartBgTaskRequest(BaseModel):
-    command: str
-    description: str | None = None
 
 
 def _record_to_json(rec: BgTaskRecord) -> dict[str, Any]:
@@ -58,39 +50,6 @@ def _require_session(
             status.HTTP_404_NOT_FOUND, f"Session {session_id} not found"
         )
     return session
-
-
-@router.post(
-    "/{session_id}/bg-tasks",
-    status_code=status.HTTP_201_CREATED,
-)
-async def start_bg_task(
-    session_manager: SessionMgr,
-    session_id: str,
-    req: StartBgTaskRequest,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-) -> dict[str, Any]:
-    """Start a new background task. Called by the bg MCP server.
-
-    Returns the freshly-created task row so the MCP tool can echo the
-    task_id back to the model. The subprocess is already running by the
-    time this returns — callers don't wait for completion.
-    """
-    if not req.command.strip():
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "command must be non-empty")
-    session = _require_session(session_manager, session_id, user_id)
-    try:
-        rec = await bg_task_manager.start_task(
-            session_id=session_id,
-            command=req.command,
-            working_dir=session.working_dir,
-            description=req.description,
-            tenant=session.user_id,
-        )
-    except BgTaskError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
-    return _record_to_json(rec)
 
 
 @router.get("/{session_id}/bg-tasks")

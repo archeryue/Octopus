@@ -5,48 +5,51 @@ build_args), event normalization, and the one-shot call.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from server.capabilities import CAPABILITIES
 from server.harness import assembly, get_harness
 from server.harness.claude_code import (
-    _OCTOPUS_SYSTEM_PROMPT,
+    _SHELL_NOTE,
     ClaudeEventParser,
     build_oneshot_argv,
     build_turn_argv,
     parse_oneshot_stdout,
 )
 from server.harness.events import HarnessCredential, HarnessOneshotError
-from server.harness.profile import OneShotContext, TurnContext
+from server.harness.octo_guide import render_octo_guide
+from server.harness.profile import McpServerEntry, OneShotContext, TurnContext
 
 
 def _assemble_ctx(
-    *, prompt, wd, resume, credential, model=None, mcp_servers=None,
-    tool_allow=None, tool_deny=None, persona=None, session_id=None, connectors=(),
+    *, prompt, wd, resume, credential, model=None, capabilities=CAPABILITIES,
+    tool_allow=None, tool_deny=None, persona=None, mcp_servers=(),
 ) -> TurnContext:
     abs_wd = str(Path(wd).resolve())
-    cb = assembly.build_callback_env(session_id, None)
-    entries = assembly.select_mcp_servers(mcp_servers, list(connectors), cb, user_id=None)
-    sysp = assembly.compose_system_prompt(persona, _OCTOPUS_SYSTEM_PROMPT, list(connectors))
+    guide = render_octo_guide(capabilities, shell_note=_SHELL_NOTE)
+    sysp = assembly.compose_system_prompt(persona, guide, [])
     return TurnContext(
         prompt=prompt, working_dir=abs_wd, resume_id=resume, system_prompt=sysp,
         model=model, tool_allow=tool_allow, tool_deny=tool_deny,
-        mcp_servers=entries, credential=credential,
+        mcp_servers=list(mcp_servers), credential=credential,
     )
+
+
+GITHUB = McpServerEntry(key="github_ab12", url="http://127.0.0.1:8000/mcp/github/mcp", credential="bearer-1")
 
 
 def test_turn_argv_full_config(tmp_path):
     """A rich config renders the expected `claude --print` command (VM0 shape)
     + the oauth credential env. (The faithful-port-vs-legacy equivalence was
     proven during the migration; this is the standing snapshot.)"""
-    import json
-
     ctx = _assemble_ctx(
         prompt="hello", wd=str(tmp_path), resume="resume-1",
         credential=HarnessCredential(backend="claude-code", auth_type="oauth", secret="tok-xyz"),
-        model="claude-opus-4-7", mcp_servers=["bg", "ask"],
-        tool_allow=["Read", "Glob"], tool_deny=["Write"], persona="PERSONA", session_id="s1",
+        model="claude-opus-4-7", mcp_servers=[GITHUB],
+        tool_allow=["Read", "Glob"], tool_deny=["Write"], persona="PERSONA",
     )
     argv, kw = build_turn_argv(ctx)
 
@@ -67,13 +70,22 @@ def test_turn_argv_full_config(tmp_path):
     assert "hello" not in argv
     assert "--" not in argv
     cfg = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
-    assert set(cfg) == {"bg", "ask"}  # only the selected built-ins
+    # Connectors only: Octopus's own interface is `octo`, not MCP.
+    assert cfg == {
+        "github_ab12": {
+            "type": "http",
+            "url": "http://127.0.0.1:8000/mcp/github/mcp",
+            "headers": {"Authorization": "Bearer bearer-1"},
+        }
+    }
     # …and nothing the host has configured for itself: an agent's tool surface
     # is exactly what Octopus gave it, or the per-agent MCP toggles are a lie
     # (and every turn pays for handshakes nobody asked for).
     assert "--strict-mcp-config" in argv
     ap = argv[argv.index("--append-system-prompt") + 1]
-    assert ap.startswith("PERSONA") and "Octopus in-app tools" in ap
+    assert ap.startswith("PERSONA") and "== Octopus: the `octo` command ==" in ap
+    # Claude's word on its own Bash tool rides in the bg section.
+    assert "Claude Code backgrounds a long Bash command" in ap
     assert kw["cwd"] == str(tmp_path)
     assert kw["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-xyz"
 
@@ -87,10 +99,12 @@ def test_turn_argv_api_key_and_minimal(tmp_path):
     assert argv[0] == "claude"
     assert argv[-2:] == ["--input-format", "stream-json"]
     assert "p" not in argv  # the prompt goes to stdin, not argv
+    # No connectors: an empty, strict MCP config.
+    assert json.loads(argv[argv.index("--mcp-config") + 1]) == {"mcpServers": {}}
     assert "--resume" not in argv  # no resume id
     assert "--allowedTools" not in argv  # no allow list
     assert kw["env"]["ANTHROPIC_API_KEY"] == "sk-ant-1"
-    # AskUserQuestion is always disabled so the model uses mcp__ask__user.
+    # AskUserQuestion is always disabled: the model asks with `octo ask`.
     di = argv.index("--disallowedTools")
     assert argv[di + 1] == "AskUserQuestion"
 

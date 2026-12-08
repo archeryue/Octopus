@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from ..bg_tasks import BgTaskError, BgTaskRecord, bg_task_manager
 from ..deps import SessionMgr
 from ..sessions import SessionManager
-from .caller import Caller, own_session_only, require
+from .caller import Caller, own_session_only, require, session_for
 from .models import BgCancel, BgStart, BgTaskShow, BgTaskSummary
 from .paging import CursorParam, Limit, Page, page_descending
 from .sessions import require_readable_session
@@ -47,16 +47,6 @@ def _tail(text: str | None, full: bool) -> tuple[str, bool]:
     return "…" + text[-OUTPUT_CAP:], True
 
 
-def _session_for(caller: Caller, session: str | None) -> str:
-    if session is not None:
-        return session
-    if caller.session_id is not None:
-        return caller.session_id
-    raise HTTPException(
-        status.HTTP_422_UNPROCESSABLE_CONTENT, "Name the session (`session`)."
-    )
-
-
 async def _readable_task(
     session_manager: SessionManager, caller: Caller, task_id: str
 ) -> BgTaskRecord:
@@ -78,7 +68,7 @@ async def list_tasks(
     limit: int = Limit,
     cursor: str | None = CursorParam,
 ):
-    session_id = _session_for(caller, session)
+    session_id = session_for(caller, session)
     await require_readable_session(session_manager, caller, session_id)
     items = [_summary(r) for r in await bg_task_manager.list_tasks(session_id)]
     page, nxt = page_descending(
@@ -112,7 +102,7 @@ async def start_task(
     caller: Annotated[Caller, require("bg:write")],
     req: BgStart,
 ):
-    session_id = _session_for(caller, req.session)
+    session_id = session_for(caller, req.session)
     own_session_only(caller, session_id)
     if not req.command.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "command must be non-empty")

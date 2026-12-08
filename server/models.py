@@ -12,6 +12,11 @@ class SessionStatus(str, Enum):
     waiting_approval = "waiting_approval"
 
 
+# What an agent may do through `octo` (server/capabilities.CAPABILITIES; a
+# test keeps the two the same).
+Capability = Literal["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
+
+
 class BackendKind(str, Enum):
     claude_code = "claude-code"
     codex = "codex"
@@ -204,6 +209,11 @@ class MessageContent(BaseModel):
     # DB or persisted; clients use it to dedupe WebSocket events against
     # the snapshot returned by `GET /api/sessions/{id}` after a reconnect.
     seq: int | None = None
+    # On a tool call that is an `octo` command, what it asked for —
+    # `{noun, verb, args}` (octo-cli.md §8.4). Not stored: read off the call
+    # by the harness (`harness/octo_call.py`) live and on every load, so the
+    # cards are drawn from one reading of the command, old rows included.
+    octo: dict[str, Any] | None = None
     # When the row was written, ISO-8601 UTC. The UI reveals it on hover, which
     # is what makes a long-running turn legible after the fact. None for
     # messages written before the column existed — there was nothing to backfill
@@ -386,28 +396,6 @@ class FileMeta(BaseModel):
     inline: bool
 
 
-class AgentScheduleRequest(BaseModel):
-    """A schedule an agent sets for itself (schedule-tool.md §3).
-
-    Recurrence is stated outright — exactly one of `cron` (+`timezone`),
-    `interval_seconds`, or `run_at` (ISO datetime, fires once). Bounds are
-    checked in `schedule_ai.build_explicit_schedule` rather than here, so the
-    caller gets one sentence explaining what to pass instead of a pydantic
-    constraint dump.
-    """
-
-    prompt: str = Field(min_length=1)
-    name: str | None = None
-    cron: str | None = None
-    interval_seconds: int | None = None
-    run_at: str | None = None
-    timezone: str | None = None
-    # True: fires append into the conversation the agent asked from, so the
-    # run shows up where the schedule was set up. False: each fire gets a
-    # throwaway session (continuity comes from agent memory).
-    in_session: bool = True
-
-
 class UpdateScheduleRequest(BaseModel):
     """A change to an existing schedule. Recurrence fields are mutually
     exclusive — setting one clears the other two (a schedule has exactly one
@@ -442,7 +430,8 @@ class AgentRead(BaseModel):
     # Default AI backend for this agent's new sessions (codex-backend.md §4.1).
     # Per-session overrides still win; this is the inherited default.
     backend: BackendKind = BackendKind.claude_code
-    mcp_servers: list[str] = []
+    # What this agent may do through `octo` (server/capabilities.py).
+    capabilities: list[Capability] = []
     # Newline-separated tool/MCP name lists. Empty `tool_allow` = allow all;
     # `tool_deny` wins on conflict.
     tool_allow: str = ""
@@ -499,10 +488,9 @@ class AgentCreate(BaseModel):
     model: str | None = None
     credential_id: str | None = None
     backend: BackendKind = BackendKind.claude_code
-    # Legacy default for API callers that don't name a set. The UI sends the
-    # full built-in list (AgentFormPage's BUILTIN_MCP); a brand-new row that
-    # names nothing gets the DB default instead.
-    mcp_servers: list[str] = ["ask", "bg"]
+    # None = every capability, which is what a new agent gets unless the
+    # caller names a narrower set.
+    capabilities: list[Capability] | None = None
     tool_allow: str = ""
     tool_deny: str = ""
     subagents: list[SubagentDefinition] = []
@@ -523,7 +511,7 @@ class AgentUpdate(BaseModel):
     model: str | None = None
     credential_id: str | None = None
     backend: BackendKind | None = None
-    mcp_servers: list[str] | None = None
+    capabilities: list[Capability] | None = None
     tool_allow: str | None = None
     tool_deny: str | None = None
     subagents: list[SubagentDefinition] | None = None
@@ -1200,16 +1188,13 @@ class AppCardRecord(BaseModel):
 
 class AppToolSummary(BaseModel):
     """One of an app's tools as an agent sees it (§4): `name` is the app's
-    own, `qualified` the name it has in the `apps` namespace."""
+    own, `qualified` the name unique across the account's apps
+    (`<app>__<tool>`); `octo apps call` takes either."""
 
     name: str
     qualified: str
     description: str
     input_schema: dict[str, Any]
-
-
-class AppToolCallRequest(BaseModel):
-    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class AppToolCallResult(BaseModel):
@@ -1240,7 +1225,7 @@ class AppLink(BaseModel):
 
 
 class AppSummary(BaseModel):
-    """What `mcp__apps__list` tells an agent about one application (§9)."""
+    """What `octo apps list` tells an agent about one application (§9)."""
 
     id: str
     name: str
@@ -1250,14 +1235,6 @@ class AppSummary(BaseModel):
     # The tools the agent can call (app-tools-and-cards.md §4), offered only
     # when the app has a backend to run them.
     tools: list[AppToolSummary] = Field(default_factory=list)
-
-
-class AppOpenRequest(BaseModel):
-    """`mcp__apps__open` — the app by id or by name, and the page in it."""
-
-    app: str = Field(min_length=1)
-    target: str = ""
-    title: str | None = None
 
 
 class ApplicationCreate(BaseModel):
@@ -1339,13 +1316,6 @@ class ArtifactPublish(BaseModel):
     """"Save as artifact" on a file the viewer opened (`origin=user`)."""
 
     session_id: str = Field(min_length=1)
-    path: str = Field(min_length=1)
-    title: str | None = None
-
-
-class SessionArtifactPublish(BaseModel):
-    """`mcp__artifacts__publish` — a file in the session's working directory."""
-
     path: str = Field(min_length=1)
     title: str | None = None
 

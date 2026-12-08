@@ -37,8 +37,9 @@ from ..runtime import (
     terminate_process_group,
 )
 from ..runtime import StdinMode as RuntimeStdin
-from . import assembly
+from . import assembly, octo_call
 from .events import HarnessCredential, HarnessEvent
+from .octo_guide import render_octo_guide
 from .profile import OneShotContext, RuntimeProfile, StdinMode, TurnContext
 
 logger = logging.getLogger(__name__)
@@ -244,7 +245,9 @@ class RunConfig:
     user_id: str | None = None
     system_prompt: str | None = None   # agent persona
     model: str | None = None
-    mcp_servers: list[str] | None = None
+    # What the agent may do through `octo` (server/capabilities.py): the guide
+    # its turns carry covers these, and its session's bearer grants them.
+    capabilities: list[str] = field(default_factory=list)
     tool_allow: list[str] | None = None
     tool_deny: list[str] | None = None
     connectors: list[tuple[Any, Any]] = field(default_factory=list)
@@ -313,19 +316,14 @@ class HarnessRun:
         # Resolve working_dir to ABSOLUTE before handing it to the CLI: MCP
         # grandchildren inherit cwd, so a relative path would be double-resolved.
         abs_wd = absolute_dir(working_dir)
-        callback_env = assembly.build_callback_env(
-            self._config.session_id, self._config.user_id
-        )
         mcp_servers = assembly.select_mcp_servers(
-            self._config.mcp_servers,
             self._config.connectors,
-            callback_env,
-            session_id=self._config.session_id,
+            self._config.session_id,
             user_id=self._config.user_id,
         )
         system_prompt = assembly.compose_system_prompt(
             self._config.system_prompt,
-            self._profile.tools_prompt,
+            render_octo_guide(self._config.capabilities, shell_note=self._profile.shell_note),
             self._config.connectors,
             memory_dir=self._config.memory_dir,
             inject_memory=self._profile.injects_memory_prompt,
@@ -464,7 +462,7 @@ class HarnessRun:
         """Identity of the *process* a turn would need.
 
         Everything a `STREAM_JSON` process bakes in at spawn — system prompt,
-        model, tool policy, MCP set, memory dir, credential, working dir —
+        model, tool policy, capabilities, connectors, memory dir, credential, working dir —
         lives in argv or env and cannot be changed afterwards. A held process
         may therefore only be reused for a turn whose signature matches;
         edit the agent's persona or swap its credential and the next turn
@@ -477,25 +475,17 @@ class HarnessRun:
             self._profile.backend,
             self._config.system_prompt or "",
             self._config.model or "",
-            ",".join(sorted(self._config.mcp_servers or [])),
-            # WHERE those namespaces are served, and with what credential. Since
-            # they moved in-process (polish-2026-09.md §4 B1) each entry's URL
-            # carries the server's port and its bearer is derived from the
-            # session and the access token — all of it baked into argv at spawn,
-            # and all of it derived from this env. A held process reused after
-            # the port moved is pointed at a socket that is not there: it
-            # reports every namespace as unreachable and the model loses its
-            # tools mid-conversation, with nothing in our logs to say why.
-            # (Hashed like everything else here, so the token is not held in
-            # readable form.)
-            ",".join(
-                f"{k}={v}"
-                for k, v in sorted(
-                    assembly.build_callback_env(
-                        self._config.session_id, self._config.user_id
-                    ).items()
-                )
-            ),
+            # What the agent may do through `octo`: the guide in the system
+            # prompt is rendered from it.
+            ",".join(self._config.capabilities),
+            # WHERE the connector namespaces are served, and the key their
+            # bearers are signed with — baked into argv at spawn. A held
+            # process reused after the port moved is pointed at a socket that
+            # is not there: it reports every namespace as unreachable and the
+            # model loses its tools mid-conversation, with nothing in our logs
+            # to say why. (Hashed like everything else here, so the token is
+            # not held in readable form.)
+            assembly.callback_identity(self._config.user_id),
             ",".join(sorted(self._config.tool_allow or [])),
             ",".join(sorted(self._config.tool_deny or [])),
             self._config.memory_dir or "",
@@ -654,6 +644,7 @@ class HarnessRun:
         out = self._parser.parse(obj)
         for event in out.events:
             event.paths_written = self._profile.written_paths(event)
+            event.octo = octo_call.of_event(self._profile, event)
             if self._stream_closed and self._idle_handler is not None:
                 # Out of turn: hand it to the session rather than dropping it.
                 try:

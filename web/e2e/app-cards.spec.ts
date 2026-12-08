@@ -11,12 +11,15 @@
  *   - `job` answers at once with a `progress` card and then finishes it
  *     itself, through `PUT $OCTOPUS_CARDS_API/<card_id>`.
  *
- * Fast: the calls go through the session route (what `mcp__apps__<app>__<tool>`
- * calls) and the transcript is imported with their answers; the cards draw,
- * open the app beside the chat, and follow an update live over the socket.
+ * Fast: the calls go through `/api/v1/apps/{app}/tools/{tool}` (what `octo
+ * apps call` calls) and the transcript is imported with their answers, as the
+ * `octo apps call` shell calls a model makes — and one as the
+ * `mcp__apps__<app>__<tool>` call of a transcript from before `octo`, which
+ * must keep drawing its card. The cards draw, open the app beside the chat,
+ * and follow an update live over the socket.
  *
- * @llm: a real model calls `job` by its full name, the backend moves the card
- * on by itself, and a reload shows the card where the backend left it.
+ * @llm: a real model runs `octo apps call` for `job`, the backend moves the
+ * card on by itself, and a reload shows the card where the backend left it.
  */
 
 import * as fs from "node:fs";
@@ -144,7 +147,8 @@ let scratch: string;
 let sessionId: string;
 const results: Record<string, { text: string; card: { id: string; version: number } | null }> = {};
 
-/** `mcp__apps__<app>__<tool>`: the app's key is its directory's name, lowered. */
+/** `mcp__apps__<app>__<tool>`, the name a transcript from before `octo` has:
+ *  the app's key is its directory's name, lowered. */
 function qualified(row: AppRow, name: string): string {
   const key = path.basename(row.app_dir).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   return `mcp__apps__${key}__${name}`;
@@ -178,7 +182,18 @@ async function readyApp(request: APIRequestContext): Promise<AppRow> {
   return row;
 }
 
+/** An `octo apps call` as a Claude `Bash` row: its stdout is the JSON the
+ *  card reads. The server works out `message.octo` as it reads the row back. */
 function callOf(id: string, name: string, input: object, answer: object) {
+  const command = `octo apps call '${APP_NAME}' ${name} --json '${JSON.stringify(input)}'`;
+  return [
+    { role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: id, tool_input: { command } },
+    { role: "user", type: "tool_result", tool_use_id: id, content: JSON.stringify(answer) },
+  ];
+}
+
+/** The same call as the MCP tool of a transcript from before `octo`. */
+function legacyCallOf(id: string, name: string, input: object, answer: object) {
   return [
     { role: "assistant", type: "tool_use", tool_name: qualified(app, name), tool_use_id: id, tool_input: input },
     // As Claude Code records an MCP tool's plain-content answer: its content list.
@@ -215,9 +230,9 @@ test.beforeAll(async ({ request }) => {
   expect(s.ok(), await s.text()).toBeTruthy();
   scratch = (await s.json()).id;
   for (const [name, args] of [["find", { query: "probe" }], ["thumb", {}], ["todo", {}], ["ping", {}]] as const) {
-    const r = await request.post(`${API}/sessions/${scratch}/apps/${app.id}/tools/${name}`, {
+    const r = await request.post(`${API}/v1/apps/${app.id}/tools/${name}`, {
       headers: jsonHeaders,
-      data: { arguments: args },
+      data: { arguments: args, session: scratch },
       timeout: 60_000,
     });
     expect(r.ok(), await r.text()).toBeTruthy();
@@ -231,7 +246,7 @@ test.beforeAll(async ({ request }) => {
       messages: [
         { role: "user", type: "text", content: "find my probe notes" },
         ...callOf("t-find", "find", { query: "probe" }, results.find),
-        ...callOf("t-thumb", "thumb", {}, results.thumb),
+        ...legacyCallOf("t-thumb", "thumb", {}, results.thumb),
         ...callOf("t-todo", "todo", {}, results.todo),
         ...callOf("t-ping", "ping", {}, results.ping),
         { role: "assistant", type: "text", content: "Here they are." },
@@ -365,18 +380,17 @@ test.describe("App tool cards @llm", () => {
     const live = (await s.json()).id as string;
     try {
       await openSession(page, "Card Probe Live");
-      // The name the agent is offered, as the server lists it for this session.
-      const listed = await request.get(`${API}/sessions/${live}/apps`, { headers });
+      // The tool as `octo apps tools` lists it, under the app's own name.
+      const listed = await request.get(`${API}/v1/apps/${app.id}/tools`, { headers });
       expect(listed.ok(), await listed.text()).toBeTruthy();
-      const offered = ((await listed.json()) as { id: string; tools?: { name: string; qualified: string }[] }[])
-        .find((a) => a.id === app.id)
-        ?.tools?.find((t) => t.name === "job")?.qualified;
-      expect(offered, "the session is offered the probe's job tool").toBeTruthy();
-      const name = `mcp__apps__${offered}`;
-      expect(name).toBe(qualified(app, "job"));
+      const offered = ((await listed.json()) as { name: string }[]).some((t) => t.name === "job");
+      expect(offered, "the probe's job tool is offered").toBeTruthy();
       await page
         .locator(".chat-input-bar textarea")
-        .fill(`Call the ${name} tool right now, with no arguments, then reply with just the word OK.`);
+        .fill(
+          `Run this in your shell right now, exactly: octo apps call '${APP_NAME}' job --json '{}'\n` +
+            "Then reply with just the word OK.",
+        );
       await page.locator("button.btn-send").click();
 
       const card = page.getByTestId("app-data-card").filter({ hasText: "Indexing the vault" });

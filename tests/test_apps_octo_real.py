@@ -1,14 +1,16 @@
-"""Real-CLI tests for the `apps` MCP namespace (apps-in-the-conversation.md §9).
+"""Real-CLI tests for `octo apps open` (apps-in-the-conversation.md §9,
+octo-cli.md §8).
 
 The claim is that a *model* can turn "show me my note on X in Sapphire" into a
 link the conversation can draw: find the app, read the pages its
-`octopus.json` declares, fill the placeholder, and call `mcp__apps__open` —
-with nothing but the tools' docstrings and the system-prompt blurb to go on.
-What is asserted is the call's own tool_result, which is what the card reads.
+`octopus.json` declares, fill the placeholder, and run `octo apps open` — with
+nothing but the `octo` guide in its system prompt and `octo --help` to go on.
+What is asserted is what the card keys on: the stored call's `octo` (the
+harness's reading of the shell command) and the JSON object line the command
+printed into its tool_result.
 
-A real FastAPI is served on an ephemeral port carrying the session-scoped apps
-routes and the MCP mounts, as in `test_schedule_mcp_real.py`. The app row is
-written directly, so no build turn runs.
+A real FastAPI is served on an ephemeral port carrying `/api/v1`, as in
+`test_octo_real.py`. The app row is written directly, so no build turn runs.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from server import api_v1, deps
 from server.applications import application_manager
 from server.config import settings
 from server.database import Database
@@ -44,9 +47,15 @@ MANIFEST = {
 
 
 async def _bootstrap(tmp_path, monkeypatch):
+    # The turn must reach Octopus with what Octopus injects, not with a token
+    # the test runner happens to carry.
+    monkeypatch.delenv("OCTO_TOKEN", raising=False)
+    monkeypatch.delenv("OCTO_API_BASE", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     db = Database(":memory:")
     await db.initialize()
+    deps.forget_accounts_exist()
     session_manager.sessions.clear()
     await session_manager.initialize(db)
     application_manager.bind(session_mgr=session_manager, db=db)
@@ -67,7 +76,7 @@ async def _bootstrap(tmp_path, monkeypatch):
         status="ready",
     )
 
-    api = await start_callback_api(applications_routes.session_router)
+    api = await start_callback_api(api_v1.router)
     monkeypatch.setattr(settings, "port", api.port)
     wd = str(tmp_path / "ws")
     os.makedirs(wd, exist_ok=True)
@@ -77,6 +86,7 @@ async def _bootstrap(tmp_path, monkeypatch):
         await session_manager.stop_all_held_processes()
         application_manager.shutdown()
         await db.close()
+        deps.forget_accounts_exist()
 
     return db, wd, teardown
 
@@ -86,28 +96,55 @@ async def _turn(session_id: str, prompt: str) -> None:
         pass
 
 
-async def _opened_links(db, session_id: str) -> list[dict]:
-    """Every link `mcp__apps__open` answered with in this session — read the
-    way the card reads it: the result of each open call, by tool_use_id."""
+def _printed(content) -> dict | None:
+    """The JSON object `octo` printed, out of a shell tool's result — the
+    last line that is one, as the card reads it (`resultBody`,
+    web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
+    around it."""
+    text = content if isinstance(content, str) else json.dumps(content)
+    if isinstance(content, list):  # a content-block list
+        text = "".join(b.get("text", "") for b in content if isinstance(b, dict))
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                body = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(body, dict):
+                return body
+    return None
+
+
+async def _opened_links(db, session_id: str) -> list[tuple[dict, dict]]:
+    """Every `octo apps open` in this session, as `(octo, link)`: the call the
+    harness recognised, and the link its output carries — what the card
+    draws, joined by tool_use_id."""
     messages = await db.load_messages(session_id)
     calls = {
-        m["tool_use_id"]
+        m["tool_use_id"]: m["octo"]
         for m in messages
-        if m.get("type") == "tool_use" and m.get("tool_name") == "mcp__apps__open"
+        if m.get("type") == "tool_use"
+        and (m.get("octo") or {}).get("noun") == "apps"
+        and m["octo"].get("verb") == "open"
     }
-    links = []
+    opened = []
     for m in messages:
         if m.get("type") != "tool_result" or m.get("tool_use_id") not in calls:
             continue
-        content = m.get("content")
-        text = content if isinstance(content, str) else json.dumps(content)
-        body = json.loads(text)
-        if isinstance(body, dict) and isinstance(body.get("result"), str):
-            body = json.loads(body["result"])
-        if isinstance(body, list):  # a content-block list from some CLIs
-            body = json.loads(body[0]["text"])
-        links.append(body["link"])
-    return links
+        body = _printed(m.get("content"))
+        if body and isinstance(body.get("link"), dict):
+            opened.append((calls[m["tool_use_id"]], body["link"]))
+    return opened
+
+
+def _check(opened: list[tuple[dict, dict]], path: str) -> None:
+    assert opened, "the model never opened a link with `octo apps open`"
+    call, link = opened[-1]
+    assert call["args"]["app"].lower() in ("sapphire", "sapph1"), call
+    assert unquote(call["args"].get("target", "")) == f"#/note/{path}", call
+    assert link["app"] == "sapph1"
+    assert unquote(link["target"]) == f"#/note/{path}", link
 
 
 @pytest.mark.real_claude
@@ -124,11 +161,7 @@ async def test_real_claude_links_a_note_in_an_app(tmp_path, monkeypatch):
             "Show me my note projects/octopus.md in Sapphire — give me the link "
             "card to it. Don't read or write any files.",
         )
-        links = await _opened_links(db, session.id)
-        assert links, "the model never opened a link"
-        link = links[-1]
-        assert link["app"] == "sapph1"
-        assert unquote(link["target"]) == "#/note/projects/octopus.md", link
+        _check(await _opened_links(db, session.id), "projects/octopus.md")
     finally:
         await teardown()
 
@@ -136,7 +169,7 @@ async def test_real_claude_links_a_note_in_an_app(tmp_path, monkeypatch):
 @pytest.mark.real_codex
 @pytest.mark.asyncio
 async def test_real_codex_links_a_note_in_an_app(tmp_path, monkeypatch):
-    """The same namespace on the other harness, learned from its own blurb."""
+    """The same on the other harness, learned from the same guide."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         from server.agent_manager import AgentManager
@@ -147,12 +180,9 @@ async def test_real_codex_links_a_note_in_an_app(tmp_path, monkeypatch):
         )
         await _turn(
             session.id,
-            "Call mcp__apps__list, then mcp__apps__open to give me a link to my "
-            "note inbox/today.md in Sapphire. Don't use any other tool.",
+            "Show me my note inbox/today.md in Sapphire — give me the link card "
+            "to it. Don't read or write any files.",
         )
-        links = await _opened_links(db, session.id)
-        assert links, "the model never opened a link"
-        assert links[-1]["app"] == "sapph1"
-        assert unquote(links[-1]["target"]) == "#/note/inbox/today.md", links[-1]
+        _check(await _opened_links(db, session.id), "inbox/today.md")
     finally:
         await teardown()

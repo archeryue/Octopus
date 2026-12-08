@@ -26,7 +26,7 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from .. import deps
 from ..app_agent import AppAgentError, app_agent_manager
 from ..app_backends import ABSENT, RUNNING, backend_supervisor
-from ..app_manifest import InvalidTarget, normalize_target, read_manifest
+from ..app_manifest import read_manifest
 from ..app_tools import AppToolError, app_tool_manager
 from ..applications import (
     ApplicationError,
@@ -54,12 +54,7 @@ from ..models import (
     ApplicationFork,
     ApplicationRead,
     ApplicationUpdate,
-    AppLink,
     AppManifest,
-    AppOpenRequest,
-    AppSummary,
-    AppToolCallRequest,
-    AppToolCallResult,
     ConnectorActionRequest,
     ConnectorActionResponse,
     ConnectorActionSpec,
@@ -372,102 +367,6 @@ def _session_or_404(session_manager: SessionManager, session_id: str, user_id: s
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Session {session_id} not found")
 
 
-def _find_app(rows: list[dict], ref: str) -> dict:
-    """An app by id, else by name (case-insensitive — names are unique among
-    live apps that way, which create and rename enforce). The model usually
-    knows the name the user said; an id from `list` is exact."""
-    ref = ref.strip()
-    by_id = next((r for r in rows if r["id"] == ref), None)
-    if by_id is not None:
-        return by_id
-    by_name = next((r for r in rows if r["name"].strip().lower() == ref.lower()), None)
-    if by_name is not None:
-        return by_name
-    names = ", ".join(repr(r["name"]) for r in rows) or "none"
-    raise HTTPException(
-        status.HTTP_404_NOT_FOUND, f"No app {ref!r}. The apps there are: {names}"
-    )
-
-
-@session_router.get("/{session_id}/apps", response_model=list[AppSummary])
-async def list_session_apps(
-    session_manager: SessionMgr,
-    session_id: str,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """The account's live applications, each with the pages its manifest
-    declares and the tools its backend runs — what `mcp__apps__list` shows
-    the model, and what the namespace offers as `mcp__apps__<app>__<tool>`."""
-    _session_or_404(session_manager, session_id, user_id)
-    rows = await _get_manager().list_applications(user_id=user_id)
-    offered = await app_tool_manager.offered(rows)
-    out: list[AppSummary] = []
-    for r in rows:
-        files = app_files(r)
-        manifest = await read_manifest(files.tenant, files.root, files=files.source)
-        out.append(
-            AppSummary(
-                id=r["id"],
-                name=r["name"],
-                description=r.get("description") or "",
-                status=r["status"],
-                links=manifest.links,
-                tools=app_tool_manager.summaries(offered, r["id"]),
-            )
-        )
-    return out
-
-
-@session_router.post(
-    "/{session_id}/apps/{app_ref}/tools/{tool}", response_model=AppToolCallResult
-)
-async def call_session_app_tool(
-    session_manager: SessionMgr,
-    session_id: str,
-    app_ref: str,
-    tool: str,
-    req: AppToolCallRequest,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """Run one of an app's tools on its backend (app-tools-and-cards.md §5):
-    text for the model, and the card the app drew, if it drew one. `app_ref`
-    is the app's id, its name, or the `<app>` part of a qualified tool name;
-    `tool` is the bare name or the qualified one."""
-    _session_or_404(session_manager, session_id, user_id)
-    rows = await _get_manager().list_applications(user_id=user_id)
-    offered = await app_tool_manager.offered(rows)
-    match = next(
-        (
-            t
-            for t in offered
-            if t.qualified == tool
-            or (
-                t.spec.name == tool
-                and (
-                    t.app["id"] == app_ref
-                    or t.app["name"].strip().lower() == app_ref.strip().lower()
-                    or t.qualified.startswith(f"{app_ref}__")
-                )
-            )
-        ),
-        None,
-    )
-    if match is None:
-        names = ", ".join(t.qualified for t in offered) or "none"
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND,
-            f"No tool {tool!r} in app {app_ref!r}. The app tools there are: {names}",
-        )
-    try:
-        return await app_tool_manager.call(
-            match, req.arguments, session_id=session_id, user_id=user_id
-        )
-    except AppToolError as e:
-        raise HTTPException(e.status_code, str(e))
-
-
 @session_router.get("/{session_id}/cards", response_model=list[AppCardRecord])
 async def list_session_cards(
     session_manager: SessionMgr,
@@ -480,33 +379,6 @@ async def list_session_cards(
     `app_card_updated`."""
     _session_or_404(session_manager, session_id, user_id)
     return await app_tool_manager.cards(session_id)
-
-
-@session_router.post("/{session_id}/apps/open", response_model=AppLink)
-async def open_session_app(
-    session_manager: SessionMgr,
-    session_id: str,
-    req: AppOpenRequest,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    """A link into one of the account's apps, validated — what the
-    conversation renders as a card. Opening it is the user's click; nothing
-    here moves their screen."""
-    _session_or_404(session_manager, session_id, user_id)
-    rows = await _get_manager().list_applications(user_id=user_id)
-    row = _find_app(rows, req.app)
-    try:
-        target = normalize_target(req.target)
-    except InvalidTarget as e:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
-    title = (req.title or "").strip()
-    return AppLink(
-        app=row["id"],
-        target=target,
-        title=title or row["name"],
-        subtitle=row["name"] if title else None,
-    )
 
 
 # ------------------------------------------------------------ static serving

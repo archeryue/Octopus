@@ -1,11 +1,11 @@
 """Native deep research was removed (2026-12-04; native-deep-research.md,
 "Removed"). What an install upgrading past that has to be true of it:
 
-- the `research` tool comes off every agent — a name with no server behind it
-  would otherwise be carried forever, and offered to nothing;
+- the `research` tool gives no agent anything — since octo step 4 an agent's
+  tool list is converted to its capabilities (octo-cli.md §8.2), and the name
+  has none behind it, so it is dropped there;
 - the `research_jobs` table is gone, rows and all;
-- a malformed `mcp_servers` blob is left exactly as it was, as the backfill
-  that added the tool leaves one;
+- a malformed tool list converts to no capabilities, rather than a guess;
 - a `.env` that still names a research setting starts the server rather than
   failing validation — the setting is ignored, with a warning.
 """
@@ -19,7 +19,6 @@ import pytest
 
 from server.config import RETIRED_SETTINGS, Settings
 from server.database import Database
-from server.harness import assembly
 
 
 async def _tables(db: Database) -> set[str]:
@@ -27,10 +26,10 @@ async def _tables(db: Database) -> set[str]:
     return {r[0] for r in await cur.fetchall()}
 
 
-async def _mcp(db: Database, agent_id: str) -> str:
-    cur = await db.conn.execute("SELECT mcp_servers FROM agents WHERE id = ?", (agent_id,))
+async def _capabilities(db: Database, agent_id: str) -> list[str]:
+    cur = await db.conn.execute("SELECT capabilities FROM agents WHERE id = ?", (agent_id,))
     (raw,) = await cur.fetchone()
-    return raw
+    return json.loads(raw)
 
 
 @pytest.mark.asyncio
@@ -40,7 +39,8 @@ async def test_an_install_from_before_loses_the_tool_and_the_table(tmp_path):
     await db.initialize()
     # The install as it was: the table with a finished job in it, and agents
     # whose lists name the tool — one as the default set had it, one a user
-    # trimmed, one corrupted, one not a list at all.
+    # trimmed, one corrupted, one not a list at all — from before agents had
+    # capabilities.
     await db.conn.executescript(
         """
         CREATE TABLE research_jobs (
@@ -51,6 +51,7 @@ async def test_an_install_from_before_loses_the_tool_and_the_table(tmp_path):
         );
         INSERT INTO research_jobs (id, session_id, question, status, created_at)
           VALUES ('e3792cb4de50', 's1', 'q', 'completed', '2026-12-03T00:18:03Z');
+        DELETE FROM schema_migrations WHERE version IN ('drop:research', 'migrate:agents_capabilities');
         """
     )
     system = await db.get_system_agent(user_id=None)
@@ -73,6 +74,7 @@ async def test_an_install_from_before_loses_the_tool_and_the_table(tmp_path):
                 " VALUES (?, ?, ?, '2026-12-01', '2026-12-01')",
                 (agent_id, agent_id, raw),
             )
+    await db.conn.execute("ALTER TABLE agents DROP COLUMN capabilities")
     await db.conn.commit()
     await db.close()
 
@@ -81,23 +83,32 @@ async def test_an_install_from_before_loses_the_tool_and_the_table(tmp_path):
         db = Database(path)
         await db.initialize()
         assert "research_jobs" not in await _tables(db)
-        assert json.loads(await _mcp(db, system["id"])) == [
-            "ask", "bg", "ask_agent", "schedule", "apps", "artifacts"
+        assert await _capabilities(db, system["id"]) == [
+            "bg", "schedule", "delegate", "ask", "artifacts", "apps"
         ]
-        assert json.loads(await _mcp(db, "trimmed")) == ["bg"]
-        assert await _mcp(db, "corrupt") == "[not json"
-        assert json.loads(await _mcp(db, "odd")) == {"research": True}
+        assert await _capabilities(db, "trimmed") == ["bg"]
+        assert await _capabilities(db, "corrupt") == []
+        assert await _capabilities(db, "odd") == []
         await db.close()
 
 
-def test_a_name_left_behind_reaches_no_turn():
-    """An agent saved by a browser tab still showing the old checkbox can
-    carry `research`; the turn's MCP set is the known built-ins it names, so
-    the name selects nothing rather than an entry with no server."""
-    entries = assembly.select_mcp_servers(
-        ["bg", "research"], [], assembly.build_callback_env("s1", None), user_id=None
-    )
-    assert [e.key for e in entries] == ["bg"]
+def test_a_name_left_behind_is_refused_at_the_edge():
+    """A browser tab still showing an old checkbox could send `research`.
+    The API refuses a capability it does not know, so nothing stores one."""
+    from pydantic import ValidationError
+
+    from server.models import AgentCreate, AgentUpdate
+
+    with pytest.raises(ValidationError):
+        AgentCreate(name="a", capabilities=["bg", "research"])
+    with pytest.raises(ValidationError):
+        AgentUpdate(capabilities=["research"])
+
+
+def test_and_one_already_stored_is_dropped_on_read():
+    from server.capabilities import normalize
+
+    assert normalize(["research", "bg", "viewer"]) == ["bg"]
 
 
 def test_a_dotenv_naming_a_retired_setting_still_starts(tmp_path, caplog):

@@ -587,18 +587,29 @@ def test_the_agent_api_url_comes_from_the_runtime(monkeypatch):
     assert env["OCTOPUS_AGENT_API"] == "http://server.internal:9000/t9/apps/app-a/agent"
 
 
-def test_mcp_urls_come_from_the_runtime():
+def test_callback_urls_come_from_the_runtime():
+    """Where a turn reaches this server from — a connector's MCP mount and
+    `octo`'s API base — is the runtime's answer, not this box's address."""
     from server.harness import assembly
+    from server.octo_env import octo_env
 
     class Elsewhere(LocalRuntime):
         def callback_base(self, tenant):
             return "http://server.internal:9000"
 
+    class _Gmail:
+        kind = "gmail"
+        mcp_namespace = "gmail"
+
+        def mcp_key(self, inst):
+            return f"gmail_{inst.id}"
+
+    inst = type("Inst", (), {"id": "a1"})()
     previous = set_runtime(Elsewhere())
     try:
-        entries = assembly.select_mcp_servers(["bg"], [], {}, session_id="s-1", user_id="t1")
-        env = assembly.build_callback_env("s-1", "t1")
+        entries = assembly.select_mcp_servers([(_Gmail(), inst)], "s-1", user_id="t1")
+        env = octo_env("s-1", "t1")
     finally:
         set_runtime(previous)
     assert entries[0].url.startswith("http://server.internal:9000/")
-    assert env["OCTOPUS_API_BASE"] == "http://server.internal:9000"
+    assert env["OCTO_API_BASE"] == "http://server.internal:9000"
