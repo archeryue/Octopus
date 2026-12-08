@@ -37,6 +37,10 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
    `/api/v1/ledger` + `octo ledger` for agents (pull only, nothing injected), two
    per-agent visibility settings enforced across every v1 read, and the bundled
    AgentBoard app for the person.
+   **Built and live** (2026-12-08, plan §11; production `a56a36d`): the Ledger
+   backfilled every existing session on first start, and a live session reads
+   the other Agents' work through `octo ledger list --all-agents`. Both CLIs
+   do it in the real-CLI tier.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
 4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
    retire.
