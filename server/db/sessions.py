@@ -124,6 +124,45 @@ class SessionsMixin(HistoryMixin):
             await self.conn.commit()
             raise
 
+    # Rows come back as plain tuples and are mapped by POSITION in
+    # `_session_row`, so a new column goes on the END of this list. Inserting
+    # one in the middle silently shifts every field after it — `fork_metadata`
+    # starts reading as an integer and sessions come back with the wrong parent.
+    _SESSION_SELECT = (
+        "SELECT id, name, working_dir, created_at, claude_session_id, "
+        "credential_id, archived, agent_id, origin, backend, "
+        "parent_session_id, delegation_request, forked_from_session_id, "
+        "fork_after_seq, fork_needs_replay, fork_metadata, "
+        "fork_revert_record, fork_status, app_id, model, user_id "
+        "FROM sessions"
+    )
+
+    @staticmethod
+    def _session_row(row: Any) -> dict[str, Any]:
+        return {
+            "id": row[0],
+            "name": row[1],
+            "working_dir": row[2],
+            "created_at": row[3],
+            "claude_session_id": row[4],
+            "credential_id": row[5],
+            "archived": bool(row[6]),
+            "agent_id": row[7],
+            "origin": row[8] or "user",
+            "backend": row[9] or "claude-code",
+            "parent_session_id": row[10],
+            "delegation_request": row[11],
+            "forked_from_session_id": row[12],
+            "fork_after_seq": row[13],
+            "fork_needs_replay": bool(row[14]),
+            "fork_metadata": row[15],
+            "fork_revert_record": row[16],
+            "fork_status": row[17],
+            "app_id": row[18],
+            "model": row[19],
+            "user_id": row[20],
+        }
+
     async def load_sessions(
         self, *, include_archived: bool = False, user_id: str | None
     ) -> list[dict[str, Any]]:
@@ -135,18 +174,7 @@ class SessionsMixin(HistoryMixin):
         too; the live ones are filtered in memory by `list_sessions`.
         """
         await self._ensure_connected()
-        # Rows come back as plain tuples and are mapped by POSITION below, so a
-        # new column goes on the END of this list. Inserting one in the middle
-        # silently shifts every field after it — `fork_metadata` starts reading
-        # as an integer and sessions come back with the wrong parent.
-        query = (
-            "SELECT id, name, working_dir, created_at, claude_session_id, "
-            "credential_id, archived, agent_id, origin, backend, "
-            "parent_session_id, delegation_request, forked_from_session_id, "
-            "fork_after_seq, fork_needs_replay, fork_metadata, "
-            "fork_revert_record, fork_status, app_id, model, user_id "
-            "FROM sessions"
-        )
+        query = self._SESSION_SELECT
         clauses = [] if include_archived else ["archived = 0"]
         params: list[Any] = []
         if user_id is not None:
@@ -155,33 +183,17 @@ class SessionsMixin(HistoryMixin):
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         cursor = await self.conn.execute(query, params)
-        rows = await cursor.fetchall()
-        return [
-            {
-                "id": row[0],
-                "name": row[1],
-                "working_dir": row[2],
-                "created_at": row[3],
-                "claude_session_id": row[4],
-                "credential_id": row[5],
-                "archived": bool(row[6]),
-                "agent_id": row[7],
-                "origin": row[8] or "user",
-                "backend": row[9] or "claude-code",
-                "parent_session_id": row[10],
-                "delegation_request": row[11],
-                "forked_from_session_id": row[12],
-                "fork_after_seq": row[13],
-                "fork_needs_replay": bool(row[14]),
-                "fork_metadata": row[15],
-                "fork_revert_record": row[16],
-                "fork_status": row[17],
-                "app_id": row[18],
-                "model": row[19],
-                "user_id": row[20],
-            }
-            for row in rows
-        ]
+        return [self._session_row(row) for row in await cursor.fetchall()]
+
+    async def get_session_row(self, session_id: str) -> dict[str, Any] | None:
+        """One session row, live or archived, whoever owns it — the caller
+        checks the owner (it is on the row)."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            self._SESSION_SELECT + " WHERE id = ?", (session_id,)
+        )
+        row = await cursor.fetchone()
+        return self._session_row(row) if row else None
 
     async def clear_credential_from_sessions(self, credential_id: str) -> list[str]:
         """Unbind a credential from every session that pins it, returning the

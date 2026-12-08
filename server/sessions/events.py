@@ -107,6 +107,16 @@ class EventsMixin(SessionManagerBase):
 
     @staticmethod
     def _event_to_ws_message(session_id: str, event: HarnessEvent) -> dict[str, Any] | None:
+        frame = EventsMixin._event_frame(session_id, event)
+        # What the event wrote, for the Ledger (ledger-and-agentboard.md §6) —
+        # carried on the frame the session already sends, so the Ledger reads
+        # the bus and nothing else.
+        if frame is not None and event.paths_written:
+            frame["paths_written"] = list(event.paths_written)
+        return frame
+
+    @staticmethod
+    def _event_frame(session_id: str, event: HarnessEvent) -> dict[str, Any] | None:
         if event.type == "text_delta":
             # Broadcast-only (never persisted — `_event_to_message_content`
             # has no branch for it). The client appends these to a scratch

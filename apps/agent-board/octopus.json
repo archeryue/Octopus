@@ -1,0 +1,7 @@
+{
+  "links": [
+    {"target": "#/agent/{agent_id}", "describe": "the board narrowed to one agent's work, by the agent's id"},
+    {"target": "#/item/{session_id}", "describe": "one piece of work: a session's summary, files touched and timeline, by its session id"}
+  ],
+  "navigate": "hash"
+}

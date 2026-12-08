@@ -33,6 +33,7 @@ from .connector_manager import ConnectorManager
 from .database import Database
 from .delegations import delegation_manager
 from .instance import TurnsRefused, instance
+from .ledger import ledger_manager
 from .mcp_http import lifespan as mcp_lifespan
 from .mcp_http import mount_all as mount_mcp
 from .monitor import Event as _MonEvent
@@ -145,6 +146,15 @@ async def lifespan(app: FastAPI):
     # the session-manager broadcast bus and routes child-session
     # replies/errors back into the parent session as injected turns.
     delegation_manager.bind(session_mgr=session_manager, db=db)
+
+    # The Ledger (ledger-and-agentboard.md §3): a bus subscriber that only
+    # queues, and one writer task that records every session's work and
+    # backfills the sessions that predate it. After the bg worker has settled
+    # what is still running, which the Ledger's restart reset reads. A passive
+    # copy runs no turns and writes nothing, so it has no Ledger writer.
+    if not passive:
+        ledger_manager.bind(session_manager, db)
+        await ledger_manager.start()
 
     # Applications (applications.md). Subscribes to the session broadcast bus
     # so a build session's turns drive each application's building/ready/failed
@@ -316,6 +326,7 @@ async def lifespan(app: FastAPI):
     application_manager.shutdown()
     delegation_manager.shutdown()
     if not passive:
+        await ledger_manager.stop()
         await schedule_runner.shutdown()
     # Last of the execution owners: every process above has been stopped by
     # its own owner, so all that is left is the runtime's pending releases —

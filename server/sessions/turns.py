@@ -41,6 +41,8 @@ from .base import (
     _DELTA_FLUSH_SECONDS,
     _HELD_STOP_TIMEOUT,
     _MAX_PENDING_STEERS,
+    AUTO_RESUMED,
+    INTERRUPTED_BY_USER,
     PendingQuestion,
     QueuedPrompt,
     Session,
@@ -876,13 +878,14 @@ class TurnsMixin(SessionManagerBase):
         marker = MessageContent(
             role=MessageRole.system,
             type="error",
-            content="(interrupted by user)",
+            content=INTERRUPTED_BY_USER,
         )
         marker_seq = await self._persist_message(session, marker)
         event: dict[str, Any] = {
             "type": "error",
             "session_id": session_id,
-            "message": "(interrupted by user)",
+            "message": INTERRUPTED_BY_USER,
+            "code": "interrupted",
         }
         self._tag_persisted(event, marker_seq, marker)
         await self._broadcast(event)
@@ -1473,13 +1476,14 @@ class TurnsMixin(SessionManagerBase):
         marker = MessageContent(
             role=MessageRole.system,
             type="error",
-            content="(auto-resumed after CLI exited mid-turn)",
+            content=AUTO_RESUMED,
         )
         marker_seq = await self._persist_message(session, marker)
         marker_event: dict[str, Any] = {
             "type": "error",
             "session_id": session.id,
-            "message": "(auto-resumed after CLI exited mid-turn)",
+            "message": AUTO_RESUMED,
+            "code": "auto_resumed",
         }
         self._tag_persisted(marker_event, marker_seq, marker)
         return _Decision.again("continue", marker_event)

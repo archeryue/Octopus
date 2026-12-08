@@ -34,15 +34,15 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,197 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,253 tests; all of them
    run on a dev box with both CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 2,154 tests, ~110 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 2,208 tests, ~110 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
-   - `pytest -m real` — the 43 tests that drive a live model. `real_claude`
-     (28) and `real_codex` (11) want a CLI that is installed *and signed in*;
+   - `pytest -m real` — the 45 tests that drive a live model. `real_claude`
+     (31) and `real_codex` (12) want a CLI that is installed *and signed in*;
      one two-hop case carries both. `claude_bin` (1) and `codex_bin` (2) want
      only the binary, because a test of `codex login` must not require already
      being logged in.
@@ -52,19 +52,19 @@ You MUST verify your changes before considering them done:
    import is what used to make a plain `--collect-only` spawn a real `claude`
    call (16.44 s vs 0.80 s). Run with the nvm bin prepended so `codex`
    resolves (see Conventions).
-2. **Frontend unit tests**: `cd web && bun run test` (491 tests)
+2. **Frontend unit tests**: `cd web && bun run test` (498 tests)
 3. **TypeScript check**: `cd web && bun run typecheck` (`tsc -b --force`).
    Not `tsc --noEmit`: `web/tsconfig.json` is a solution file — `"files": []`
    plus two references — so `--noEmit` on it checks *zero* files and exits 0
    whatever is broken. It passed for months while `bun run build` failed.
-4. **E2E tests**: `cd web && bun run test:e2e` (137 tests, no skips, ~6 min,
+4. **E2E tests**: `cd web && bun run test:e2e` (141 tests, no skips, ~6 min,
    Playwright auto-starts servers). It *is* the two buckets, run as two
    invocations — not one run that covers both. The accounts spec needs a second
    backend and dev server of its own (`playwright.config.ts`: claiming an
    install retires the token every other spec signs in with), and with those two
    idle servers up the real-CLI half failed a different Chat test on each of two
    runs. So the buckets are also the unit of iteration —
-   `bun run test:e2e:fast` (93 pure-UI tests, ~65 s — login / accounts /
+   `bun run test:e2e:fast` (97 pure-UI tests, ~65 s — login / accounts /
    sessions /
    dialogs / sidebar / sidebar pins / virtualized chat / attachments / etc.) and
    `bun run test:e2e:llm` (44 real-LLM tests, ~5 min, **one worker** — two
@@ -83,14 +83,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 2154 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octo` client over it. No CLI, no network beyond loopback. ~110 s. |
-| Real-CLI tier | pytest | `pytest -m real` | 43 | The cases that must drive a live model: both backends end to end, an agent releasing through the EndlexAPI connector (deploy, then switch only after Confirm), delegation chains, an agent scheduling itself, an agent linking a page in an app, an agent publishing an artifact, an agent calling an app's own tool on both CLIs, memory read-back, fork copy, codex login, and an agent finding its own session through `octo` on both CLIs. Needs a signed-in CLI. |
-| Frontend unit | vitest | `cd web && bun run test` | 491 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card by kind (server thumbnail, pdf.js first page, excerpt, table corner, page title, version badge; missing and edited) and Save as artifact, app-tool data cards (fixed heights from their shape, live versions), the Artifacts app's Markdown renderer, a connector's typed-credentials form and an app's connector picker. ~4 s. |
-| E2E | Playwright | `cd web && bun run test:e2e` | 137 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors (an EndlexAPI connector against a fake console, and a real turn that switches only after Confirm), applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page, gallery thumbnails, a PDF drawn by pdf.js, image stepping, versions with diff and restore, the phone layout), app-tool cards (drawn, opened, updated live by the app's backend, kept across a reload), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (93, ~80 s) skips the `@llm` half; `:llm` (44, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
+| Backend unit | pytest | `pytest -m "not real"` | 2208 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process MCP namespaces, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octo` client over it, and the Ledger (its writer off the bus, backfill, and `Caller.may_read_agent` on every v1 read of another agent's work). No CLI, no network beyond loopback. ~110 s. |
+| Real-CLI tier | pytest | `pytest -m real` | 45 | The cases that must drive a live model: both backends end to end, an agent releasing through the EndlexAPI connector (deploy, then switch only after Confirm), delegation chains, an agent scheduling itself, an agent linking a page in an app, an agent publishing an artifact, an agent calling an app's own tool on both CLIs, memory read-back, fork copy, codex login, and an agent finding its own session through `octo` on both CLIs, and an agent learning a sibling session's work from `octo ledger` on both CLIs. Needs a signed-in CLI. |
+| Frontend unit | vitest | `cd web && bun run test` | 498 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card by kind (server thumbnail, pdf.js first page, excerpt, table corner, page title, version badge; missing and edited) and Save as artifact, app-tool data cards (fixed heights from their shape, live versions), the Artifacts app's Markdown renderer, a connector's typed-credentials form, an app's connector picker, and an agent's two Ledger settings. ~4 s. |
+| E2E | Playwright | `cd web && bun run test:e2e` | 141 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors (an EndlexAPI connector against a fake console, and a real turn that switches only after Confirm), applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page, gallery thumbnails, a PDF drawn by pdf.js, image stepping, versions with diff and restore, the phone layout), app-tool cards (drawn, opened, updated live by the app's backend, kept across a reload), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, AgentBoard (lanes, filters, an item's timeline, following work live) and an agent's two Ledger settings, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (97, ~80 s) skips the `@llm` half; `:llm` (44, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 2,197 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 2,253 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure
@@ -192,6 +192,17 @@ agents, which gained `POST /api/agents/{id}/unarchive` for the same section).
 ### `octo` and `/api/v1`
 
 - `docs/plans/octo-cli.md` §7 — One interface layer, one client. `server/api_v1/` is `/api/v1` (agents, sessions + transcripts, schedules, bg, monitor): every route names exactly one scope through `require(scope)` (`caller.py`), and the `Caller` is a person (account bearer; `monitor:read` only for an admin), the operator (the install token, before accounts), or a session (its per-session bearer — reads across its account, writes only its own agent and session, write scopes only with the matching tool, refused once the session is not live). Lists page by keyset cursor (`paging.py`, ≤200); long text is capped inline and lifted with `full`. `monitor` adds raw `events` / `samples` and `logs` from `server/monitor/logbuffer.py`, an in-process ring of the server's own log (bearers redacted), so an SRE needs neither `sqlite3` nor journald.
+- `docs/plans/ledger-and-agentboard.md` — The Ledger: one item per session
+  (`ledger_items`, keyed on the session id) and its timeline (`ledger_events`),
+  written by `server/ledger.py`'s `LedgerManager` from the broadcast bus — the
+  callback only queues (a turn awaits every subscriber), one writer task folds
+  batches and backfills sessions older than it. Files written come from
+  `RuntimeProfile.written_paths` / `history_written_paths`, carried on frames as
+  `paths_written`. Read through `/api/v1/ledger` (`ledger:read`) and `octo
+  ledger`; shown by the bundled **AgentBoard** app (`apps/agent-board/`).
+  `agents.ledger_sees_others` / `ledger_shared` gate every v1 read of another
+  agent's work through `Caller.may_read_agent`;
+  `tests/test_ledger_api.py`'s sweep fails for a v1 read that skips it.
 - `server/octo/` — the client: stdlib only (no server import, ~170 ms to start), JSON by default and `--human` tables, exit codes 0/1 server/2 usage/3 not found/4 not allowed/5 unreachable. Identity from `OCTO_TOKEN` + `OCTO_API_BASE`, else `octo login`'s `$XDG_CONFIG_HOME/octo/config.json` (0600). `server/octo/bin/octo` is the shim `child_env.agent_path` puts first on every agent PATH.
 - `server/octo_env.py` — `octo_env(session_id, user_id)`: the session bearer and callback base, laid under every turn's env by `HarnessRun._render` and given to every bg task. `tests/conftest.py` strips both at import, since a suite run inside a turn inherits them.
 

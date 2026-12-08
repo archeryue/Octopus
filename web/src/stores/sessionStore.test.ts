@@ -232,6 +232,8 @@ describe("sessionStore", () => {
       archived: false,
       pinned: true,
       pin_order: 1,
+      ledger_sees_others: true,
+      ledger_shared: true,
       created_at: "2026-01-01",
       updated_at: "2026-01-01",
       active_session_count: 0,

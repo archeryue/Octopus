@@ -653,6 +653,7 @@ class HarnessRun:
             return
         out = self._parser.parse(obj)
         for event in out.events:
+            event.paths_written = self._profile.written_paths(event)
             if self._stream_closed and self._idle_handler is not None:
                 # Out of turn: hand it to the session rather than dropping it.
                 try:

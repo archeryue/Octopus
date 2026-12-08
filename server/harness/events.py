@@ -141,6 +141,11 @@ class HarnessEvent:
     num_turns: int | None = None
     # Set only on `subagent` events.
     subagent: SubagentUpdate | None = None
+    # The paths this event wrote, named by the profile's `written_paths`
+    # (ledger-and-agentboard.md §6). On a `tool_use` they are what the call
+    # writes if its result is not an error; on any other event they are
+    # already written. Empty for everything that writes nothing.
+    paths_written: list[str] = field(default_factory=list)
     raw: dict[str, Any] | None = field(default=None, repr=False)
 
 

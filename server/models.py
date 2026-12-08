@@ -456,6 +456,11 @@ class AgentRead(BaseModel):
     # Unpinned agents are just as live; the sidebar doesn't list them.
     pinned: bool = True
     pin_order: int | None = None
+    # Who may read whose work (ledger-and-agentboard.md §5): this agent's
+    # sessions may read other agents' work; other agents' sessions may read
+    # this one's. Both on by default — one account, one picture.
+    ledger_sees_others: bool = True
+    ledger_shared: bool = True
     created_at: str
     updated_at: str
     active_session_count: int = 0
@@ -501,6 +506,8 @@ class AgentCreate(BaseModel):
     tool_allow: str = ""
     tool_deny: str = ""
     subagents: list[SubagentDefinition] = []
+    ledger_sees_others: bool = True
+    ledger_shared: bool = True
 
 
 class AgentUpdate(BaseModel):
@@ -520,6 +527,8 @@ class AgentUpdate(BaseModel):
     tool_allow: str | None = None
     tool_deny: str | None = None
     subagents: list[SubagentDefinition] | None = None
+    ledger_sees_others: bool | None = None
+    ledger_shared: bool | None = None
 
 
 class IdentityResponse(BaseModel):

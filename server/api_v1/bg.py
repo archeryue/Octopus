@@ -18,6 +18,7 @@ from ..sessions import SessionManager
 from .caller import Caller, own_session_only, require
 from .models import BgCancel, BgStart, BgTaskShow, BgTaskSummary
 from .paging import CursorParam, Limit, Page, page_descending
+from .sessions import require_readable_session
 
 router = APIRouter(prefix="/bg", tags=["v1"])
 
@@ -60,10 +61,12 @@ async def _readable_task(
     session_manager: SessionManager, caller: Caller, task_id: str
 ) -> BgTaskRecord:
     rec = await bg_task_manager.get_task(task_id)
-    if rec is None or not await session_manager.session_belongs_to(
-        rec.session_id, caller.user_id
-    ):
+    if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Background task not found")
+    try:
+        await require_readable_session(session_manager, caller, rec.session_id)
+    except HTTPException:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Background task not found") from None
     return rec
 
 
@@ -76,8 +79,7 @@ async def list_tasks(
     cursor: str | None = CursorParam,
 ):
     session_id = _session_for(caller, session)
-    if not await session_manager.session_belongs_to(session_id, caller.user_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    await require_readable_session(session_manager, caller, session_id)
     items = [_summary(r) for r in await bg_task_manager.list_tasks(session_id)]
     page, nxt = page_descending(
         items, lambda t: (t.started_at or "", t.id), cursor, limit

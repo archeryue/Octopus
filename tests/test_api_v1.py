@@ -205,11 +205,13 @@ async def test_a_session_bearer_is_that_session_with_scopes_from_its_agents_tool
     assert me["agent_id"] == world["vera"]["agent"]["id"]
     assert me["user_id"] == world["vera"]["user"]["id"]
     assert set(me["scopes"]) == {
-        "agents:read", "sessions:read", "schedules:read", "bg:read",
+        "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
         "schedules:write", "bg:write",
     }
     bare = (await c.get(f"{PREFIX}/whoami", headers=_as(world["vera"]["bare_token"]))).json()
-    assert set(bare["scopes"]) == {"agents:read", "sessions:read", "schedules:read", "bg:read"}
+    assert set(bare["scopes"]) == {
+        "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
+    }
     admin = (await c.get(f"{PREFIX}/whoami", headers=_as(world["archer"]["session_token"]))).json()
     assert "monitor:read" in admin["scopes"]
 

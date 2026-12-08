@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-import time
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -28,6 +26,7 @@ from ..routers.monitor import _connect
 from .caller import Caller, require
 from .models import EventItem, LogItem, LogPage, SampleItem, ServerState
 from .paging import CursorParam, Limit, Page, decode_cursor, encode_cursor
+from .paging import window_start as _window
 
 router = APIRouter(prefix="/monitor", tags=["v1"])
 
@@ -42,16 +41,7 @@ _LEVELS = {
 }
 
 
-def _window(window: str) -> float:
-    """`query._since`, but strict: an agent that typed `24 h` must hear so
-    rather than silently get a day of data."""
-    m = re.fullmatch(r"([1-9][0-9]*)([mhd])", window)
-    if m is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"Unreadable window {window!r}: use a number and m, h or d (30m, 24h, 7d).",
-        )
-    return time.time() - int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
 
 
 @router.get("/server", response_model=ServerState)

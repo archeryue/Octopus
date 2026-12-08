@@ -183,7 +183,7 @@ An app may also offer TOOLS of its own, which run on the app itself: `mcp__apps_
 
 When you produce a document, image, chart, table or page meant for the user to look at, publish it once it is worth looking at — not scaffolding, not every file you wrote. Publishing the same path again after improving it updates the same artifact and keeps what it was as a numbered version the user can open, compare and put back — so publish again after each change worth seeing. `mcp__artifacts__list()` shows this conversation's artifacts, including the files the user sent.
 
-[7] `octo` — a command in your shell that reads and acts on Octopus's own data, already signed in as this session. `octo sessions list` / `octo sessions read <id>` (what other sessions of this account did), `octo agents list`, `octo schedule list` (with last and next run), `octo bg list`, and for an admin `octo monitor …` (the server's metrics, events and log). Output is JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs — ask for what you need when you need it. Use it when a question is about Octopus itself (its sessions, schedules, agents, health); the tools above stay the way to start background work, ask the user, delegate, and schedule."""
+[7] `octo` — a command in your shell that reads and acts on Octopus's own data, already signed in as this session. `octo sessions list` / `octo sessions read <id>` (what other sessions of this account did), `octo agents list`, `octo schedule list` (with last and next run), `octo bg list`, and for an admin `octo monitor …` (the server's metrics, events and log). Output is JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs — ask for what you need when you need it. Use it when a question is about Octopus itself (its sessions, schedules, agents, health); the tools above stay the way to start background work, ask the user, delegate, and schedule. `octo ledger list` is the Ledger — every session's work across this account's agents, with its state (working, needs_you, idle) and what it last did; your own agent's by default, `--all-agents` for every agent — so check it when your task may overlap with work another session is doing, and `octo ledger show <session>` for one."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:
@@ -932,6 +932,40 @@ _CLAUDE_PERMANENT_ERROR_PATTERNS = (
 )
 
 
+# The built-in tools that write a file, and the input key naming it
+# (ledger-and-agentboard.md §6). `Bash` is left out on purpose: what a shell
+# command writes is not something to guess at from its text.
+_WRITING_TOOLS: dict[str, str] = {
+    "Edit": "file_path",
+    "Write": "file_path",
+    "MultiEdit": "file_path",
+    "NotebookEdit": "notebook_path",
+}
+
+
+def _paths_of_call(tool_name: str | None, tool_input: Any) -> list[str]:
+    key = _WRITING_TOOLS.get(tool_name or "")
+    if key is None or not isinstance(tool_input, dict):
+        return []
+    path = tool_input.get(key)
+    return [path] if isinstance(path, str) and path else []
+
+
+def written_paths(event: HarnessEvent) -> list[str]:
+    """The file a writing tool call names; it is written once the call's
+    result comes back without an error."""
+    if event.type != "tool_use":
+        return []
+    return _paths_of_call(event.tool_name, event.tool_input)
+
+
+def history_written_paths(row: dict[str, Any]) -> list[str]:
+    """The same, read from a stored `tool_use` row."""
+    if row.get("type") != "tool_use":
+        return []
+    return _paths_of_call(row.get("tool_name"), row.get("tool_input"))
+
+
 CLAUDE_CODE = RuntimeProfile(
     # The aliases `claude --model` documents. Aliases rather than pinned ids on
     # purpose: they keep meaning the newest model of each tier, so this list
@@ -964,6 +998,8 @@ CLAUDE_CODE = RuntimeProfile(
     new_event_parser=ClaudeEventParser,
     build_oneshot_argv=build_oneshot_argv,
     parse_oneshot_stdout=parse_oneshot_stdout,
+    written_paths=written_paths,
+    history_written_paths=history_written_paths,
     # Claude has native memory (auto-injects MEMORY.md); we point it at the
     # canonical per-agent dir via CLAUDE_COWORK_MEMORY_PATH_OVERRIDE in
     # build_turn_argv, so no system-prompt blurb is needed.

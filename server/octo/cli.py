@@ -148,7 +148,10 @@ class Client:
             for k, v in (params or {}).items()
             if v is not None
         }
-        url = self.target.base + path + (f"?{urllib.parse.urlencode(query)}" if query else "")
+        # doseq: a list is a repeated parameter (`--state working --state idle`).
+        url = self.target.base + path + (
+            f"?{urllib.parse.urlencode(query, doseq=True)}" if query else ""
+        )
         headers = {"Accept": "application/json", "User-Agent": "octo"}
         if auth:
             if not self.target.token:
@@ -373,6 +376,8 @@ AGENT_COLS = ("id", "name", "backend", "model", "is_system", "archived", "active
 SESSION_COLS = ("id", "name", "agent_id", "status", "origin", "backend", "message_count", "created_at")
 SCHEDULE_COLS = ("id", "name", "agent_id", "recurrence_label", "enabled", "last_run_at", "next_run_at")
 BG_COLS = ("id", "status", "exit_code", "description", "command", "started_at")
+LEDGER_COLS = ("session_id", "agent_name", "state", "title", "last_activity_at", "summary")
+LEDGER_EVENT_COLS = ("id", "at", "kind", "text", "ref")
 
 
 def cmd_agents_list(args: argparse.Namespace, c: Client, out: Out) -> int:
@@ -430,6 +435,43 @@ def cmd_sessions_read(args: argparse.Namespace, c: Client, out: Out) -> int:
         "full": args.full or None,
     }
     out.emit(c.get(f"/api/v1/sessions/{_q(args.session)}/messages", **params), _render_messages)
+    return EXIT_OK
+
+
+def cmd_ledger_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    agent = args.agent
+    if agent is None and not args.all_agents:
+        # Inside a session the picture starts at its own agent; a person's
+        # starts at everything (ledger-and-agentboard.md §4.2).
+        me = c.get("/api/v1/whoami")
+        if me.get("kind") == "session" and me.get("agent_id"):
+            agent = me["agent_id"]
+    params = {
+        "agent": agent,
+        "state": args.state or None,
+        "active": args.active or None,
+        "origin": args.origin or None,
+        "window": args.window,
+        "q": args.q,
+        "changed_since": args.changed_since,
+        "limit": args.limit,
+        "cursor": args.cursor,
+    }
+    out.emit(c.pages("/api/v1/ledger", params, args.all), paged(LEDGER_COLS))
+    return EXIT_OK
+
+
+def cmd_ledger_show(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get(f"/api/v1/ledger/{_q(args.session)}"))
+    return EXIT_OK
+
+
+def cmd_ledger_events(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {"limit": args.limit, "cursor": args.cursor}
+    out.emit(
+        c.pages(f"/api/v1/ledger/{_q(args.session)}/events", params, args.all),
+        paged(LEDGER_EVENT_COLS),
+    )
     return EXIT_OK
 
 
@@ -682,6 +724,40 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--after", type=int, metavar="SEQ", help="Messages after this seq")
     p.add_argument("--limit", type=int, default=None, help="At most this many (max 200)")
     p.add_argument("--full", action="store_true", help="Do not cut long text and tool input")
+
+    v = noun(
+        "ledger",
+        "The Ledger: every session's work across the account's agents — what it is, "
+        "its state, what it last did",
+    )
+    p = leaf(
+        v,
+        "list",
+        cmd_ledger_list,
+        "Work, most recently active first (inside a session: its own agent's, unless --all-agents)",
+    )
+    who = p.add_mutually_exclusive_group()
+    who.add_argument("--agent", help="An agent's id or exact name")
+    who.add_argument("--all-agents", action="store_true", help="Every agent this caller may see")
+    p.add_argument("--active", action="store_true", help="Only work in flight: working or needs_you")
+    p.add_argument(
+        "--state", action="append", choices=["working", "needs_you", "idle", "archived"],
+        help="Repeatable",
+    )
+    p.add_argument(
+        "--origin", action="append",
+        choices=["user", "schedule", "delegation", "fork", "application", "app"],
+        help="Repeatable",
+    )
+    p.add_argument("--window", help="Active within: 30m, 24h, 7d")
+    p.add_argument("--q", help="Text in the title, summary or last prompt")
+    p.add_argument("--changed-since", metavar="AS_OF", help="Only what changed after an earlier answer's as_of")
+    _paging(p)
+    p = leaf(v, "show", cmd_ledger_show, "One session's item: summary, last prompt, files touched, counts")
+    p.add_argument("session")
+    p = leaf(v, "events", cmd_ledger_events, "One session's timeline, newest first")
+    p.add_argument("session")
+    _paging(p)
 
     v = noun("schedule", "Schedules")
     p = leaf(v, "list", cmd_schedule_list, "List schedules, with last and next run")

@@ -62,6 +62,8 @@ class AgentManager:
         tool_allow: str = "",
         tool_deny: str = "",
         subagents: list[dict[str, Any]] | None = None,
+        ledger_sees_others: bool = True,
+        ledger_shared: bool = True,
     ) -> dict[str, Any]:
         name = (name or "").strip()
         if not name:
@@ -88,6 +90,8 @@ class AgentManager:
             subagents=subagents,
             is_system=False,
             user_id=user_id,
+            ledger_sees_others=ledger_sees_others,
+            ledger_shared=ledger_shared,
         )
         agent = await self.db.get_agent(agent_id, user_id=user_id)
         assert agent is not None

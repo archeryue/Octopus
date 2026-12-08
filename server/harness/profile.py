@@ -153,6 +153,10 @@ class StdinMode(str, Enum):
     STREAM_JSON = "stream_json"
 
 
+def _writes_nothing(_event: Any) -> list[str]:
+    return []
+
+
 @dataclass(frozen=True)
 class RuntimeProfile:
     """Everything that differs between harness kinds, as one record."""
@@ -240,3 +244,10 @@ class RuntimeProfile:
     # native transcript yet. None on a backend with no native-copy strategy
     # (callers then fall back to replay). Async; Any to avoid importing DTOs.
     fork_copy: Callable[..., Any] | None = None
+    # Which paths an event writes (ledger-and-agentboard.md §6) — which tool
+    # calls edit files is a fact about the CLI, so it is named here and
+    # nowhere else. `written_paths` reads a live event; `history_written_paths`
+    # reads one stored history row (`MessageContent` as a dict), for the
+    # Ledger's backfill. Both answer [] for anything that writes nothing.
+    written_paths: Callable[[HarnessEvent], list[str]] = _writes_nothing
+    history_written_paths: Callable[[dict[str, Any]], list[str]] = _writes_nothing

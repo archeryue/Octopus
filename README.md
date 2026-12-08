@@ -119,6 +119,18 @@ Phone / Browser
   tasks, only with the matching tool enabled, and its bearer dies with the
   session; the Monitor is admin-only. JSON by default, `--human` for tables.
   Design: [`docs/plans/octo-cli.md`](docs/plans/octo-cli.md) §7.
+- **The Ledger and AgentBoard — every Agent's work in one place** — The system
+  keeps one record per session — what it is, whether it is working, waiting on
+  you or idle, what it last did, which files it wrote, and a timeline — written
+  from what actually happens, never by a model, and never on a turn's path. An
+  agent reads it when its task may overlap with another session's (`octo ledger
+  list`, its own Agent's by default, `--all-agents` for every one); nothing is
+  pushed into a turn. The bundled **AgentBoard** app shows it to you live, in
+  lanes: Needs you, Working, Recent, Archived. Two settings per agent decide who
+  may read whose work — *Sees other Agents' work* and *Shares its work with
+  other Agents*, both on by default — and they hold for every `/api/v1` read,
+  transcripts included, not only the Ledger.
+  Design: [`docs/plans/ledger-and-agentboard.md`](docs/plans/ledger-and-agentboard.md).
 - **In-app file viewer** — `/showme <reference>` opens a file from the
   session's working directory in a browser modal — markdown rendered,
   images/PDFs inline, code highlighted. Exact paths short-circuit (no
@@ -301,6 +313,7 @@ octo whoami                              # who this bearer is, and what it may d
 octo agents list | sessions list --agent Octo | sessions read <id> --tail 20
 octo schedule list | create --prompt "…" --cron "0 9 * * 1-5" | update <id> --disable | delete <id>
 octo bg run "pytest -q" | bg list | bg show <id> | bg cancel <id>
+octo ledger list --active | list --all-agents --window 7d | show <session> | events <session>
 octo monitor server | overview --window 24h | report latency
 octo monitor events --failed --exclude-route '/mcp/*' | samples --metric server_pss_mb | logs --level warning
 octo health --base https://bak.example    # is an instance up? (no sign-in)

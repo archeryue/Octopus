@@ -71,6 +71,22 @@ def test_turn_argv_new_turn_and_no_home(tmp_path):
     assert "CODEX_HOME" not in kw["env"]  # no home_dir → inherit host default
 
 
+def test_turn_argv_keeps_the_turns_path_in_codex_shell_commands(tmp_path):
+    """Codex runs a command as `bash -lc` unless told otherwise, and a login
+    shell resets PATH from /etc/profile — `octo` was not found in a real turn.
+    The setting precedes `resume` (its parser takes no exec-level -c)."""
+    for resume in (None, "thread-1"):
+        ctx = _assemble_ctx(
+            prompt="p", wd=str(tmp_path), resume=resume,
+            credential=HarnessCredential(backend="codex", auth_type="oauth", home_dir=None),
+        )
+        argv, _ = build_turn_argv(ctx)
+        at = argv.index("allow_login_shell=false")
+        assert argv[at - 1] == "-c"
+        end = argv.index("resume") if resume else argv.index("--")
+        assert at < end
+
+
 # --------------------------------------------------------------------------- #
 # Event normalization
 # --------------------------------------------------------------------------- #

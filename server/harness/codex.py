@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import posixpath
+import re
 from datetime import datetime
 from typing import Any
 
@@ -123,7 +124,12 @@ read <id>` (what other sessions of this account did), `octo agents list`, \
 admin `octo monitor ...` (the server's metrics, events and log). Output is \
 JSON; `octo --help` lists the nouns and `octo <noun> --help` their verbs. Use \
 it when a question is about Octopus itself; the tools above stay the way to \
-start background work, ask the user, delegate and schedule."""
+start background work, ask the user, delegate and schedule. `octo ledger \
+list` is the Ledger — every session's work across this account's agents, \
+with its state (working, needs_you, idle) and what it last did; your own \
+agent's by default, `--all-agents` for every agent — so check it when your \
+task may overlap with work another session is doing, and `octo ledger show \
+<session>` for one."""
 
 
 def _toml_basic_string(value: str) -> str:
@@ -219,6 +225,10 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
     ]
     # Analog of Claude's --dangerously-skip-permissions.
     argv += ["--dangerously-bypass-approvals-and-sandbox"]
+    # Codex otherwise runs every command as `bash -lc`, and a login shell
+    # rebuilds PATH from /etc/profile — dropping what the runtime put first on
+    # it (`octo`'s bin dir, the venv). A plain `bash -c` keeps the turn's env.
+    argv += ["-c", "allow_login_shell=false"]
     argv += _mcp_config_args(ctx)
     if ctx.model:
         argv += ["-m", ctx.model]
@@ -911,6 +921,49 @@ _CODEX_PERMANENT_ERROR_PATTERNS = (
 )
 
 
+# What Codex writes files with (ledger-and-agentboard.md §6): its `file_edit`
+# / `file_write` items, surfaced as `Edit` / `Write` tool calls above, and its
+# `file_change` items, surfaced as a text event listing `<kind>: <path>` per
+# change. A shell command's writes are not guessed at.
+_FILE_CHANGE_LINE = re.compile(r"^(add|update|delete|change): (\S.*)$")
+
+
+def written_paths(event: HarnessEvent) -> list[str]:
+    raw = event.raw or {}
+    if event.type == "tool_use" and raw.get("type") in ("file_edit", "file_write"):
+        path = raw.get("path")
+        return [path] if isinstance(path, str) and path else []
+    if event.type == "text" and raw.get("type") == "file_change":
+        changes = raw.get("changes")
+        if isinstance(changes, list):
+            return [
+                c["path"]
+                for c in changes
+                if isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"]
+            ]
+    return []
+
+
+def history_written_paths(row: dict[str, Any]) -> list[str]:
+    """The same, from a stored row. The raw item is not stored, so a
+    `file_change` is recognised by the summary it was persisted as: an
+    assistant text every line of which is `<kind>: <path>`, the shape
+    `_item_events` writes. A `file_read` was stored as a `Read` call and is
+    not a write."""
+    if row.get("type") == "tool_use" and row.get("tool_name") in ("Edit", "Write"):
+        tool_input = row.get("tool_input")
+        path = tool_input.get("file_path") if isinstance(tool_input, dict) else None
+        return [path] if isinstance(path, str) and path else []
+    if row.get("type") == "text" and row.get("role") == "assistant":
+        content = row.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return []
+        matches = [_FILE_CHANGE_LINE.match(line) for line in content.splitlines()]
+        if all(matches):
+            return [m.group(2) for m in matches if m]
+    return []
+
+
 CODEX = RuntimeProfile(
     # Left empty deliberately: nothing in this repo establishes which names
     # `codex -m` accepts, and a guessed shortlist that silently fails is worse
@@ -931,6 +984,8 @@ CODEX = RuntimeProfile(
     new_event_parser=CodexEventParser,
     build_oneshot_argv=build_oneshot_argv,
     parse_oneshot_stdout=parse_oneshot_stdout,
+    written_paths=written_paths,
+    history_written_paths=history_written_paths,
     # Codex has no usable native memory in exec, so it reads/writes the shared
     # per-agent markdown dir with file tools, driven by the injected blurb
     # (docs/plans/memory.md §3). Memory is decoupled from CODEX_HOME; the

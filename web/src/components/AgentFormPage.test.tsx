@@ -27,6 +27,8 @@ function agent(o: Partial<Agent> = {}): Agent {
     archived: false,
     pinned: true,
     pin_order: 1,
+    ledger_sees_others: true,
+    ledger_shared: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     active_session_count: 0,
@@ -83,6 +85,64 @@ describe("AgentFormPage", () => {
 
     await waitFor(() => expect(useSessionStore.getState().mainView).toBe("chat"));
     expect(useSessionStore.getState().agents.some((a) => a.id === "ag2")).toBe(true);
+  });
+
+  it("leaves the user where they went if they moved on before the save answered", async () => {
+    // The created agent reaches the sidebar by broadcast, which can beat the
+    // POST's own answer; the user clicks it and opens its settings meanwhile.
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementation((_url: unknown, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))
+    );
+    mount(null);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "sre-ops" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Agent" }));
+    await waitFor(() => expect(answer).toBeTypeOf("function"));
+
+    const made = agent({ id: "ag2", name: "sre-ops", is_system: false });
+    act(() => {
+      useSessionStore.getState().upsertAgent(made);
+      useSessionStore.getState().openAgentForm("ag2");
+    });
+    await act(async () =>
+      answer(new Response(JSON.stringify(made), { status: 201, headers: { "Content-Type": "application/json" } }))
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save Agent" })).toBeTruthy());
+    expect(useSessionStore.getState().mainView).toBe("agent-form");
+    expect(useSessionStore.getState().editingAgentId).toBe("ag2");
+  });
+
+  it("seeds the two Ledger settings and sends what they say", async () => {
+    const existing = agent({ id: "ag7", name: "Health", is_system: false, ledger_shared: false });
+    fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? new Response(JSON.stringify(existing), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    mount("ag7", [existing]);
+    const sees = screen.getByRole("checkbox", { name: /Sees other Agents' work/ }) as HTMLInputElement;
+    const shares = screen.getByRole("checkbox", {
+      name: /Shares its work with other Agents/,
+    }) as HTMLInputElement;
+    expect(sees.checked).toBe(true);
+    expect(shares.checked).toBe(false);
+
+    fireEvent.click(sees);
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([u, i]) => String(u).endsWith("/ag7") && (i as RequestInit)?.method === "PATCH"
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String((call![1] as RequestInit).body));
+      expect(body).toMatchObject({ ledger_sees_others: false, ledger_shared: false });
+    });
   });
 
   it("seeds the form when editing and PATCHes on save", async () => {

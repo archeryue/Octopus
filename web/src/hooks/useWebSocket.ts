@@ -456,6 +456,17 @@ export function handleWsMessage(data: Record<string, unknown>) {
       }
       break;
     }
+    case "session_renamed": {
+      // Renamed in another tab (or by anything else that PATCHes the name).
+      const id = data.session_id as string;
+      const name = data.name as string;
+      const store = getState();
+      if (!store.sessions.some((s) => s.id === id && s.name !== name)) break;
+      store.setSessions(
+        store.sessions.map((s) => (s.id === id ? { ...s, name } : s))
+      );
+      break;
+    }
     case "session_forked": {
       // A /fork duplicate was created (session-fork.md). The parent is
       // untouched, so we only ADD the new session to the list. The initiating

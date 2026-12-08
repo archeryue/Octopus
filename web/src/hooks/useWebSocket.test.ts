@@ -315,3 +315,24 @@ describe("credential state", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("session_renamed (ledger-and-agentboard.md §3.1)", () => {
+  const row = (id: string, name: string) =>
+    ({ id, name, agent_id: "ag1", status: "idle" }) as never;
+
+  it("renames the session in every open tab", () => {
+    useSessionStore.setState({ sessions: [row("s1", "Old"), row("s2", "Other")] });
+    handleWsMessage({ type: "session_renamed", session_id: "s1", name: "Release notes" });
+    expect(useSessionStore.getState().sessions.map((s) => s.name)).toEqual([
+      "Release notes",
+      "Other",
+    ]);
+  });
+
+  it("leaves the list as it is for a session this tab does not have", () => {
+    const before = [row("s1", "Old")];
+    useSessionStore.setState({ sessions: before });
+    handleWsMessage({ type: "session_renamed", session_id: "nope", name: "X" });
+    expect(useSessionStore.getState().sessions).toBe(before);
+  });
+});

@@ -42,8 +42,9 @@ from ..deps import SessionMgr
 
 CallerKind = Literal["person", "operator", "session"]
 
-# Every scope step 1 defines (octo-cli.md §2.3, §7.1). The plan's later ones —
-# ledger, board, ontology, apps:data — arrive with the routes that need them.
+# Every scope (octo-cli.md §2.3, §7.1; `ledger:read` from
+# ledger-and-agentboard.md §4.1). Later ones — apps:data — arrive with the
+# routes that need them.
 SCOPES: tuple[str, ...] = (
     "agents:read",
     "sessions:read",
@@ -51,12 +52,13 @@ SCOPES: tuple[str, ...] = (
     "schedules:write",
     "bg:read",
     "bg:write",
+    "ledger:read",
     "monitor:read",
 )
 
 # What every session may do, whatever its agent's tools.
 _SESSION_READS = frozenset(
-    {"agents:read", "sessions:read", "schedules:read", "bg:read"}
+    {"agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read"}
 )
 # A write a session gets only when its agent has the tool that does the same
 # thing in a turn: an agent not trusted to schedule itself through
@@ -80,6 +82,23 @@ class Caller:
     session_id: str | None = None
     agent_id: str | None = None
     scopes: frozenset[str] = field(default_factory=frozenset)
+    # Whose work a session may read (ledger-and-agentboard.md §5): the agents
+    # it may read, None for every one — a person, the operator, or a session
+    # whose agent sees others and whose account has no private agent. And
+    # whether its agent sees others at all, which decides a session with no
+    # agent.
+    readable_agents: frozenset[str] | None = None
+    sees_others: bool = True
+
+    def may_read_agent(self, agent_id: str | None) -> bool:
+        """May this caller read the work of `agent_id`'s sessions? Its own
+        agent always; another when its agent sees others and that one shares.
+        The one place the rule lives; every `/api/v1` read asks it."""
+        if self.readable_agents is None:
+            return True
+        if agent_id is None:
+            return self.sees_others
+        return agent_id in self.readable_agents
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -118,10 +137,24 @@ async def _session_caller(
         raise _unauthorized("This session is no longer live")
 
     tools: set[str] = set()
-    if session.agent_id and session_manager.db is not None:
-        agent = await session_manager.db.get_agent(session.agent_id, user_id=user_id)
+    sees_others = True
+    readable: frozenset[str] | None = None
+    db = session_manager.db
+    if session.agent_id and db is not None:
+        agent = await db.get_agent(session.agent_id, user_id=user_id)
         if agent is not None:
             tools = set(agent.get("mcp_servers") or [])
+            sees_others = bool(agent.get("ledger_sees_others", True))
+        if sees_others:
+            others = await db.load_agents(include_archived=True, user_id=user_id)
+            private = {a["id"] for a in others if not a.get("ledger_shared", True)}
+            private.discard(session.agent_id)
+            if private:
+                readable = frozenset(
+                    a["id"] for a in others if a["id"] not in private
+                ) | {session.agent_id}
+        else:
+            readable = frozenset({session.agent_id})
 
     username: str | None = None
     is_admin = user_id is None  # the pre-accounts operator's own session
@@ -143,6 +176,8 @@ async def _session_caller(
         session_id=session.id,
         agent_id=session.agent_id,
         scopes=frozenset(scopes),
+        readable_agents=readable,
+        sees_others=sees_others,
     )
 
 
@@ -211,6 +246,14 @@ def own_session_only(caller: Caller, session_id: str) -> None:
     from inside one session another is simply not there to act on."""
     if caller.kind == "session" and session_id != caller.session_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+
+
+def readable_agent_only(caller: Caller, agent_id: str | None, what: str) -> None:
+    """404 for another agent's work this caller may not read
+    (ledger-and-agentboard.md §5) — as missing as work that does not exist,
+    so a private agent's sessions do not even announce themselves."""
+    if not caller.may_read_agent(agent_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found")
 
 
 def own_agent_only(caller: Caller, agent_id: str) -> None:

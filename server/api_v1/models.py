@@ -196,3 +196,54 @@ class LogPage(BaseModel):
     more: bool = False
     # The ring starts empty when the process does: nothing before this is here.
     server_started_at: str
+
+
+class LedgerItem(BaseModel):
+    """One session's work (ledger-and-agentboard.md §3.1), as a list row."""
+
+    session_id: str
+    agent_id: str | None = None
+    agent_name: str | None = None
+    agent_avatar: str | None = None
+    origin: str = "user"
+    parent_session_id: str | None = None
+    title: str = ""
+    # working | needs_you | idle | archived
+    state: str
+    summary: str = ""
+    last_prompt: str = ""
+    files_count: int = 0
+    turns: int = 0
+    errors: int = 0
+    bg_running: int = 0
+    created_at: str
+    last_activity_at: str
+    archived_at: str | None = None
+    updated_at: str
+
+
+class LedgerItemShow(LedgerItem):
+    # The paths the session's file-editing tools wrote, newest last (≤ 50).
+    files_touched: list[str] = []
+
+
+class LedgerPage(BaseModel):
+    items: list[LedgerItem]
+    next_cursor: str | None = None
+    # Pass back as `changed_since` to hear only what changed after this page
+    # was read. A few seconds before the read, so a write committing while the
+    # page was read is not missed; a row can therefore come back twice, and a
+    # poller keeps the newer copy by `session_id`.
+    as_of: str
+
+
+class LedgerEvent(BaseModel):
+    id: int
+    session_id: str
+    at: str
+    # turn_started | turn_ended | turn_failed | turn_interrupted | question |
+    # bg_started | bg_completed | delegated | archived | unarchived | renamed |
+    # backfilled
+    kind: str
+    text: str = ""
+    ref: str | None = None

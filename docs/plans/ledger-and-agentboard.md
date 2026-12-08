@@ -1,6 +1,6 @@
 # The Ledger and AgentBoard: every Agent's work, in one place
 
-> **Status:** in-progress — The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octo ledger`, and the bundled AgentBoard app shows it to the person.
+> **Status:** shipped — The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octo ledger`, and the bundled AgentBoard app shows it to the person.
 
 > Today an Agent's sessions cannot see each other, and the person is the one who
 > remembers what each of them is doing. This plan gives the account one record
@@ -237,3 +237,68 @@ Artifacts app reads its routes.
 - **Application scopes** (`ledger:read` in an app's manifest, scoped app tokens):
   [`octo-cli.md`](octo-cli.md) step 3. AgentBoard uses the person's bearer, as
   Artifacts does.
+
+## 11. As built (2026-12-08)
+
+Built on branch `ledger` in the order of §9. Where it differs from the text
+above, or says more:
+
+- **Schema.** `ledger_items` carries three columns §3.1 does not list:
+  `turn_running` and `questions_pending` (the counters `state` is derived from,
+  so a restart can re-derive it — `reset_ledger_live_state` zeroes both and
+  recounts `bg_running` from `bg_tasks`), and `updated_at`, which moves with
+  any write and is what `changed_since` compares (`last_activity_at` moves only
+  with the work, so a rename alone would never reach a poller). Both tables are
+  in `OWNED_TABLES`, so `adopt_orphan_rows` gives them an owner with the rest.
+  The agent columns are `INTEGER NOT NULL DEFAULT 1`, on every existing agent.
+- **Event kinds.** `turn_interrupted` joins the list: an interrupt is neither a
+  turn that ended nor a failure, and is not counted in `errors`. The two error
+  frames that are not failures now carry a `code` (`interrupted`,
+  `auto_resumed`), and their texts are named constants
+  (`sessions/base.py: NOT_A_FAILURE`) that the backfill reads stored rows by.
+- **Renames.** No frame said a session was renamed; `PATCH /api/sessions/{id}`
+  now broadcasts `session_renamed`, which the Ledger follows and every open
+  tab's sidebar applies (`useWebSocket`).
+- **Files.** A writing tool call's paths are recorded when its result comes
+  back without an error, not when it is made: the callback keeps the call's
+  paths by `tool_use_id` (bounded) and the result confirms them. Codex's
+  `file_change` text carries its paths and is not taken as the reply.
+- **Writer.** `server/ledger.py`. The callback reads the session's identity
+  from memory and queues a cut-down record; the writer folds a batch (≤ 500
+  frames) into whole rows and commits once (`db.write_ledger`, an upsert that
+  skips a session deleted meanwhile). The backfill runs in the same task, in
+  chunks of 20 between batches, so a live row and a backfilled one can never
+  overwrite each other. A passive copy runs no writer.
+- **Reads.** `LedgerPage.as_of` is five seconds before the read, so a write
+  committing while a page is read is seen by the next poll; a row can come
+  twice, and AgentBoard keeps the newer copy by session id. Items carry the
+  agent's name and avatar, so neither `octo` nor the board needs a second
+  call.
+- **Visibility.** `Caller.readable_agents` / `may_read_agent`, computed once
+  per request for a session caller; `readable_agent` (agents) and
+  `require_readable_session` (sessions, messages, bg) are the two helpers every
+  read goes through, and `/api/v1/agents` honours it too — a private agent's
+  definition is its work as much as its transcripts. `whoami` and `monitor/*`
+  are the exemptions, named in the sweep with their reasons (the caller
+  itself; install telemetry, an admin's alone, with no transcript in it).
+  `tests/test_ledger_api.py::test_no_v1_read_returns_a_private_agents_work`
+  walks every v1 GET and fails for a new path parameter it cannot fill.
+- **Codex's shell.** The real Codex test found that `octo` was not on the
+  PATH of a Codex command at all: Codex ran each one as `bash -lc`, and a
+  login shell rebuilds PATH from `/etc/profile`, dropping the dir
+  `child_env.agent_path` puts first. Every Codex turn now passes
+  `-c allow_login_shell=false` (`harness/codex.py: build_turn_argv`), so a
+  command runs under `bash -c` with the turn's own environment.
+- **AgentBoard.** `apps/agent-board/` (vanilla JS, no build). It also reloads
+  in full every minute — what `changed_since` cannot say is a deleted session
+  or an item ageing out of Recent. The Archived lane loads the last 30 days
+  when unfolded. "Open session" is drawn only inside Octopus's frame, the only
+  place there is someone to ask.
+
+Tests: `tests/test_ledger.py` (writer, batching, the callback held off the
+database, restart, backfill on both backends and resumed after a cut, the
+profile hook, the migration), `tests/test_ledger_api.py` (routes, paging,
+`changed_since`, the four combinations, the sweep, `octo ledger`, the direct
+path), `tests/test_ledger_real.py` (Claude and Codex learn a sibling's work
+through `octo ledger`), `web/e2e/agent-board.spec.ts`, and vitest for the
+rename frame and the agent page's settings.

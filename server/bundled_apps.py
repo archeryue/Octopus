@@ -65,6 +65,15 @@ BUNDLED_APPS: tuple[BundledApp, ...] = (
         ),
         pinned=True,
     ),
+    BundledApp(
+        slug="agent-board",
+        name="AgentBoard",
+        description=(
+            "Every Agent's work in one place, as it happens: what is running, "
+            "what needs you, and what each session last did."
+        ),
+        pinned=True,
+    ),
 )
 
 #: Where their source is: the repository's (and the image's) `apps/`. Read at

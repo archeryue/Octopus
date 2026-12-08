@@ -169,7 +169,7 @@ class DatabaseBase:
         "mcp_servers, tool_allow, tool_deny, is_system, archived, "
         "created_at, updated_at, backend, subagents, pinned, pin_order, "
         # Appended, never inserted: `_row_to_agent` maps by position.
-        "user_id"
+        "user_id, ledger_sees_others, ledger_shared"
     )
     # Subquery counting live (non-archived) sessions for an agent — shared
     # by load_agents and get_agent so the UI can show "3 sessions".
@@ -314,6 +314,12 @@ class DatabaseBase:
         # apps-in-the-conversation.md §7 — the slug of a bundled application.
         # NULL on every existing row: every app so far was built by an agent.
         ("applications", "bundled", "ALTER TABLE applications ADD COLUMN bundled TEXT"),
+        # ledger-and-agentboard.md §5 — both on for every existing agent: a
+        # personal product, one account, one picture.
+        ("agents", "ledger_sees_others",
+         "ALTER TABLE agents ADD COLUMN ledger_sees_others INTEGER NOT NULL DEFAULT 1"),
+        ("agents", "ledger_shared",
+         "ALTER TABLE agents ADD COLUMN ledger_shared INTEGER NOT NULL DEFAULT 1"),
     )
 
     # The tables above, for the backfill and for anything else that has to
@@ -328,6 +334,8 @@ class DatabaseBase:
         "backend_credentials",
         "connector_installations",
         "notifiers",
+        "ledger_items",
+        "ledger_events",
     )
 
     # Deliberately NOT owned: `connector_oauth_clients` and `custom_connectors`

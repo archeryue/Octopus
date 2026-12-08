@@ -181,10 +181,22 @@ async def update_session(
             )
         updates["name"] = name
 
+    previous_name = session.name
     if updates:
         await session_manager.db.update_session_field(session_id, **updates)
         for key, value in updates.items():
             setattr(session, key, value)
+        if "name" in updates and session.name != previous_name:
+            # Every open tab's sidebar, and the Ledger, which follows the title
+            # (ledger-and-agentboard.md §3.1).
+            await session_manager._broadcast(
+                {
+                    "type": "session_renamed",
+                    "session_id": session.id,
+                    "name": session.name,
+                    "previous": previous_name,
+                }
+            )
 
     return _to_session_info(session)
 

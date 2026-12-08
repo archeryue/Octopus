@@ -1,7 +1,9 @@
 """`/api/v1/sessions` — the account's sessions and their transcripts (octo-cli.md §7.1).
 
 Read-only. A session caller reads across its account (§2.3): an agent looking
-at what another of its account's sessions did is the point of the surface.
+at what another of its account's sessions did is the point of the surface —
+except the sessions of an agent it may not read (ledger-and-agentboard.md §5),
+which are left out of lists and 404 everywhere else.
 """
 
 from __future__ import annotations
@@ -14,8 +16,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from ..deps import SessionMgr
 from ..sessions import Session, SessionManager
-from .agents import resolve_agent
-from .caller import Caller, require
+from .agents import readable_agent
+from .caller import Caller, readable_agent_only, require
 from .models import MessageItem, SessionShow, SessionSummary, TranscriptPage
 from .paging import CursorParam, Limit, Page, page_descending
 
@@ -85,8 +87,9 @@ async def list_sessions(
             _archived_summary(r)
             for r in await session_manager.list_archived_sessions(caller.user_id)
         ]
+    items = [s for s in items if caller.may_read_agent(s.agent_id)]
     if agent is not None:
-        agent_id = (await resolve_agent(agent, caller.user_id))["id"]
+        agent_id = (await readable_agent(agent, caller))["id"]
         items = [s for s in items if s.agent_id == agent_id]
     if status_ is not None:
         items = [s for s in items if s.status == status_]
@@ -96,12 +99,24 @@ async def list_sessions(
     return Page[SessionSummary](items=page, next_cursor=nxt)
 
 
-async def _require_readable(
-    session_manager: SessionManager, session_id: str, user_id: str | None
+async def require_readable_session(
+    session_manager: SessionManager, caller: Caller, session_id: str
 ) -> None:
-    """404 unless this account owns the session, live or archived."""
-    if not await session_manager.session_belongs_to(session_id, user_id):
+    """404 unless this caller's account owns the session, live or archived,
+    and the caller may read its agent's work."""
+    if not await session_manager.session_belongs_to(session_id, caller.user_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    if caller.readable_agents is None:
+        return
+    live = session_manager.get_session(session_id, caller.user_id)
+    if live is not None:
+        agent_id = live.agent_id
+    else:
+        row = await session_manager.db.get_session_row(session_id) if session_manager.db else None
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+        agent_id = row.get("agent_id")
+    readable_agent_only(caller, agent_id, "Session")
 
 
 @router.get("/{session_id}", response_model=SessionShow)
@@ -110,6 +125,7 @@ async def show_session(
     caller: Annotated[Caller, require("sessions:read")],
     session_id: str,
 ):
+    await require_readable_session(session_manager, caller, session_id)
     s = session_manager.get_session(session_id, caller.user_id)
     if s is not None:
         return SessionShow(
@@ -120,7 +136,6 @@ async def show_session(
             queued_messages=len(s._pending_queue),
             pending_questions=len(s._pending_questions),
         )
-    await _require_readable(session_manager, session_id, caller.user_id)
     db = session_manager.db
     assert db is not None  # session_belongs_to answered from it
     row = next(
@@ -209,7 +224,7 @@ async def read_messages(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Pass at most one of `tail`, `before` and `after`.",
         )
-    await _require_readable(session_manager, session_id, caller.user_id)
+    await require_readable_session(session_manager, caller, session_id)
     db = session_manager.db
     if db is None:  # pragma: no cover - startup wiring bug
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no database")

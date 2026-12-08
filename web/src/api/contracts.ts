@@ -2749,6 +2749,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ledger
+         * @description Most recently active first.
+         */
+        get: operations["list_ledger_api_v1_ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show Ledger Item */
+        get: operations["show_ledger_item_api_v1_ledger__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/{session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Events
+         * @description The item's timeline, newest first.
+         */
+        get: operations["ledger_events_api_v1_ledger__session_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/monitor/server": {
         parameters: {
             query?: never;
@@ -2988,6 +3045,16 @@ export interface components {
              * @default []
              */
             subagents: components["schemas"]["SubagentDefinition"][];
+            /**
+             * Ledger Sees Others
+             * @default true
+             */
+            ledger_sees_others: boolean;
+            /**
+             * Ledger Shared
+             * @default true
+             */
+            ledger_shared: boolean;
         };
         /** AgentRead */
         AgentRead: {
@@ -3050,6 +3117,16 @@ export interface components {
             pinned: boolean;
             /** Pin Order */
             pin_order?: number | null;
+            /**
+             * Ledger Sees Others
+             * @default true
+             */
+            ledger_sees_others: boolean;
+            /**
+             * Ledger Shared
+             * @default true
+             */
+            ledger_shared: boolean;
             /** Created At */
             created_at: string;
             /** Updated At */
@@ -3157,6 +3234,10 @@ export interface components {
             tool_deny?: string | null;
             /** Subagents */
             subagents?: components["schemas"]["SubagentDefinition"][] | null;
+            /** Ledger Sees Others */
+            ledger_sees_others?: boolean | null;
+            /** Ledger Shared */
+            ledger_shared?: boolean | null;
         };
         /**
          * AnswerDelegationQuestionRequest
@@ -4604,6 +4685,167 @@ export interface components {
             /** Revoked At */
             revoked_at?: string | null;
         };
+        /** LedgerEvent */
+        LedgerEvent: {
+            /** Id */
+            id: number;
+            /** Session Id */
+            session_id: string;
+            /** At */
+            at: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /** Ref */
+            ref?: string | null;
+        };
+        /**
+         * LedgerItem
+         * @description One session's work (ledger-and-agentboard.md §3.1), as a list row.
+         */
+        LedgerItem: {
+            /** Session Id */
+            session_id: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Avatar */
+            agent_avatar?: string | null;
+            /**
+             * Origin
+             * @default user
+             */
+            origin: string;
+            /** Parent Session Id */
+            parent_session_id?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** State */
+            state: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Last Prompt
+             * @default
+             */
+            last_prompt: string;
+            /**
+             * Files Count
+             * @default 0
+             */
+            files_count: number;
+            /**
+             * Turns
+             * @default 0
+             */
+            turns: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+            /**
+             * Bg Running
+             * @default 0
+             */
+            bg_running: number;
+            /** Created At */
+            created_at: string;
+            /** Last Activity At */
+            last_activity_at: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** LedgerItemShow */
+        LedgerItemShow: {
+            /** Session Id */
+            session_id: string;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Avatar */
+            agent_avatar?: string | null;
+            /**
+             * Origin
+             * @default user
+             */
+            origin: string;
+            /** Parent Session Id */
+            parent_session_id?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** State */
+            state: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Last Prompt
+             * @default
+             */
+            last_prompt: string;
+            /**
+             * Files Count
+             * @default 0
+             */
+            files_count: number;
+            /**
+             * Turns
+             * @default 0
+             */
+            turns: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+            /**
+             * Bg Running
+             * @default 0
+             */
+            bg_running: number;
+            /** Created At */
+            created_at: string;
+            /** Last Activity At */
+            last_activity_at: string;
+            /** Archived At */
+            archived_at?: string | null;
+            /** Updated At */
+            updated_at: string;
+            /**
+             * Files Touched
+             * @default []
+             */
+            files_touched: string[];
+        };
+        /** LedgerPage */
+        LedgerPage: {
+            /** Items */
+            items: components["schemas"]["LedgerItem"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** As Of */
+            as_of: string;
+        };
         /** LogItem */
         LogItem: {
             /** Seq */
@@ -4825,6 +5067,13 @@ export interface components {
         Page_EventItem_: {
             /** Items */
             items: components["schemas"]["EventItem"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** Page[LedgerEvent] */
+        Page_LedgerEvent_: {
+            /** Items */
+            items: components["schemas"]["LedgerEvent"][];
             /** Next Cursor */
             next_cursor?: string | null;
         };
@@ -11259,6 +11508,121 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BgCancel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ledger_api_v1_ledger_get: {
+        parameters: {
+            query?: {
+                /** @description An agent's id or exact name */
+                agent?: string | null;
+                /** @description working | needs_you | idle | archived (repeatable) */
+                state?: string[] | null;
+                /** @description Only work in flight: working or needs_you */
+                active?: boolean;
+                /** @description user | schedule | delegation | fork | application | app (repeatable) */
+                origin?: string[] | null;
+                /** @description Text in the title, summary or last prompt */
+                q?: string | null;
+                /** @description Active within: 30m, 24h, 7d */
+                window?: string | null;
+                /** @description Only items changed after this (`as_of` of an earlier page) */
+                changed_since?: string | null;
+                /** @description At most this many items */
+                limit?: number;
+                /** @description `next_cursor` from the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_ledger_item_api_v1_ledger__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerItemShow"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ledger_events_api_v1_ledger__session_id__events_get: {
+        parameters: {
+            query?: {
+                /** @description At most this many items */
+                limit?: number;
+                /** @description `next_cursor` from the previous page */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LedgerEvent_"];
                 };
             };
             /** @description Validation Error */

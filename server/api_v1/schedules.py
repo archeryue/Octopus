@@ -17,8 +17,14 @@ from ..deps import SessionMgr
 from ..models import ScheduleInfo, UpdateScheduleRequest
 from ..routers import schedules as schedules_router
 from ..schedule_ai import ScheduleParseError, build_explicit_schedule
-from .agents import resolve_agent
-from .caller import Caller, own_agent_only, own_session_only, require
+from .agents import readable_agent, resolve_agent
+from .caller import (
+    Caller,
+    own_agent_only,
+    own_session_only,
+    readable_agent_only,
+    require,
+)
 from .models import ScheduleCreate
 from .paging import CursorParam, Limit, Page, page_descending
 
@@ -50,8 +56,9 @@ async def list_schedules(
     cursor: str | None = CursorParam,
 ):
     rows = await schedules_router._get_db().load_schedules(caller.user_id)
+    rows = [r for r in rows if caller.may_read_agent(r["agent_id"])]
     if agent is not None:
-        agent_id = (await resolve_agent(agent, caller.user_id))["id"]
+        agent_id = (await readable_agent(agent, caller))["id"]
         rows = [r for r in rows if r["agent_id"] == agent_id]
     items = [schedules_router.to_schedule_info(r) for r in rows]
     page, nxt = page_descending(items, lambda s: (s.created_at, s.id), cursor, limit)
@@ -62,7 +69,9 @@ async def list_schedules(
 async def show_schedule(
     caller: Annotated[Caller, require("schedules:read")], schedule_id: str
 ):
-    return schedules_router.to_schedule_info(await _row(schedule_id, caller.user_id))
+    row = await _row(schedule_id, caller.user_id)
+    readable_agent_only(caller, row["agent_id"], "Schedule")
+    return schedules_router.to_schedule_info(row)
 
 
 @router.post("", response_model=ScheduleInfo, status_code=status.HTTP_201_CREATED)

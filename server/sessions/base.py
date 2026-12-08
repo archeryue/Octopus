@@ -28,6 +28,13 @@ logger = logging.getLogger(__name__)
 # What a turn cut off by a restart ends with — the same shape as the
 # "(interrupted by user)" row an interrupt writes.
 INTERRUPTED_BY_RESTART = "(interrupted: Octopus restarted during this turn)"
+# The row an interrupt writes, and the one a turn the CLI dropped mid-way and
+# Octopus resumed writes. Neither is a failure of the work; the Ledger counts
+# errors without them (ledger-and-agentboard.md §3.1).
+INTERRUPTED_BY_USER = "(interrupted by user)"
+AUTO_RESUMED = "(auto-resumed after CLI exited mid-turn)"
+# Every error-row text that marks an event rather than a failure.
+NOT_A_FAILURE = frozenset({INTERRUPTED_BY_USER, AUTO_RESUMED, INTERRUPTED_BY_RESTART})
 
 # How often streamed token deltas are flushed to the client as one WS frame
 # (inline-steering.md §4 S1). 50ms is ~20 updates/second: below the rate at

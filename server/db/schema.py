@@ -52,7 +52,12 @@ CREATE TABLE IF NOT EXISTS agents (
     -- agent there, `pin_order` is its place among the pinned. Every live
     -- agent is still listed, callable and schedulable either way.
     pinned INTEGER NOT NULL DEFAULT 1,
-    pin_order INTEGER
+    pin_order INTEGER,
+    -- Who may read whose work (ledger-and-agentboard.md §5): this agent's
+    -- sessions may read other agents' work, and other agents' sessions may
+    -- read this one's. Both on: one account, one picture.
+    ledger_sees_others INTEGER NOT NULL DEFAULT 1,
+    ledger_shared INTEGER NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agents_name_unique ON agents(name) WHERE archived = 0;
 
@@ -531,4 +536,52 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id);
+
+-- ---------------------------------------------------------------------------
+-- The Ledger (ledger-and-agentboard.md §3): one item per session, written by
+-- the system from the broadcast bus, never by a model. The key IS the session
+-- id, as a delegation's is its child session's, so there is no second id
+-- space. Owner and agent are copied from the session so a read filters on
+-- the item alone.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS ledger_items (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id TEXT,                          -- the session's owner; NULL before accounts
+    agent_id TEXT,
+    origin TEXT NOT NULL DEFAULT 'user',
+    parent_session_id TEXT,
+    title TEXT NOT NULL DEFAULT '',        -- the session's name, followed live
+    state TEXT NOT NULL DEFAULT 'idle',    -- working | needs_you | idle | archived
+    summary TEXT NOT NULL DEFAULT '',      -- tail of the last reply (<= 300 chars)
+    last_prompt TEXT NOT NULL DEFAULT '',  -- head of the last prompt (<= 300 chars)
+    files_touched TEXT NOT NULL DEFAULT '[]',  -- JSON list, newest last, <= 50
+    turns INTEGER NOT NULL DEFAULT 0,
+    errors INTEGER NOT NULL DEFAULT 0,
+    bg_running INTEGER NOT NULL DEFAULT 0,
+    questions_pending INTEGER NOT NULL DEFAULT 0,
+    turn_running INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_activity_at TEXT NOT NULL,
+    archived_at TEXT,
+    -- When the row last changed, for `changed_since` polling: last_activity_at
+    -- moves only with the work, this moves with any write (a rename too).
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_items_user
+  ON ledger_items(user_id, last_activity_at);
+CREATE INDEX IF NOT EXISTS idx_ledger_items_updated
+  ON ledger_items(user_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS ledger_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES ledger_items(session_id) ON DELETE CASCADE,
+    user_id TEXT,
+    agent_id TEXT,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',         -- <= 300 chars; the transcript is the record
+    ref TEXT                               -- a related id: bg task, child session, question
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_events_session ON ledger_events(session_id, id);
 """

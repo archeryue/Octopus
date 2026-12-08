@@ -67,6 +67,10 @@ export function AgentFormPage({
   // Sub-agents this agent brings with it (native-subagents.md §6). Empty is
   // the normal case: the CLI's own built-ins are always available.
   const [subagents, setSubagents] = useState<SubagentDefinition[]>([]);
+  // Who may read whose work (ledger-and-agentboard.md §5). Both on: one
+  // account, one picture.
+  const [seesOthers, setSeesOthers] = useState(true);
+  const [shared, setShared] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +91,8 @@ export function AgentFormPage({
     setToolAllow(editing?.tool_allow ?? "");
     setToolDeny(editing?.tool_deny ?? "");
     setSubagents(editing?.subagents ?? []);
+    setSeesOthers(editing?.ledger_sees_others ?? true);
+    setShared(editing?.ledger_shared ?? true);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingAgentId]);
@@ -122,6 +128,9 @@ export function AgentFormPage({
     if (!name.trim() || busy) return;
     setBusy(true);
     setError(null);
+    // The form this save belongs to; the user may have moved on before it
+    // answers (see below).
+    const savingFor = editingAgentId;
     const body = {
       name: name.trim(),
       description: description.trim(),
@@ -133,6 +142,8 @@ export function AgentFormPage({
       tool_deny: toolDeny,
       // Unnamed rows are drafts the user never filled in, not definitions.
       subagents: subagents.filter((sa) => sa.name.trim()),
+      ledger_sees_others: seesOthers,
+      ledger_shared: shared,
       ...(editing ? {} : { mcp_servers: [...BUILTIN_MCP] }),
     };
     try {
@@ -147,6 +158,12 @@ export function AgentFormPage({
       }
       const saved = (await res.json()) as Agent;
       upsertAgent(saved);
+      // The new agent reaches every tab's sidebar by broadcast, which can be
+      // before this answer does — so the user may already have clicked it and
+      // opened another page. A save that lands after they moved on leaves
+      // them where they are rather than pulling them back to the chat.
+      const now = useSessionStore.getState();
+      if (now.mainView !== "agent-form" || now.editingAgentId !== savingFor) return;
       // Select what you just made: the sidebar unfolds it, a new session
       // lands under it, and the account menu's "Agent settings" edits it.
       setActiveAgentId(saved.id);
@@ -501,6 +518,52 @@ export function AgentFormPage({
                     onChange={(e) => setToolDeny(e.target.value)}
                     placeholder="deny (one per line)"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>
+                  Other Agents' work
+                  <span className="ml-2 font-normal text-gray-700">
+                    the Ledger, through octo
+                  </span>
+                </Label>
+                <div className="agent-ledger card divide-y divide-gray-300">
+                  <label className="flex cursor-pointer items-start gap-3 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      className="agent-ledger-sees mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
+                      checked={seesOthers}
+                      onChange={(e) => setSeesOthers(e.target.checked)}
+                    />
+                    <span>
+                      <span className="block text-[13.5px] text-gray-900">
+                        Sees other Agents' work
+                      </span>
+                      <span className="block text-[12px] text-gray-700">
+                        Its sessions can read what other Agents are doing and
+                        have done. Off keeps a focused Agent to its own work.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      className="agent-ledger-shared mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
+                      checked={shared}
+                      onChange={(e) => setShared(e.target.checked)}
+                    />
+                    <span>
+                      <span className="block text-[13.5px] text-gray-900">
+                        Shares its work with other Agents
+                      </span>
+                      <span className="block text-[12px] text-gray-700">
+                        Other Agents' sessions can read its sessions,
+                        transcripts, schedules and background tasks. Off makes
+                        it private to you.
+                      </span>
+                    </span>
+                  </label>
                 </div>
               </div>
 
