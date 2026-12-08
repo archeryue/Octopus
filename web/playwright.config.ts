@@ -47,6 +47,16 @@ export const E2E_STATE_DIR = path.join(os.tmpdir(), "octopus-e2e-state");
 // half; the cause turned out to be two *workers* driving two `claude`
 // processes at once, and `test:e2e:llm` runs serially now (package.json).
 export const E2E_ACCOUNTS_PORT = 8766;
+
+// Every APIRequestContext in a run shares one keep-alive socket pool
+// (playwright-core's happyEyeballs agent: `keepAlive: true`, no idle timeout),
+// while uvicorn closes a connection idle for 5 s by default. A request written
+// to a pooled socket in the instant the server closes it fails ECONNRESET — a
+// browser retries that, Node does not — which is how a spec's afterAll cleanup
+// failed a fast-bucket run (2026-12-08). The client never closes an idle
+// socket, so the server must not either while a run lasts: an hour is longer
+// than any bucket.
+const UVICORN = "cd .. && .venv/bin/uvicorn server.main:app --host 0.0.0.0 --timeout-keep-alive 3600";
 export const E2E_ACCOUNTS_WEB_PORT = 5175;
 export const E2E_ACCOUNTS_STATE_DIR = path.join(
   os.tmpdir(),
@@ -119,8 +129,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command:
-        "cd .. && .venv/bin/uvicorn server.main:app --host 0.0.0.0 --port 8765",
+      command: `${UVICORN} --port 8765`,
       port: 8765,
       reuseExistingServer: true,
       timeout: 10_000,
@@ -156,7 +165,6 @@ export default defineConfig({
         // Not the developer's own `~/.octopus`: see E2E_STATE_DIR above.
         OCTOPUS_MASTER_KEY_FILE: path.join(E2E_STATE_DIR, "master.key"),
         OCTOPUS_USERS_ROOT: path.join(E2E_STATE_DIR, "users"),
-        OCTOPUS_RESEARCH_DIR: path.join(E2E_STATE_DIR, "research"),
         // The rest of the state the suite writes. Left at their defaults
         // these land in `~/.octopus` — on a box that also runs a deployed
         // install with default paths, that install's own directories (the
@@ -180,9 +188,7 @@ export default defineConfig({
       },
     },
     {
-      command:
-        "cd .. && .venv/bin/uvicorn server.main:app --host 0.0.0.0 --port " +
-        `${E2E_ACCOUNTS_PORT}`,
+      command: `${UVICORN} --port ${E2E_ACCOUNTS_PORT}`,
       port: E2E_ACCOUNTS_PORT,
       reuseExistingServer: false,
       timeout: 10_000,
@@ -214,7 +220,6 @@ export default defineConfig({
           "master.key",
         ),
         OCTOPUS_USERS_ROOT: path.join(E2E_ACCOUNTS_STATE_DIR, "users"),
-        OCTOPUS_RESEARCH_DIR: path.join(E2E_ACCOUNTS_STATE_DIR, "research"),
         OCTOPUS_LARGE_PROMPTS_DIR: path.join(
           E2E_ACCOUNTS_STATE_DIR,
           "large-prompts",
