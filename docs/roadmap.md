@@ -44,8 +44,9 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
    *Later*, by Archer's call on 2026-12-08: no app backend needs Octopus's
    data yet ([`plans/octo-cli.md`](plans/octo-cli.md) §6).
-4. MCP namespaces re-pointed at the interface layer; measure which pure-data ones
-   retire. **Next.** Designed in [`plans/octo-cli.md`](plans/octo-cli.md) §8.
+4. `octo` replaces the Octopus MCP namespaces (bg, schedule, ask_agent, ask,
+   artifacts, apps); connectors stay MCP. **Next.** Designed in
+   [`plans/octo-cli.md`](plans/octo-cli.md) §8.
 5. A static binary, when a VM image wants it.
 
 ## 2. Antigravity as a third harness backend

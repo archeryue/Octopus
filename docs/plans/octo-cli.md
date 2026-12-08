@@ -1,6 +1,6 @@
 # `octo` — one way in to Octopus's data
 
-> **Status:** in-progress — Steps 1 and 2 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md)), step 4 designed (§8), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** in-progress — Steps 1 and 2 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md)), step 4 designed (§8: `octo` replaces the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
@@ -177,8 +177,9 @@ interface layer, so even operational reads stop opening the database.
 3. **Application permissions**: manifest scopes, the confirm step, app tokens
    that carry scopes, `apps:data`. *Deferred* by Archer's call on 2026-12-08
    (§6).
-4. **MCP namespaces re-pointed** at the interface layer, and the measurement of
-   §2.7. Designed in §8.
+4. **`octo` replaces the Octopus MCP namespaces** (Archer's call on
+   2026-12-08, superseding "re-pointed" and the measurement of §2.7).
+   Designed in §8.
 5. **Static binary**, when a VM image wants it.
 6. **Devices** ([`devices.md`](devices.md)), on top of step 1.
 
@@ -351,151 +352,162 @@ before a restart is gone where journald kept it; `monitor server`'s
 
 ---
 
-## 8. Step 4: the MCP namespaces over the interface layer (design)
+## 8. Step 4: `octo` is the only internal interface (design)
 
-§2.1 promised that "the MCP namespaces become thin shells over the same
-routes." Today they are not. Each one calls a session-scoped route of its own
-under `/api/sessions/{sid}/…`, written for it alone, with its own auth and
-tenant checks, all of them outside `Caller`. This step moves them onto
-`/api/v1`, retires the routes nothing else uses, and then measures §2.7's open
-question for the one namespace that `octo` duplicates completely.
+Archer's call on 2026-12-08: **`octo` is the one way an agent reaches
+Octopus.** The six Octopus MCP namespaces (`bg`, `schedule`, `ask_agent`,
+`ask`, `artifacts`, `apps`) retire, and each becomes `octo` verbs over
+`/api/v1`. The measurement §2.7 left open is not needed. The connector
+namespaces (`github`, `gmail`, custom) stay MCP: they are outside services
+reached with an installation's credentials, not Octopus's own interface.
 
-### 8.1 What each namespace calls
+What this buys:
+- One surface where every check happens (`Caller`).
+- No tool schemas riding in every turn.
+- The same commands for Claude, Codex, a sub-agent, a bg task's script and a
+  person in a terminal.
+- An agent finds the rest with `octo --help`.
 
-| Namespace | Today | After |
+### 8.1 The commands
+
+| Was | Now |
+|---|---|
+| `mcp__bg__run/list/show/cancel` | `octo bg run/list/show/cancel` (built in step 1) |
+| `mcp__schedule__create/list/update/delete` | `octo schedule create/list/update/delete` (built in step 1) |
+| `mcp__ask_agent__ask(name=…)` / `(delegation_id=…)` | `octo agents ask <agent> "<request>" [--file …]` / `octo delegations follow-up <id> "<text>"` |
+| `mcp__ask_agent__cancel/answer/list` | `octo delegations cancel <id>`, `octo delegations answer <id> <choice>`, `octo delegations list` |
+| `mcp__ask__user` | `octo ask "<question>" --option "<label>: <description>" … [--multi] [--header …]`, repeatable for up to 4 questions |
+| `mcp__artifacts__publish/list` | `octo artifacts publish <path> [--title …]`, `octo artifacts list` |
+| `mcp__apps__list/open` | `octo apps list`, `octo apps open <app> [<target>] [--title …]` |
+| `mcp__apps__<app>__<tool>` | `octo apps tools <app>` (each tool's description and input schema), `octo apps call <app> <tool> --json '{…}'` |
+
+Each prints JSON, as every `octo` command does. Where a tool's result fed a
+card, the JSON is the same object the tool returned, so the card reads it
+unchanged (§8.4).
+
+### 8.2 Routes, scopes and what an agent may do
+
+New `/api/v1` routes, each calling the function its old session-scoped route
+called, so behaviour does not change:
+
+- `/delegations`: start, list, show, follow-up, cancel, answer;
+- `/questions`: ask;
+- `/artifacts`: publish, list, show;
+- `/apps`: list, open, tools, call.
+
+`/schedules` and `/bg` are already there.
+
+| Scope | A session gets it when its agent has the capability | Covers |
 |---|---|---|
-| `schedule` — create, list, update, delete | `/api/sessions/{sid}/schedules[/{id}]` | `/api/v1/schedules` (already there, `schedules:read`/`write`) |
-| `bg` — run, list, show, cancel | `POST /api/sessions/{sid}/bg-tasks`, `GET …/bg-tasks[/{id}]`, `POST …/{id}/cancel` | `/api/v1/bg` (already there, `bg:read`/`write`) |
-| `ask_agent` — ask, follow-up, cancel, answer, list | `/api/sessions/{sid}/delegations[/{id}/…]` | new `/api/v1/delegations` |
-| `ask` — user | `POST /api/sessions/{sid}/questions`, `GET …/{qid}/answer` (long poll) | new `/api/v1/questions` |
-| `artifacts` — publish, list | `POST`/`GET /api/sessions/{sid}/artifacts` | new `/api/v1/artifacts` |
-| `apps` — list, open, an app's own tool | `GET /api/sessions/{sid}/apps`, `POST …/apps/open`, `POST …/apps/{app}/tools/{tool}` | new `/api/v1/apps` |
-| connector namespaces (`github`, `gmail`, custom) | an outside service, with the installation's token | unchanged: not Octopus's data |
+| `bg:write` | `bg` | run, cancel in its own session |
+| `schedules:write` | `schedule` | create, change, delete **its own agent's** schedules |
+| `delegations:write` | `delegate` | start, follow up, cancel, answer, from its own session |
+| `questions:write` | `ask` | ask its own person |
+| `artifacts:write` | `artifacts` | publish into its own session |
+| `apps:use` | `apps` | open a link, call an app's tool, from its own session |
+| `*:read` | always | reads across the account, through `may_read_agent` |
 
-The new routes call the same functions the old ones do
-(`delegation_manager`, `session_manager.create_pending_question` /
-`wait_for_question_answer`, `artifacts.publish`, `app_tools.call`,
-`app_manifest`). The behaviour does not change. What changes is where a call
-is checked.
+**Scheduling stays with the agent.** A session writes schedules only for its
+own agent; that is already true of `/api/v1/schedules` (§7.2), and a test pins
+it. An agent that wants another agent to do something on a schedule asks it
+through A2A: `octo agents ask <agent> "every weekday at 9, …"`. The other
+agent's session then schedules itself, under its own capability and its own
+judgment.
 
-### 8.2 Scopes
+The capabilities replace the six built-in names in `agents.mcp_servers`. A new
+column, `agents.capabilities` (JSON, default all six), is filled by a
+startup migration from each agent's current `mcp_servers`. `ask_agent` maps to
+`delegate`, and the other names keep theirs. The six names then leave
+`mcp_servers`. The agent page shows them as six switches, "What this Agent
+can do", where the built-in tool checkboxes are today.
 
-Each new write is granted the way `schedules:write` and `bg:write` are
-(§7.2): only when the session's agent has the tool that does it.
+### 8.3 Asking the person: the answer comes back as a turn
 
-| Scope | Granted to a session when its agent has | Covers |
-|---|---|---|
-| `delegations:read` | always (a read) | list, show |
-| `delegations:write` | `ask_agent` | start, follow-up, cancel, answer |
-| `questions:write` | `ask` | ask the person, wait for the answer |
-| `artifacts:read` | always | list, show |
-| `artifacts:write` | `artifacts` | publish |
-| `apps:read` | always | list, an app's manifest |
-| `apps:use` | `apps` | open a link, call an app's tool |
+`mcp__ask__user` blocked its tool call until the person answered, for up to
+the session's auto-answer timeout (30 min). A shell command cannot do that
+the same way on both CLIs: each CLI caps a command's runtime differently, and
+a model sets its own timeouts. So `octo ask` returns at once with the
+question's id. The answer arrives the way a bg result and an agent's reply
+already do: Octopus starts a new turn, `[user-answer question=<id>] …`,
+through `start_message`.
 
-A person and the operator get them all. Every new route reads another
-agent's data only through `Caller.may_read_agent`, and
-`test_ledger_api.py`'s sweep already covers any new GET. A session's writes
-reach only its own session (§7.2): you publish to your own conversation, ask
-your own person, and delegate from your own session.
+- The form in the conversation, the pending-question notifier and the
+  auto-answer timeout are unchanged. The auto-answer injects the same "act
+  autonomously" text it returns today, as that turn.
+- In a delegated child, a question still goes to the parent as
+  `[agent-question …]`. The parent answers with `octo delegations answer`.
+- The harness guide says it plainly: ask, then end your turn; the answer
+  comes back as the next one.
 
-`questions` is the one long poll on `/api/v1`. It sets
-`request.state.long_poll` as the old route did, so the monitor reads its
-duration as think time, and its 408 means "no answer yet", not a failure.
+### 8.4 The conversation keeps its cards
 
-### 8.3 One helper instead of six HTTP shims
+The UI recognises the bg chip, the app-link card, the artifact card, app-tool
+data cards and the delegation cards by the MCP tool's name. After this step
+those calls are shell commands. The harness normalises them, so nothing
+outside `server/harness/` branches on a backend:
 
-`_host` gains `v1(method, path, *, json=None, params=None, timeout)`. It is
-one loopback call to `/api/v1` with the call's scope bearer (`mint`, as
-today), and it turns a non-2xx response into the one sentence the model is
-shown. The status-to-sentence mapping is the same as `octo`'s exit codes:
-401/403 is "not allowed", 404 is "not found", 422 is quoted verbatim.
+- `RuntimeProfile.shell_command(event)` gives the command string of a shell
+  tool call. For Claude that is `Bash`'s `input.command`. For Codex it is a
+  `command_execution`'s command, with its `bash -c` wrapper unwrapped.
+- A shared parser, `harness/octo_call.py`, recognises an `octo` invocation:
+  the command's first word is `octo`, optionally after `cd <dir> &&`. It
+  attaches `octo: {noun, verb, args}` to the tool-use frame and to the
+  stored row.
+- The UI keys each card on `(noun, verb)` and reads its result from the
+  call's own `tool_result`, which is now the command's stdout (the same JSON
+  object). Old transcripts keep their `mcp__*` names, and the UI recognises
+  those too, so history still draws its cards.
 
-The six namespaces' `_context()` / `_error()` / `httpx` blocks collapse into
-it, so each tool body is its argument checks plus one `v1()` call. Their
-signatures and texts stay exactly as the model sees them now, and so do the
-`tool_result` shapes the UI reads: the bg chip, the app-link card, the
-artifact card and the delegation cards.
+### 8.5 The prompt
 
-### 8.4 What retires
+Both harness guides drop their per-tool sections and the MCP entries for the
+six namespaces. What replaces them is the `octo` skill text: one line per
+capability the agent has, plus `octo <noun> --help` for the rest. The agent
+sees only what its capabilities allow.
 
-Each of these routes has no caller in the SPA, the bundled apps or the tests
-except the MCP namespace's own, as checked with `grep` on 2026-12-08:
+The per-turn input tokens are measured once, before and after, on both CLIs,
+and recorded here as a fact, not a decision.
 
-- `/api/sessions/{sid}/schedules`, all four (the SPA uses `/api/schedules`);
-- `POST /api/sessions/{sid}/bg-tasks` (the SPA keeps `GET` list and show for
-  the chip, and `POST …/cancel`);
-- `POST /api/sessions/{sid}/delegations` and `…/{id}/follow-up`,
-  `…/{id}/answer` (the SPA keeps `GET` and `…/{id}/cancel` for its cards);
-- `POST /api/sessions/{sid}/questions` and `GET …/{qid}/answer` (the SPA keeps
-  `POST …/{qid}/answer`, which is how a person answers);
-- `/api/sessions/{sid}/artifacts`, both, and `/api/sessions/{sid}/apps`,
-  `…/apps/open`, `…/apps/{app}/tools/{tool}`.
+### 8.6 What retires
 
-A structural test fails for any module under `server/mcp_servers/` (connectors
-excepted) that names `/api/sessions/`. This keeps a new namespace from growing
-a private route again.
+- `server/mcp_servers/{bg,schedule,ask_agent,ask,artifacts,apps}.py`, their
+  mounts in `mcp_http`, and their entries in `harness/assembly.py`.
+- `_DEFAULT_MCP_SERVERS` and the agent form's `BUILTIN_MCP`.
+- The session-scoped routes only those namespaces called, as checked with
+  `grep` on 2026-12-08:
+  - `/api/sessions/{sid}/schedules`, all four;
+  - `POST …/bg-tasks`;
+  - `POST …/delegations`, `…/{id}/follow-up`, `…/{id}/answer`;
+  - `POST …/questions` and `GET …/{qid}/answer`;
+  - `/api/sessions/{sid}/artifacts`;
+  - `…/apps`, `…/apps/open`, `…/apps/{app}/tools/{tool}`.
 
-### 8.5 The measurement: does `schedule` retire?
+  The SPA keeps the ones it uses: bg-task `GET`s and cancel, delegation `GET`
+  and cancel, and `POST …/questions/{qid}/answer`.
+- `mcp_http` and `mcp_identity` remain for the connector namespaces.
+  `OCTO_TOKEN` is the session's scope bearer, as it already is.
 
-§2.7 leaves to measurement whether a pure-data namespace gives way to `octo`.
-Only `schedule` qualifies. Each of the others has the turn machinery or a
-card in the conversation keyed on its tool's name: bg's chip, the app link,
-the artifact card, the delegation cards, and `ask`'s form. `octo schedule`
-already does everything `mcp__schedule__*` does.
-
-What is measured, on both CLIs, in two configurations of the same agent: **A**,
-`schedule` in its MCP set; **B**, without it, so `octo schedule` is the way.
-
-1. **Per-turn cost.** The input tokens of a trivial turn ("reply OK"), A
-   against B, read from each CLI's own usage report: Claude's `result.usage`
-   with cache creation and reads separated, Codex's `turn.completed` usage.
-   It is the price every turn of every session pays for the namespace.
-2. **Getting it right.** Six requests, three runs of each, per CLI and
-   configuration (72 turns):
-   - "every weekday at 9" (cron);
-   - "every 30 minutes" (interval);
-   - "once, tomorrow at 15:00" (run_at);
-   - pause an existing schedule by its description;
-   - change an existing schedule's time;
-   - delete one.
-
-   Each is judged from the `schedules` table afterwards, by recurrence,
-   prompt and enabled state, not from what the model says. Recorded per
-   run: correct or not, the calls it took, the wall time, and the turn's
-   tokens.
-
-The decision rule, stated now so the numbers decide and not preference:
-`schedule` retires from the default MCP set if B is correct at least as often
-as A on both CLIs, and its median calls per request are no more than one above
-A's. Otherwise it stays. Either way, the numbers go into this plan.
-
-If it retires:
-- it leaves the default per-agent MCP set;
-- a startup migration removes it from every agent that has the default;
-- `schedules:write` is then granted by the agent's `schedule` *permission*
-  instead of its tool. The agent page keeps a "Can schedule itself" switch, so
-  a person still decides;
-- both harness guides' sentence names `octo schedule`.
-
-The harness `/schedule` command is unaffected: it is the person's, not the
-agent's.
-
-### 8.6 Tests
+### 8.7 Tests
 
 - Hermetic tests:
   - every new route, against each caller kind;
-  - the scope grants from §8.2;
-  - `may_read_agent` on the new GETs (the sweep);
-  - every namespace's tool bodies over `v1()`: the same `tool_result` texts as
-    before, pinned by the existing namespace tests, which change only their
-    route fixtures;
-  - the structural test from §8.4;
-  - the removed routes answer 404.
-- Real-CLI: the existing per-namespace cases (schedule, bg, delegation chains,
-  apps, artifacts, the connector confirm) run unchanged on both CLIs. That is
-  the proof that the re-pointing changed nothing a model sees.
-- e2e: the `@llm` bucket's bg, AskUserQuestion, delegation, schedule and
-  artifacts specs, unchanged.
-- The measurement is a script, `scripts/measure-schedule-tool.py`, with its
-  output kept in §8.5. It is not a test: its result is a decision, made once.
+  - the capability → scope grants;
+  - a session that cannot write another agent's schedules;
+  - the capabilities migration;
+  - every new `octo` verb;
+  - `octo_call` on both profiles' shell events;
+  - the answer-as-a-turn path;
+  - the removed routes answering 404;
+  - a structural test that no module outside `server/mcp_servers/connectors/`
+    serves an Octopus namespace.
+- Real-CLI, on both CLIs: the existing per-namespace cases rewritten to the
+  `octo` verbs:
+  - bg;
+  - scheduling itself;
+  - a delegation chain (including a parent scheduling through A2A);
+  - linking a page in an app;
+  - calling an app's tool;
+  - publishing an artifact;
+  - a question answered through the form.
+- e2e: the `@llm` bucket's bg, AskUserQuestion, delegation, schedule,
+  artifacts and app-tool specs, against the cards drawn from `octo` calls.
