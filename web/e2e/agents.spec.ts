@@ -28,6 +28,17 @@ async function openAgentSettings(page: Page) {
   await expect(page.locator(".agent-settings")).toBeVisible();
 }
 
+/** Save the agent form and wait for the save itself to finish.
+ *
+ * Not for the agent's row: the sidebar learns of a new agent by broadcast,
+ * which can arrive before the save's own answer — and until that answer the
+ * new agent is not the active one, so "Agent settings" would rightly open the
+ * agent that still is. A finished save closes the form; that is the signal. */
+async function saveAgent(page: Page) {
+  await page.locator(".btn-agent-save").click();
+  await expect(page.locator(".agent-settings")).toBeHidden();
+}
+
 test.afterAll(async ({ request }) => {
   const headers = { Authorization: `Bearer ${TOKEN}` };
   // Delete owned sessions first.
@@ -67,7 +78,7 @@ test.describe("Agents", () => {
     await page.locator(".btn-agent-add").click();
     await page.locator("#agent-name").fill("E2E Researcher");
     await page.locator("#agent-prompt").fill("You research diligently.");
-    await page.locator(".btn-agent-save").click();
+    await saveAgent(page);
 
     // The new agent appears and becomes active.
     const agentRow = page.locator(".agent-item", { hasText: "E2E Researcher" });
@@ -95,7 +106,7 @@ test.describe("Agents", () => {
     await page.locator(".btn-agent-add").click();
     await page.locator("#agent-name").fill("E2E Persisted");
     await page.locator("#agent-prompt").fill("first prompt");
-    await page.locator(".btn-agent-save").click();
+    await saveAgent(page);
 
     const agentRow = page.locator(".agent-item", { hasText: "E2E Persisted" });
     await expect(agentRow).toBeVisible();
@@ -106,7 +117,7 @@ test.describe("Agents", () => {
     await openAgentSettings(page);
     await expect(page.locator("#agent-prompt")).toHaveValue("first prompt");
     await page.locator("#agent-prompt").fill("second prompt — edited");
-    await page.locator(".btn-agent-save").click();
+    await saveAgent(page);
 
     // Reopen again — the edit persisted (proves PATCH + store upsert).
     await openAgentSettings(page);
@@ -122,7 +133,7 @@ test.describe("Agents", () => {
     await page.locator(".btn-agent-add").click();
     await page.locator("#agent-name").fill("E2E Rail");
     await page.locator("#agent-prompt").fill("rail prompt");
-    await page.locator(".btn-agent-save").click();
+    await saveAgent(page);
     await expect(
       page.locator(".agent-item", { hasText: "E2E Rail" })
     ).toBeVisible();
@@ -159,7 +170,7 @@ test.describe("Agents", () => {
       "aria-checked",
       "true"
     );
-    await page.locator(".btn-agent-save").click();
+    await saveAgent(page);
 
     const row = page.locator(".agent-item", { hasText: "E2E Codex Agent" });
     await expect(row).toBeVisible();

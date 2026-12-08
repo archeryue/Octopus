@@ -7,16 +7,31 @@ anybody's data:
 * **whether it is passive** — serving a copy of the data (the pre-release check
   or the bak.endlex.ai mirror), so it must start nothing that acts on the world;
 * **whether it is draining** — a release is waiting for the work in flight to
-  finish, so nothing new may start.
+  finish, so nothing new may start;
+* **whether it is stopping** — it has been told to exit (SIGTERM from `docker
+  stop`, or Ctrl-C), so a request parked waiting for something must answer now.
 
 All of it lives in memory. A drain ends with the process that drained, which is
 the point: the next process starts undrained.
+
+Stopping matters because of the order uvicorn exits in: it waits for every open
+request to finish *before* it runs the application's shutdown, and it waits
+without a limit unless told one. A long-poll parked for a person's answer (a
+connector action's Confirm) would hold the exit until `docker stop`'s timeout
+and its SIGKILL, and then nothing in `lifespan`'s teardown runs — the CLIs are
+not stopped, the Ledger is not flushed, the database is not closed. So the
+signal is seen the moment it arrives (`watch_exit_signals`), before uvicorn
+starts waiting, and a waiter answers at once (`until_stopping`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import signal
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +44,9 @@ logger = logging.getLogger(__name__)
 # Written by the Dockerfile (`GIT_SHA`, `RELEASE` build args). Absent when the
 # server runs from a checkout, which is what "dev" reports.
 RELEASE_FILE = Path(__file__).resolve().parent.parent / "release.json"
+
+# What uvicorn treats as "exit" (`uvicorn.server.HANDLED_SIGNALS`).
+EXIT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 
 class TurnsRefused(ValueError):
@@ -69,6 +87,8 @@ class Instance:
         # Passive only: the newest write in the copied database, which is what
         # "data as of" means to someone looking at the mirror.
         self.data_as_of: str | None = None
+        self._stopping = False
+        self._stop_waiters: set[asyncio.Future[None]] = set()
 
     @property
     def passive(self) -> bool:
@@ -109,10 +129,89 @@ class Instance:
                 "minute."
             )
 
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
+    def start_serving(self) -> None:
+        """A server has started on this instance: it is not stopping. One per
+        process in production; a test runs many against this singleton."""
+        self._stopping = False
+
+    def mark_stopping(self) -> None:
+        """This process is exiting: wake everything parked in `until_stopping`.
+        Idempotent."""
+        if self._stopping:
+            return
+        self._stopping = True
+        for fut in self._stop_waiters:
+            if not fut.done():
+                fut.set_result(None)
+        self._stop_waiters.clear()
+
+    async def until_stopping(self) -> None:
+        """Return once the process is told to exit (at once if it has been).
+
+        A future per waiter rather than one `asyncio.Event`, because an Event
+        binds to the loop it is first awaited on, and tests run many loops
+        against this one singleton."""
+        if self._stopping:
+            return
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._stop_waiters.add(fut)
+        try:
+            await fut
+        finally:
+            self._stop_waiters.discard(fut)
+
+    def watch_exit_signals(self) -> Callable[[], None]:
+        """Mark the process stopping the moment SIGTERM or SIGINT arrives, then
+        let the server's own handler run as before. Returns the undo.
+
+        Called from `lifespan` startup, where uvicorn has already installed its
+        handlers (`Server.capture_signals` wraps startup), so this chains onto
+        whichever server is running — `octopus serve`, the `uvicorn` command the
+        e2e suite starts, anything else. A signal handler runs between
+        bytecodes on the main thread, so it only schedules the wake-up, onto
+        the loop through its thread-safe door. Off the main thread (a test
+        client) signals cannot be watched, and there is nothing to undo.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            return lambda: None
+        loop = asyncio.get_running_loop()
+        previous: dict[int, Any] = {}
+
+        def on_exit(sig: int, frame: Any) -> None:
+            loop.call_soon_threadsafe(self.mark_stopping)
+            prev = previous.get(sig)
+            if callable(prev):
+                prev(sig, frame)
+            elif prev == signal.SIG_DFL:
+                # Nobody was handling it: do what the signal would have done.
+                signal.signal(sig, signal.SIG_DFL)
+                signal.raise_signal(sig)
+            # SIG_IGN (or None, a handler not set from Python): ignored before,
+            # ignored still.
+
+        for sig in EXIT_SIGNALS:
+            previous[sig] = signal.signal(sig, on_exit)
+
+        def undo() -> None:
+            for sig, prev in previous.items():
+                # Only if it is still ours: the server may have put its
+                # originals back already, and those must stay.
+                if signal.getsignal(sig) is on_exit:
+                    signal.signal(sig, prev)
+
+        return undo
+
     def reset(self) -> None:
-        """Forget the drain — for tests, which share the singleton."""
+        """Forget the drain and the stop — for tests, which share the
+        singleton."""
         self.draining_since = None
         self.data_as_of = None
+        self._stopping = False
+        self._stop_waiters.clear()
 
 
 instance = Instance()

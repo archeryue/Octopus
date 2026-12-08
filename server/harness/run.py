@@ -91,7 +91,7 @@ def augmented_path(base: str | None = None, extra_dir: str | None = None) -> str
     must find `node` at exec time; the service PATH usually omits the nvm
     bin where node lives (else: exit 127)."""
     if base is None:
-        # The agent's PATH, not the server's: it carries the `octo` shim
+        # The agent's PATH, not the server's: it carries the `octox` shim
         # (octo-cli.md §7.3), which a turn's shells must find.
         base = agent_path(os.environ.get("PATH", ""))
     dirs = ([extra_dir] if extra_dir else []) + _fallback_path_dirs()
@@ -245,7 +245,7 @@ class RunConfig:
     user_id: str | None = None
     system_prompt: str | None = None   # agent persona
     model: str | None = None
-    # What the agent may do through `octo` (server/capabilities.py): the guide
+    # What the agent may do through `octox` (server/capabilities.py): the guide
     # its turns carry covers these, and its session's bearer grants them.
     capabilities: list[str] = field(default_factory=list)
     tool_allow: list[str] | None = None
@@ -358,10 +358,10 @@ class HarnessRun:
         return self._render(ctx)
 
     def _render(self, ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
-        """The profile's argv and env, with the session's `octo` identity
+        """The profile's argv and env, with the session's `octox` identity
         laid under the env (octo-cli.md §7.4). Under, so a profile's own
         variable of the same name would win — none has one — and here, once,
-        so no profile has to know `octo` exists."""
+        so no profile has to know `octox` exists."""
         argv, kwargs = self._profile.build_turn_argv(ctx)
         if self._config.session_id:
             env = {
@@ -475,7 +475,7 @@ class HarnessRun:
             self._profile.backend,
             self._config.system_prompt or "",
             self._config.model or "",
-            # What the agent may do through `octo`: the guide in the system
+            # What the agent may do through `octox`: the guide in the system
             # prompt is rendered from it.
             ",".join(self._config.capabilities),
             # WHERE the connector namespaces are served, and the key their

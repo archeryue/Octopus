@@ -70,7 +70,7 @@ def test_turn_argv_full_config(tmp_path):
     assert "hello" not in argv
     assert "--" not in argv
     cfg = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
-    # Connectors only: Octopus's own interface is `octo`, not MCP.
+    # Connectors only: Octopus's own interface is `octox`, not MCP.
     assert cfg == {
         "github_ab12": {
             "type": "http",
@@ -83,7 +83,7 @@ def test_turn_argv_full_config(tmp_path):
     # (and every turn pays for handshakes nobody asked for).
     assert "--strict-mcp-config" in argv
     ap = argv[argv.index("--append-system-prompt") + 1]
-    assert ap.startswith("PERSONA") and "== Octopus: the `octo` command ==" in ap
+    assert ap.startswith("PERSONA") and "== Octopus: the `octox` command ==" in ap
     # Claude's word on its own Bash tool rides in the bg section.
     assert "Claude Code backgrounds a long Bash command" in ap
     assert kw["cwd"] == str(tmp_path)
@@ -104,7 +104,7 @@ def test_turn_argv_api_key_and_minimal(tmp_path):
     assert "--resume" not in argv  # no resume id
     assert "--allowedTools" not in argv  # no allow list
     assert kw["env"]["ANTHROPIC_API_KEY"] == "sk-ant-1"
-    # AskUserQuestion is always disabled: the model asks with `octo ask`.
+    # AskUserQuestion is always disabled: the model asks with `octox ask`.
     di = argv.index("--disallowedTools")
     assert argv[di + 1] == "AskUserQuestion"
 

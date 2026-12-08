@@ -1,9 +1,9 @@
-"""What an Agent may do through `octo` (octo-cli.md §8.2).
+"""What an Agent may do through `octox` (octo-cli.md §8.2).
 
 Six capabilities, one per thing an agent can set in motion inside Octopus.
 Each is a `/api/v1` write scope a session gets only when its agent has the
 capability. They replace the six built-in MCP namespaces an agent used to list
-in `agents.mcp_servers`: `octo` is now the one way in, and what an agent may do
+in `agents.mcp_servers`: `octox` is now the one way in, and what an agent may do
 is a property of the agent, not of which tool schemas ride in its turns.
 
 Reads are not capabilities. Every session reads across its account, through

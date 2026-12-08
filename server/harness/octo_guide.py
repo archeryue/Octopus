@@ -1,6 +1,6 @@
-"""The guide every turn carries about `octo` (octo-cli.md §8.5).
+"""The guide every turn carries about `octox` (octo-cli.md §8.5).
 
-`octo` is the one way an agent reaches Octopus itself. The guide says what it
+`octox` is the one way an agent reaches Octopus itself. The guide says what it
 is, then one section per capability the agent has (`server/capabilities.py`)
 and nothing about the rest: a section for something the session's bearer
 cannot do would only teach the model to try it. Reads need no capability, so
@@ -18,14 +18,21 @@ from collections.abc import Iterable
 from ..capabilities import CAPABILITIES
 
 _HEAD = """\
-== Octopus: the `octo` command ==
+== Octopus: the `octox` command ==
 
-`octo` is a command in your shell, already signed in as this session. It is \
+`octox` is a command in your shell, already signed in as this session. It is \
 how you reach Octopus itself: its sessions, agents, schedules, background \
 tasks, the person you work for, their apps and artifacts. Its output is JSON; \
-read it, including the `note` some answers carry. `octo --help` lists the \
-nouns and `octo <noun> --help` their verbs — ask for what you need when you \
+read it, including the `note` some answers carry. `octox --help` lists the \
+nouns and `octox <noun> --help` their verbs — ask for what you need when you \
 need it.
+
+`octox` is the Octopus command line, the same one for every agent; it is not \
+an agent, and not the agent called Octo. It replaces Octopus's own MCP \
+tools (schedules, delegation, background tasks, questions, artifacts, apps) \
+and the command once called `octo`: where earlier turns of a conversation used \
+those, do the same with `octox` now. To learn or change \
+anything in Octopus, go through `octox`, never its database or files directly.
 
 Some things arrive as a new turn rather than as a command's output. Each \
 starts with a marker so you can tell it from a message the user typed: \
@@ -34,18 +41,18 @@ delegation=<id>]`, `[agent-question:…]`, `[agent-error:…]`, `[scheduled:<nam
 — <recurrence>]`. When a command says its answer comes back that way, end \
 your turn; do not wait, poll or sleep for it.
 
-Reading, always open to you: `octo sessions list` / `octo sessions read <id>` \
-(what other sessions of this account did), `octo agents list`, `octo schedule \
-list` (with last and next run), `octo bg list`, `octo delegations list`, `octo \
-artifacts list`, `octo apps list`, and for an admin `octo monitor …` (the \
-server's metrics, events and log). `octo ledger list` is the Ledger — every \
+Reading, always open to you: `octox sessions list` / `octox sessions read <id>` \
+(what other sessions of this account did), `octox agents list`, `octox schedule \
+list` (with last and next run), `octox bg list`, `octox delegations list`, `octox \
+artifacts list`, `octox apps list`, and for an admin `octox monitor …` (the \
+server's metrics, events and log). `octox ledger list` is the Ledger — every \
 session's work across this account's agents, with its state (working, \
 needs_you, idle) and what it last did; your own agent's by default, \
 `--all-agents` for every agent — so check it when your task may overlap with \
-work another session is doing, and `octo ledger show <session>` for one."""
+work another session is doing, and `octox ledger show <session>` for one."""
 
 _BG = """\
-Background tasks — `octo bg run <command> --description "<what it is>"` \
+Background tasks — `octox bg run <command> --description "<what it is>"` \
 starts a command in the BACKGROUND, across turns, and returns its id at once; \
 the command's words are taken as they are, its own options included. \
 When it finishes, Octopus starts a new turn here with its output, marked \
@@ -54,11 +61,11 @@ When it finishes, Octopus starts a new turn here with its output, marked \
 `cargo build`, …), package installs, sleeps, large fetches, anything that \
 waits on the network, anything you would end with `&`. Give it a short \
 description, which the user sees on its chip; tell the user briefly what you \
-started; then end your turn. Related: `octo bg show <id>` (its output so far), \
-`octo bg cancel <id>`.{shell_note}"""
+started; then end your turn. Related: `octox bg show <id>` (its output so far), \
+`octox bg cancel <id>`.{shell_note}"""
 
 _SCHEDULE = """\
-Schedules — `octo schedule create --prompt "<what to do>" --cron "0 9 * * 1-5" \
+Schedules — `octox schedule create --prompt "<what to do>" --cron "0 9 * * 1-5" \
 | --every 30m | --at 2026-12-24T09:00 [--tz America/Los_Angeles] [--name …]` \
 gives YOU a durable schedule; it survives restarts. Each fire arrives in this \
 conversation as a new turn carrying the prompt, marked `[scheduled:<name> — \
@@ -67,18 +74,19 @@ this hourly", "remind me in two hours", that is this command: you cannot stay \
 awake between turns, so a sleep, a waiting bg task or a promise to check back \
 later is not doing it. Exactly one recurrence: `--cron` (5-field, for clock \
 times), `--every` (90, 30m, 2h, 1d; at least a minute) or `--at` (once, then \
-it deletes itself). Write the prompt self-contained: when it fires, this \
+it deletes itself). Clock times are the person's own: without `--tz` the \
+schedule takes the zone their browser reports, and the answer says which. Write the prompt self-contained: when it fires, this \
 conversation's context is gone and nobody is waiting to answer questions. \
 `--new-session-each-fire` gives each fire a fresh session instead, for a noisy \
-routine that should not fill this chat. Related: `octo schedule \
-list` (before changing anything), `octo schedule update <id> --disable` \
-(pausing is usually what "stop doing X for now" means), `octo schedule delete \
+routine that should not fill this chat. Related: `octox schedule \
+list` (before changing anything), `octox schedule update <id> --disable` \
+(pausing is usually what "stop doing X for now" means), `octox schedule delete \
 <id>`. A schedule is always your own agent's: another agent's schedules are \
 its own to set, so to have one run something on a schedule, ask it to."""
 
 _DELEGATE = """\
-Other agents — `octo agents ask <agent> "<request>" [--file <path>]` \
-delegates work to another Octopus agent, by name (`octo agents list`). When \
+Other agents — `octox agents ask <agent> "<request>" [--file <path>]` \
+delegates work to another Octopus agent, by name (`octox agents list`). When \
 the user says "ask <name> to …", "have <name> review …", "get <name>'s take \
 on …", that is this command: do not do the other agent's work yourself. Write \
 the request self-contained, as for a teammate who walked in cold — they never \
@@ -86,16 +94,16 @@ see this conversation. It returns a delegation id at once: tell the user \
 briefly what you asked, then end your turn. The reply arrives as a new turn \
 marked `[agent-reply:<agent> delegation=<id>]`, or `[agent-error:…]`. If they \
 need something, `[agent-question:<agent> delegation=<id> question_id=<qid>]` \
-arrives: answer with `octo delegations answer <id> "<choice>"` when you know, \
-ask the user (if you can) and forward their answer when you do not, or `octo \
+arrives: answer with `octox delegations answer <id> "<choice>"` when you know, \
+ask the user (if you can) and forward their answer when you do not, or `octox \
 delegations cancel <id>` as a last resort. To continue the same line of work \
 with the same agent (another review round, "now the same for file Y"), use \
-`octo delegations follow-up <id> "<text>"`: it reuses their session, so they \
-keep the earlier rounds. Start a fresh `octo agents ask` for unrelated or \
+`octox delegations follow-up <id> "<text>"`: it reuses their session, so they \
+keep the earlier rounds. Start a fresh `octox agents ask` for unrelated or \
 parallel work."""
 
 _ASK = """\
-Asking the user — `octo ask "<question>" --option "<label>: <description>" \
+Asking the user — `octox ask "<question>" --option "<label>: <description>" \
 --option … [--header <tag>] [--multi]` puts a question in front of the user \
 as a form, with 2 to 4 options (the form adds "Other" with free text itself). \
 `--question "<another>"` starts a second one, up to four; the `--option`, \
@@ -107,26 +115,26 @@ what you can decide yourself or find out from the workspace. Your CLI's own \
 question tool is not available here; this is the way to ask."""
 
 _ARTIFACTS = """\
-Artifacts — `octo artifacts publish <path> [--title "<what it is>"]` \
+Artifacts — `octox artifacts publish <path> [--title "<what it is>"]` \
 publishes a file you made for the user to look at: a document, image, chart, \
 table or page. It shows in this conversation as a card that opens it beside \
 the chat, and stays in the user's Artifacts app. Publish once it is worth \
 looking at — not scaffolding, not every file you wrote. Publishing the same \
 path again after improving it updates the same artifact and keeps what it was \
 as a numbered version the user can open, compare and put back, so publish \
-again after each change worth seeing. `octo artifacts list` shows this \
+again after each change worth seeing. `octox artifacts list` shows this \
 conversation's, including the files the user sent."""
 
 _APPS = """\
 Applications — the web apps the user keeps in Octopus (a notes vault, a \
-board, a dashboard). `octo apps list` shows each, with the pages its \
+board, a dashboard). `octox apps list` shows each, with the pages its \
 `octopus.json` declares (e.g. `#/note/{path}`: fill the placeholder, \
-URL-encoded) and the tools it offers. `octo apps open <app> [<page>] [--title \
+URL-encoded) and the tools it offers. `octox apps open <app> [<page>] [--title \
 …]` shows the user a link card; their click opens the app beside the chat at \
 that page — it never moves their screen itself. Use it when the answer lives \
 in an app ("open my note on X", "show me that in Sapphire"), or after you \
-changed something an app displays. An app's own tools run on the app: `octo \
-apps tools <app>` gives each one's input schema, and `octo apps call <app> \
+changed something an app displays. An app's own tools run on the app: `octox \
+apps tools <app>` gives each one's input schema, and `octox apps call <app> \
 <tool> --json '{…}'` runs one. Use one when the user wants something done or \
 found in that app; the answer's `text` is for you, and the user sees a card \
 of the result, so do not repeat it all back. You can find and link apps, not \
@@ -142,7 +150,7 @@ _SECTIONS = {
 }
 
 _NONE = """\
-This agent may read through `octo` but not act through it: starting \
+This agent may read through `octox` but not act through it: starting \
 background tasks, scheduling, delegating, asking the user, publishing \
 artifacts and using apps are all switched off on its page."""
 

@@ -1,6 +1,6 @@
 """Cross-turn background tasks.
 
-The model runs `octo bg run "<command>" [--description]` to fire-and-forget
+The model runs `octox bg run "<command>" [--description]` to fire-and-forget
 a shell command. `/api/v1/bg` calls into this manager, which:
 
   1. Inserts a `bg_tasks` row (status=running)
@@ -245,7 +245,7 @@ class BgTaskManager:
         # session owner's runtime, in its `agent` base environment: the shell an
         # agent works in, without the server's own configuration — no
         # OCTOPUS_AUTH_TOKEN, no master-key path (runtime-providers.md §4).
-        # What it does get is its session's `octo` identity (octo-cli.md
+        # What it does get is its session's `octox` identity (octo-cli.md
         # §7.4): a command a task runs is the same caller as the turn that
         # started it.
         from .octo_env import octo_env

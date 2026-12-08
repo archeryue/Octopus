@@ -54,7 +54,7 @@ async def test_default_agent_present(client):
     system = [a for a in agents if a["is_system"]]
     assert len(system) == 1
     assert system[0]["name"] == "Octo"
-    # Every capability: what it may do through `octo` (octo-cli.md §8.2).
+    # Every capability: what it may do through `octox` (octo-cli.md §8.2).
     assert system[0]["capabilities"] == ["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
     assert "mcp_servers" not in system[0]
 

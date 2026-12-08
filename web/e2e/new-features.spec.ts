@@ -618,7 +618,7 @@ test.describe("Message Queue & Interrupt @llm", () => {
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       // The model may legitimately route the `sleep` commands through
-      // `octo bg run` (the Octopus system prompt tells it to use it for
+      // `octox bg run` (the Octopus system prompt tells it to use it for
       // sleeps). When that bg task finishes it injects a *synthesized*
       // `[bg-task-result]` user-role message — not user-typed input — so
       // exclude it from the typed-prompt count to keep this deterministic.
@@ -1079,7 +1079,7 @@ test.describe("AskUserQuestion rendering @llm", () => {
 test.describe("Real CLI end-to-end @llm", () => {
   test.setTimeout(120_000);
 
-  test("AskUserQuestion (via `octo ask`): real model → form → answer turn → reply", async ({
+  test("AskUserQuestion (via `octox ask`): real model → form → answer turn → reply", async ({
     page,
     request,
   }) => {
@@ -1092,12 +1092,12 @@ test.describe("Real CLI end-to-end @llm", () => {
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Real Q Session");
 
     // The built-in AskUserQuestion is disabled in Octopus (--disallowedTools
-    // in claude_code.py); a model asks with `octo ask` (octo-cli.md §8). It
+    // in claude_code.py); a model asks with `octox ask` (octo-cli.md §8). It
     // returns at once, the turn ends, and the answer comes back as a new turn
     // marked `[user-answer question=<id>]`, which the chat does not show.
     const prompt =
       "Run this in your shell right now, exactly: " +
-      "octo ask 'Pick a color' --header Choice " +
+      "octox ask 'Pick a color' --header Choice " +
       "--option 'red: the color red' --option 'blue: the color blue'\n" +
       "Then end your turn without saying anything else. When the answer " +
       "arrives, reply with exactly: YOU PICKED <the label they chose>.";
@@ -2210,10 +2210,10 @@ test.describe("File attachments", () => {
 // failure modes by tests/test_showme_ai.py.
 
 // ---------------------------------------------------------------------------
-// Cross-turn background tasks (`octo bg run`)
+// Cross-turn background tasks (`octox bg run`)
 // ---------------------------------------------------------------------------
 //
-// Full chain: model runs `octo bg run` → BgTaskChip renders in chat in the
+// Full chain: model runs `octox bg run` → BgTaskChip renders in chat in the
 // running state → bg subprocess completes → chip flips to completed via WS
 // bg_completed event → session_manager.deliver_bg_result synthesizes a new
 // user_message with the [bg-task-result] marker → frontend renders it as
@@ -2304,7 +2304,7 @@ test.describe("Native sub-agents @llm", () => {
 test.describe("Cross-turn bg tasks @llm", () => {
   test.setTimeout(180_000);
 
-  test("octo bg run: chip + auto follow-up turn round-trips", async ({
+  test("octox bg run: chip + auto follow-up turn round-trips", async ({
     page,
     request,
   }) => {
@@ -2329,11 +2329,11 @@ test.describe("Cross-turn bg tasks @llm", () => {
       await expect(page.locator(".chat-header .crumb-current")).toHaveText("Bg Run E2E");
 
       // Be explicit so the model starts it in the background rather than
-      // running the shell inline. The `octo` guide teaches `octo bg run`
+      // running the shell inline. The `octox` guide teaches `octox bg run`
       // for long tasks; with a 3s sleep we have to nudge it.
       const prompt =
         "Run this in your shell RIGHT NOW, exactly: " +
-        `octo bg run 'sleep 3 && echo ${SENTINEL}' --description 'e2e probe'\n` +
+        `octox bg run 'sleep 3 && echo ${SENTINEL}' --description 'e2e probe'\n` +
         "After running it, say 'started' and end your turn. When the " +
         "follow-up bg-task-result turn arrives, reply by echoing " +
         `'${SENTINEL}' verbatim.`;
@@ -2412,7 +2412,7 @@ test.describe("Cross-turn bg tasks @llm", () => {
       // already responded before cancel completed".
       const prompt =
         "Run this in your shell RIGHT NOW, exactly: " +
-        "octo bg run sleep 60 --description 'cancel probe'\n" +
+        "octox bg run sleep 60 --description 'cancel probe'\n" +
         "After running it, say 'started' and end your turn. When " +
         "the follow-up bg-task-result arrives describing a cancelled " +
         `task, reply with exactly '${REPLY_SENTINEL}' and nothing else.`;
@@ -2516,7 +2516,7 @@ test.describe("Bg-task pipeline hardening @llm", () => {
       );
       const prompt =
         "Run this in your shell RIGHT NOW, exactly: " +
-        "octo bg run python3 spill.py --description 'spill probe'\n" +
+        "octox bg run python3 spill.py --description 'spill probe'\n" +
         "After running it, say 'started' and end your turn. When the follow-up " +
         "bg-task-result arrives, follow its instructions to Read the " +
         `referenced file, then reply with the line containing '${SENTINEL}'.`;

@@ -1,20 +1,20 @@
-"""Which shell calls are `octo` commands, and what the turn is told about
-`octo` (octo-cli.md §8.4, §8.5).
+"""Which shell calls are `octox` commands, and what the turn is told about
+`octox` (octo-cli.md §8.4, §8.5).
 
 The conversation's cards — a bg chip, an app link, an artifact, an app tool's
 card, a delegation — key on `message.octo`, which the harness works out from a
 shell tool call: live on the tool-use frame, and on every stored row as it is
 read back. What has to hold:
 
-  * a command is recognised exactly when it is an `octo` call whose output is
+  * a command is recognised exactly when it is an `octox` call whose output is
     the call's result — and only then (no pipe, no redirect, no second
     command after it);
-  * it is read with `octo`'s own parser, so the args are what `octo` ran with;
+  * it is read with `octox`'s own parser, so the args are what `octox` ran with;
   * each CLI's shell call is unwrapped by its own profile (Claude's `Bash` is
     the command; Codex reports `/bin/bash -lc '<script>'`);
   * a stored row gets the same answer on every read, whichever CLI wrote it;
   * the guide says only what the agent may do;
-  * the rewind classifier counts `octo` calls by what they do.
+  * the rewind classifier counts `octox` calls by what they do.
 """
 
 from __future__ import annotations
@@ -40,26 +40,26 @@ from server.harness.registry import all_profiles
 @pytest.mark.parametrize(
     ("command", "noun", "verb"),
     [
-        ("octo bg list", "bg", "list"),
-        ("octo whoami", "whoami", None),
-        ("cd /work/repo && octo bg run pytest -q", "bg", "run"),
-        ("OCTO_X=1 octo sessions list", "sessions", "list"),
-        ("octo apps list 2>&1", "apps", "list"),
+        ("octox bg list", "bg", "list"),
+        ("octox whoami", "whoami", None),
+        ("cd /work/repo && octox bg run pytest -q", "bg", "run"),
+        ("OCTO_X=1 octox sessions list", "sessions", "list"),
+        ("octox apps list 2>&1", "apps", "list"),
         ("/home/a/.local/bin/octo agents list", "agents", "list"),
-        ("octo --human ledger list", "ledger", "list"),
+        ("octox --human ledger list", "ledger", "list"),
         # The last command of a script: what ran before printed first.
-        ("true && octo bg list", "bg", "list"),
-        ("ls | wc -l; octo bg list", "bg", "list"),
-        ("octo bg list;", "bg", "list"),
-        ("octo bg list\n\n", "bg", "list"),
-        ("octo artifacts publish \\\n  report.md --title R", "artifacts", "publish"),
+        ("true && octox bg list", "bg", "list"),
+        ("ls | wc -l; octox bg list", "bg", "list"),
+        ("octox bg list;", "bg", "list"),
+        ("octox bg list\n\n", "bg", "list"),
+        ("octox artifacts publish \\\n  report.md --title R", "artifacts", "publish"),
         ("if [ -f a ]; then echo hi; fi\nocto artifacts publish a.md", "artifacts", "publish"),
         # Codex's shape: one script that writes a file, then publishes it — a
         # heredoc with an apostrophe in it does not make the call unreadable.
         (
             "cat MEMORY.md 2>/dev/null || true\n"
             "cat > report.md <<'EOF'\nIt's the report.\nEOF\n"
-            "octo artifacts publish report.md --title 'The report'",
+            "octox artifacts publish report.md --title 'The report'",
             "artifacts",
             "publish",
         ),
@@ -77,34 +77,34 @@ def test_an_octo_call_is_recognised(command, noun, verb):
         None,
         "ls -la",
         "octopus serve",
-        "echo octo bg list",
-        "octo bg list | jq .",
-        "octo bg list > out.json",
-        "octo bg list; rm -rf x",
-        "octo bg list && echo done",
-        "octo bg list &",
-        "(octo bg list)",
-        "octo bg list; ls",
-        "octo bg list\nls",
-        "true && octo bg list | jq .",
-        "octo bg list 2>&1 &",
-        "octo bg run 'unclosed",
-        "octo --help",
-        "octo bg --help",
-        "octo nosuchnoun",
-        "octo bg run",
-        "octo artifacts publish",
+        "echo octox bg list",
+        "octox bg list | jq .",
+        "octox bg list > out.json",
+        "octox bg list; rm -rf x",
+        "octox bg list && echo done",
+        "octox bg list &",
+        "(octox bg list)",
+        "octox bg list; ls",
+        "octox bg list\nls",
+        "true && octox bg list | jq .",
+        "octox bg list 2>&1 &",
+        "octox bg run 'unclosed",
+        "octox --help",
+        "octox bg --help",
+        "octox nosuchnoun",
+        "octox bg run",
+        "octox artifacts publish",
     ],
 )
 def test_anything_else_is_not(command):
-    """Its output would not be `octo`'s, or `octo` would refuse it: nothing
+    """Its output would not be `octox`'s, or `octox` would refuse it: nothing
     came of it for a card to draw."""
     assert octo_call.recognize(command) is None
 
 
 def test_the_args_are_what_octo_ran_with():
     got = octo_call.recognize(
-        "octo bg run pytest -q tests/x.py --description 'the suite'"
+        "octox bg run pytest -q tests/x.py --description 'the suite'"
     )
     assert got == {
         "noun": "bg",
@@ -112,24 +112,24 @@ def test_the_args_are_what_octo_ran_with():
         "args": {"command": ["pytest", "-q", "tests/x.py"], "description": "the suite"},
     }
     asked = octo_call.recognize(
-        "octo agents ask Weber 'Review the PR.' --file a.md --file b.md"
+        "octox agents ask Weber 'Review the PR.' --file a.md --file b.md"
     )
     assert asked is not None and asked["args"]["agent"] == "Weber"
     assert asked["args"]["request"] == "Review the PR."
     assert asked["args"]["file"] == ["a.md", "b.md"]
-    called = octo_call.recognize("""octo apps call Sapphire search_notes --json '{"q": "x"}'""")
+    called = octo_call.recognize("""octox apps call Sapphire search_notes --json '{"q": "x"}'""")
     assert called is not None
     assert (called["args"]["app"], called["args"]["tool"]) == ("Sapphire", "search_notes")
     # A flag left off is not in the args; one set false is not either.
-    listed = octo_call.recognize("octo artifacts list")
+    listed = octo_call.recognize("octox artifacts list")
     assert listed is not None and "everywhere" not in listed["args"]
 
 
 def test_reading_a_command_prints_nothing(capsys):
     """argparse writes to stderr when it refuses; recognising a command must
     not leak that into the server's own output."""
-    assert octo_call.recognize("octo bg run") is None
-    assert octo_call.recognize("octo --help") is None
+    assert octo_call.recognize("octox bg run") is None
+    assert octo_call.recognize("octox --help") is None
     out, err = capsys.readouterr()
     assert out == "" and err == ""
 
@@ -138,35 +138,35 @@ def test_reading_a_command_prints_nothing(capsys):
 
 
 def test_claudes_bash_command_is_the_command():
-    assert CLAUDE_CODE.shell_command("Bash", {"command": "octo bg list"}) == "octo bg list"
-    assert CLAUDE_CODE.shell_command("Read", {"command": "octo bg list"}) is None
+    assert CLAUDE_CODE.shell_command("Bash", {"command": "octox bg list"}) == "octox bg list"
+    assert CLAUDE_CODE.shell_command("Read", {"command": "octox bg list"}) is None
     assert CLAUDE_CODE.shell_command("Bash", {"command": 7}) is None
-    assert CLAUDE_CODE.shell_command("Bash", "octo bg list") is None
+    assert CLAUDE_CODE.shell_command("Bash", "octox bg list") is None
 
 
 @pytest.mark.parametrize(
     "wrapped",
     [
-        "/bin/bash -lc 'octo bg list'",
-        "bash -c 'octo bg list'",
-        "/usr/bin/zsh -lc 'octo bg list'",
-        "sh -c 'octo bg list'",
+        "/bin/bash -lc 'octox bg list'",
+        "bash -c 'octox bg list'",
+        "/usr/bin/zsh -lc 'octox bg list'",
+        "sh -c 'octox bg list'",
     ],
 )
 def test_codex_reports_the_script_inside_its_shell(wrapped):
-    assert CODEX.shell_command("Bash", {"command": wrapped}) == "octo bg list"
+    assert CODEX.shell_command("Bash", {"command": wrapped}) == "octox bg list"
 
 
 @pytest.mark.parametrize(
     "command",
-    ["octo bg list", "/bin/bash -x 'octo bg list'", "python -c 'octo bg list'", "/bin/bash -lc 'a' extra", "/bin/bash -lc 'x"],
+    ["octox bg list", "/bin/bash -x 'octox bg list'", "python -c 'octox bg list'", "/bin/bash -lc 'a' extra", "/bin/bash -lc 'x"],
 )
 def test_codex_reads_only_its_own_wrapper(command):
     assert CODEX.shell_command("Bash", {"command": command}) is None
 
 
 def test_a_codex_script_with_quotes_round_trips():
-    script = """octo agents ask Weber "It's done — check it" --file 'my notes.md'"""
+    script = """octox agents ask Weber "It's done — check it" --file 'my notes.md'"""
     wrapped = "/bin/bash -lc " + shlex.quote(script)
     got = octo_call.recognize(CODEX.shell_command("Bash", {"command": wrapped}))
     assert got is not None
@@ -175,7 +175,7 @@ def test_a_codex_script_with_quotes_round_trips():
 
 
 def test_a_live_event_is_read_by_its_own_profile():
-    event = SimpleNamespace(type="tool_use", tool_name="Bash", tool_input={"command": "octo bg list"})
+    event = SimpleNamespace(type="tool_use", tool_name="Bash", tool_input={"command": "octox bg list"})
     assert octo_call.of_event(CLAUDE_CODE, event)["noun"] == "bg"
     # Codex never reports an unwrapped command; its profile does not guess.
     assert octo_call.of_event(CODEX, event) is None
@@ -183,12 +183,12 @@ def test_a_live_event_is_read_by_its_own_profile():
 
 
 @pytest.mark.parametrize(
-    "command", ["octo bg list", "/bin/bash -lc 'octo bg list'"]
+    "command", ["octox bg list", "/bin/bash -lc 'octox bg list'"]
 )
 def test_a_stored_row_is_read_whichever_cli_wrote_it(command):
     assert octo_call.of_message("Bash", {"command": command})["verb"] == "list"
     assert octo_call.of_message("Bash", "not a dict") is None
-    assert octo_call.of_message("mcp__bg__run", {"command": "octo bg list"}) is None
+    assert octo_call.of_message("mcp__bg__run", {"command": "octox bg list"}) is None
 
 
 def test_every_profile_says_how_its_shell_calls_read():
@@ -223,10 +223,10 @@ async def _append(db, seq, role, type, **kw):
 
 async def test_a_row_read_back_carries_its_octo_call_and_nothing_is_stored(db):
     await _append(db, 0, "assistant", "tool_use", tool_name="Bash",
-                  tool_input={"command": "octo artifacts publish report.md --title R"},
+                  tool_input={"command": "octox artifacts publish report.md --title R"},
                   tool_use_id="t1")
     await _append(db, 1, "assistant", "tool_use", tool_name="Bash",
-                  tool_input={"command": "/bin/bash -lc 'octo apps open Sapphire'"},
+                  tool_input={"command": "/bin/bash -lc 'octox apps open Sapphire'"},
                   tool_use_id="t2")
     await _append(db, 2, "assistant", "tool_use", tool_name="Bash",
                   tool_input={"command": "pytest -q"}, tool_use_id="t3")
@@ -250,12 +250,12 @@ async def test_a_row_read_back_carries_its_octo_call_and_nothing_is_stored(db):
 
 def test_the_guide_has_a_section_for_each_capability_and_none_for_the_rest():
     markers = {
-        "bg": "octo bg run",
-        "schedule": "octo schedule create",
-        "delegate": "octo agents ask",
-        "ask": "octo ask \"<question>\"",
-        "artifacts": "octo artifacts publish",
-        "apps": "octo apps open",
+        "bg": "octox bg run",
+        "schedule": "octox schedule create",
+        "delegate": "octox agents ask",
+        "ask": "octox ask \"<question>\"",
+        "artifacts": "octox artifacts publish",
+        "apps": "octox apps open",
     }
     assert set(markers) == set(CAPABILITIES)
     full = render_octo_guide(CAPABILITIES)
@@ -267,10 +267,10 @@ def test_the_guide_has_a_section_for_each_capability_and_none_for_the_rest():
         others = [m for c, m in markers.items() if c != cap]
         assert not any(m in alone for m in others), cap
     none = render_octo_guide([])
-    assert "may read through `octo` but not act through it" in none
+    assert "may read through `octox` but not act through it" in none
     assert not any(m in none for m in markers.values())
     # Reads are always there.
-    assert "octo sessions list" in none and "octo ledger list" in none
+    assert "octox sessions list" in none and "octox ledger list" in none
 
 
 def test_the_guide_numbers_in_canonical_order_and_ignores_unknown_names():
@@ -298,21 +298,21 @@ def test_the_guide_names_no_mcp_tool_of_octopus_own():
 
 async def test_rewind_counts_octo_calls_by_what_they_do(db):
     calls = [
-        "octo bg run pytest -q --description suite",          # a bg task
-        "octo sessions list",                                  # a read
-        "octo ask 'Which?' --option 'a: x' --option 'b: y'",   # the conversation
-        "octo agents ask Weber 'Review it'",                   # the conversation
-        "octo delegations follow-up abc 'more'",               # the conversation
-        "octo schedule create --prompt p --every 1h",          # a change
-        "octo apps call Sapphire set_item --json '{}'",        # a change
-        "octo artifacts publish a.md",                         # a change
+        "octox bg run pytest -q --description suite",          # a bg task
+        "octox sessions list",                                  # a read
+        "octox ask 'Which?' --option 'a: x' --option 'b: y'",   # the conversation
+        "octox agents ask Weber 'Review it'",                   # the conversation
+        "octox delegations follow-up abc 'more'",               # the conversation
+        "octox schedule create --prompt p --every 1h",          # a change
+        "octox apps call Sapphire set_item --json '{}'",        # a change
+        "octox artifacts publish a.md",                         # a change
     ]
     seq = 0
     for i, command in enumerate(calls):
         await _append(db, seq, "assistant", "tool_use", tool_name="Bash",
                       tool_input={"command": command}, tool_use_id=f"t{i}")
         seq += 1
-    # Codex's shell output: an exit-code header ahead of `octo`'s JSON line.
+    # Codex's shell output: an exit-code header ahead of `octox`'s JSON line.
     await _append(db, seq, "tool", "tool_result", tool_use_id="t0",
                   content="Exit code: 0\nOutput:\n" + json.dumps({"id": "abc123def", "status": "running"}))
     await db.create_bg_task("abc123def", "s", "pytest -q", "suite", "/tmp", "2026-12-08T00:00:00+00:00")
@@ -321,7 +321,7 @@ async def test_rewind_counts_octo_calls_by_what_they_do(db):
     assert [t["task_id"] for t in summary["bg_tasks"]] == ["abc123def"]
     assert summary["bg_tasks"][0]["status"] == "running"
     labels = {o["label"] for o in summary["other_tools"]}
-    assert labels == {"octo schedule create calls", "octo apps call calls", "octo artifacts publish calls"}
+    assert labels == {"octox schedule create calls", "octox apps call calls", "octox artifacts publish calls"}
     assert summary["file_edits"] == []
 
 
@@ -341,7 +341,7 @@ def test_a_bg_task_id_is_read_from_either_eras_result(content, task_id):
     assert fh._parse_bg_task_id(content) == task_id
 
 
-# ------------------------------------------- `octo bg run`, quoted or not
+# ------------------------------------------- `octox bg run`, quoted or not
 
 
 @pytest.mark.parametrize(
@@ -356,7 +356,7 @@ def test_a_bg_task_id_is_read_from_either_eras_result(content, task_id):
 )
 def test_bg_run_takes_its_command_as_written(argv, command, description):
     """A command's own options are the command's: only `--description` and
-    `--session` are `octo`'s, wherever they stand, unless a `--` says
+    `--session` are `octox`'s, wherever they stand, unless a `--` says
     otherwise."""
     from server.octo.cli import parse_args
 
@@ -374,5 +374,34 @@ def test_bg_run_help_and_a_missing_command_are_still_refused(capsys):
 
 
 def test_an_unquoted_bg_run_is_recognised_as_octo_runs_it():
-    got = octo_call.recognize("octo bg run pytest -q tests/ --description suite")
+    got = octo_call.recognize("octox bg run pytest -q tests/ --description suite")
     assert got is not None and got["args"]["command"] == ["pytest", "-q", "tests/"]
+
+
+@pytest.mark.parametrize("command", ["octo bg list", "/opt/octopus/server/octo/bin/octo bg list"])
+def test_a_call_under_the_old_name_is_still_read(command):
+    """Transcripts keep the commands they ran before the rename (§8.9), and
+    their cards are recomputed on every read."""
+    got = octo_call.recognize(command)
+    assert got is not None and (got["noun"], got["verb"]) == ("bg", "list")
+
+
+@pytest.mark.parametrize("command", ["octoxx bg list", "xocto bg list", "octopus bg list"])
+def test_a_command_that_only_looks_like_it_is_not_a_call(command):
+    assert octo_call.recognize(command) is None
+
+
+def test_the_guide_says_what_octox_is_and_is_not():
+    """Weber read a vanished `mcp__*` tool as a lost capability, and "Octo"
+    as the agent of that name (§8.9): the guide's head answers both."""
+    guide = render_octo_guide([])
+    assert "the same one for every agent" in guide
+    assert "not the agent called Octo" in guide
+    assert "It replaces Octopus's own MCP" in guide
+    assert "the command once called `octo`" in guide
+    assert "never its database or files directly" in guide
+
+
+def test_the_guide_says_whose_clock_a_schedule_runs_on():
+    guide = render_octo_guide(["schedule"])
+    assert "Clock times are the person's own" in guide

@@ -1,10 +1,10 @@
-"""Real-CLI tests for `octo artifacts publish` (apps-in-the-conversation.md
+"""Real-CLI tests for `octox artifacts publish` (apps-in-the-conversation.md
 §6.3, octo-cli.md §8).
 
 The claim is that a *model*, having made something for the user to look at,
-publishes it — with nothing but the `octo` guide in its system prompt to go
+publishes it — with nothing but the `octox` guide in its system prompt to go
 on — and that what it publishes is the file it wrote, as the conversation's
-card will read it: the stored call's `octo` (the harness's reading of the shell
+card will read it: the stored call's `octox` (the harness's reading of the shell
 command) and the JSON object line the command printed, carrying the artifact
 and a link into the account's Artifacts app.
 
@@ -78,7 +78,7 @@ async def _turn(session_id: str, prompt: str) -> None:
 
 
 def _printed(content) -> dict | None:
-    """The JSON object `octo` printed, out of a shell tool's result — the
+    """The JSON object `octox` printed, out of a shell tool's result — the
     last line that is one, as the card reads it (`resultBody`,
     web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
     around it."""
@@ -98,7 +98,7 @@ def _printed(content) -> dict | None:
 
 
 async def _published(db, session_id: str) -> list[tuple[dict, dict]]:
-    """Every `octo artifacts publish` in this session that published, as
+    """Every `octox artifacts publish` in this session that published, as
     `(octo, answer)` — joined by tool_use_id, as the card reads it."""
     messages = await db.load_messages(session_id)
     calls = {
@@ -126,7 +126,7 @@ async def _check(db, session_id: str, wd: str, name: str) -> None:
             for m in await db.load_messages(session_id)
             if m.get("type") in ("tool_use", "tool_result")
         ]
-        raise AssertionError(f"the model never published with `octo artifacts publish`: {trail}")
+        raise AssertionError(f"the model never published with `octox artifacts publish`: {trail}")
     call, answer = answers[-1]
     assert os.path.basename(call["args"]["path"]) == name, call
     assert answer["artifact"]["name"] == name, answer

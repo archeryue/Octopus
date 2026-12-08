@@ -416,7 +416,7 @@ async def test_answer_question_sets_event_and_broadcasts(manager):
     question's long-poll (a connector's confirm waits on it), persists the
     chat entry, and broadcasts the question_answer WS event. The backend is
     not involved — questions flow entirely through the question state in
-    session_manager. (An `octo ask` question is answered as a turn instead:
+    session_manager. (An `octox ask` question is answered as a turn instead:
     tests/test_octo_questions.py.)"""
     from server.session_manager import PendingQuestion
 
@@ -469,16 +469,16 @@ async def test_wait_for_question_answer_unblocks_on_submit(manager):
         await manager.answer_question(session.id, "qid", [{"selected": ["Y"]}])
 
     asyncio.create_task(submit_after_delay())
-    answer = await manager.wait_for_question_answer(
+    waited = await manager.wait_for_question_answer(
         session.id, "qid", timeout=2.0
     )
-    assert answer == "Q: OK?\nA: Y"
+    assert (waited.state, waited.answer) == ("answered", "Q: OK?\nA: Y")
 
 
 @pytest.mark.asyncio
-async def test_wait_for_question_answer_returns_none_on_timeout(manager):
+async def test_wait_for_question_answer_is_pending_on_timeout(manager):
     """When the user takes too long for a single poll window, the
-    waiter returns None so the MCP server can re-poll."""
+    waiter says the question is still pending, so the caller polls again."""
     from server.session_manager import PendingQuestion
 
     session = await _new(manager,"Timeout")
@@ -487,10 +487,10 @@ async def test_wait_for_question_answer_returns_none_on_timeout(manager):
     )
     session._pending_question_events["qid"] = asyncio.Event()
 
-    answer = await manager.wait_for_question_answer(
+    waited = await manager.wait_for_question_answer(
         session.id, "qid", timeout=0.1
     )
-    assert answer is None
+    assert waited.state == "pending"
 
 
 @pytest.mark.asyncio
@@ -939,10 +939,10 @@ async def test_make_run_applies_agent_config(manager):
     # agent persona is appended ahead of the Octopus tools section
     ap = argv[argv.index("--append-system-prompt") + 1]
     assert "You are a pirate." in ap
-    assert "== Octopus: the `octo` command ==" in ap
+    assert "== Octopus: the `octox` command ==" in ap
     # The guide carries a section for the one capability, and none for the rest.
-    assert "Asking the user — `octo ask" in ap
-    assert "octo bg run" not in ap and "octo schedule create" not in ap
+    assert "Asking the user — `octox ask" in ap
+    assert "octox bg run" not in ap and "octox schedule create" not in ap
     # deny = always-on AskUserQuestion + agent deny; allow = agent allow
     dis = argv[argv.index("--disallowedTools") + 1]
     assert "AskUserQuestion" in dis and "Bash" in dis

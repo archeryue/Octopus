@@ -1,13 +1,13 @@
-# `octo` — one way in to Octopus's data
+# `octox` — one way in to Octopus's data
 
-> **Status:** in-progress — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octo` replaced the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octo`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** in-progress — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octox` replaced the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octox`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
 > internal data, read by agents, by Applications and by people. Today each
 > consumer gets there its own way. This plan puts one interface on the server
-> and one client, `octo`, in front of it. Step 1 — the interface layer for what
-> exists, and `octo` over it — is built; §7 is how.
+> and one client, `octox`, in front of it. Step 1 — the interface layer for what
+> exists, and `octox` over it — is built; §7 is how.
 
 ---
 
@@ -53,20 +53,20 @@ data still belongs to Octopus and is served by Octopus.
   OpenAPI schema and in the generated `contracts.ts`.
 - **Every check happens here**: who the caller is, what they may do, which
   account's rows they see. A client cannot widen it.
-- **`octo` is a thin client over it. It never opens a database.** The MCP
+- **`octox` is a thin client over it. It never opens a database.** The MCP
   namespaces become thin shells over the same routes; the SPA keeps its own
   routes where they serve UI only, and uses these where the data is shared.
 
 ### 2.2 Identity is the bearer
 
-What `octo` can see and do is decided entirely by the token it presents. The
+What `octox` can see and do is decided entirely by the token it presents. The
 commands do not know or care who is calling.
 
 | Caller | Bearer | Scope |
 |---|---|---|
 | A session's agent (and its sub-agents, and anything its shell runs) | The session's existing MCP bearer, `mcp_identity.mint(session_id, installation_id, user_id)` — signed, stateless, already carries the session and its owner | That session's account; actions attributed to that session |
 | An Application backend | Its app token, extended to carry the permissions its manifest declares (§2.3) | Those permissions, in its owner's account |
-| A person in a terminal | Their account's bearer (`octo login`, as the SPA's sign-in) | Their account |
+| A person in a terminal | Their account's bearer (`octox login`, as the SPA's sign-in) | Their account |
 
 The bearer reaches the process as `OCTO_TOKEN` and the base URL as
 `OCTO_API_BASE`. Inside a session these come from the same assembly that already
@@ -74,7 +74,7 @@ builds the MCP entries, and the base URL is the runtime's `callback_base` — th
 server as seen from wherever the session runs. That is already a designed
 direction of the Runtime interface
 ([`runtime-providers.md`](runtime-providers.md)
-§7), so `octo` works unchanged on the local
+§7), so `octox` works unchanged on the local
 box and inside a tenant's VM.
 
 ### 2.3 Permissions
@@ -100,9 +100,9 @@ agents:read  agents:ask  apps:data
 
 - **JSON by default**, `--human` for tables; stable field names; non-zero exit
   codes that mean something (`2` usage, `3` not found, `4` forbidden).
-- **Progressive help.** `octo --help` lists the nouns; `octo ledger --help` the
+- **Progressive help.** `octox --help` lists the nouns; `octox ledger --help` the
   verbs. A model asks for what it needs when it needs it, instead of every MCP
-  tool schema riding in every turn. A short skill text tells agents `octo` exists
+  tool schema riding in every turn. A short skill text tells agents `octox` exists
   and when to reach for it.
 - **Bounded output.** Lists are paged; long fields are spilled behind `--full` or a
   follow-up `show`. This is the Inline & Spill discipline from
@@ -113,33 +113,33 @@ agents:read  agents:ask  apps:data
 ### 2.5 Commands (first cut)
 
 ```
-octo whoami
-octo agents   list | show <agent>
-octo sessions list [--agent A] [--status S] | show <session> | read <session> [--tail N]
-octo ledger   list [--agent A] [--status S] [--origin O] | show <item> | note <item> <text>
-octo board    [--agent A]                       # the Ledger's current view
-octo schedule list | show | create | update | delete
-octo bg       run <command> [--description D] | list | show <task>
-octo ask      <agent> <request> [--files …]     # agent-to-agent, as mcp__ask_agent__ask
-octo ontology search <query> | get <entity> | put <entity> …
-octo apps     list | data get|put <key> …       # an Application's own store
-octo monitor  overview | turns | errors | …     # replaces reading octopus-metrics.db
-octo devices  | device show|exec|cp|forward|notify …   # machines the user connected
+octox whoami
+octox agents   list | show <agent>
+octox sessions list [--agent A] [--status S] | show <session> | read <session> [--tail N]
+octox ledger   list [--agent A] [--status S] [--origin O] | show <item> | note <item> <text>
+octox board    [--agent A]                       # the Ledger's current view
+octox schedule list | show | create | update | delete
+octox bg       run <command> [--description D] | list | show <task>
+octox ask      <agent> <request> [--files …]     # agent-to-agent, as mcp__ask_agent__ask
+octox ontology search <query> | get <entity> | put <entity> …
+octox apps     list | data get|put <key> …       # an Application's own store
+octox monitor  overview | turns | errors | …     # replaces reading octopus-metrics.db
+octox devices  | device show|exec|cp|forward|notify …   # machines the user connected
 ```
 
-The `device` verbs, and the `--device` option of `octo bg run`, are specified
+The `device` verbs, and the `--device` option of `octox bg run`, are specified
 in [`devices.md`](devices.md). Device control is part of this CLI, not a
 separate tool: the same interface layer, bearers and scopes, extended with
 per-device grants.
 
-`octo monitor` moves the reports of today's `octopus monitor` behind the
+`octox monitor` moves the reports of today's `octopus monitor` behind the
 interface layer, so even operational reads stop opening the database.
 
-### 2.6 `octo` and `octopus`
+### 2.6 `octox` and `octopus`
 
 - **`octopus`** (`server/cli.py`: `serve`, `handoff`, `pull`) runs and administers
   a server. It stays as it is.
-- **`octo`** is the everyday client for agents, Applications and people. It
+- **`octox`** is the everyday client for agents, Applications and people. It
   ships in the same Python package first, as a second console script.
 - It is designed to become a **single static binary** later. A copy in every
   tenant VM image costs a few MB and no interpreter
@@ -147,16 +147,16 @@ interface layer, so even operational reads stop opening the database.
   The interface is the contract, so the client's language can change without
   any consumer noticing.
 
-### 2.7 `octo` and MCP
+### 2.7 `octox` and MCP
 
 - **Data and actions — Ledger, sessions, Board, Ontology, schedules, apps:**
-  `octo` first. Any agent with a shell can use it — Claude, Codex, sub-agents,
+  `octox` first. Any agent with a shell can use it — Claude, Codex, sub-agents,
   scripts, an Application's `start.sh` — and it costs no per-turn tokens until
   used.
-- **Decided 2026-12-08: `octo` is the only internal interface** (§8). The
+- **Decided 2026-12-08: `octox` is the only internal interface** (§8). The
   turn machinery does not need a tool call to stay open. A bg result, an
   agent's reply and now a question's answer all come back as a new turn.
-  The cards in the conversation key on the `octo` call (§8.4). MCP stays
+  The cards in the conversation key on the `octox` call (§8.4). MCP stays
   only for the connectors, which are outside services.
 
 ---
@@ -165,18 +165,18 @@ interface layer, so even operational reads stop opening the database.
 
 1. **The interface layer for what exists.** `/api/v1` routes for sessions,
    agents, schedules, bg tasks and monitor reports, with scopes and tenant
-   checks; `octo` covering them; the session bearer and base URL injected into
+   checks; `octox` covering them; the session bearer and base URL injected into
    every turn's environment; the skill text.
-   *Done when* the nightly SRE check runs on `octo` alone, without opening a
+   *Done when* the nightly SRE check runs on `octox` alone, without opening a
    database.
 2. **The Ledger and AgentBoard**, built on this layer
    ([`ledger-and-agentboard.md`](ledger-and-agentboard.md)): `/api/v1/ledger`,
-   `octo ledger`, per-agent visibility across every v1 read, and the bundled
+   `octox ledger`, per-agent visibility across every v1 read, and the bundled
    AgentBoard app.
 3. **Application permissions**: manifest scopes, the confirm step, app tokens
    that carry scopes, `apps:data`. *Deferred* by Archer's call on 2026-12-08
    (§6).
-4. **`octo` replaces the Octopus MCP namespaces** (Archer's call on
+4. **`octox` replaces the Octopus MCP namespaces** (Archer's call on
    2026-12-08, superseding "re-pointed" and the measurement of §2.7).
    Designed in §8.
 5. **Static binary**, when a VM image wants it.
@@ -186,7 +186,7 @@ The Ontology routes that were step 5 went with the Router design (dropped
 2026-12-07; [`agent-router-and-channels.md`](agent-router-and-channels.md)).
 
 Every step keeps the direct path of a hand-made session unchanged. A session
-that never runs `octo` pays nothing for its existence beyond two environment
+that never runs `octox` pays nothing for its existence beyond two environment
 variables.
 
 ---
@@ -210,7 +210,7 @@ variables.
    `/api/v1` the moment its session is archived or deleted.
 2. ~~A separate surface or the existing routes tightened.~~ Settled in §7.1: a
    separate surface whose routes call the same functions the SPA's routes do.
-3. Which MCP namespaces, if any, retire in favour of `octo` (§2.7), by
+3. Which MCP namespaces, if any, retire in favour of `octox` (§2.7), by
    measurement — step 4.
 4. Rate limits per bearer kind, once Applications call it on a loop — step 3,
    with app tokens.
@@ -221,7 +221,7 @@ variables.
   Applications and users. Opening it to outside developers is a later product
   decision.
 - Language bindings beyond the CLI. An Application backend in any language can
-  call `octo` or the HTTP surface directly.
+  call `octox` or the HTTP surface directly.
 - Step 3, Application permissions (§2.3, §3). Archer's call on 2026-12-08:
   no Application needs Octopus's data from its backend yet. AgentBoard reads
   the Ledger from its page, signed in as the person viewing it. Taken up when
@@ -264,7 +264,7 @@ for a route that declares none.
 
 | Bearer | `kind` | Scopes |
 |---|---|---|
-| An account's (`octo login`) | `person` | all, `monitor:read` only for an admin |
+| An account's (`octox login`) | `person` | all, `monitor:read` only for an admin |
 | The install token, before any account exists | `operator` | all |
 | A session's MCP scope (`mcp_identity.mint`, no installation) | `session` | `sessions:read agents:read schedules:read bg:read`; `schedules:write` if its agent has the `schedule` tool, `bg:write` if it has `bg`; `monitor:read` if its owner is an admin (or before accounts) |
 
@@ -283,14 +283,14 @@ for a route that declares none.
 imported, so it starts in tens of milliseconds and runs on any Python 3.10+.
 
 - `OCTO_TOKEN` and `OCTO_API_BASE` win; otherwise `~/.config/octo/config.json`
-  (0600), written by `octo login` (username + password → an account bearer,
+  (0600), written by `octox login` (username + password → an account bearer,
   or `--token` read from a prompt for the pre-accounts install token).
 - JSON on stdout by default, `--human` for tables; errors as JSON on stderr.
   Exit codes: `0` ok, `1` server error, `2` usage, `3` not found, `4` not
   allowed (401/403), `5` server unreachable.
-- Help is progressive: `octo --help` lists the nouns, `octo <noun> --help` the
+- Help is progressive: `octox --help` lists the nouns, `octox <noun> --help` the
   verbs.
-- `octo health` asks any instance's unauthenticated `/health`, which is how a
+- `octox health` asks any instance's unauthenticated `/health`, which is how a
   check looks at another one (the mirror) without a token for it.
 
 It reaches a session two ways. `server/octo/bin/octo` is a shell shim that
@@ -298,7 +298,7 @@ runs the client with the install's own interpreter (`.venv/bin/python`, else
 `python3`); the agent environment (`child_env.agent_env`) puts that directory
 first on `PATH`, so every shell a turn or a bg task runs finds it, on a
 checkout, a systemd install and the Docker image alike. And `pyproject.toml`
-declares the `octo` console script for a person's own machine.
+declares the `octox` console script for a person's own machine.
 
 ### 7.4 Into every turn
 
@@ -307,10 +307,10 @@ scope bearer) and `OCTO_API_BASE` (`Runtime.callback_base`, the server as seen
 from where the session runs). `HarnessRun` lays it under the profile's own env
 for every turn on every backend, and `bg_tasks` gives it to every task, so a
 command a bg task runs is the same caller as its session. A session that never
-runs `octo` pays for two variables.
+runs `octox` pays for two variables.
 
-Both harness guides carry a short skill text: `octo` exists, what it reaches,
-`octo --help` to find the rest.
+Both harness guides carry a short skill text: `octox` exists, what it reaches,
+`octox --help` to find the rest.
 
 ### 7.5 Monitor, without opening a database
 
@@ -326,15 +326,15 @@ and adds what the nightly SRE check used to open SQLite and journald for:
   process itself saw since it started.
 - `server` — release, start time and uptime, passive and draining.
 
-*Done when* the nightly SRE check runs on `octo` alone: its reads are
-`octo monitor overview|events|samples|logs|server`, `octo schedule list` for
-`last_run_at`, and `octo health --base <mirror>` for the fallback.
+*Done when* the nightly SRE check runs on `octox` alone: its reads are
+`octox monitor overview|events|samples|logs|server`, `octox schedule list` for
+`last_run_at`, and `octox health --base <mirror>` for the fallback.
 
-Each read the check's prompt makes, and the `octo` that replaces it — run on
+Each read the check's prompt makes, and the `octox` that replaces it — run on
 2026-12-07 against a passive copy of the live data (the account's admin
 bearer), every one answering:
 
-| The check read | `octo` |
+| The check read | `octox` |
 |---|---|
 | `events` in the metrics DB, failures and 4xx by route | `monitor overview --window 24h`, `monitor events --failed --exclude-route '/mcp/*'` |
 | HTTP p50/p95/p99, long-polls excluded | `monitor report latency` |
@@ -351,11 +351,11 @@ before a restart is gone where journald kept it; `monitor server`'s
 
 ---
 
-## 8. Step 4: `octo` is the only internal interface
+## 8. Step 4: `octox` is the only internal interface
 
-Archer's call on 2026-12-08: **`octo` is the one way an agent reaches
+Archer's call on 2026-12-08: **`octox` is the one way an agent reaches
 Octopus.** The six Octopus MCP namespaces (`bg`, `schedule`, `ask_agent`,
-`ask`, `artifacts`, `apps`) retire, and each becomes `octo` verbs over
+`ask`, `artifacts`, `apps`) retire, and each becomes `octox` verbs over
 `/api/v1`. The measurement §2.7 left open is not needed. The connector
 namespaces (`github`, `gmail`, custom) stay MCP: they are outside services
 reached with an installation's credentials, not Octopus's own interface.
@@ -365,22 +365,22 @@ What this buys:
 - No tool schemas riding in every turn.
 - The same commands for Claude, Codex, a sub-agent, a bg task's script and a
   person in a terminal.
-- An agent finds the rest with `octo --help`.
+- An agent finds the rest with `octox --help`.
 
 ### 8.1 The commands
 
 | Was | Now |
 |---|---|
-| `mcp__bg__run/list/show/cancel` | `octo bg run/list/show/cancel` (built in step 1) |
-| `mcp__schedule__create/list/update/delete` | `octo schedule create/list/update/delete` (built in step 1) |
-| `mcp__ask_agent__ask(name=…)` / `(delegation_id=…)` | `octo agents ask <agent> "<request>" [--file …]` / `octo delegations follow-up <id> "<text>"` |
-| `mcp__ask_agent__cancel/answer/list` | `octo delegations cancel <id>`, `octo delegations answer <id> <choice>`, `octo delegations list` |
-| `mcp__ask__user` | `octo ask "<question>" --option "<label>: <description>" … [--multi] [--header …]`, repeatable for up to 4 questions |
-| `mcp__artifacts__publish/list` | `octo artifacts publish <path> [--title …]`, `octo artifacts list` |
-| `mcp__apps__list/open` | `octo apps list`, `octo apps open <app> [<target>] [--title …]` |
-| `mcp__apps__<app>__<tool>` | `octo apps tools <app>` (each tool's description and input schema), `octo apps call <app> <tool> --json '{…}'` |
+| `mcp__bg__run/list/show/cancel` | `octox bg run/list/show/cancel` (built in step 1) |
+| `mcp__schedule__create/list/update/delete` | `octox schedule create/list/update/delete` (built in step 1) |
+| `mcp__ask_agent__ask(name=…)` / `(delegation_id=…)` | `octox agents ask <agent> "<request>" [--file …]` / `octox delegations follow-up <id> "<text>"` |
+| `mcp__ask_agent__cancel/answer/list` | `octox delegations cancel <id>`, `octox delegations answer <id> <choice>`, `octox delegations list` |
+| `mcp__ask__user` | `octox ask "<question>" --option "<label>: <description>" … [--multi] [--header …]`, repeatable for up to 4 questions |
+| `mcp__artifacts__publish/list` | `octox artifacts publish <path> [--title …]`, `octox artifacts list` |
+| `mcp__apps__list/open` | `octox apps list`, `octox apps open <app> [<target>] [--title …]` |
+| `mcp__apps__<app>__<tool>` | `octox apps tools <app>` (each tool's description and input schema), `octox apps call <app> <tool> --json '{…}'` |
 
-Each prints JSON, as every `octo` command does. Where a tool's result fed a
+Each prints JSON, as every `octox` command does. Where a tool's result fed a
 card, the JSON is the same object the tool returned, so the card reads it
 unchanged (§8.4).
 
@@ -409,7 +409,7 @@ called, so behaviour does not change:
 **Scheduling stays with the agent.** A session writes schedules only for its
 own agent; that is already true of `/api/v1/schedules` (§7.2), and a test pins
 it. An agent that wants another agent to do something on a schedule asks it
-through A2A: `octo agents ask <agent> "every weekday at 9, …"`. The other
+through A2A: `octox agents ask <agent> "every weekday at 9, …"`. The other
 agent's session then schedules itself, under its own capability and its own
 judgment.
 
@@ -425,7 +425,7 @@ can do", where the built-in tool checkboxes are today.
 `mcp__ask__user` blocked its tool call until the person answered, for up to
 the session's auto-answer timeout (30 min). A shell command cannot do that
 the same way on both CLIs: each CLI caps a command's runtime differently, and
-a model sets its own timeouts. So `octo ask` returns at once with the
+a model sets its own timeouts. So `octox ask` returns at once with the
 question's id. The answer arrives the way a bg result and an agent's reply
 already do: Octopus starts a new turn, `[user-answer question=<id>] …`,
 through `start_message`.
@@ -434,7 +434,7 @@ through `start_message`.
   auto-answer timeout are unchanged. The auto-answer injects the same "act
   autonomously" text it returns today, as that turn.
 - In a delegated child, a question still goes to the parent as
-  `[agent-question …]`. The parent answers with `octo delegations answer`.
+  `[agent-question …]`. The parent answers with `octox delegations answer`.
 - The harness guide says it plainly: ask, then end your turn; the answer
   comes back as the next one.
 
@@ -448,8 +448,8 @@ outside `server/harness/` branches on a backend:
 - `RuntimeProfile.shell_command(event)` gives the command string of a shell
   tool call. For Claude that is `Bash`'s `input.command`. For Codex it is a
   `command_execution`'s command, with its `bash -c` wrapper unwrapped.
-- A shared parser, `harness/octo_call.py`, recognises an `octo` invocation:
-  the command's first word is `octo`, optionally after `cd <dir> &&`. It
+- A shared parser, `harness/octo_call.py`, recognises an `octox` invocation:
+  the command's first word is `octox`, optionally after `cd <dir> &&`. It
   attaches `octo: {noun, verb, args}` to the tool-use frame and to the
   stored row.
 - The UI keys each card on `(noun, verb)` and reads its result from the
@@ -460,8 +460,8 @@ outside `server/harness/` branches on a backend:
 ### 8.5 The prompt
 
 Both harness guides drop their per-tool sections and the MCP entries for the
-six namespaces. What replaces them is the `octo` skill text: one line per
-capability the agent has, plus `octo <noun> --help` for the rest. The agent
+six namespaces. What replaces them is the `octox` skill text: one line per
+capability the agent has, plus `octox <noun> --help` for the rest. The agent
 sees only what its capabilities allow.
 
 The per-turn input tokens are measured once, before and after, on both CLIs,
@@ -471,14 +471,14 @@ Measured 2026-12-08: one trivial turn ("Reply with exactly: OK"), every
 built-in on, twice per CLI, input tokens as each CLI reported them on its
 result event (cache reads and writes included):
 
-| | Six MCP namespaces (`9ede587`) | `octo` | Change |
+| | Six MCP namespaces (`9ede587`) | `octox` | Change |
 |---|---|---|---|
 | Claude Code | 21,559 / 21,565 | 20,429 / 20,427 | −1,134 (−5.3%) |
 | Codex | 15,437 / 15,435 | 15,899 / 15,913 | +470 (+3.0%) |
 
 Claude Code loses the six namespaces' tool schemas. Codex did not count them
 against the turn before (its `developer_instructions` were the whole cost), and
-the `octo` guide is longer than the per-tool text it replaces (6,963 characters
+the `octox` guide is longer than the per-tool text it replaces (6,963 characters
 against 5,227), because the commands' shape is now said in prose rather than a
 schema. An agent with fewer capabilities pays less on both, since the guide
 has a section per capability and nothing for the rest.
@@ -512,14 +512,14 @@ has a section per capability and nothing for the rest.
   - the capability → scope grants;
   - a session that cannot write another agent's schedules;
   - the capabilities migration;
-  - every new `octo` verb;
+  - every new `octox` verb;
   - `octo_call` on both profiles' shell events;
   - the answer-as-a-turn path;
   - the removed routes answering 404;
   - a structural test that no module outside `server/mcp_servers/connectors/`
     serves an Octopus namespace.
 - Real-CLI, on both CLIs: the existing per-namespace cases rewritten to the
-  `octo` verbs:
+  `octox` verbs:
   - bg;
   - scheduling itself;
   - a delegation chain (including a parent scheduling through A2A);
@@ -528,7 +528,7 @@ has a section per capability and nothing for the rest.
   - publishing an artifact;
   - a question answered through the form.
 - e2e: the `@llm` bucket's bg, AskUserQuestion, delegation, schedule,
-  artifacts and app-tool specs, against the cards drawn from `octo` calls.
+  artifacts and app-tool specs, against the cards drawn from `octox` calls.
 
 ### 8.8 As built (2026-12-08)
 
@@ -543,25 +543,25 @@ testing it:
   (`migrate:agents_capabilities`), after delivering any built-in backfill
   still pending, so an install that skipped releases converts what its agents
   would have had. A blob that does not decode converts to no capabilities.
-- **`octo` on a message is worked out, not stored.** `octo_call.recognize`
-  reads a command with `octo`'s own parser, so a command is recognised exactly
-  when `octo` would run it the same way. What counts is the script's **last**
+- **`message.octo` is worked out, not stored.** `octo_call.recognize`
+  reads a command with `octox`'s own parser, so a command is recognised exactly
+  when `octox` would run it the same way. What counts is the script's **last**
   command: Codex batches a turn's work into one script (read its memory, write
-  a file, `octo artifacts publish` it), and a card reads the last JSON line of
-  the result, which is `octo`'s whatever ran before. In the call, `VAR=value`
+  a file, `octox artifacts publish` it), and a card reads the last JSON line of
+  the result, which is `octox`'s whatever ran before. In the call, `VAR=value`
   and a trailing `2>&1` are allowed; after it, only a `;` or a line end. A
   pipe or redirect on it, a command after it, a background `&` or a subshell
   around it are not recognised, since the output would no longer end with
-  `octo`'s. The script is read from its last line backwards until it lexes, so
+  `octox`'s. The script is read from its last line backwards until it lexes, so
   an apostrophe in a heredoc earlier on cannot hide the call. The first rule —
-  a lone `octo` call only — drew no card for about one Codex turn in four, which
+  a lone `octox` call only — drew no card for about one Codex turn in four, which
   the real-CLI schedule, delegation and artifacts tests caught; under this one
   they passed 12 runs of 12. The
   call's own output. The live frame carries it from the run's profile; every
   stored row gets it on read, from whichever profile reads the row as its own
   shell call (a session can change CLIs). The history schema is unchanged and
   every transcript, older ones included, gets the same answer each time.
-- **`octo bg run` takes a command as written.** `octo bg run pytest -q
+- **`octox bg run` takes a command as written.** `octox bg run pytest -q
   --description suite` runs `pytest -q`: `--description` and `--session` are
   lifted out wherever they stand and every other word is the command's
   (`cli.prepare_argv`, which the recogniser uses too).
@@ -569,19 +569,19 @@ testing it:
   [`schedule-tool.md`](schedule-tool.md) §5 has it; `--new-session-each-fire`
   opts out. A person or the operator gets a fresh session per fire unless they
   name one.
-- **`octo ask` takes up to four questions** — `--question` starts the next,
+- **`octox ask` takes up to four questions** — `--question` starts the next,
   and the `--option`, `--header` and `--multi` after it are its own — and
   refuses fewer than two options before anything reaches the person.
 - **The `[user-answer question=<id>]` turn is hidden in the conversation,**
   like the other injected turns; the person sees their answer on the form's
   own row.
 - **A delegation waits for its child's question.** A child that ends its turn
-  with an `octo ask` question pending is not finished: the question reaches
+  with an `octox ask` question pending is not finished: the question reaches
   the parent as `[agent-question:…]`, and the delegation completes with the
   turn the answer starts. A question waited on inside a call (a connector's
   confirm) still lets the parent's answer unblock the child at once.
-- **`octo` needs the shell.** An agent whose tool policy denies its CLI's
-  shell tool (`tool_deny: Bash`) cannot run `octo`, so it reads and does
+- **`octox` needs the shell.** An agent whose tool policy denies its CLI's
+  shell tool (`tool_deny: Bash`) cannot run `octox`, so it reads and does
   nothing through it, whatever its capabilities say — the same as denying
   an MCP tool used to do to that tool.
 - **An agentless session can act on nothing.** Every live session has an
@@ -591,8 +591,56 @@ testing it:
   the asked agent's session, but its `parent_session_id` named the asking
   session even when that was a private agent's. Sessions and Ledger items now
   show a parent or fork source only to a caller who may read it.
+- **A question ends explicitly.** A connector's Confirm is withdrawn when the
+  turn that asked ends (and on interrupt, archive, delete): its form leaves the
+  page with a `question_withdrawn` note, its waiter is told `410` at once, and a
+  late answer finds nothing to confirm. An `octox ask` question is the one that
+  outlives its turn — and the Ledger, which zeroed `questions_pending` at every
+  idle, now counts endings instead, so AgentBoard shows an agent waiting on its
+  person as needing them (ledger-and-agentboard.md §11).
 - **The suite no longer hangs on a failed test.** A test that failed before
   closing its database left aiosqlite's non-daemon worker thread running, and
   the process never exited after printing its summary (`tests/conftest.py`,
   `pytest_sessionfinish`).
 
+
+### 8.9 The command is called `octox` (2026-12-08)
+
+The command was `octo` until the day §8 shipped. Two things went wrong with
+that name on the first day, both in the same conversation with the agent
+Weber:
+
+- **It is also an agent's name.** The account's operations agent is called
+  Octo, and the people who use it are used to that name, so the name to change
+  was the command's. Told "you can create the schedule with Octo", Weber
+  took Octo to mean the agent and answered that it could no longer reach it.
+- **A long conversation saw its tools vanish and nothing take their place.**
+  Weber's session had used `mcp__schedule__*` and the rest for months. After
+  the release its CLI reported those servers removed, and it concluded it had
+  lost the capabilities — while every turn's guide named `octo`. It then read
+  the schedules out of Octopus's database to check they survived.
+
+So:
+
+- **`octox` is the command's name**: the console script
+  (`pyproject.toml`), the shim on every agent PATH (`server/octo/bin/octox`),
+  `prog`, `User-Agent`, the guide, every route's help and docstring, the docs.
+  The Python package (`server/octo/`), `message.octo`, `octo_call`,
+  `octo_guide`, `octo_env` and `OCTO_TOKEN` / `OCTO_API_BASE` keep their names:
+  nobody types them, and renaming them would move nothing a model or a person
+  reads.
+- **The old name is still read.** `octo_call.COMMAND_NAMES` holds both, so a
+  transcript's `octo …` calls keep their cards; nothing runs `octo` any more.
+  `octox login` saved its token in `$XDG_CONFIG_HOME/octo/`; the first read
+  moves it to `octox/`, and `logout` removes either.
+- **The guide says what `octox` is not.** Its head now says `octox` is the
+  Octopus command line, the same for every agent, not an agent and not the
+  agent called Octo; that it replaces Octopus's own MCP tools (described, never named — the
+  guide names no tool the model could try) and the old `octo`;
+  and that Octopus is learned and changed through it, never through its
+  database or files.
+- **Agents are told.** A change to how every agent works is announced to each
+  of them once it is live, through `octox agents ask`, and each keeps what it
+  needs in its own memory. That, not a notice stitched into old sessions,
+  is what reaches a conversation months long: an agent consults its own
+  memory whatever conversation it is in.

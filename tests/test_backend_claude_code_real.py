@@ -168,7 +168,7 @@ async def test_real_tool_use_then_tool_result():
 #
 # Under the VM0-shape backend (--dangerously-skip-permissions + the
 # built-in AUQ disabled via --disallowedTools), AUQ no longer flows
-# through the CLI control protocol. The model asks with `octo ask`
+# through the CLI control protocol. The model asks with `octox ask`
 # instead (octo-cli.md §8), which calls `/api/v1/questions` on the
 # Octopus FastAPI process; the answer comes back as a new turn. That
 # round-trip, with a real model, is `tests/test_octo_actions_real.py`;

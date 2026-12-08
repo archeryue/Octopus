@@ -337,6 +337,7 @@ class DatabaseBase:
         "notifiers",
         "ledger_items",
         "ledger_events",
+        "preferences",
     )
 
     # Deliberately NOT owned: `connector_oauth_clients` and `custom_connectors`
@@ -703,7 +704,7 @@ class DatabaseBase:
     async def _migrate_capabilities(self) -> None:
         """`agents.capabilities` is filled from `agents.mcp_servers`, once.
 
-        The six built-in MCP namespaces an agent listed are now `octo`
+        The six built-in MCP namespaces an agent listed are now `octox`
         capabilities (octo-cli.md §8.2): `ask_agent` is `delegate`, the rest
         keep their names, and a name with nothing behind it (`viewer`,
         `research`) is dropped. A database made after this release has the

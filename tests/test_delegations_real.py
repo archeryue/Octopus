@@ -15,9 +15,9 @@ agent in the chain.
 
 A real FastAPI **is** served for each test, on an ephemeral port that
 `settings.port` is pointed at, carrying `/api/v1`: an agent delegates,
-asks and schedules with `octo` in its shell (`octo agents ask`, `octo
-ask`, `octo schedule create`), which calls those routes at
-`OCTO_API_BASE`. Without it every `octo` call fails "server unreachable",
+asks and schedules with `octox` in its shell (`octox agents ask`, `octox
+ask`, `octox schedule create`), which calls those routes at
+`OCTO_API_BASE`. Without it every `octox` call fails "server unreachable",
 which reads like the model declining to do what it was asked. The routes
 take the session manager as a dependency, overridden with this test's own,
 and the v1 delegations module's `delegation_manager` is re-pointed at this
@@ -129,7 +129,7 @@ async def _bootstrap(tmp_path, monkeypatch):
 
 
 async def _octo_calls(db, session_id: str) -> list[tuple[str, str | None]]:
-    """The `octo` calls a session's turns made, as the harness read its shell
+    """The `octox` calls a session's turns made, as the harness read its shell
     calls — the same `message.octo` the conversation's cards key on."""
     return [
         (m["octo"]["noun"], m["octo"]["verb"])
@@ -224,13 +224,13 @@ async def test_real_two_hop_claude_to_claude(tmp_path, monkeypatch):
 @pytest.mark.real_claude
 @pytest.mark.asyncio
 async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
-    """A child's `octo ask` question bubbles up to the parent's session as an
+    """A child's `octox ask` question bubbles up to the parent's session as an
     injected ``[agent-question:…]`` turn; the parent's answer (the
-    `octo delegations answer` path) reaches the child as a
+    `octox delegations answer` path) reaches the child as a
     ``[user-answer question=…]`` turn, and what the child does with it comes
     back as the delegation's ``[agent-reply:…]``.
 
-    `octo ask` returns at once and the child ends its turn, so the delegation
+    `octox ask` returns at once and the child ends its turn, so the delegation
     must stay open across that turn — the answer-as-turn deferral."""
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
@@ -258,7 +258,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
                 "I need a one-line status banner for our CLI and the colour "
                 "is a product decision I can't make for you. Before writing "
                 "anything, run exactly this command once:\n"
-                "octo ask \"Which color do you prefer?\" --option \"red: warm\" "
+                "octox ask \"Which color do you prefer?\" --option \"red: warm\" "
                 "--option \"blue: cool\"\n"
                 "Then end your turn and wait. When the answer arrives, reply "
                 "with just the chosen colour word, in lower case, and nothing "
@@ -277,12 +277,12 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
             )
         assert f"delegation={rec.delegation_id}" in first_prompt
         assert "question_id=" in first_prompt
-        assert "octo delegations answer" in first_prompt
+        assert "octox delegations answer" in first_prompt
         assert ("ask", None) in await _octo_calls(db, rec.delegation_id)
         # Still running: the child's turn ended on a question it waits on.
         assert dm.get_delegation(rec.delegation_id).state == "running"
 
-        # Answer as the parent would, with `octo delegations answer`.
+        # Answer as the parent would, with `octox delegations answer`.
         await dm.answer_pending_question(rec.delegation_id, "red", user_id=None)
 
         def _replied() -> bool:
@@ -380,7 +380,7 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
             request=(
                 "STRICT INSTRUCTION — two steps, no commentary:\n"
                 "Step 1: run exactly this command in your shell:\n"
-                "octo agents ask Pete \"Reply with exactly the 5 characters "
+                "octox agents ask Pete \"Reply with exactly the 5 characters "
                 "HOP-7 and nothing else. No prose.\"\n"
                 "Do not write any prose before running it, then end your turn.\n"
                 "Step 2: when the [agent-reply:Pete ...] follow-up "
@@ -394,7 +394,7 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
         # Allow generous time but cap so a runaway model doesn't park
         # the test indefinitely.
         #
-        # Vera injects into Octo more than once, by design: `octo agents ask`
+        # Vera injects into Octo more than once, by design: `octox agents ask`
         # is asynchronous, so her FIRST turn ends as soon as she's started Pete
         # ("Delegation started to Pete … awaiting their reply") and the token
         # can only appear in a LATER turn — the one she takes after Pete's
@@ -433,7 +433,7 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
         assert all(
             prompt.startswith("[agent-reply:Vera ") for _, prompt in captured
         ), [p[:120] for _, p in captured]
-        # And Vera reached Pete with `octo agents ask`, read as such.
+        # And Vera reached Pete with `octox agents ask`, read as such.
         vera_sid = next(r.delegation_id for r in dm._records.values() if r.target_agent_name == "Vera")
         assert ("agents", "ask") in await _octo_calls(db, vera_sid)
     finally:
@@ -456,8 +456,8 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
 async def test_real_an_agent_has_another_schedule_itself_through_a2a(tmp_path, monkeypatch, backend):
     """A schedule is always its own agent's (octo-cli.md §8.2): to have
     another agent run something on a schedule, an agent asks it. Octo, a real
-    turn, asks Vera with `octo agents ask`; Vera, a real turn, sets the
-    schedule with `octo schedule create`; it is Vera's, not Octo's. And Octo
+    turn, asks Vera with `octox agents ask`; Vera, a real turn, sets the
+    schedule with `octox schedule create`; it is Vera's, not Octo's. And Octo
     cannot set one for Vera itself."""
     db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
@@ -481,8 +481,8 @@ async def test_real_an_agent_has_another_schedule_itself_through_a2a(tmp_path, m
 
         async for _event in mgr.send_message(
             asker_sess.id,
-            "Ask the agent Vera, with exactly one `octo agents ask` command, to "
-            "set herself a recurring schedule with `octo schedule create` that "
+            "Ask the agent Vera, with exactly one `octox agents ask` command, to "
+            "set herself a recurring schedule with `octox schedule create` that "
             "runs every 2 hours with the task 'summarise the open issues', and "
             "to reply DONE once it is set. Don't try to create the schedule "
             "yourself. Once you've asked, end your turn.",

@@ -150,7 +150,7 @@ class RuntimeProfile:
 
     backend: str                 # "claude-code" | "codex" (matches the persisted field)
     binary: str                  # "claude" | "codex"
-    # What the `octo` guide's background-task section adds for this CLI: how
+    # What the `octox` guide's background-task section adds for this CLI: how
     # its own shell tool treats a long command (octo_guide.py). "" for nothing.
     shell_note: str
     credential_style: str        # "env_secret" | "home_dir"

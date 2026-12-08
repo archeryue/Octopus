@@ -39,13 +39,13 @@ CREATE TABLE IF NOT EXISTS agents (
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
     capabilities TEXT NOT NULL DEFAULT '["bg","schedule","delegate","ask","artifacts","apps"]',
                                             -- JSON array: what this agent may do through
-                                            -- `octo` (server/capabilities.py).
+                                            -- `octox` (server/capabilities.py).
     mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","schedule","apps","artifacts"]',
                                             -- Legacy, read and written by nothing: the
                                             -- built-in MCP list `capabilities` replaced.
                                             -- Kept because migrations only add
                                             -- (deploy-pipeline.md §4): the release before
-                                            -- `octo` reads it, and must still start on this
+                                            -- `octox` reads it, and must still start on this
                                             -- database after a rollback.
     tool_allow TEXT NOT NULL DEFAULT '',    -- newline-separated tool/MCP names; empty = allow all
     tool_deny  TEXT NOT NULL DEFAULT '',    -- newline-separated; deny takes precedence over allow
@@ -271,7 +271,7 @@ CREATE TABLE IF NOT EXISTS connector_installation_secrets (
 -- AGENT-scoped enablement (connectors.md revision 2026-05-20 + agent-refactor
 -- §5.5): a row means "this agent has this installation turned on". The
 -- MCP set for a turn is exactly its enabled connectors (Octopus's own
--- features are `octo`, octo-cli.md §8). Cascades on both sides — deleting an agent or an
+-- features are `octox`, octo-cli.md §8). Cascades on both sides — deleting an agent or an
 -- installation drops the link.
 CREATE TABLE IF NOT EXISTS agent_connectors (
     agent_id TEXT NOT NULL,
@@ -340,7 +340,7 @@ CREATE TABLE IF NOT EXISTS notifiers (
     created_at TEXT NOT NULL
 );
 
--- Cross-turn background tasks. The model runs `octo bg run <cmd>`
+-- Cross-turn background tasks. The model runs `octox bg run <cmd>`
 -- (/api/v1/bg); we persist a row here, spawn the subprocess, and on
 -- completion synthesize a follow-up user message in the session so the
 -- model is told "your bg task finished, here's the result" in its next
@@ -594,4 +594,20 @@ CREATE TABLE IF NOT EXISTS ledger_events (
     ref TEXT                               -- a related id: bg task, child session, question
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_events_session ON ledger_events(session_id, id);
+
+-- ---------------------------------------------------------------------------
+-- A person's preferences (docs/plans/schedule-tool.md §10). One row per
+-- account; before accounts, the install's one row (`user_id IS NULL`), which
+-- the first account adopts like every other owned row. `timezone` is the IANA
+-- zone the person's browser reports, so a schedule an agent sets without
+-- naming one fires on the person's clock rather than the server's.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS preferences (
+    user_id TEXT,
+    timezone TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS preferences_owner_unique
+  ON preferences(COALESCE(user_id, ''));
 """

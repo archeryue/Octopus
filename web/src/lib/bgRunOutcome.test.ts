@@ -22,7 +22,7 @@ describe("bgRunOutcome", () => {
     ).toEqual({ kind: "started", taskId: "07839cf0a080" });
   });
 
-  it("reads the task `octo bg run` printed, and says octo's refusal", () => {
+  it("reads the task `octox bg run` printed, and says octox's refusal", () => {
     const task = { id: "9f3e2a1b0c4d", status: "running", command: "pytest -q" };
     expect(bgRunOutcome(result(JSON.stringify(task)))).toEqual({ kind: "started", taskId: "9f3e2a1b0c4d" });
     const refused = 'Exit code 4\n{"error": {"status": 403, "message": "This agent may not start background tasks"}}';

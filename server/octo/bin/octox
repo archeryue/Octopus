@@ -1,8 +1,8 @@
 #!/bin/sh
-# octo — the Octopus client (docs/plans/octo-cli.md §7.3).
+# octox — the Octopus client (docs/plans/octo-cli.md §7.3).
 #
 # The agent environment puts this directory first on PATH
-# (server/child_env.py), so every shell a session runs finds `octo` on a
+# (server/child_env.py), so every shell a session runs finds `octox` on a
 # checkout, a systemd install and the Docker image alike. It runs the client
 # with the install's own interpreter when there is one, else any python3: the
 # client is standard library only.

@@ -145,7 +145,7 @@ describe("AgentFormPage", () => {
     });
   });
 
-  it("creates an Agent that can do everything through octo unless switched off", async () => {
+  it("creates an Agent that can do everything through octox unless switched off", async () => {
     fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
       init?.method === "POST"
         ? new Response(JSON.stringify(agent({ id: "ag2", name: "n", is_system: false })), {
@@ -193,6 +193,50 @@ describe("AgentFormPage", () => {
       expect(call).toBeTruthy();
       expect(JSON.parse(String((call![1] as RequestInit).body)).capabilities).toEqual(["bg", "ask", "apps"]);
     });
+  });
+
+  it("stays on the form when it was reopened for the same agent before the save answered", async () => {
+    // e2e agents.spec: save, then the account menu's "Agent settings" at once.
+    // Same page, same agent — but a new visit, which a late save must not end.
+    const existing = agent({ id: "ag9", name: "Vera", is_system: false, system_prompt: "first" });
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementation((_url: unknown, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))
+    );
+    mount("ag9", [existing]);
+    fireEvent.change(screen.getByLabelText(/System prompt/), { target: { value: "second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    await waitFor(() => expect(answer).toBeTypeOf("function"));
+
+    act(() => useSessionStore.getState().openAgentForm("ag9"));
+    await act(async () =>
+      answer(
+        new Response(JSON.stringify({ ...existing, system_prompt: "second" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    );
+
+    await waitFor(() =>
+      expect(useSessionStore.getState().agents.find((a) => a.id === "ag9")?.system_prompt).toBe("second")
+    );
+    expect(useSessionStore.getState().mainView).toBe("agent-form");
+    expect((screen.getByLabelText(/System prompt/) as HTMLTextAreaElement).value).toBe("second");
+  });
+
+  it("still returns to the chat when nobody reopened the form", async () => {
+    const existing = agent({ id: "ag9", name: "Vera", is_system: false });
+    fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? new Response(JSON.stringify(existing), { status: 200, headers: { "Content-Type": "application/json" } })
+        : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    mount("ag9", [existing]);
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    await waitFor(() => expect(useSessionStore.getState().mainView).toBe("chat"));
   });
 
   it("seeds the form when editing and PATCHes on save", async () => {

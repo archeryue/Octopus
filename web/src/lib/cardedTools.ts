@@ -45,7 +45,7 @@ export function cardedResultIds(messages: readonly Message[]): ReadonlySet<strin
   return ids;
 }
 
-/** The turn that hands the person's answer to `octo ask` to the agent
+/** The turn that hands the person's answer to `octox ask` to the agent
  *  (`[user-answer question=<id>]`, octo-cli.md §8.3). The answer itself is
  *  already in the transcript, as the person's own bubble under the question,
  *  so this one would only say it twice. */

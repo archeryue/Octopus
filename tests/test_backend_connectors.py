@@ -74,7 +74,7 @@ def test_claude_merges_connector_mcp_entry():
     assert scope.session_id == "s1"
     assert scope.installation_id == inst.id, "the call must know WHICH account"
 
-    # And nothing else: Octopus's own features are `octo`, not MCP
+    # And nothing else: Octopus's own features are `octox`, not MCP
     # (octo-cli.md §8).
     assert set(cfg) == {key}
 
@@ -94,7 +94,7 @@ def test_claude_no_connectors_unchanged():
     run = get_harness("claude-code").create_run(RunConfig(session_id="s1"))
     argv, _ = run.build_argv("hi", "/tmp", None)
     cfg = json.loads(_arg_after(argv, "--mcp-config"))["mcpServers"]
-    # No connectors, no MCP servers: Octopus's own features are `octo`
+    # No connectors, no MCP servers: Octopus's own features are `octox`
     # commands (octo-cli.md §8), and `--strict-mcp-config` keeps the user's
     # own MCP config out of the turn.
     assert cfg == {}

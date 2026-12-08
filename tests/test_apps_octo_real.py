@@ -1,11 +1,11 @@
-"""Real-CLI tests for `octo apps open` (apps-in-the-conversation.md §9,
+"""Real-CLI tests for `octox apps open` (apps-in-the-conversation.md §9,
 octo-cli.md §8).
 
 The claim is that a *model* can turn "show me my note on X in Sapphire" into a
 link the conversation can draw: find the app, read the pages its
-`octopus.json` declares, fill the placeholder, and run `octo apps open` — with
-nothing but the `octo` guide in its system prompt and `octo --help` to go on.
-What is asserted is what the card keys on: the stored call's `octo` (the
+`octopus.json` declares, fill the placeholder, and run `octox apps open` — with
+nothing but the `octox` guide in its system prompt and `octox --help` to go on.
+What is asserted is what the card keys on: the stored call's `octox` (the
 harness's reading of the shell command) and the JSON object line the command
 printed into its tool_result.
 
@@ -97,7 +97,7 @@ async def _turn(session_id: str, prompt: str) -> None:
 
 
 def _printed(content) -> dict | None:
-    """The JSON object `octo` printed, out of a shell tool's result — the
+    """The JSON object `octox` printed, out of a shell tool's result — the
     last line that is one, as the card reads it (`resultBody`,
     web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
     around it."""
@@ -117,7 +117,7 @@ def _printed(content) -> dict | None:
 
 
 async def _opened_links(db, session_id: str) -> list[tuple[dict, dict]]:
-    """Every `octo apps open` in this session, as `(octo, link)`: the call the
+    """Every `octox apps open` in this session, as `(octo, link)`: the call the
     harness recognised, and the link its output carries — what the card
     draws, joined by tool_use_id."""
     messages = await db.load_messages(session_id)
@@ -139,7 +139,7 @@ async def _opened_links(db, session_id: str) -> list[tuple[dict, dict]]:
 
 
 def _check(opened: list[tuple[dict, dict]], path: str) -> None:
-    assert opened, "the model never opened a link with `octo apps open`"
+    assert opened, "the model never opened a link with `octox apps open`"
     call, link = opened[-1]
     assert call["args"]["app"].lower() in ("sapphire", "sapph1"), call
     assert unquote(call["args"].get("target", "")) == f"#/note/{path}", call

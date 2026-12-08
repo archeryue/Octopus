@@ -23,6 +23,7 @@ import { SidebarManage } from "./components/SidebarManage";
 import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
+import { reportTimezone } from "./lib/reportTimezone";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useSessionStore } from "./stores/sessionStore";
 
@@ -49,6 +50,7 @@ function AuthenticatedApp() {
   const token = useSessionStore((s) => s.token);
   useEffect(() => {
     void loadIdentity();
+    void reportTimezone();
   }, [token]);
   // And whenever the tab comes back to the foreground. A phone that was asleep
   // during a server restart returns to a page whose token may have lapsed;
@@ -56,7 +58,9 @@ function AuthenticatedApp() {
   // drops a 401'd token) instead of a stuck, dataless main view.
   useEffect(() => {
     const recheck = () => {
-      if (document.visibilityState === "visible") void loadIdentity();
+      if (document.visibilityState !== "visible") return;
+      void loadIdentity();
+      void reportTimezone();
     };
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);

@@ -249,9 +249,9 @@ export function AgentDelegationEventCard({
           {event.kind === "question" && expanded && (
             <div className="mt-2 ml-6 text-[11px] italic text-muted-foreground">
               The other agent is waiting. This agent answers it with{" "}
-              <code>octo delegations answer</code>, asks you with{" "}
-              <code>octo ask</code>, or cancels with{" "}
-              <code>octo delegations cancel</code>.
+              <code>octox delegations answer</code>, asks you with{" "}
+              <code>octox ask</code>, or cancels with{" "}
+              <code>octox delegations cancel</code>.
             </div>
           )}
           <div className="mt-2 ml-6 flex items-center gap-3 text-[11px]">

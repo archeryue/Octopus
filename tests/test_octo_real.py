@@ -1,7 +1,7 @@
-"""Real-CLI tests for `octo` in a turn (octo-cli.md §7.4).
+"""Real-CLI tests for `octox` in a turn (octo-cli.md §7.4).
 
-The claim is that a *model*, with nothing but its tools prompt's `octo`
-paragraph to go on, finds `octo` on its PATH, runs it, and is answered as its
+The claim is that a *model*, with nothing but its tools prompt's `octox`
+paragraph to go on, finds `octox` on its PATH, runs it, and is answered as its
 own session: the bearer and base URL every turn carries reach the shell, the
 shim resolves, and `/api/v1/whoami` names the session the turn is in.
 
@@ -35,7 +35,7 @@ for _d in [
 pytestmark = pytest.mark.real
 
 PROMPT = (
-    "Use the `octo` command in your shell to find out which Octopus session "
+    "Use the `octox` command in your shell to find out which Octopus session "
     "this conversation is, then reply with just that session id."
 )
 
@@ -90,8 +90,8 @@ async def _check(db, session_id: str) -> None:
         for m in messages
         if m.get("type") == "tool_result"
     )
-    # What octo answered names this session, and the model reported it.
-    assert session_id in results, f"octo did not answer as this session: {results[:2000]}"
+    # What octox answered names this session, and the model reported it.
+    assert session_id in results, f"octox did not answer as this session: {results[:2000]}"
     assert session_id in said, f"the model did not report its session: {said[:2000]}"
 
 

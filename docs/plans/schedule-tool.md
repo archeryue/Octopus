@@ -1,8 +1,8 @@
 # The schedule an agent sets for itself
 
-> **Status:** shipped — An agent sets, lists, re-times and pauses its own schedules (now through `octo schedule`; first built as `mcp__schedule__*`).
+> **Status:** shipped — An agent sets, lists, re-times and pauses its own schedules (now through `octox schedule`; first built as `mcp__schedule__*`).
 
-> **Since octo step 4 (2026-12-08):** the agent reaches this through `octo`, not MCP tools — `octo schedule create|list|update|delete` over `/api/v1/schedules`; fires still land in the asking conversation by default. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
+> **Since octo step 4 (2026-12-08):** the agent reaches this through `octox`, not MCP tools — `octox schedule create|list|update|delete` over `/api/v1/schedules`; fires still land in the asking conversation by default. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
 > **Implementation status: SHIPPED.** `server/mcp_servers/schedule.py`, the
 > session-scoped routes in `server/routers/schedules.py`, the explicit-
@@ -187,3 +187,32 @@ an owner had taken off.)
   new recurrence; the page still only toggles and deletes. Wiring an edit
   form is UI work with no new backend behind it, and creation still belongs
   where you know what you want run.
+
+## 10. Whose clock: the person's time zone (2026-12-08)
+
+A schedule's clock times — `--cron "0 9 * * *"`, `--at 2026-12-24T09:00` —
+mean nothing without a zone. Until now an unnamed zone was the **server's**
+(`schedule_ai.local_timezone`), which was right while Octopus ran on the
+person's own box. In the Docker image it is `Etc/UTC`, and the first schedule
+an agent set through `octox` without `--tz` fired eight hours off; the MCP tool
+before it had the same default and only worked because every agent named the
+zone.
+
+The zone that matters is the person's, and the browser is what knows it:
+
+- **`preferences`** holds it: one row per account, or the install's row
+  before accounts (`user_id IS NULL`), which the first account adopts with
+  the rest of `OWNED_TABLES`. `GET` / `PUT /api/preferences` read and write
+  the caller's own row; a name that is not an IANA zone is a 422.
+- **The browser reports it** (`web/src/lib/reportTimezone.ts`) wherever it
+  checks the identity — on sign-in and whenever the tab comes back — and
+  writes only when the zone or the token changed, so a laptop that crossed
+  a zone reports the new one.
+- **An unnamed zone is the person's.** `POST /api/v1/schedules` without
+  `timezone`, and a `PATCH` that gives an interval schedule a clock time,
+  take it from `preferences`; only before any browser has reported does the
+  server's own zone remain the answer. `/schedule` and the Schedules page send
+  the browser's zone themselves, as before.
+- **The agent is told.** The guide's schedule section says clock times are the
+  person's and that the answer names the zone, and `octox schedule create
+  --help` says the same.

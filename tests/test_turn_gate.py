@@ -246,7 +246,7 @@ async def test_a_delegation_question_unblocks_its_child():
 
 @pytest.mark.asyncio
 async def test_a_childs_octo_ask_question_queues_like_any_turn():
-    """A child that asked with `octo ask` ended its turn and holds nothing, so
+    """A child that asked with `octox ask` ended its turn and holds nothing, so
     the parent's turn about it waits for a slot like any other (octo-cli.md
     §8.3) — admitting it over the cap would only let the account exceed it."""
     assert (await _inject(answer_as_turn=True)).get("unblocks") is False

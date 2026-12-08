@@ -1,5 +1,5 @@
 /**
- * Inline card rendered next to a delegation's tool_use — `octo agents ask`,
+ * Inline card rendered next to a delegation's tool_use — `octox agents ask`,
  * or `mcp__ask_agent__ask` in an older transcript. The tool_use itself shows
  * the model's call (target agent name, request, optional files); this card shows the LIVE state of the
  * delegation — running spinner, completed, cancelled, failed — plus

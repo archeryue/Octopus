@@ -12,7 +12,7 @@ class SessionStatus(str, Enum):
     waiting_approval = "waiting_approval"
 
 
-# What an agent may do through `octo` (server/capabilities.CAPABILITIES; a
+# What an agent may do through `octox` (server/capabilities.CAPABILITIES; a
 # test keeps the two the same).
 Capability = Literal["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
 
@@ -209,7 +209,7 @@ class MessageContent(BaseModel):
     # DB or persisted; clients use it to dedupe WebSocket events against
     # the snapshot returned by `GET /api/sessions/{id}` after a reconnect.
     seq: int | None = None
-    # On a tool call that is an `octo` command, what it asked for —
+    # On a tool call that is an `octox` command, what it asked for —
     # `{noun, verb, args}` (octo-cli.md §8.4). Not stored: read off the call
     # by the harness (`harness/octo_call.py`) live and on every load, so the
     # cards are drawn from one reading of the command, old rows included.
@@ -430,7 +430,7 @@ class AgentRead(BaseModel):
     # Default AI backend for this agent's new sessions (codex-backend.md §4.1).
     # Per-session overrides still win; this is the inherited default.
     backend: BackendKind = BackendKind.claude_code
-    # What this agent may do through `octo` (server/capabilities.py).
+    # What this agent may do through `octox` (server/capabilities.py).
     capabilities: list[Capability] = []
     # Newline-separated tool/MCP name lists. Empty `tool_allow` = allow all;
     # `tool_deny` wins on conflict.
@@ -920,6 +920,18 @@ class NotifierType(str, Enum):
     webhook = "webhook"
 
 
+class Preferences(BaseModel):
+    """What the person has told Octopus about themselves (schedule-tool.md §10)."""
+
+    timezone: str | None = None
+
+
+class UpdatePreferencesRequest(BaseModel):
+    """The browser's own IANA zone, e.g. `America/Los_Angeles`."""
+
+    timezone: str
+
+
 class NotifierInfo(BaseModel):
     """Notifier metadata returned to clients.
 
@@ -1189,7 +1201,7 @@ class AppCardRecord(BaseModel):
 class AppToolSummary(BaseModel):
     """One of an app's tools as an agent sees it (§4): `name` is the app's
     own, `qualified` the name unique across the account's apps
-    (`<app>__<tool>`); `octo apps call` takes either."""
+    (`<app>__<tool>`); `octox apps call` takes either."""
 
     name: str
     qualified: str
@@ -1225,7 +1237,7 @@ class AppLink(BaseModel):
 
 
 class AppSummary(BaseModel):
-    """What `octo apps list` tells an agent about one application (§9)."""
+    """What `octox apps list` tells an agent about one application (§9)."""
 
     id: str
     name: str

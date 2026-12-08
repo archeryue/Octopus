@@ -1,7 +1,7 @@
 """App tools and live cards (docs/plans/app-tools-and-cards.md).
 
 An Application declares tools in its `octopus.json`; its backend runs them;
-the agent calls them with `octo apps call <app> <tool>`; and each call's
+the agent calls them with `octox apps call <app> <tool>`; and each call's
 result is text for the model plus, when the app draws one, a card for the
 user, which the app may update after the call. This module is all of that
 except the transport: the routes (`api_v1/apps.py`, `routers/applications.py`)

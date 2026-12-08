@@ -2,7 +2,7 @@
 
 > **Status:** in-progress — Proposal: a file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, beside the conversation in a side panel; and the first bundled Application, Artifacts, collects what agents make.
 
-> **Since octo step 4 (2026-12-08):** the agent reaches this through `octo`, not MCP tools — `octo apps list|open` and `octo artifacts publish|list` over `/api/v1`; the cards are unchanged. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
+> **Since octo step 4 (2026-12-08):** the agent reaches this through `octox`, not MCP tools — `octox apps list|open` and `octox artifacts publish|list` over `/api/v1`; the cards are unchanged. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
 > **Implementation status: AGREED (2026-11-30), being built in §10's order.**
 > §11 records the decisions taken in review.

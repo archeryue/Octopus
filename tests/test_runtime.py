@@ -205,7 +205,7 @@ def test_the_agent_base_is_the_operators_environment_minus_octopus(monkeypatch):
     assert not any(k.startswith("OCTOPUS_") for k in env)
     assert env["HTTPS_PROXY"] == "http://proxy:3128"
     assert env["ANTHROPIC_BASE_URL"] == "https://gateway"
-    # Everything else is the operator's, but for `octo`'s shim at the head of
+    # Everything else is the operator's, but for `octox`'s shim at the head of
     # PATH (octo-cli.md §7.4).
     from server.child_env import agent_path
 
@@ -527,7 +527,7 @@ async def test_a_background_task_runs_in_its_sessions_runtime(recording, tmp_pat
         await asyncio.wait_for(done.wait(), 10)
         assert _execs(recording) == ["owner-3"]
         assert _bases(recording) == ["agent"]
-        # What Octopus adds is the session's `octo` identity, nothing more.
+        # What Octopus adds is the session's `octox` identity, nothing more.
         from server.octo_env import octo_env
 
         assert recording.specs[0].env == octo_env("s1", "owner-3")
@@ -589,7 +589,7 @@ def test_the_agent_api_url_comes_from_the_runtime(monkeypatch):
 
 def test_callback_urls_come_from_the_runtime():
     """Where a turn reaches this server from — a connector's MCP mount and
-    `octo`'s API base — is the runtime's answer, not this box's address."""
+    `octox`'s API base — is the runtime's answer, not this box's address."""
     from server.harness import assembly
     from server.octo_env import octo_env
 

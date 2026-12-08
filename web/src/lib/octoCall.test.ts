@@ -8,7 +8,7 @@ const octo = (noun: string, verb: string | null, args: Record<string, unknown> =
   type: "tool_use",
   tool_name: "Bash",
   tool_use_id: "t1",
-  tool_input: { command: "octo …" },
+  tool_input: { command: "octox …" },
   octo: { noun, verb, args },
 });
 const mcp = (name: string, input: Record<string, unknown> = {}): Message => ({
@@ -20,9 +20,9 @@ const mcp = (name: string, input: Record<string, unknown> = {}): Message => ({
 });
 
 describe("cardedCall", () => {
-  it("reads an octo call by its noun and verb", () => {
+  it("reads an octox call by its noun and verb", () => {
     expect(cardedCall(octo("bg", "run", { command: ["pytest -q"] }))).toEqual({ kind: "bg_run", command: "pytest -q" });
-    // Several words are joined as `octo bg run` records them (shlex.join).
+    // Several words are joined as `octox bg run` records them (shlex.join).
     expect(cardedCall(octo("bg", "run", { command: ["echo", "a b", "it's"] }))).toEqual({
       kind: "bg_run",
       command: `echo 'a b' 'it'"'"'s'`,
@@ -42,7 +42,7 @@ describe("cardedCall", () => {
     });
   });
 
-  it("draws nothing for the octo calls that have no card", () => {
+  it("draws nothing for the octox calls that have no card", () => {
     for (const [noun, verb] of [["bg", "list"], ["ask", null], ["apps", "list"], ["ledger", "list"]] as const) {
       expect(cardedCall(octo(noun, verb))).toBeNull();
     }
@@ -73,21 +73,21 @@ describe("cardedCall", () => {
   });
 });
 
-describe("reading what an octo command printed", () => {
+describe("reading what an octox command printed", () => {
   it("finds the object on its own line among a shell result's other lines", () => {
     expect(resultBody('{"id": "abc"}')).toEqual({ id: "abc" });
     expect(resultBody('warning: slow disk\n{"id": "abc"}\n')).toEqual({ id: "abc" });
     expect(resultBody("plain words")).toBe("plain words");
   });
 
-  it("says octo's own error message when it refused", () => {
+  it("says octox's own error message when it refused", () => {
     const failed = 'Exit code 3\n{"error": {"status": 404, "message": "No app \'nope\'"}}';
     expect(refusalReason(failed, "fallback")).toBe("No app 'nope'");
     expect(refusalReason("Error: couldn't open it", "fallback")).toBe("Error: couldn't open it");
     expect(refusalReason("", "fallback")).toBe("fallback");
   });
 
-  it("finds a delegation's id in octo's JSON and in the MCP tool's text", () => {
+  it("finds a delegation's id in octox's JSON and in the MCP tool's text", () => {
     expect(delegationIdFrom('{"delegation_id": "d123", "note": "…"}')).toBe("d123");
     expect(delegationIdFrom("Started delegation `d456` to Vera")).toBe("d456");
     expect(delegationIdFrom("Error: no agent named Zed")).toBeNull();

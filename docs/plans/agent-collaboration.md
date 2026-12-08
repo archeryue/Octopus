@@ -1,8 +1,8 @@
 # Agent Collaboration — Tech Plan (agent-to-agent delegation)
 
-> **Status:** shipped — Agent-to-agent delegation — now `octo agents ask` (first built as the `mcp__ask_agent__*` tools), one hop, replies injected as follow-up turns. Reverses the "no A2A" carve-out in `agent-refactor.md` §40-41.
+> **Status:** shipped — Agent-to-agent delegation — now `octox agents ask` (first built as the `mcp__ask_agent__*` tools), one hop, replies injected as follow-up turns. Reverses the "no A2A" carve-out in `agent-refactor.md` §40-41.
 
-> **Since octo step 4 (2026-12-08):** the agent reaches this through `octo`, not MCP tools — `octo agents ask`, `octo delegations follow-up|answer|cancel|list` over `/api/v1/delegations`. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
+> **Since octo step 4 (2026-12-08):** the agent reaches this through `octox`, not MCP tools — `octox agents ask`, `octox delegations follow-up|answer|cancel|list` over `/api/v1/delegations`. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
 > **Post-implementation refresh.** This document now describes the
 > shipped feature; see commit history for the review-driven fixes that

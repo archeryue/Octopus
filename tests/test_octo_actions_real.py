@@ -1,10 +1,10 @@
-"""Real-CLI tests for asking the person with `octo ask` (octo-cli.md §8).
+"""Real-CLI tests for asking the person with `octox ask` (octo-cli.md §8).
 
 The CLIs' own question tools are switched off in Octopus; a model asks with
-`octo ask`, which puts a form in front of the person and returns at once. The
+`octox ask`, which puts a form in front of the person and returns at once. The
 model ends its turn; the person's answer arrives later as a new turn marked
 `[user-answer question=<id>]`. The claim settled here, on both CLIs, is that a
-*model*, with nothing but its `octo` guide, does that whole loop: asks with
+*model*, with nothing but its `octox` guide, does that whole loop: asks with
 options, stops, and acts on the answer that comes back.
 
 A real FastAPI is served on an ephemeral port carrying `/api/v1`, as in
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.real
 
 PROMPT = (
     "I want a one-line status banner for our CLI, and its colour is my "
-    "decision, not yours. Ask me which colour I want with `octo ask`, giving "
+    "decision, not yours. Ask me which colour I want with `octox ask`, giving "
     "exactly two options: red and blue. Then end your turn and wait for my "
     "answer. When my answer arrives, reply with just the colour word I chose, "
     "in lower case, and nothing else."
@@ -80,14 +80,14 @@ async def _ask_answer_and_check(db, session_id: str) -> None:
     messages = await db.load_messages(session_id)
     calls = [m["octo"] for m in messages if m.get("type") == "tool_use" and m.get("octo")]
     assert any(c["noun"] == "ask" for c in calls), (
-        "the model never ran `octo ask`: "
+        "the model never ran `octox ask`: "
         f"{[m.get('tool_input') for m in messages if m.get('type') == 'tool_use']}"
     )
     session = session_manager.sessions[session_id]
     pending = list(session._pending_questions.items())
     assert len(pending) == 1, f"expected one question waiting for the person, got {pending}"
     qid, question = pending[0]
-    assert question.answer_as_turn, "an `octo ask` question is answered as a new turn"
+    assert question.answer_as_turn, "an `octox ask` question is answered as a new turn"
     labels = [o.get("label", "").lower() for q in question.questions for o in q.get("options") or []]
     assert {"red", "blue"} <= set(labels), labels
 

@@ -103,3 +103,55 @@ async def test_switch_without_a_person_s_yes_does_nothing(host, answer, by_perso
 
 async def test_an_unknown_action_says_so(host):
     assert "no action" in await actions_ns.call_action("explode", {})
+
+
+# --- a Confirm that can no longer be given ------------------------------------
+#
+# 2026-12-08: two `switch` calls whose CLI gave up on them (its 300 s MCP
+# timeout) kept long-polling their Confirm on the server for up to 35 minutes,
+# with the form still live. Pressing one would have run a switch the model had
+# already been told failed; and one such poll, open at SIGTERM, held the
+# process's exit until `docker stop` SIGKILLed it.
+
+
+async def _asked(sid: str) -> str:
+    session = session_manager.sessions[sid]
+    for _ in range(200):
+        if session._pending_questions:
+            return next(iter(session._pending_questions))
+        await asyncio.sleep(0.02)
+    raise AssertionError("no confirmation was asked")
+
+
+async def test_a_withdrawn_confirmation_ends_the_call_and_runs_nothing(host):
+    from server.sessions.base import WITHDRAWN_TURN_ENDED
+
+    sid, _iid, console = host
+    call = asyncio.create_task(actions_ns.call_action("switch", {"app": "octopus"}))
+    qid = await _asked(sid)
+    session = session_manager.sessions[sid]
+    await session_manager._withdraw_questions(session, WITHDRAWN_TURN_ENDED, blocking_only=True)
+    # At once — not at the end of the 60 s poll it was parked in.
+    text = await asyncio.wait_for(call, timeout=5)
+    assert text == (
+        f"Error: the confirmation was withdrawn: {WITHDRAWN_TURN_ENDED}. Nothing was done."
+    )
+    # The stale form's Confirm lands on nothing, and nothing ran.
+    assert await session_manager.answer_question(sid, qid, [{"selected": [CONFIRM]}], by_person=True) is False
+    assert not [r for r in console.requests if r.method == "POST"]
+
+
+async def test_a_restart_ends_the_call_and_runs_nothing(host):
+    from server.instance import instance
+
+    sid, _iid, console = host
+    call = asyncio.create_task(actions_ns.call_action("switch", {"app": "octopus"}))
+    await _asked(sid)
+    try:
+        instance.mark_stopping()
+        text = await asyncio.wait_for(call, timeout=5)
+    finally:
+        instance.reset()
+    assert text.startswith("Error: Octopus restarted before the confirmation was answered.")
+    assert "Nothing was done" in text
+    assert not [r for r in console.requests if r.method == "POST"]

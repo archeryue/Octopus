@@ -2,7 +2,7 @@
 
 `Database` was a single 2,600-line class with 94 methods covering ten
 unrelated subjects — sessions, agents, schedules, credentials, connectors,
-background tasks, applications, app cards, artifacts, the Ledger, notifiers, accounts, and its own
+background tasks, applications, app cards, artifacts, the Ledger, notifiers, preferences, accounts, and its own
 connection lifecycle. It is now one file per subject
 (docs/plans/polish-2026-09.md §3 A4).
 
@@ -29,6 +29,7 @@ from .connectors import ConnectorsMixin
 from .credentials import CredentialsMixin
 from .ledger import LedgerMixin
 from .notifiers import NotifiersMixin
+from .preferences import PreferencesMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
 from .users import UsersMixin
@@ -46,6 +47,7 @@ class Database(
     ArtifactsMixin,
     LedgerMixin,
     NotifiersMixin,
+    PreferencesMixin,
     UsersMixin,
     DatabaseBase,
 ):

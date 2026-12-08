@@ -356,6 +356,16 @@ export function MessageBubble({
         </div>
       );
 
+    // A question that will never be answered, and why — its form is gone.
+    case "question_withdrawn":
+      return (
+        <div className="msg msg-notice flex justify-center py-1" data-testid="question-withdrawn">
+          <span className="notice-pill max-w-[85%] rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
+            No longer waiting for an answer: {message.content}
+          </span>
+        </div>
+      );
+
     case "error":
       return (
         <div className="msg msg-error space-y-1">
@@ -393,7 +403,7 @@ function ToolUseBlock({
     return null;
   })();
 
-  // The card this call draws, if any: an `octo` command the server read off
+  // The card this call draws, if any: an `octox` command the server read off
   // the shell call, or an older transcript's MCP call (`lib/octoCall.ts`).
   // What each card shows is read from the call's own tool_result.
   const call = cardedCall(message);
@@ -463,11 +473,11 @@ function ToolUseBlock({
 }
 
 /**
- * Bridges a background-task call (`octo bg run`, or `mcp__bg__run` in an
+ * Bridges a background-task call (`octox bg run`, or `mcp__bg__run` in an
  * older transcript) → the live BgTaskChip.
  *
  * The task id is the server's, so the tool_use cannot carry it; the call's
- * own tool_result (same `tool_use_id`) does — the task `octo` printed — or
+ * own tool_result (same `tool_use_id`) does — the task `octox` printed — or
  * says no task was started, for a call the model got wrong or Octopus
  * refused (`bgRunOutcome`). That is what this follows, so a rejected call
  * says so instead of waiting for a task that will never register, and two

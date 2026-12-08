@@ -222,7 +222,7 @@ def create_draft(
 @mcp.tool(name="send_draft")
 def send_draft(draft_id: str) -> str:
     """Send a previously-created draft. REQUIRES the user's explicit yes first
-    (ask with `octo ask`, and send once their answer says yes) — this delivers
+    (ask with `octox ask`, and send once their answer says yes) — this delivers
     email."""
     data, err = _api("POST", "/users/me/drafts/send", json={"id": draft_id})
     if err:

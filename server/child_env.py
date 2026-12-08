@@ -28,15 +28,15 @@ from pathlib import Path
 
 WITHHELD_PREFIX = "OCTOPUS_"
 
-# Where the `octo` shim lives in this install (octo-cli.md §7.3). It is put
-# first on an agent's PATH, so `octo` is found whatever the operator's PATH
+# Where the `octox` shim lives in this install (octo-cli.md §7.3). It is put
+# first on an agent's PATH, so `octox` is found whatever the operator's PATH
 # holds — and it is a directory with nothing else in it, so putting it first
 # shadows nothing.
 OCTO_BIN_DIR = str(Path(__file__).resolve().parent / "octo" / "bin")
 
 
 def agent_path(path: str | None) -> str:
-    """`path` with the `octo` shim's directory first, once."""
+    """`path` with the `octox` shim's directory first, once."""
     dirs = [d for d in (path or "").split(os.pathsep) if d and d != OCTO_BIN_DIR]
     return os.pathsep.join([OCTO_BIN_DIR, *dirs])
 

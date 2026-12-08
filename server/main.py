@@ -50,6 +50,7 @@ from .routers import (
     credentials,
     files,
     notifiers,
+    preferences,
     questions,
     schedules,
     sessions,
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI):
     deps.set_user_manager(UserManager(db))
     credentials.set_db(db)
     notifiers.set_db(db)
+    preferences.set_db(db)
     notifier_manager.set_db(db)
     session_manager.set_notifier_manager(notifier_manager)
     if not passive:
@@ -295,10 +297,19 @@ async def lifespan(app: FastAPI):
         # /health answers 200 from here until shutdown begins: the database is
         # open and migrated, and every manager is bound.
         app.state.ready = True
+        # SIGTERM is seen before uvicorn starts waiting on open requests, so a
+        # long-poll answers at once instead of holding the exit until `docker
+        # stop` SIGKILLs it (instance.py).
+        instance.start_serving()
+        unwatch_signals = instance.watch_exit_signals()
         try:
             yield
         finally:
             app.state.ready = False
+            # However the server was stopped — a signal, or a runner with none
+            # (a test client) — anything still parked lets go now.
+            instance.mark_stopping()
+            unwatch_signals()
 
     await cli_health.stop()
     if sampler_task is not None:
@@ -484,6 +495,7 @@ app.include_router(auth_router.router)
 app.include_router(connectors.router)
 app.include_router(connectors.agent_router)
 app.include_router(notifiers.router)
+app.include_router(preferences.router)
 app.include_router(ws.router)
 app.include_router(admin_router.router)
 app.include_router(api_v1.router)
@@ -575,6 +587,12 @@ def run():
         host=settings.host,
         port=settings.port,
         reload=settings.debug,
+        # uvicorn waits for open requests before running `lifespan`'s teardown,
+        # and without this it waits for ever. Requests that wait on purpose
+        # answer as soon as the process is stopping (instance.py), so this is
+        # the backstop for one that does not: it leaves the teardown its time
+        # inside `docker stop`'s 30 s (deploy-pipeline.md §7).
+        timeout_graceful_shutdown=settings.shutdown_grace_seconds,
     )
 
 

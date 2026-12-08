@@ -1,7 +1,7 @@
 /**
  * Live status chip for a cross-turn background task.
  *
- * Rendered inside ToolUseBlock for an `octo bg run` call (or an older `mcp__bg__run`). The
+ * Rendered inside ToolUseBlock for an `octox bg run` call (or an older `mcp__bg__run`). The
  * tool_use itself shows the model's request (command + description);
  * the chip shows the LIVE state (running spinner, completed/failed
  * badge, exit code, last-line output preview) and exposes a Cancel

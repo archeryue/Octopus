@@ -195,6 +195,12 @@ class PendingApproval:
     future: asyncio.Future
 
 
+# Why a question was withdrawn, as the waiter (and the model, through it) reads.
+WITHDRAWN_TURN_ENDED = "the turn that asked for it ended before it was answered"
+WITHDRAWN_INTERRUPTED = "the turn was interrupted"
+WITHDRAWN_SESSION_CLOSED = "the session was closed"
+
+
 @dataclass
 class PendingQuestion:
     """Mirror of an AskUserQuestion the backend is currently asking us.
@@ -205,7 +211,7 @@ class PendingQuestion:
 
     question_id: str
     questions: list[dict[str, Any]]
-    # An agent's question through `octo ask` (octo-cli.md §8.3): the call
+    # An agent's question through `octox ask` (octo-cli.md §8.3): the call
     # returned at once and the turn ended, so the answer reaches the model as
     # a new turn. False for a question something is still waiting on inside
     # its own call (a connector action's confirmation long-polls it).
@@ -249,7 +255,7 @@ class Session:
     # 'application' | 'app'. Scheduler fires auto-archive on idle (§5.6); user
     # sessions
     # persist. 'delegation' sessions auto-archive on idle too — they're a
-    # transient child spawned by an agent-to-agent delegation (`octo agents ask`)
+    # transient child spawned by an agent-to-agent delegation (`octox agents ask`)
     # (agent-collaboration.md §5.2).
     origin: str = "user"
     # Which AI backend drives this session ('claude-code' | 'codex').
@@ -320,10 +326,16 @@ class Session:
     # connector action's Confirm): it long-polls the answer endpoint, which
     # awaits the Event below. The UI submit sets
     # `_pending_question_answers[q_id]` and signals the Event; the long-poll
-    # unblocks and the call carries on. An agent's own `octo ask` waits on
+    # unblocks and the call carries on. An agent's own `octox ask` waits on
     # neither: its answer starts the next turn (`PendingQuestion.answer_as_turn`).
     _pending_question_events: dict[str, asyncio.Event] = field(default_factory=dict, repr=False)
     _pending_question_answers: dict[str, str] = field(default_factory=dict, repr=False)
+    # question_id -> why it was withdrawn: no longer answerable, because what
+    # it would have unblocked is gone (the turn that asked ended, an
+    # interrupt, the session archived). Its Event is set so a waiter returns
+    # at once, and kept here so a poll arriving after it learns why
+    # (`SessionManager.wait_for_question_answer`).
+    _withdrawn_questions: dict[str, str] = field(default_factory=dict, repr=False)
     # question_id -> how it was answered (QuestionOutcome), for host-side
     # confirmations. Cleared with the answers.
     _question_outcomes: dict[str, QuestionOutcome] = field(default_factory=dict, repr=False)
@@ -466,6 +478,11 @@ class SessionManagerBase:
         raise NotImplementedError  # provided by a mixin
 
     def _schedule_question_timeout(self, session: Session, question_id: str) -> None:
+        raise NotImplementedError  # provided by a mixin
+
+    async def _withdraw_questions(
+        self, session: Session, reason: str, *, blocking_only: bool = False
+    ) -> int:
         raise NotImplementedError  # provided by a mixin
 
     async def start_message(

@@ -154,7 +154,9 @@ async def create_schedule_for_agent(
     return row
 
 
-def schedule_updates(existing: dict, req: UpdateScheduleRequest) -> dict:
+def schedule_updates(
+    existing: dict, req: UpdateScheduleRequest, *, default_tz: str | None = None
+) -> dict:
     """The column changes a PATCH implies, recurrence included.
 
     Name/prompt/enabled are taken as given. Recurrence is not a column but a
@@ -193,7 +195,9 @@ def schedule_updates(existing: dict, req: UpdateScheduleRequest) -> dict:
         cron=given.get("cron"),
         interval_seconds=given.get("interval_seconds"),
         run_at=given.get("run_at"),
-        tz=fields.get("timezone") or existing.get("timezone"),
+        # An interval schedule given a clock time has no zone of its own yet:
+        # it takes the person's (schedule-tool.md §10), as a new one would.
+        tz=fields.get("timezone") or existing.get("timezone") or default_tz,
         # Re-reading a one-time schedule that is already due (a timezone
         # change, say) must not fail on its own stored value.
         require_future=not reused,
@@ -263,7 +267,9 @@ async def update_schedule(
         raise HTTPException(status_code=404, detail="Schedule not found")
 
     try:
-        updates = schedule_updates(existing, req)
+        updates = schedule_updates(
+            existing, req, default_tz=await db.get_timezone(user_id)
+        )
     except ScheduleParseError as e:
         raise HTTPException(422, str(e))
     if not updates:

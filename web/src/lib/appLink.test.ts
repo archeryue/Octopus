@@ -26,7 +26,7 @@ describe("appLinkOutcome", () => {
     });
   });
 
-  it("reads what `octo apps open` printed, among a shell result's other lines", () => {
+  it("reads what `octox apps open` printed, among a shell result's other lines", () => {
     const out = `note: something on stderr\n${JSON.stringify({ link: LINK, note: "…" })}\n`;
     expect(appLinkOutcome(result(out))).toEqual({ kind: "opened", link: LINK });
     const refused = `Exit code 3\n${JSON.stringify({ error: { status: 404, message: "No app 'Nope'" } })}`;
@@ -85,7 +85,7 @@ describe("artifactOutcome", () => {
     expect(artifactOutcome(result(JSON.stringify({ result: body })))).toEqual(want);
   });
 
-  it("says octo's refusal for a path it would not publish", () => {
+  it("says octox's refusal for a path it would not publish", () => {
     const refused = `Exit code 3\n${JSON.stringify({ error: { status: 404, message: "No such file: out/q4.md" } })}`;
     expect(artifactOutcome(result(refused, true))).toEqual({ kind: "refused", reason: "No such file: out/q4.md" });
   });

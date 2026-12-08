@@ -43,6 +43,8 @@ from .base import (
     _MAX_PENDING_STEERS,
     AUTO_RESUMED,
     INTERRUPTED_BY_USER,
+    WITHDRAWN_INTERRUPTED,
+    WITHDRAWN_TURN_ENDED,
     PendingQuestion,
     QueuedPrompt,
     Session,
@@ -793,6 +795,13 @@ class TurnsMixin(SessionManagerBase):
                 await self._broadcast(event)
                 yield event
             finally:
+                # A question the turn was blocked on inside a call can no
+                # longer unblock anything: the call is over, whether it got
+                # its answer or its CLI gave up on it. An agent's own
+                # `octox ask` question stays — its answer is the next turn.
+                await self._withdraw_questions(
+                    session, WITHDRAWN_TURN_ENDED, blocking_only=True
+                )
                 if self.db:
                     await self.db.flush()
                 session.status = SessionStatus.idle
@@ -872,8 +881,7 @@ class TurnsMixin(SessionManagerBase):
             # Truly idle — nothing to interrupt.
             return False
 
-        session._pending_questions.clear()
-        self._cancel_all_question_timers(session)
+        await self._withdraw_questions(session, WITHDRAWN_INTERRUPTED)
 
         marker = MessageContent(
             role=MessageRole.system,

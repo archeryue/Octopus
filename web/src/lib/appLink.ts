@@ -5,11 +5,11 @@
  * Two pure pieces, kept apart from any component so they can be pinned on
  * their own:
  *
- *  - `appLinkOutcome` — what became of one `octo apps open` call (or an older
+ *  - `appLinkOutcome` — what became of one `octox apps open` call (or an older
  *    transcript's `mcp__apps__open`), read from its own tool_result (the
  *    pattern `bgRunOutcome.ts` set). The card draws the link Octopus
  *    validated and answered with, never the model's input. `artifactOutcome`
- *    is the same for `octo artifacts publish` (§6.5), whose answer is the
+ *    is the same for `octox artifacts publish` (§6.5), whose answer is the
  *    artifact and a link to it in the Artifacts app.
  *  - `readAppMessage` — the app ↔ Octopus message protocol (§4.3). Only these
  *    shapes are accepted; anything else an app posts is ignored.

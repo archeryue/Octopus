@@ -425,6 +425,7 @@ def _broadcast_calls_without_an_owner() -> list[str]:
 _REVIEWED_FORWARDERS = {
     "server/routers/auth.py:rotate_token",
     "server/sessions/questions.py:_deliver_question_answer",
+    "server/sessions/questions.py:_withdraw_questions",
     "server/sessions/questions.py:create_pending_question",
     "server/sessions/turns.py:_handle_idle_event",
     "server/sessions/turns.py:interrupt",

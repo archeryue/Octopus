@@ -263,7 +263,7 @@ async def test_its_manifest_and_icon_are_read_from_the_install(client):
 async def test_an_agent_sees_its_pages(client, shipped):
     agent = (await client.get("/api/agents", headers=HEADERS)).json()[0]
     session = await session_manager.create_session(agent["id"], "chat", str(shipped.parent))
-    # What `octo apps list` shows from inside that session's turn.
+    # What `octox apps list` shows from inside that session's turn.
     bearer = _as(mint(session.id, None, None))
     listed = (await client.get("/api/v1/apps", headers=bearer)).json()
     gallery = next(a for a in listed if a["name"] == "Gallery")

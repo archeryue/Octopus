@@ -238,6 +238,20 @@ export function handleWsMessage(data: Record<string, unknown>) {
       break;
     }
 
+    // The question can no longer be answered (the turn that asked ended, an
+    // interrupt, the session closed): its form goes, and a note says why.
+    case "question_withdrawn": {
+      const questionId = data.question_id as string;
+      addMessage(sessionId, {
+        role: "system",
+        type: "question_withdrawn",
+        content: data.reason as string,
+        tool_use_id: questionId,
+      });
+      removePendingQuestion(sessionId, questionId);
+      break;
+    }
+
     case "status":
       updateSessionStatus(sessionId, data.status as SessionStatus);
       break;

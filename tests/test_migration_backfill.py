@@ -95,7 +95,7 @@ async def test_backfill_from_old_schema(tmp_path):
         assert len(system) == 1
         default = system[0]
         assert default["name"] == "Octo"
-        # Every capability: what it may do through `octo` (octo-cli.md §8.2),
+        # Every capability: what it may do through `octox` (octo-cli.md §8.2),
         # converted from the built-in tool list the agent was given.
         assert default["capabilities"] == [
             "bg", "schedule", "delegate", "ask", "artifacts", "apps"

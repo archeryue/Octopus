@@ -70,13 +70,13 @@ export interface Message {
   // Absent for messages written before the column existed and for anything
   // not persisted — both render no time rather than a made-up one.
   created_at?: string;
-  // On a tool call that is an `octo` command, what it asked for — read off
+  // On a tool call that is an `octox` command, what it asked for — read off
   // the call by the server's harness (octo-cli.md §8.4). The cards key on it
   // (`lib/octoCall.ts`); old transcripts' MCP calls are keyed by name.
   octo?: OctoCall | null;
 }
 
-/** An `octo` invocation: `octo <noun> [<verb>] …`, its arguments by `octo`'s
+/** An `octox` invocation: `octox <noun> [<verb>] …`, its arguments by `octox`'s
  *  own names. */
 export interface OctoCall {
   noun: string;
@@ -208,6 +208,10 @@ interface SessionStore {
   activeApplicationTarget: string;
   // Which agent the agent form is editing; null = the new-agent draft.
   editingAgentId: string | null;
+  // Counts the times the agent form was opened. A save compares it with the
+  // count it started under: the person who reopened the form — even for the
+  // same agent — is on a new visit that a late save must not end.
+  agentFormSeq: number;
   // Which tab the Agents / Applications page is on (sidebar-pins.md §6):
   // "all" lists every agent or application, "form" creates or edits one.
   // Store state rather than the page's own, so whoever opens the page (the
@@ -365,7 +369,7 @@ interface SessionStore {
   // Cross-turn background tasks. Keyed by sessionId → list of tasks
   // (most-recent last as they arrive over WS / from snapshot fetch).
   // The BgTaskChip in chat looks each task up by id; it lives next
-  // to the `octo bg run` (or older `mcp__bg__run`) tool_use block that started it.
+  // to the `octox bg run` (or older `mcp__bg__run`) tool_use block that started it.
   bgTasks: Record<string, BgTask[]>;
   upsertBgTask: (sessionId: string, task: BgTask) => void;
   setBgTasks: (sessionId: string, tasks: BgTask[]) => void;
@@ -514,6 +518,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   activeApplicationId: null,
   activeApplicationTarget: "",
   editingAgentId: null,
+  agentFormSeq: 0,
   pageTab: "form",
   setPageTab: (pageTab) => set({ pageTab }),
   openApplication: (id, target = "") =>
@@ -535,13 +540,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       sidebarOpen: false,
     }),
   openAgentForm: (agentId = null) =>
-    set({
+    set((s) => ({
       mainView: "agent-form",
       editingAgentId: agentId,
+      agentFormSeq: s.agentFormSeq + 1,
       pageTab: "form",
       activeApplicationId: null,
       sidebarOpen: false,
-    }),
+    })),
   unseenFailedApplications: [],
   noteApplicationFailed: (id) =>
     set((s) =>

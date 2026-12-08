@@ -60,8 +60,8 @@ EVENT_KINDS = (
 # cards, schedules — passes it by.
 _FRAMES = frozenset({
     "user_message", "status", "assistant_text", "result", "error",
-    "question_request", "question_answer", "bg_started", "bg_completed",
-    "session_archived", "session_unarchived", "session_forked",
+    "question_request", "question_answer", "question_withdrawn",
+    "bg_started", "bg_completed", "session_archived", "session_unarchived", "session_forked",
     "session_renamed", "tool_use", "tool_result",
 })
 
@@ -343,7 +343,7 @@ class LedgerManager:
             data = {"name": msg.get("name"), "previous": msg.get("previous")}
         elif kind in ("session_unarchived", "session_forked"):
             data = {"name": msg.get("name")}
-        else:  # question_answer, session_archived
+        else:  # question_answer, question_withdrawn, session_archived
             data = {"name": msg.get("name")} if kind == "session_archived" else {}
 
         session = self.session_mgr.sessions.get(sid) if self.session_mgr else None
@@ -447,9 +447,11 @@ class LedgerManager:
             if d["status"] == "running":
                 item["turn_running"] = 1
             elif d["status"] == "idle":
-                # A turn that ended took any question it was waiting on with it.
+                # Not the questions: an agent's own `octox ask` outlives the
+                # turn that asked (its answer is the next turn), and every
+                # question that does end with its turn says so first
+                # (`question_withdrawn`).
                 item["turn_running"] = 0
-                item["questions_pending"] = 0
             item["last_activity_at"] = at
         elif kind == "assistant_text":
             if "paths" in d:
@@ -478,7 +480,7 @@ class LedgerManager:
             item["questions_pending"] += 1
             item["last_activity_at"] = at
             events.append(ev(item, at, "question", d["text"], d.get("ref")))
-        elif kind == "question_answer":
+        elif kind in ("question_answer", "question_withdrawn"):
             item["questions_pending"] = max(0, item["questions_pending"] - 1)
             item["last_activity_at"] = at
         elif kind == "bg_started":

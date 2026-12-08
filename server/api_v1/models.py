@@ -251,10 +251,10 @@ class LedgerEvent(BaseModel):
     ref: str | None = None
 
 
-# ------------------------------------------------- what `octo` replaced MCP with
+# ------------------------------------------------- what `octox` replaced MCP with
 # (octo-cli.md §8). A write that sets turn machinery going answers with a
 # `note`: the one sentence of what happens next that the MCP tool's text used
-# to carry, so a model reading `octo`'s JSON knows to end its turn.
+# to carry, so a model reading `octox`'s JSON knows to end its turn.
 
 
 class Delegation(BaseModel):
@@ -327,7 +327,7 @@ class QuestionAsked(BaseModel):
 
 
 class ArtifactPublishV1(BaseModel):
-    """`octo artifacts publish <path> [--title]` — a file in the session's
+    """`octox artifacts publish <path> [--title]` — a file in the session's
     working directory, for the person to look at."""
 
     path: str = Field(min_length=1)
@@ -346,7 +346,7 @@ class ArtifactPublishedV1(BaseModel):
 
 
 class AppOpen(BaseModel):
-    """`octo apps open <app> [<target>] [--title]` — a link into one of the
+    """`octox apps open <app> [<target>] [--title]` — a link into one of the
     account's apps, drawn in the conversation as a card. The app is the
     path's; an empty body opens its front page."""
 
@@ -363,7 +363,7 @@ class AppOpened(BaseModel):
 
 
 class AppCall(BaseModel):
-    """`octo apps call <app> <tool> --json '{…}'` — one of an app's tools,
+    """`octox apps call <app> <tool> --json '{…}'` — one of an app's tools,
     run on its backend for the calling session."""
 
     arguments: dict[str, Any] = Field(default_factory=dict)

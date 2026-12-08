@@ -21,7 +21,7 @@ const API = `${window.location.origin}/api/agents`;
 
 type Capability = Agent["capabilities"][number];
 
-/** What an Agent may do through `octo` (octo-cli.md §8.2), in the order the
+/** What an Agent may do through `octox` (octo-cli.md §8.2), in the order the
  *  server lists them. A new Agent can do all of it; each is a switch. */
 const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[] = [
   { key: "bg", label: "Run background tasks", detail: "Long commands — tests, builds, installs — whose result comes back as a new turn." },
@@ -141,9 +141,10 @@ export function AgentFormPage({
     if (!name.trim() || busy) return;
     setBusy(true);
     setError(null);
-    // The form this save belongs to; the user may have moved on before it
-    // answers (see below).
+    // The visit to the form this save belongs to; the user may have moved on
+    // — or left and come back to this same form — before it answers.
     const savingFor = editingAgentId;
+    const visit = useSessionStore.getState().agentFormSeq;
     const body = {
       name: name.trim(),
       description: description.trim(),
@@ -177,7 +178,12 @@ export function AgentFormPage({
       // opened another page. A save that lands after they moved on leaves
       // them where they are rather than pulling them back to the chat.
       const now = useSessionStore.getState();
-      if (now.mainView !== "agent-form" || now.editingAgentId !== savingFor) return;
+      if (
+        now.mainView !== "agent-form" ||
+        now.editingAgentId !== savingFor ||
+        now.agentFormSeq !== visit
+      )
+        return;
       // Select what you just made: the sidebar unfolds it, a new session
       // lands under it, and the account menu's "Agent settings" edits it.
       setActiveAgentId(saved.id);
@@ -539,7 +545,7 @@ export function AgentFormPage({
                 <Label>
                   What this Agent can do
                   <span className="ml-2 font-normal text-gray-700">
-                    through octo
+                    through octox
                   </span>
                 </Label>
                 <div className="agent-capabilities card grid divide-gray-300 md:grid-cols-2">
@@ -576,7 +582,7 @@ export function AgentFormPage({
                 <Label>
                   Other Agents' work
                   <span className="ml-2 font-normal text-gray-700">
-                    the Ledger, through octo
+                    the Ledger, through octox
                   </span>
                 </Label>
                 <div className="agent-ledger card divide-y divide-gray-300">

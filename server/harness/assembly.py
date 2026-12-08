@@ -2,8 +2,8 @@
 
 Both harnesses need the same two things computed before rendering argv: the
 MCP servers a turn is given — one per connector installation the agent has
-(octo-cli.md §8: Octopus's own interface is `octo`, not MCP) — and the composed
-system prompt (persona + the `octo` guide for the agent's capabilities + the
+(octo-cli.md §8: Octopus's own interface is `octox`, not MCP) — and the composed
+system prompt (persona + the `octox` guide for the agent's capabilities + the
 connectors blurb + memory and fork notes). This module owns both, so a change
 to either is one edit rather than one per profile. The profile's
 `build_turn_argv` only *renders* the neutral result.
@@ -128,7 +128,7 @@ def compose_system_prompt(
     inject_memory: bool = False,
     fork_note: str | None = None,
 ) -> str:
-    """persona (if any) ahead of the `octo` guide, then the
+    """persona (if any) ahead of the `octox` guide, then the
     connectors blurb (if any), then the memory blurb (when the harness has no
     native memory and an agent memory dir exists), then the fork first-turn
     note (session-rewind.md §5.6.4 — framing the model needs to read the

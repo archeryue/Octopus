@@ -123,7 +123,7 @@ def _as_message(row: HistoryRow) -> dict[str, Any]:
 
 
 def _octo_call(row: HistoryRow) -> dict[str, Any] | None:
-    """The `octo` command a stored tool call ran, read by the harness that
+    """The `octox` command a stored tool call ran, read by the harness that
     knows shell calls (octo-cli.md §8.4). Imported here, not at the top: the
     harness package reaches back into the database layer."""
     if row.type != "tool_use":

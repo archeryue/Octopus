@@ -5,10 +5,10 @@
     app's own server prefixes.
   * `octopus.json` — read leniently, live, through the runtime.
   * The routes: the manifest the panel asks for, and `/api/v1/apps` behind
-    `octo apps list` / `open` (octo-cli.md §8), including that one account's
+    `octox apps list` / `open` (octo-cli.md §8), including that one account's
     agent can neither see nor link another account's apps, and that linking is
     the `apps` capability while listing is a read every session has.
-  * `octo apps list` / `open` themselves, run against the app: the JSON a
+  * `octox apps list` / `open` themselves, run against the app: the JSON a
     card is drawn from, the pages in words, and a refusal in the route's words.
 """
 
@@ -49,7 +49,7 @@ def _as(token: str) -> dict[str, str]:
 
 
 async def run_octo(client: AsyncClient, token: str, *argv: str) -> tuple[int, object, str]:
-    """`octo` as an agent runs it, with each request carried through `client`
+    """`octox` as an agent runs it, with each request carried through `client`
     into the app on this test's loop: (exit code, stdout parsed as JSON when it
     is, stderr)."""
     loop = asyncio.get_running_loop()
@@ -89,8 +89,8 @@ def _captured() -> tuple[object, str]:
 
 @pytest.fixture(autouse=True)
 def _octo_capture(capsys, monkeypatch, tmp_path):
-    """`run_octo` reads what `octo` printed through this test's capsys; and
-    no ambient OCTO_* or `octo login` config decides what a run sees."""
+    """`run_octo` reads what `octox` printed through this test's capsys; and
+    no ambient OCTO_* or `octox login` config decides what a run sees."""
     monkeypatch.delenv("OCTO_TOKEN", raising=False)
     monkeypatch.delenv("OCTO_API_BASE", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "octo-config"))
@@ -227,7 +227,7 @@ async def client(tmp_path, monkeypatch):
         )
         assert r.status_code in (200, 201), r.text
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
-        # The session's own bearer, as `octo` inside its turns carries it.
+        # The session's own bearer, as `octox` inside its turns carries it.
         c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
         c.session = _as(c.bearer)  # type: ignore[attr-defined]
         yield c
@@ -391,7 +391,7 @@ async def test_an_agent_cannot_see_or_link_another_accounts_apps(two_accounts, t
         singleton_application_manager.shutdown()
 
 
-# ------------------------------------------------------------ `octo apps`
+# ------------------------------------------------------------ `octox apps`
 
 
 @pytest.mark.asyncio

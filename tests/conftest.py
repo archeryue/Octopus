@@ -18,7 +18,7 @@ os.environ["OCTOPUS_AUTH_TOKEN"] = "changeme"
 # No CLI version probe or npm request from a lifespan the suite starts
 # (harness-errors.md §5); tests/test_cli_health.py drives the check directly.
 os.environ["OCTOPUS_HARNESS_HEALTH_INTERVAL_SECONDS"] = "0"
-# A suite run from inside an Octopus turn inherits that turn's `octo` identity
+# A suite run from inside an Octopus turn inherits that turn's `octox` identity
 # (octo-cli.md §7.4): a bearer for a session on a *live* install and its URL.
 # No test may reach that install, so they go before anything can read them.
 os.environ.pop("OCTO_TOKEN", None)

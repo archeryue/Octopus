@@ -9,7 +9,7 @@ has drifted from it. So nothing here stores a size or a modification time —
 
 Three ways one is made (§6.3), one origin each:
 
-  * ``agent`` — `octo artifacts publish <path> [--title]` from a turn;
+  * ``agent`` — `octox artifacts publish <path> [--title]` from a turn;
   * ``user``  — "Save as artifact" on a file the viewer opened;
   * ``upload`` — every file the user sends (§6.2), recorded in the request that
     saves it, and backfilled once for the uploads an install already had.

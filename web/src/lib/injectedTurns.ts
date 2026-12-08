@@ -1,7 +1,7 @@
 /**
  * Which user-role messages the user never actually typed.
  *
- * Background-task results, the person's answers to `octo ask`, agent-to-agent
+ * Background-task results, the person's answers to `octox ask`, agent-to-agent
  * replies/questions/errors and scheduled fires are all persisted with
  * `role="user"` — they enter the conversation the same way a typed turn does,
  * which is the point. But nothing

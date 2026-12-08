@@ -1,4 +1,4 @@
-"""`octo` — one way in to Octopus's data (docs/plans/octo-cli.md).
+"""`octox` — one way in to Octopus's data (docs/plans/octo-cli.md).
 
 A thin client over `/api/v1`. It never opens a database and does not know who
 is calling: the bearer it presents decides what it sees (§2.2).
@@ -87,12 +87,39 @@ def urllib_transport(
 # ---------------------------------------------------------------- config
 
 
+def _config_root() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
+
+
 def config_path() -> Path:
-    root = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(root) / "octo" / "config.json"
+    return _config_root() / "octox" / "config.json"
+
+
+def legacy_config_path() -> Path:
+    """Where `octo login` saved the token while the command was still called
+    `octo` (octo-cli.md §8.9)."""
+    return _config_root() / "octo" / "config.json"
+
+
+def _adopt_legacy_config() -> None:
+    """Move a sign-in saved under the old name to the new one, once. A rename
+    keeps the file's 0600 mode; an existing new file always wins."""
+    old, new = legacy_config_path(), config_path()
+    if new.exists() or not old.is_file():
+        return
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(old, new)
+    except OSError:
+        return
+    try:
+        old.parent.rmdir()
+    except OSError:
+        pass
 
 
 def read_config() -> dict[str, str]:
+    _adopt_legacy_config()
     try:
         data = json.loads(config_path().read_text())
     except (OSError, ValueError):
@@ -149,7 +176,7 @@ class Client:
         if not self.target.base:
             raise ApiError(
                 0,
-                "No server: set OCTO_API_BASE, pass --base, or run `octo login --base URL`.",
+                "No server: set OCTO_API_BASE, pass --base, or run `octox login --base URL`.",
             )
         query = {
             k: ("true" if v is True else "false" if v is False else v)
@@ -160,11 +187,11 @@ class Client:
         url = self.target.base + path + (
             f"?{urllib.parse.urlencode(query, doseq=True)}" if query else ""
         )
-        headers = {"Accept": "application/json", "User-Agent": "octo"}
+        headers = {"Accept": "application/json", "User-Agent": "octox"}
         if auth:
             if not self.target.token:
                 raise ApiError(
-                    401, "No token: set OCTO_TOKEN or run `octo login`."
+                    401, "No token: set OCTO_TOKEN or run `octox login`."
                 )
             headers["Authorization"] = f"Bearer {self.target.token}"
         data = None
@@ -371,11 +398,13 @@ def cmd_logout(args: argparse.Namespace, c: Client, out: Out) -> int:
             revoked = True
         except (ApiError, Unreachable):
             revoked = False
-    try:
-        config_path().unlink()
-        removed = True
-    except FileNotFoundError:
-        removed = False
+    removed = False
+    for path in (config_path(), legacy_config_path()):
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            pass
     out.emit({"revoked": revoked, "config_removed": removed})
     return EXIT_OK
 
@@ -617,7 +646,7 @@ def cmd_delegations_answer(args: argparse.Namespace, c: Client, out: Out) -> int
 
 
 class _Question(argparse.Action):
-    """`octo ask` builds its questions in command-line order: the first is the
+    """`octox ask` builds its questions in command-line order: the first is the
     positional, each `--question` starts another, and `--option`, `--header`
     and `--multi` belong to the question before them (the first, until a
     `--question`)."""
@@ -832,15 +861,15 @@ def cmd_monitor_logs(args: argparse.Namespace, c: Client, out: Out) -> int:
 # ---------------------------------------------------------------- parser
 
 ROOT_HELP = """\
-octo — one way in to Octopus's data.
+octox — the Octopus command line: one way in to Octopus's data, for every agent, Application and person.
 
 Inside an Octopus session it is already signed in as that session
-(OCTO_TOKEN, OCTO_API_BASE). Elsewhere: `octo login --base URL`.
+(OCTO_TOKEN, OCTO_API_BASE). Elsewhere: `octox login --base URL`.
 
 Output is JSON unless --human. Exit codes: 0 ok, 1 server error, 2 usage,
 3 not found, 4 not allowed, 5 server unreachable.
 
-Ask a noun for its verbs: `octo sessions --help`."""
+Ask a noun for its verbs: `octox sessions --help`."""
 
 
 def _paging(p: argparse.ArgumentParser) -> None:
@@ -857,7 +886,7 @@ def _schedule_recurrence(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cron", help='5-field crontab, e.g. "0 9 * * 1-5"')
     p.add_argument("--every", type=_duration, metavar="DURATION", help="Every N: 90, 30m, 2h, 1d")
     p.add_argument("--at", metavar="ISO", help="Once, at this time: 2026-12-24T09:00")
-    p.add_argument("--tz", help="Time zone for --cron / --at, e.g. America/Los_Angeles")
+    p.add_argument("--tz", help="Time zone for --cron / --at, e.g. America/Los_Angeles (default: the person's own, as their browser reports it)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -866,7 +895,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--base", default=argparse.SUPPRESS, help="Server URL (default: OCTO_API_BASE)")
 
     root = argparse.ArgumentParser(
-        prog="octo",
+        prog="octox",
         description=ROOT_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         parents=[common],
@@ -884,7 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     leaf(nouns, "whoami", cmd_whoami, "Who this token is, its scopes, and the server's build")
     leaf(nouns, "health", cmd_health, "The server's /health, no token needed (any --base)")
-    p = leaf(nouns, "login", cmd_login, "Sign in and save the token in ~/.config/octo/config.json")
+    p = leaf(nouns, "login", cmd_login, "Sign in and save the token in ~/.config/octox/config.json")
     p.add_argument("--username")
     p.add_argument("--token", action="store_true", help="Paste a token instead (read from a prompt or stdin)")
     leaf(nouns, "logout", cmd_logout, "Revoke the saved token and forget it")
@@ -907,7 +936,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--file", action="append", help="A file in this session's working directory (repeatable)")
     p.add_argument("--session", help="The asking session (inside a session: its own, the default)")
 
-    v = noun("delegations", "Work this session asked other agents to do (octo agents ask)")
+    v = noun("delegations", "Work this session asked other agents to do (octox agents ask)")
     p = leaf(v, "list", cmd_delegations_list, "A session's delegations, newest first")
     p.add_argument("--session", help="Inside a session: its own, the default")
     _paging(p)
@@ -986,7 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", help="What the card says (default: the app's name)")
     p = leaf(v, "call", cmd_apps_call, "Run one of an app's tools; the user sees its card")
     p.add_argument("app", help="An id or the app's name")
-    p.add_argument("tool", help="The tool's name, from `octo apps tools <app>`")
+    p.add_argument("tool", help="The tool's name, from `octox apps tools <app>`")
     p.add_argument("--json", help="The arguments, a JSON object matching the tool's input schema")
     p.add_argument("--session", help="Inside a session: its own, the default")
 
@@ -1134,15 +1163,15 @@ def build_parser() -> argparse.ArgumentParser:
     return root
 
 
-# `octo bg run`'s own options; every other word after `run` is the command's.
+# `octox bg run`'s own options; every other word after `run` is the command's.
 _BG_RUN_OPTIONS = ("--description", "--session")
 
 
 def prepare_argv(argv: Sequence[str]) -> list[str]:
     """`argv` as the parser should read it.
 
-    `octo bg run pytest -q tests/ --description suite` means the command
-    `pytest -q tests/`: a command's own options are the command's, not `octo`'s,
+    `octox bg run pytest -q tests/ --description suite` means the command
+    `pytest -q tests/`: a command's own options are the command's, not `octox`'s,
     and asking for quotes around it only turns a natural call into a usage
     error. So for `bg run`, `--description` and `--session` (with their values)
     are lifted out wherever they stand and the rest, in order, is the command,
@@ -1150,7 +1179,7 @@ def prepare_argv(argv: Sequence[str]) -> list[str]:
     """
     argv = list(argv)
     i = 0
-    while i < len(argv) and argv[i].startswith("-"):  # `octo`'s own: --human, --base X
+    while i < len(argv) and argv[i].startswith("-"):  # `octox`'s own: --human, --base X
         i += 1 if argv[i] == "--human" or "=" in argv[i] else 2
     if argv[i : i + 2] != ["bg", "run"]:
         return argv
@@ -1200,6 +1229,6 @@ def main(argv: Sequence[str] | None = None, transport: Transport = urllib_transp
 
 def _fail(human: bool, status: int | None, message: str) -> None:
     if human:
-        print(f"octo: {message}", file=sys.stderr)
+        print(f"octox: {message}", file=sys.stderr)
     else:
         print(json.dumps({"error": {"status": status, "message": message}}), file=sys.stderr)

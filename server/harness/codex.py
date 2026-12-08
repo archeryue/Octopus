@@ -124,7 +124,7 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
     argv += ["--dangerously-bypass-approvals-and-sandbox"]
     # Codex otherwise runs every command as `bash -lc`, and a login shell
     # rebuilds PATH from /etc/profile — dropping what the runtime put first on
-    # it (`octo`'s bin dir, the venv). A plain `bash -c` keeps the turn's env.
+    # it (`octox`'s bin dir, the venv). A plain `bash -c` keeps the turn's env.
     argv += ["-c", "allow_login_shell=false"]
     argv += _mcp_config_args(ctx)
     if ctx.model:

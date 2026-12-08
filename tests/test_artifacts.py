@@ -7,7 +7,7 @@ pinned here is what the decisions in §11 promise:
     and one whose file is gone says so;
   * every upload is one, made with the upload, and the uploads an install
     already had are made once at startup;
-  * publishing is explicit (the agent's `octo artifacts publish`, the user's
+  * publishing is explicit (the agent's `octox artifacts publish`, the user's
     button), one per file per session, confined exactly as the file viewer
     confines a path — and confined again on every read;
   * the bytes are served by the viewer's rules, so nothing an agent wrote
@@ -16,7 +16,7 @@ pinned here is what the decisions in §11 promise:
   * an agent reaches them through `/api/v1/artifacts` (octo-cli.md §8) with
     its session's bearer: it publishes into its own live session only, and only
     when its agent has the `artifacts` capability, while reading is open to
-    every session — and `octo artifacts` prints what the conversation's card
+    every session — and `octox artifacts` prints what the conversation's card
     reads back.
 """
 
@@ -83,7 +83,7 @@ async def client(tmp_path, monkeypatch):
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
         c.agent_id = r.json()["agent_id"]  # type: ignore[attr-defined]
         # What the session's agent presents: the bearer every turn carries
-        # for `octo` (octo_env.py).
+        # for `octox` (octo_env.py).
         c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
         c.work = work  # type: ignore[attr-defined]
         c.root = tmp_path  # type: ignore[attr-defined]
@@ -95,7 +95,7 @@ async def client(tmp_path, monkeypatch):
 
 
 async def _publish(client, path: str, title: str | None = None, bearer: str | None = None):
-    """What `octo artifacts publish` sends, as the session's agent."""
+    """What `octox artifacts publish` sends, as the session's agent."""
     body: dict = {"path": path}
     if title is not None:
         body["title"] = title
@@ -506,7 +506,7 @@ async def test_one_accounts_artifacts_are_not_anothers(two_accounts, tmp_path, m
     application_manager.shutdown()
 
 
-# ------------------------------------------------------------- `octo artifacts`
+# ------------------------------------------------------------- `octox artifacts`
 
 
 async def _octo(client, capsys, *argv: str, bearer: str | None = None):

@@ -7,5 +7,5 @@ They were stdio subprocesses until then, which is why the bodies talk to the
 rest of Octopus over loopback HTTP rather than by calling a manager directly.
 
 Octopus's own interface — background tasks, schedules, delegation, questions,
-artifacts, apps — is `octo` over `/api/v1`, not MCP (octo-cli.md §8).
+artifacts, apps — is `octox` over `/api/v1`, not MCP (octo-cli.md §8).
 """

@@ -1,11 +1,11 @@
-"""`octo`, the client (docs/plans/octo-cli.md §2.4, §7.3).
+"""`octox`, the client (docs/plans/octo-cli.md §2.4, §7.3).
 
 The commands run for real — `main()` in a worker thread, its requests carried
 onto this test's event loop and into the app — so what is pinned is the whole
 round trip an agent makes: arguments → request → scope check → JSON on stdout
 and an exit code that means something. One test runs the shim as a process,
 which is the only way to prove it starts on its own: no server import, the
-right interpreter, `octo` found on an agent's PATH.
+right interpreter, `octox` found on an agent's PATH.
 """
 
 from __future__ import annotations
@@ -246,6 +246,43 @@ async def test_login_saves_a_private_config_and_logout_revokes_it(world, capsys,
     assert await world["users"].resolve_token(saved["token"]) is None
 
 
+def test_a_sign_in_saved_under_the_old_name_moves_to_the_new_one():
+    """`octo login` saved to `octo/config.json` before the rename (§8.9); the
+    first read moves it, private as it was, and the new file wins after."""
+    old = cli.legacy_config_path()
+    old.parent.mkdir(parents=True)
+    fd = os.open(old, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({"base": "http://old", "token": "old-token"}, f)
+    assert cli.read_config() == {"base": "http://old", "token": "old-token"}
+    new = cli.config_path()
+    assert new.parent.name == "octox" and new.exists() and not old.exists()
+    assert not old.parent.exists()
+    assert stat.S_IMODE(new.stat().st_mode) == 0o600
+
+    # A stale old file never overrides a newer sign-in.
+    old.parent.mkdir()
+    old.write_text(json.dumps({"base": "http://older", "token": "t"}))
+    assert cli.read_config()["base"] == "http://old"
+
+
+def test_logout_forgets_a_sign_in_under_either_name(capsys):
+    old = cli.legacy_config_path()
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    cli.write_config({"base": "http://new", "token": ""})
+    code = cli.main(["logout"])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["config_removed"] is True
+    assert not old.exists() and not cli.config_path().exists()
+
+
+def test_the_command_is_called_octox():
+    assert cli.build_parser().prog == "octox"
+    assert Path(OCTO_BIN_DIR, "octox").is_file()
+    assert not Path(OCTO_BIN_DIR, "octo").exists()
+
+
 def test_the_environment_wins_over_the_config(monkeypatch):
     cli.write_config({"base": "http://from-config", "token": "config-token"})
     assert cli.resolve_target(None) == cli.Target("http://from-config", "config-token")
@@ -281,11 +318,11 @@ def test_the_agent_path_puts_the_shim_first_once():
     assert agent_path("/usr/bin:/bin").split(os.pathsep) == [OCTO_BIN_DIR, "/usr/bin", "/bin"]
     assert agent_path(agent_path("/bin")).split(os.pathsep) == [OCTO_BIN_DIR, "/bin"]
     assert agent_env({"PATH": "/bin", "OCTOPUS_AUTH_TOKEN": "x"})["PATH"].startswith(OCTO_BIN_DIR)
-    assert os.access(os.path.join(OCTO_BIN_DIR, "octo"), os.X_OK)
+    assert os.access(os.path.join(OCTO_BIN_DIR, "octox"), os.X_OK)
 
 
 def test_the_shim_runs_octo_against_a_server(tmp_path):
-    """The whole path a shell in a session takes: `octo` found on the agent's
+    """The whole path a shell in a session takes: `octox` found on the agent's
     PATH, started by the shim, talking HTTP to a server."""
     seen: dict[str, str] = {}
 
@@ -310,7 +347,7 @@ def test_the_shim_runs_octo_against_a_server(tmp_path):
         env = agent_env({"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(tmp_path)})
         env.update(OCTO_TOKEN="tok", OCTO_API_BASE=f"http://127.0.0.1:{server.server_port}")
         done = subprocess.run(
-            ["octo", "whoami"], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=30
+            ["octox", "whoami"], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=30
         )
     finally:
         server.shutdown()

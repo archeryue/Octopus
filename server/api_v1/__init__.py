@@ -1,7 +1,7 @@
 """`/api/v1` — the interface layer (docs/plans/octo-cli.md §2.1, §7).
 
 One typed, scoped surface for what agents, Applications and people share,
-with `octo` (`server/octo/`) as its client. Every route here names the one
+with `octox` (`server/octo/`) as its client. Every route here names the one
 scope it needs (`caller.require`); `tests/test_api_v1.py` fails for one that
 does not.
 """

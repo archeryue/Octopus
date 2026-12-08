@@ -11,14 +11,14 @@
  *   - `job` answers at once with a `progress` card and then finishes it
  *     itself, through `PUT $OCTOPUS_CARDS_API/<card_id>`.
  *
- * Fast: the calls go through `/api/v1/apps/{app}/tools/{tool}` (what `octo
+ * Fast: the calls go through `/api/v1/apps/{app}/tools/{tool}` (what `octox
  * apps call` calls) and the transcript is imported with their answers, as the
- * `octo apps call` shell calls a model makes — and one as the
- * `mcp__apps__<app>__<tool>` call of a transcript from before `octo`, which
+ * `octox apps call` shell calls a model makes — and one as the
+ * `mcp__apps__<app>__<tool>` call of a transcript from before `octox`, which
  * must keep drawing its card. The cards draw, open the app beside the chat,
  * and follow an update live over the socket.
  *
- * @llm: a real model runs `octo apps call` for `job`, the backend moves the
+ * @llm: a real model runs `octox apps call` for `job`, the backend moves the
  * card on by itself, and a reload shows the card where the backend left it.
  */
 
@@ -147,7 +147,7 @@ let scratch: string;
 let sessionId: string;
 const results: Record<string, { text: string; card: { id: string; version: number } | null }> = {};
 
-/** `mcp__apps__<app>__<tool>`, the name a transcript from before `octo` has:
+/** `mcp__apps__<app>__<tool>`, the name a transcript from before `octox` has:
  *  the app's key is its directory's name, lowered. */
 function qualified(row: AppRow, name: string): string {
   const key = path.basename(row.app_dir).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -182,17 +182,17 @@ async function readyApp(request: APIRequestContext): Promise<AppRow> {
   return row;
 }
 
-/** An `octo apps call` as a Claude `Bash` row: its stdout is the JSON the
+/** An `octox apps call` as a Claude `Bash` row: its stdout is the JSON the
  *  card reads. The server works out `message.octo` as it reads the row back. */
 function callOf(id: string, name: string, input: object, answer: object) {
-  const command = `octo apps call '${APP_NAME}' ${name} --json '${JSON.stringify(input)}'`;
+  const command = `octox apps call '${APP_NAME}' ${name} --json '${JSON.stringify(input)}'`;
   return [
     { role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: id, tool_input: { command } },
     { role: "user", type: "tool_result", tool_use_id: id, content: JSON.stringify(answer) },
   ];
 }
 
-/** The same call as the MCP tool of a transcript from before `octo`. */
+/** The same call as the MCP tool of a transcript from before `octox`. */
 function legacyCallOf(id: string, name: string, input: object, answer: object) {
   return [
     { role: "assistant", type: "tool_use", tool_name: qualified(app, name), tool_use_id: id, tool_input: input },
@@ -380,7 +380,7 @@ test.describe("App tool cards @llm", () => {
     const live = (await s.json()).id as string;
     try {
       await openSession(page, "Card Probe Live");
-      // The tool as `octo apps tools` lists it, under the app's own name.
+      // The tool as `octox apps tools` lists it, under the app's own name.
       const listed = await request.get(`${API}/v1/apps/${app.id}/tools`, { headers });
       expect(listed.ok(), await listed.text()).toBeTruthy();
       const offered = ((await listed.json()) as { name: string }[]).some((t) => t.name === "job");
@@ -388,7 +388,7 @@ test.describe("App tool cards @llm", () => {
       await page
         .locator(".chat-input-bar textarea")
         .fill(
-          `Run this in your shell right now, exactly: octo apps call '${APP_NAME}' job --json '{}'\n` +
+          `Run this in your shell right now, exactly: octox apps call '${APP_NAME}' job --json '{}'\n` +
             "Then reply with just the word OK.",
         );
       await page.locator("button.btn-send").click();

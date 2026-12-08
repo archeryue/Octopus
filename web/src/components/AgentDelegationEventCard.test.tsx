@@ -103,7 +103,7 @@ describe("AgentDelegationEventCard", () => {
     // The "decide" hint names the real command the agent answers with
     // (it named a tool that did not exist for one release; Vera caught it).
     expect(
-      screen.getByText(/octo delegations answer/i)
+      screen.getByText(/octox delegations answer/i)
     ).toBeInTheDocument();
   });
 

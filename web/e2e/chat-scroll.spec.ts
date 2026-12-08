@@ -222,13 +222,13 @@ test.describe("Chat scroll", () => {
 
   test("bg-task chips whose records arrive late leave the view at the bottom", async ({ page, request }) => {
     const msgs = transcript("bg", 30);
-    // Two as `octo bg run` shell calls (the server reads them as `octo` on the
+    // Two as `octox bg run` shell calls (the server reads them as `octox` on the
     // way out), two as the `mcp__bg__run` calls of transcripts from before it.
     for (let i = 0; i < 4; i++) {
       msgs.push(
         i % 2 === 0
           ? { role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: `tu-${i}`,
-              tool_input: { command: `octo bg run make test-${i} --description test-${i}` } }
+              tool_input: { command: `octox bg run make test-${i} --description test-${i}` } }
           : { role: "assistant", type: "tool_use", tool_name: "mcp__bg__run",
               tool_use_id: `tu-${i}`, tool_input: { command: `make test-${i}` } },
       );

@@ -210,7 +210,7 @@ class _FakeConnector:
 
 
 def test_a_turn_is_given_its_connectors_and_nothing_else():
-    """Octopus's own features are `octo` (octo-cli.md §8), so the MCP set of a
+    """Octopus's own features are `octox` (octo-cli.md §8), so the MCP set of a
     turn is exactly its enabled connector installations: none without any."""
     assert assembly.select_mcp_servers([], "s", user_id=None) == []
     inst = type("I", (), {"id": "abc123"})()
@@ -676,7 +676,7 @@ def test_spawn_signature_follows_where_the_mcp_namespaces_are_served():
         settings.port = original_port
         settings.auth_token = original_token
 
-    # A session-less run has no connector entries, but `octo` in it still
+    # A session-less run has no connector entries, but `octox` in it still
     # calls back to this server, so its signature follows the port too.
     sessionless = Harness(profile).create_run(
         RunConfig(system_prompt="P", model="m", capabilities=["bg"])

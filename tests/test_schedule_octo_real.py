@@ -1,13 +1,13 @@
-"""Real-CLI tests for an agent scheduling itself with `octo schedule`
+"""Real-CLI tests for an agent scheduling itself with `octox schedule`
 (schedule-tool.md §8, octo-cli.md §8).
 
 The point of the feature is that a *model* can work the schedule API, so the
 only test that really settles it runs a real turn: the agent is asked for
-something recurring and has to reach for `octo schedule create` and get the
-recurrence right, with nothing but its `octo` guide to go on.
+something recurring and has to reach for `octox schedule create` and get the
+recurrence right, with nothing but its `octox` guide to go on.
 
 Auto-skipped when the relevant binary isn't installed and signed in. A real
-FastAPI is served on an ephemeral port carrying `/api/v1`, because `octo` in
+FastAPI is served on an ephemeral port carrying `/api/v1`, because `octox` in
 the turn's shell makes a real HTTP call to `OCTO_API_BASE` — the runtime's
 `callback_base`, `http://127.0.0.1:{settings.port}`.
 """
@@ -87,12 +87,12 @@ async def _turn(session_id: str, prompt: str) -> None:
 
 
 async def _assert_ran_octo(db, session_id: str, noun: str, verb: str) -> None:
-    """The turn did it through `octo`, as the harness read its shell call —
+    """The turn did it through `octox`, as the harness read its shell call —
     the same `message.octo` the conversation's cards key on."""
     rows = [m for m in await db.load_messages(session_id) if m.get("type") == "tool_use"]
     calls = [m["octo"] for m in rows if m.get("octo")]
     assert any((c["noun"], c["verb"]) == (noun, verb) for c in calls), (
-        f"no `octo {noun} {verb}` among the turn's octo calls: {calls}; "
+        f"no `octox {noun} {verb}` among the turn's octox calls: {calls}; "
         f"its tool calls: {[(m.get('tool_name'), m.get('tool_input')) for m in rows]}"
     )
 
@@ -101,7 +101,7 @@ async def _assert_ran_octo(db, session_id: str, noun: str, verb: str) -> None:
 @pytest.mark.asyncio
 async def test_real_claude_schedules_a_weekday_morning_run(tmp_path, monkeypatch):
     """"Every weekday at 9am" has to come out as a crontab expression that
-    actually fires on weekdays at 9 — the `octo` guide is the only place the
+    actually fires on weekdays at 9 — the `octox` guide is the only place the
     model learns it."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
@@ -113,7 +113,7 @@ async def test_real_claude_schedules_a_weekday_morning_run(tmp_path, monkeypatch
 
         await _turn(
             session.id,
-            "Using the `octo` command, set yourself a recurring "
+            "Using the `octox` command, set yourself a recurring "
             "schedule that runs at 9am on weekdays only — Monday through "
             "Friday, never Saturday or Sunday — with the task 'check the "
             "build and report failures'. Name it 'Morning build check' and "
@@ -150,7 +150,7 @@ async def test_real_claude_schedules_a_weekday_morning_run(tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monkeypatch):
     """"Stop the queue poll for now" means list, match by name, pause — and
-    pause rather than delete, which is what the `octo` guide pushes toward."""
+    pause rather than delete, which is what the `octox` guide pushes toward."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         agent = await db.get_system_agent(user_id=None)
@@ -174,8 +174,8 @@ async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monke
         await _turn(
             session.id,
             "Stop my 'Queue poll' schedule for now — I want it back later, so "
-            "don't delete it. Find it with `octo schedule list` and pause it "
-            "with `octo schedule update`; don't use any other way.",
+            "don't delete it. Find it with `octox schedule list` and pause it "
+            "with `octox schedule update`; don't use any other way.",
         )
 
         rows = await db.load_schedules(user_id=None)
@@ -189,7 +189,7 @@ async def test_real_claude_finds_and_pauses_an_existing_schedule(tmp_path, monke
 @pytest.mark.real_codex
 @pytest.mark.asyncio
 async def test_real_codex_schedules_an_interval_run(tmp_path, monkeypatch):
-    """The same command, driven by the other harness — `octo` is the same on
+    """The same command, driven by the other harness — `octox` is the same on
     every CLI, and Codex learns it from the same guide."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
@@ -205,7 +205,7 @@ async def test_real_codex_schedules_an_interval_run(tmp_path, monkeypatch):
             session.id,
             # Named outright: the claim under test is that the same command
             # works on the other harness, not that Codex picks it from a hint.
-            "Run `octo schedule create` to set yourself a schedule that runs "
+            "Run `octox schedule create` to set yourself a schedule that runs "
             "every 30 minutes with the task 'ping the status endpoint'. Don't "
             "touch the system crontab and don't use any other way.",
         )

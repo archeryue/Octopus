@@ -2,7 +2,7 @@
 
 The frontend uses these to render the chip + popover (list/get
 endpoints) and to wire up the cancel button. A task is started by an
-agent's `octo bg run` (`POST /api/v1/bg`, octo-cli.md §7–8), not here.
+agent's `octox bg run` (`POST /api/v1/bg`, octo-cli.md §7–8), not here.
 
 Auth: same bearer token as every other API surface.
 """

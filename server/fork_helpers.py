@@ -34,12 +34,12 @@ _READONLY_TOOLS = {
     "TodoWrite", "Task", "BashOutput", "KillBash",
 }
 # Internal Octopus MCP servers that aren't world-changing side effects, from
-# transcripts older than `octo` (bg is surfaced separately via the bg_tasks
+# transcripts older than `octox` (bg is surfaced separately via the bg_tasks
 # join).
 _INTERNAL_MCP_PREFIXES = ("mcp__ask__", "mcp__ask_agent__")
-# `octo` calls that change nothing outside the conversation: asking the person,
+# `octox` calls that change nothing outside the conversation: asking the person,
 # and the conversation with another agent (octo-cli.md §8). Every read is
-# also none; what an `octo` call reads is recognised by its verb.
+# also none; what an `octox` call reads is recognised by its verb.
 _INTERNAL_OCTO = {("ask", None), ("agents", "ask"), ("delegations", "follow-up"),
                   ("delegations", "answer"), ("delegations", "cancel")}
 _OCTO_READ_VERBS = {None, "list", "show", "read", "events", "tools"}
@@ -165,7 +165,7 @@ _BG_TASK_ID_RE = re.compile(r"bg task[ `]+([0-9a-fA-F]{6,})")
 
 
 def _parse_bg_task_id(content: Any) -> str | None:
-    """Pull the task id out of a bg run's tool_result: `octo bg run` prints
+    """Pull the task id out of a bg run's tool_result: `octox bg run` prints
     the task as JSON (`{"id": …}`); the `mcp__bg__run` tool of older
     transcripts answered in text (``Started bg task `<id>` …``)."""
     if content is None:
@@ -227,7 +227,7 @@ async def classify_side_effects(db, parent_id: str, from_seq: int) -> dict[str, 
             elif call in _INTERNAL_OCTO or call[1] in _OCTO_READ_VERBS:
                 continue
             else:
-                label = " ".join(p for p in ("octo", *call) if p)
+                label = " ".join(p for p in ("octox", *call) if p)
                 other_counts[label] = other_counts.get(label, 0) + 1
             continue
         if name in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
@@ -242,7 +242,7 @@ async def classify_side_effects(db, parent_id: str, from_seq: int) -> dict[str, 
                     file_turns.setdefault(p, set()).add(seq)
             else:
                 bash_count += 1
-        elif name == "mcp__bg__run":  # a transcript from before `octo`
+        elif name == "mcp__bg__run":  # a transcript from before `octox`
             if m.get("tool_use_id"):
                 bg_tool_use_ids.append(m["tool_use_id"])
         elif name.startswith(_INTERNAL_MCP_PREFIXES):

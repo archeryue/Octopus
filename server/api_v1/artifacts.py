@@ -4,7 +4,7 @@
 An artifact is a reference to a file in a session's working directory, or an
 upload. Publishing goes through `artifacts.publish` exactly as the SPA's "Save
 as artifact" does, with `origin=agent`; the answer carries the link the
-conversation draws as a card, read back from the `octo artifacts publish` call's
+conversation draws as a card, read back from the `octox artifacts publish` call's
 own output.
 
 A session publishes from itself alone. Reads span the account, through

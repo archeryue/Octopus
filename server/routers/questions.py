@@ -1,16 +1,19 @@
 """Answering a question put to the person, and waiting for that answer.
 
-A question is created in two ways, neither of them here: an agent's own `octo
+A question is created in two ways, neither of them here: an agent's own `octox
 ask` (`POST /api/v1/questions`, whose answer comes back as a new turn —
 octo-cli.md §8.3), and a connector action asking the person to Confirm
 (`connector_actions`, whose call waits for the answer). Two endpoints:
 
   GET  /api/sessions/{id}/questions/{question_id}/answer
       Long-polled by the connector action's MCP tool while its call waits for
-      the Confirm. Blocks on an asyncio.Event until the answer is submitted (or
-      the per-call timeout hits). Returns `{answer: "..."}`, or 408 on timeout
-      so the tool can retry; it retries until it gets an answer or the
-      session-level auto-answer timer fires.
+      the Confirm. Blocks on an asyncio.Event until the answer is submitted, the
+      question is withdrawn, the server starts stopping, or the per-call timeout
+      hits. Returns `{answer: "..."}`; 408 on timeout, the only status the tool
+      retries on; 410 once the question is withdrawn (the turn that asked
+      ended, an interrupt, the session closed); 404 for a question this
+      process never had; 503 while the server is stopping, which answers at
+      once so a waiting poll cannot hold the exit.
 
   POST /api/sessions/{id}/questions/{question_id}/answer
       The person submitting the form. Routes into
@@ -57,8 +60,12 @@ async def wait_for_answer(
     _: str = Depends(verify_token),
 ) -> dict[str, Any]:
     """The connector action's long-poll. Returns when the person (or the
-    session-level auto-answer timeout) submits. 408 on per-call timeout —
-    the caller loops and retries."""
+    session-level auto-answer timeout) submits.
+
+    Every other ending has its own status, so the caller knows which one is
+    "ask again": 408 — no answer yet, ask again; 410 — withdrawn, it will never
+    be answered (the detail says why); 404 — no such question here; 503 —
+    this server is restarting, and the question goes with it."""
     # Tells the request monitor this call's duration is the user's think
     # time and its 408 is "no answer yet", not a slow or failing request.
     request.state.long_poll = True
@@ -67,13 +74,21 @@ async def wait_for_answer(
     # Cap timeout so a misbehaving caller can't park a connection
     # forever. 5 min is plenty given the auto-answer default is 30 min.
     timeout = min(max(timeout, 1.0), 300.0)
-    answer = await session_manager.wait_for_question_answer(
+    waited = await session_manager.wait_for_question_answer(
         session_id, question_id, timeout=timeout
     )
-    if answer is None:
-        # Distinguishable status code so the caller loops vs. errors.
+    if waited.state == "answered":
+        return {"answer": waited.answer}
+    if waited.state == "pending":
         raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "no answer yet")
-    return {"answer": answer}
+    if waited.state == "withdrawn":
+        raise HTTPException(status.HTTP_410_GONE, f"withdrawn: {waited.reason}")
+    if waited.state == "stopping":
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Octopus is restarting; the question was not answered",
+        )
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "No such question")
 
 
 @router.post("/{session_id}/questions/{question_id}/answer")

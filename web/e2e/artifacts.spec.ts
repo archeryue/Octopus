@@ -296,7 +296,7 @@ async function openApp(browser: Browser, hash: string, opts: BrowserContextOptio
   return { context, page };
 }
 
-/** Publish as an agent does (`octo artifacts publish`): `/api/v1/artifacts`,
+/** Publish as an agent does (`octox artifacts publish`): `/api/v1/artifacts`,
  *  naming the session, since the install token is not a session's own. */
 async function publish(request: import("@playwright/test").APIRequestContext, name: string) {
   const res = await request.post(`${API}/v1/artifacts`, {

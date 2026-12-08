@@ -7,7 +7,7 @@ app's filters), one, its bytes, its thumbnail, its versions (each one's bytes
 and thumbnail, and restoring one — artifacts-gallery-and-versions.md §7),
 publish a working-directory file (`origin=user`), remove it.
 
-An agent publishes from a turn with `octo artifacts publish` (`origin=agent`,
+An agent publishes from a turn with `octox artifacts publish` (`origin=agent`,
 `/api/v1/artifacts`, octo-cli.md §8), which answers with `published` below.
 """
 

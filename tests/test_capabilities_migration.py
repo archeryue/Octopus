@@ -1,10 +1,10 @@
 """`agents.mcp_servers` becomes `agents.capabilities` (octo-cli.md §8.2).
 
 The six built-in MCP namespaces an agent listed are now what it may do through
-`octo`: `ask_agent` is `delegate`, the other five keep their names, and a name
+`octox`: `ask_agent` is `delegate`, the other five keep their names, and a name
 with nothing behind it (`viewer`, `research`) is dropped. What has to hold:
 
-  * an install upgrading from before `octo` is converted from the tools its
+  * an install upgrading from before `octox` is converted from the tools its
     agents had — including the built-ins a pending backfill would have handed
     them on this same start, and not the ones an owner had taken off (the
     per-tool ledger stamps, and those the older all-at-once backfill wrote);
@@ -39,7 +39,7 @@ async def _restart(path: str) -> Database:
 
 
 async def _as_previous_release(path: str, tools: dict[str, object], *, ledger: str | None = "per-tool") -> None:
-    """Leave the database at `path` as the release before `octo` would have:
+    """Leave the database at `path` as the release before `octox` would have:
     no `capabilities` column, no migration stamp, each agent's `mcp_servers`
     as given (a raw string is stored as is). `ledger` says which backfill
     stamps it carries: the per-tool ones (`"per-tool"`), none (`None`), or one

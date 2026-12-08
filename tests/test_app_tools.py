@@ -1,12 +1,12 @@
 """App tools and live cards (docs/plans/app-tools-and-cards.md).
 
   * The manifest's `tools`: what a tool may be, read leniently.
-  * Naming: `<app>__<tool>`, the qualified name `octo apps tools` shows,
+  * Naming: `<app>__<tool>`, the qualified name `octox apps tools` shows,
     unique within an account and stable when another app is added (and still
     inside the 64 characters an MCP tool name had, for older transcripts).
   * The card vocabulary: closed, capped, targets inside the app, images the
     app's own files; a card's shape is fixed by its first version.
-  * The call route (`POST /api/v1/apps/{app}/tools/{tool}`, what `octo apps
+  * The call route (`POST /api/v1/apps/{app}/tools/{tool}`, what `octox apps
     call` runs) against a **real backend** in a real subprocess — a stub
     would prove the routing and none of the contract: arguments validated
     against the declared schema, the scoped token and card id delivered, a
@@ -14,7 +14,7 @@
     through, and every way a backend can fail said in words.
   * Updates: the version is the lock (409), the shape is fixed (422), the
     card is the app's alone (404), each write broadcast, and the snapshot.
-  * `octo apps tools` / `call`: an app's tools listed and run from inside a
+  * `octox apps tools` / `call`: an app's tools listed and run from inside a
     turn, by the app's name, id or key and the tool's own or qualified name;
     running one is the `apps` capability, for the session's own conversation
     and only while it is live.
@@ -345,7 +345,7 @@ async def client(tmp_path, monkeypatch):
         r = await c.post("/api/sessions", json={"name": "talk", "working_dir": "/tmp"}, headers=HEADERS)
         assert r.status_code in (200, 201), r.text
         c.sid = r.json()["id"]  # type: ignore[attr-defined]
-        # The session's own bearer, as `octo` inside its turns carries it.
+        # The session's own bearer, as `octox` inside its turns carries it.
         c.bearer = mint(c.sid, None, None)  # type: ignore[attr-defined]
         c.session = _as(c.bearer)  # type: ignore[attr-defined]
         c.db = db  # type: ignore[attr-defined]
@@ -376,7 +376,7 @@ async def _create(c, name: str, *, tools: list | None = None, backend: bool = Tr
 
 
 async def _call(c, app_ref: str, tool: str, arguments: dict | None = None):
-    """What `octo apps call` sends from inside the session's turn."""
+    """What `octox apps call` sends from inside the session's turn."""
     return await c.post(
         f"/api/v1/apps/{app_ref}/tools/{tool}",
         json={"arguments": arguments or {}},
@@ -405,7 +405,7 @@ async def test_an_agent_sees_each_apps_tools_under_its_full_name(client):
     key = Path(notes["app_dir"]).name
     assert tools["search"]["qualified"] == f"{key}__search"
     assert tools["search"]["input_schema"] == SEARCH_SCHEMA
-    # One app's, as `octo apps tools <app>` asks for them.
+    # One app's, as `octox apps tools <app>` asks for them.
     one = await client.get("/api/v1/apps/Notes/tools", headers=client.session)
     assert one.status_code == 200
     assert [t["qualified"] for t in one.json()] == [f"{key}__{t['name']}" for t in TOOLS]
@@ -641,12 +641,12 @@ def test_a_backend_is_told_where_to_send_its_cards():
     assert env["OCTOPUS_CARDS_API"].endswith("/apps/app-a/octopus/cards")
 
 
-# ------------------------------------------------------------ `octo apps`
+# ------------------------------------------------------------ `octox apps`
 
 
 @pytest.mark.asyncio
 async def test_octo_lists_and_runs_an_apps_tools(client):
-    """The round trip an agent makes: `octo apps tools` for the schema, `octo
+    """The round trip an agent makes: `octox apps tools` for the schema, `octox
     apps call` to run one, the JSON on stdout being what the card reads."""
     notes = await _create(client, "Notes")
     key = Path(notes["app_dir"]).name
@@ -687,7 +687,7 @@ async def test_octo_apps_list_prints_each_apps_tools(client):
     code, text, _ = await run_octo(client, client.bearer, "--human", "apps", "list")
     assert code == cli.EXIT_OK
     # One line per tool, as each app's description: the whole schema and
-    # description are `octo apps tools`'s to show.
+    # description are `octox apps tools`'s to show.
     assert "  tool: pull — Pull the vault." in text.splitlines()
     assert "More." not in text
 

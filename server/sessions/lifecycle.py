@@ -21,6 +21,7 @@ from ..models import MESSAGE_WINDOW, MessageContent, SessionDetail, SessionStatu
 from ..runtime import get_runtime
 from ..scoping import UNSCOPED
 from .base import (
+    WITHDRAWN_SESSION_CLOSED,
     Session,
     SessionManagerBase,
     fork_info_fields,
@@ -222,8 +223,7 @@ class LifecycleMixin(SessionManagerBase):
             )
             self._forget_backend(old)
         old._pending_queue.clear()
-        old._pending_questions.clear()
-        self._cancel_all_question_timers(old)
+        await self._withdraw_questions(old, WITHDRAWN_SESSION_CLOSED)
 
         # Mark the DB row archived; drop it from the in-memory dict so
         # subsequent list/get calls don't surface it.
@@ -341,7 +341,7 @@ class LifecycleMixin(SessionManagerBase):
                 )
                 self._forget_backend(session)
             session._pending_queue.clear()
-            self._cancel_all_question_timers(session)
+            await self._withdraw_questions(session, WITHDRAWN_SESSION_CLOSED)
             self.sessions.pop(sid, None)
             evicted.append(sid)
             await self._broadcast(
@@ -491,8 +491,7 @@ class LifecycleMixin(SessionManagerBase):
         if session is None:
             return False
         session._pending_queue.clear()
-        session._pending_questions.clear()
-        self._cancel_all_question_timers(session)
+        await self._withdraw_questions(session, WITHDRAWN_SESSION_CLOSED)
         if session._inner_task and not session._inner_task.done():
             session._inner_task.cancel()
         if session._active_task and not session._active_task.done():

@@ -2,8 +2,8 @@
 octo-cli.md §8).
 
 The claim is that a model on either CLI finds a tool an *application*
-declares — `octo apps list` / `octo apps tools` show it, read live from the
-app's `octopus.json` — and runs it with `octo apps call <app> <tool>`; that the
+declares — `octox apps list` / `octox apps tools` show it, read live from the
+app's `octopus.json` — and runs it with `octox apps call <app> <tool>`; that the
 call runs on the app's real backend; and that the answer the conversation
 reads back carries the card.
 
@@ -140,7 +140,7 @@ async def _turn(session_id: str, prompt: str) -> None:
 
 
 def _printed(content) -> dict | None:
-    """The JSON object `octo` printed, out of a shell tool's result — the
+    """The JSON object `octox` printed, out of a shell tool's result — the
     last line that is one, as the card reads it (`resultBody`,
     web/src/lib/octoCall.ts): the CLI may put an exit-code line or stderr
     around it."""
@@ -168,7 +168,7 @@ async def _check(db, session_id: str) -> None:
         and (m.get("octo") or {}).get("noun") == "apps"
         and m["octo"].get("verb") == "call"
     }
-    assert calls, "the model never ran a recognised `octo apps call`: " + str(
+    assert calls, "the model never ran a recognised `octox apps call`: " + str(
         [m.get("tool_input") for m in messages if m.get("type") == "tool_use"]
     )
     answers = [
@@ -177,7 +177,7 @@ async def _check(db, session_id: str) -> None:
         if m.get("type") == "tool_result" and m.get("tool_use_id") in calls
     ]
     answers = [(c, a) for c, a in answers if a and "card" in a]
-    assert answers, "no `octo apps call` printed the tool's answer"
+    assert answers, "no `octox apps call` printed the tool's answer"
     call, answer = answers[-1]
     # What the card keys on: the app and tool the harness read off the command.
     assert call["args"]["tool"] in ("lookup_code", "keyring__lookup_code"), call
@@ -211,7 +211,7 @@ async def test_real_claude_calls_an_apps_own_tool(tmp_path, monkeypatch):
 @pytest.mark.real_codex
 @pytest.mark.asyncio
 async def test_real_codex_calls_an_apps_own_tool(tmp_path, monkeypatch):
-    """The same tool on the other harness, found through the same `octo`."""
+    """The same tool on the other harness, found through the same `octox`."""
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         from server.agent_manager import AgentManager

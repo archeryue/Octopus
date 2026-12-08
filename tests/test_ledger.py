@@ -108,6 +108,48 @@ async def test_a_turn_folds_into_state_summary_prompt_files_and_timeline(env):
     ]
 
 
+async def test_an_agents_own_question_still_needs_you_after_its_turn(env):
+    """`octox ask` ends the turn on purpose: the answer is the next turn. So the
+    session needs its person until the question is answered — a turn going
+    idle is not the question going away."""
+    mgr, db, ledger = env
+    sid = (await _session(mgr)).id
+    await _send(
+        mgr, ledger,
+        {"type": "status", "session_id": sid, "status": "running"},
+        {"type": "question_request", "session_id": sid, "question_id": "q1",
+         "questions": [{"question": "Postgres or SQLite?"}]},
+        {"type": "result", "session_id": sid, "is_error": False},
+        {"type": "status", "session_id": sid, "status": "idle"},
+    )
+    assert (await db.get_ledger_item(sid))["state"] == "needs_you"
+    await _send(
+        mgr, ledger,
+        {"type": "question_answer", "session_id": sid, "question_id": "q1", "content": "Postgres"},
+    )
+    assert (await db.get_ledger_item(sid))["state"] == "idle"
+
+
+async def test_a_withdrawn_question_no_longer_needs_you(env):
+    mgr, db, ledger = env
+    sid = (await _session(mgr)).id
+    await _send(
+        mgr, ledger,
+        {"type": "status", "session_id": sid, "status": "running"},
+        {"type": "question_request", "session_id": sid, "question_id": "q1",
+         "questions": [{"question": "Switch octopus?"}]},
+    )
+    assert (await db.get_ledger_item(sid))["state"] == "needs_you"
+    await _send(
+        mgr, ledger,
+        {"type": "question_withdrawn", "session_id": sid, "question_id": "q1",
+         "reason": "the turn that asked for it ended before it was answered"},
+        {"type": "status", "session_id": sid, "status": "idle"},
+    )
+    item = await db.get_ledger_item(sid)
+    assert (item["state"], item["questions_pending"]) == ("idle", 0)
+
+
 async def test_a_write_counts_only_once_its_result_is_not_an_error(env):
     mgr, db, ledger = env
     sid = (await _session(mgr)).id

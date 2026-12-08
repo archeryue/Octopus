@@ -4,7 +4,7 @@ Each namespace used to be a subprocess per session: 7 per session at ~39 MB
 PSS, ~85% of Octopus's own memory, ~247 ms of import cost each on the
 session-start path (polish-2026-09.md §4 B1). Served over streamable-HTTP from
 this app, nothing is spawned. Since octo step 4 (octo-cli.md §8) the only MCP
-namespaces are the connectors': Octopus's own features are `octo` commands.
+namespaces are the connectors': Octopus's own features are `octox` commands.
 
 Two properties are load-bearing and easy to break, so they are pinned here:
 the tool NAME must not move (both CLIs build `mcp__<key>__<tool>` from the
@@ -89,7 +89,7 @@ def _entries(session_id: str | None, *ids: str):
 class TestMountedNamespaces:
     def test_only_the_connector_namespaces_are_mounted(self):
         """Octopus's own namespaces (bg, ask, ask_agent, schedule, apps,
-        artifacts) are gone: what they did is `octo` (octo-cli.md §8). A mount
+        artifacts) are gone: what they did is `octox` (octo-cli.md §8). A mount
         left behind would serve tools no prompt describes."""
         from server.main import _mcp_mounts
 

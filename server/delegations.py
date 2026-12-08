@@ -28,8 +28,8 @@ What this module owns:
 
 What this module does NOT own:
 
-  - The way in: an agent delegates with `octo agents ask`, and continues,
-    answers and cancels with `octo delegations …` — `/api/v1/delegations`
+  - The way in: an agent delegates with `octox agents ask`, and continues,
+    answers and cancels with `octox delegations …` — `/api/v1/delegations`
     (octo-cli.md §8), thin over the methods here.
   - Frontend rendering.
 """
@@ -108,7 +108,7 @@ class DelegationRunState:
 
     def to_public_dict(self) -> dict[str, Any]:
         """API-shape for ``GET /sessions/{sid}/delegations`` and the
-        ``octo agents ask`` answer. Hides ``captured_text``
+        ``octox agents ask`` answer. Hides ``captured_text``
         (that goes into the parent's transcript, not the JSON API)."""
         return {
             "delegation_id": self.delegation_id,
@@ -593,7 +593,7 @@ class DelegationManager:
         delegation children once their terminal turn is delivered:
         without the DB fallback, an unarchived child whose parent
         remains archived would over-reject every subsequent
-        ``octo agents ask``.
+        ``octox agents ask``.
         """
         assert self.session_mgr is not None
         chain_agent_ids: set[str] = set()
@@ -727,7 +727,7 @@ class DelegationManager:
             "become the entire reply the caller receives.",
             "- Use your tools (read files, run commands, etc.) to complete the "
             "task fully before writing your response. Do **not** use "
-            "`octo bg run` for the core work — background tasks run after your "
+            "`octox bg run` for the core work — background tasks run after your "
             "turn ends and their results will not reach the caller.",
             "- End with a clear, self-contained summary of your findings or "
             "output so the caller can act on it without needing to ask again.",
@@ -797,7 +797,7 @@ class DelegationManager:
             return
         if kind == "result":
             if not msg.get("is_error") and self._awaiting_answer_turn(sid):
-                # The child asked with `octo ask` and ended its turn, as it is
+                # The child asked with `octox ask` and ended its turn, as it is
                 # told to (octo-cli.md §8.3). The question is in the parent's
                 # hands as `[agent-question:…]`; its answer starts the child's
                 # next turn, and that turn's result is the reply.
@@ -852,7 +852,7 @@ class DelegationManager:
 
     def _awaiting_answer_turn(self, session_id: str) -> bool:
         """Whether the child has a question out whose answer arrives as a new
-        turn (`octo ask`) rather than inside a call still running."""
+        turn (`octox ask`) rather than inside a call still running."""
         assert self.session_mgr is not None
         child = self.session_mgr.get_session(session_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
         if child is None:
@@ -878,17 +878,17 @@ class DelegationManager:
             f"[agent-question:{rec.target_agent_name} "
             f"delegation={did} "
             f"question_id={question_id}]\n{body}\n\n"
-            f"Decide: answer with `octo delegations answer {did} \"<choice>\"`; "
-            f"or, if you don't know, ask the user with `octo ask` and forward "
+            f"Decide: answer with `octox delegations answer {did} \"<choice>\"`; "
+            f"or, if you don't know, ask the user with `octox ask` and forward "
             f"their answer the same way; or cancel with "
-            f"`octo delegations cancel {did}`."
+            f"`octox delegations cancel {did}`."
         )
         child = self.session_mgr.get_session(rec.delegation_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
         pending = child._pending_questions.get(question_id) if child else None
         # `unblocks` when the child is mid-turn, holding a turn slot, waiting
         # inside a call for this answer (a connector action's confirmation).
         # Making the parent wait for a slot would wait on the child that waits
-        # for it (multi-tenancy-gaps.md §7.5). An `octo ask` child has ended
+        # for it (multi-tenancy-gaps.md §7.5). An `octox ask` child has ended
         # its turn and holds nothing, so the parent queues like any turn.
         unblocks = pending is None or not pending.answer_as_turn
         try:
@@ -937,7 +937,7 @@ class DelegationManager:
         """Drain the oldest pending question on the delegation's child
         session by feeding it the parent's chosen label.
 
-        Multiple-question batches are rare (`octo ask` accepts
+        Multiple-question batches are rare (`octox ask` accepts
         1-4 questions per call; the common shape is 1). When there
         are >1 we apply `choice` to the first question and leave the
         rest with empty `selected` — same defaulting the human UI

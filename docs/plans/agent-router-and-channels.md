@@ -268,7 +268,7 @@ ledger_events: item_id, kind, at, ref, text     -- turn started/ended, report, h
   model, off the session's critical path. The direct path does not wait on it.
 - **Read by pulling, never by pushing**:
   - the Router reads it to route;
-  - any session runs `octo ledger …` / `octo sessions read` when it needs to
+  - any session runs `octox ledger …` / `octox sessions read` when it needs to
     ([`octo-cli.md`](octo-cli.md));
   - the official Board Application shows it (§5.9);
   - the Watchdog and, later, the Ontology distiller consume it.
@@ -437,10 +437,10 @@ Every step must keep the direct path unchanged. A hand-made session's
 time-to-first-token and per-turn tokens are measured before and after each step
 by a test that fails on regression.
 
-0. **The interface layer and `octo`** ([`octo-cli.md`](octo-cli.md) §3 step 1),
+0. **The interface layer and `octox`** ([`octo-cli.md`](octo-cli.md) §3 step 1),
    so everything below is built on it rather than on direct database reads.
 1. **The Ledger, and the Board as an official Application.**
-   - The Ledger: tables, event-driven writes, async summaries, its `octo` and
+   - The Ledger: tables, event-driven writes, async summaries, its `octox` and
      interface routes.
    - Application scopes and bundled Applications (§5.9).
    - The official Board Application on top.

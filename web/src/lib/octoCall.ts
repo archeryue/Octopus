@@ -1,22 +1,22 @@
 /**
  * Which tool calls draw a card, and what they asked for (octo-cli.md §8.4).
  *
- * An agent reaches Octopus with `octo` commands in its shell; the server's
+ * An agent reaches Octopus with `octox` commands in its shell; the server's
  * harness reads each shell call and says, on the message, whether it was one
  * and what it asked: `message.octo = {noun, verb, args}`. Transcripts from
- * before `octo` hold MCP calls instead (`mcp__bg__run`, …), recognised by
+ * before `octox` hold MCP calls instead (`mcp__bg__run`, …), recognised by
  * name. Both come out here as one `CardedCall`, so every card keys on this and
  * nothing else asks which era a call is from.
  *
  * What a card shows is read from the call's own tool_result either way: an
- * `octo` command prints the same JSON object the MCP tool answered with.
+ * `octox` command prints the same JSON object the MCP tool answered with.
  * `resultBody` and `refusalReason` read that output out of a shell tool's
  * result, which may carry an exit-code line or stderr around it.
  */
 
 import type { Message, OctoCall } from "../stores/sessionStore";
 
-// The MCP names of the calls that drew cards before `octo`.
+// The MCP names of the calls that drew cards before `octox`.
 export const BG_RUN_TOOL = "mcp__bg__run";
 export const APPS_OPEN_TOOL = "mcp__apps__open";
 export const ARTIFACTS_PUBLISH_TOOL = "mcp__artifacts__publish";
@@ -35,7 +35,7 @@ export type CardedCall =
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** How `octo bg run a b c` records its command: one argument as given, more
+/** How `octox bg run a b c` records its command: one argument as given, more
  *  joined the way Python's `shlex.join` does (server/octo/cli.py). */
 function shellJoin(words: string[]): string {
   if (words.length === 1) return words[0];
@@ -132,7 +132,7 @@ function lastJsonObject(text: string): Record<string, unknown> | null {
   return null;
 }
 
-/** What a call answered: the MCP tool's JSON, or the object an `octo`
+/** What a call answered: the MCP tool's JSON, or the object an `octox`
  *  command printed — a line of its own, which a shell tool's result may
  *  surround with an exit-code line or stderr. A string when it is neither. */
 export function resultBody(text: string): unknown {
@@ -141,7 +141,7 @@ export function resultBody(text: string): unknown {
   return lastJsonObject(body) ?? body;
 }
 
-/** One line saying why a call came to nothing: `octo`'s own error message
+/** One line saying why a call came to nothing: `octox`'s own error message
  *  (`{"error": {"status", "message"}}` on stderr) when it printed one, else
  *  the first line of the answer. */
 export function refusalReason(text: string, fallback: string, max = 200): string {
@@ -157,7 +157,7 @@ export function refusalReason(text: string, fallback: string, max = 200): string
   return line.slice(0, max) || fallback;
 }
 
-/** The delegation a call started, from its result: the JSON `octo agents
+/** The delegation a call started, from its result: the JSON `octox agents
  *  ask` printed (`{"delegation_id": …}`), or the text the MCP tool of older
  *  transcripts answered ("Started delegation `<id>`"). */
 export function delegationIdFrom(text: string): string | null {

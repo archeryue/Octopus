@@ -13,10 +13,10 @@ Covers:
   * Bridge broadcast scoping skips delegation children automatically
     (no chat ever maps to a delegation session id).
   * The way in: `/api/v1/delegations` with the asking session's own
-    bearer — what `octo agents ask` and `octo delegations
+    bearer — what `octox agents ask` and `octox delegations
     follow-up|cancel|answer` send (octo-cli.md §8) — and the SPA's
     session-scoped list and cancel, which stay.
-  * A child's `octo ask` question: the delegation stays open across the
+  * A child's `octox ask` question: the delegation stays open across the
     turn the child ended to wait for it, and the parent is told about it
     without being asked to answer it.
 
@@ -55,7 +55,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 
 def _octo(session_id: str) -> dict[str, str]:
-    """The bearer `octo` carries inside a session (pre-accounts era)."""
+    """The bearer `octox` carries inside a session (pre-accounts era)."""
     return {"Authorization": f"Bearer {mint(session_id, None, None)}"}
 
 
@@ -648,7 +648,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
 ):
     """Vera's round-3 finding: after the auto-archive-after-terminal
     fix, a delegation child can legitimately have its parent archived
-    in the DB. If the user then unarchives the child, ``octo agents ask``
+    in the DB. If the user then unarchives the child, ``octox agents ask``
     from it must still succeed — the walk consults the DB for any
     ancestor missing from the in-memory map. Without this fallback,
     every fresh delegation from an unarchived child would 409 with
@@ -667,7 +667,7 @@ async def test_chain_walk_falls_back_to_db_for_archived_ancestor(
     # Evict octo_sess from the in-memory map as if it had been
     # archived. The DB row is still there.
     mgr.sessions.pop(octo_sess.id, None)
-    # `octo agents ask` from Vera-child to Pete should still work — the DB
+    # `octox agents ask` from Vera-child to Pete should still work — the DB
     # fallback finds the archived ancestor and the walk completes
     # cleanly. With Vera + Pete + Octo's archived agent in the
     # chain, we still satisfy the depth+cycle checks.
@@ -785,7 +785,7 @@ async def test_parent_delegation_waits_for_its_own_sub_delegation(
 ):
     """Octo → Vera → Pete: Vera's turn-1 result must NOT finalise her.
 
-    `octo agents ask` is asynchronous, so Vera's first turn ends the instant she has
+    `octox agents ask` is asynchronous, so Vera's first turn ends the instant she has
     asked Pete — "awaiting Pete's reply" is not her answer. Finalising there
     relayed that non-answer to Octo and auto-archived Vera's session while Pete
     was still running, so Pete's reply could never be relayed
@@ -1648,7 +1648,7 @@ async def test_route_list_and_cancel(client, monkeypatch):
     assert listing.status_code == 200
     rows = listing.json()
     assert [r["delegation_id"] for r in rows] == [did]
-    # `octo delegations list` / `show` read the same records.
+    # `octox delegations list` / `show` read the same records.
     v1 = await client.get(f"{PREFIX}/delegations", headers=_octo(parent["id"]))
     assert [r["delegation_id"] for r in v1.json()["items"]] == [did]
     shown = await client.get(f"{PREFIX}/delegations/{did}", headers=_octo(parent["id"]))
@@ -1764,10 +1764,10 @@ async def test_question_request_routed_to_parent(dm, mgr, db, monkeypatch):
     # The injection names the actual commands the parent's model should
     # run. Vera once caught a version of this prompt that named a tool that
     # didn't exist (a Python function name leaked into it); guard that the
-    # words are the ones `octo` takes, and that no retired MCP tool is named.
-    assert f'octo delegations answer {rec.delegation_id} "<choice>"' in prompt
-    assert f"octo delegations cancel {rec.delegation_id}" in prompt
-    assert "octo ask" in prompt
+    # words are the ones `octox` takes, and that no retired MCP tool is named.
+    assert f'octox delegations answer {rec.delegation_id} "<choice>"' in prompt
+    assert f"octox delegations cancel {rec.delegation_id}" in prompt
+    assert "octox ask" in prompt
     assert "mcp__" not in prompt
     assert "answer_agent_question" not in prompt
     # Delegation state stays running — question isn't a terminal event.
@@ -1838,13 +1838,13 @@ async def test_terminated_delegations_ignore_questions(
 
 
 # ---------------------------------------------------------------------------
-# A child's `octo ask` question (octo-cli.md §8.3)
+# A child's `octox ask` question (octo-cli.md §8.3)
 # ---------------------------------------------------------------------------
 
 
 async def _child_asks(dm, mgr, db, monkeypatch, *, answer_as_turn: bool):
     """A delegation whose child has put a question to its person, the way
-    `octo ask` does (`answer_as_turn`) or the way a call waiting inside its
+    `octox ask` does (`answer_as_turn`) or the way a call waiting inside its
     turn does. Returns the record, the question id, and every turn started
     since the child's first."""
     injected: list[tuple[str, str]] = []
@@ -1871,7 +1871,7 @@ async def _child_asks(dm, mgr, db, monkeypatch, *, answer_as_turn: bool):
 
 @pytest.mark.asyncio
 async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypatch):
-    """The child asks with `octo ask` and ends its turn, as it is told to.
+    """The child asks with `octox ask` and ends its turn, as it is told to.
     That turn's result is not its reply: the delegation stays open, the
     parent is asked, its answer starts the child's next turn, and *that*
     turn's result is the reply."""
@@ -1888,7 +1888,7 @@ async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypa
     assert rec.state == "running"
     assert injected == []
 
-    # The parent answers (`octo delegations answer`): the child gets a turn.
+    # The parent answers (`octox delegations answer`): the child gets a turn.
     out = await dm.answer_pending_question(cid, "Postgres", user_id=None)
     assert out["question_id"] == qid
     assert len(injected) == 1
@@ -1912,7 +1912,7 @@ async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypa
 async def test_a_question_waited_on_inside_a_turn_does_not_hold_the_delegation(
     dm, mgr, db, monkeypatch
 ):
-    """Only an `octo ask` question defers: one answered inside a call still
+    """Only an `octox ask` question defers: one answered inside a call still
     running would be resolved before the turn's result, so a result with it
     still pending finishes the delegation exactly as before."""
     rec, _, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=False)
@@ -2236,7 +2236,7 @@ async def test_route_answer_409_when_no_pending(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# `octo agents ask` / `octo delegations …`, end to end
+# `octox agents ask` / `octox delegations …`, end to end
 # ---------------------------------------------------------------------------
 
 

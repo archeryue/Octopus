@@ -25,7 +25,7 @@ Phone / Browser
   → REST + WebSocket → FastAPI (web UI + API on one port)
       → Agent  (durable: prompt · model · credential · tool policy · connectors)
           → backend:  Claude Code   or   Codex      (local CLI subprocess, stream-json)
-          → `octo`:    how it reaches Octopus — bg · schedule · agents · ask ·
+          → `octox`:    how it reaches Octopus — bg · schedule · agents · ask ·
                        artifacts · apps · reads — over /api/v1, from its own shell
                        (every turn carries its session's bearer and the server URL)
           → MCP tools: connectors only (served in-process at /mcp/<kind>)
@@ -86,11 +86,11 @@ Phone / Browser
     only the top of the chain (the human) ever sees a question that
     propagated all the way up.
   - **Async by default**, like background tasks. The model runs
-    `octo agents ask`, gets a `delegation_id` immediately, ends its
+    `octox agents ask`, gets a `delegation_id` immediately, ends its
     turn; the reply (`[agent-reply:Vera …]`) arrives as a new turn when
     Vera finishes. Multiple delegations in flight at once give you
     parallel fan-out for free.
-  - **Same-session follow-ups** for iteration. `octo delegations follow-up`
+  - **Same-session follow-ups** for iteration. `octox delegations follow-up`
     with a prior `delegation_id` continues that child session, so the delegated
     agent keeps her own transcript for review rounds instead of starting
     cold.
@@ -101,23 +101,23 @@ Phone / Browser
     — and the sidebar surfaces hidden delegation sessions on demand.
   - Design: [`docs/plans/agent-collaboration.md`](docs/plans/agent-collaboration.md).
 - **What an agent can do** — six capabilities, each switched on or off on the
-  agent's page, each an `octo` command in its shell: a **background runner**
-  (`octo bg run`), its own **schedules** (`octo schedule create` — an agent sets
+  agent's page, each an `octox` command in its shell: a **background runner**
+  (`octox bg run`), its own **schedules** (`octox schedule create` — an agent sets
   itself a reminder or a recurring job, and asks another agent to schedule
-  itself), the agent-to-agent **delegation** above (`octo agents ask`), a
-  structured **ask-the-user** form whose answer comes back as a turn (`octo
+  itself), the agent-to-agent **delegation** above (`octox agents ask`), a
+  structured **ask-the-user** form whose answer comes back as a turn (`octox
   ask`), **artifacts** (publish something it made for you to look at) and
   **apps** (link a page of one of your Applications into the conversation, or
   call a tool an app declares). The conversation draws the same cards for
   them as ever. Each enabled connector adds its own MCP tools.
-- **`octo` — one way in to your data** — A small command-line client over a
+- **`octox` — one way in to your data** — A small command-line client over a
   versioned API (`/api/v1`): agents, sessions and their transcripts, schedules,
   background tasks, delegations, questions, artifacts, apps, the Ledger, and
   the Monitor — the raw events and samples behind it and the server's own log.
   It is the only way an agent reaches Octopus itself. Every agent turn and background task carries its
-  session's identity, so an agent just runs `octo whoami`, `octo sessions read
-  <id> --tail 20` or `octo monitor report latency` in its shell; a person runs
-  `octo login` once. Every route names one permission: a session reads across
+  session's identity, so an agent just runs `octox whoami`, `octox sessions read
+  <id> --tail 20` or `octox monitor report latency` in its shell; a person runs
+  `octox login` once. Every route names one permission: a session reads across
   its account but acts only from its own session and on its own agent's
   schedules, only with the matching capability, and its bearer dies with the
   session; the Monitor is admin-only. JSON by default, `--human` for tables.
@@ -126,7 +126,7 @@ Phone / Browser
   keeps one record per session — what it is, whether it is working, waiting on
   you or idle, what it last did, which files it wrote, and a timeline — written
   from what actually happens, never by a model, and never on a turn's path. An
-  agent reads it when its task may overlap with another session's (`octo ledger
+  agent reads it when its task may overlap with another session's (`octox ledger
   list`, its own Agent's by default, `--all-agents` for every one); nothing is
   pushed into a turn. The bundled **AgentBoard** app shows it to you live, in
   lanes: Needs you, Working, Recent, Archived. Two settings per agent decide who
@@ -208,7 +208,7 @@ Phone / Browser
   pages are not counted twice), database and WAL size. Sampled continuously,
   kept 30 days, and an empty section says "nothing recorded" rather than
   rendering blank — a blank panel reads as a clean bill of health. Through
-  `octo monitor` the raw events and samples are queryable too, and so is the
+  `octox monitor` the raw events and samples are queryable too, and so is the
   server's own log, kept in memory — so checking on the server needs neither a
   database shell nor journald.
 - **Releases** — Octopus ships as a Docker image built by
@@ -275,8 +275,8 @@ Auth for the agent's backend uses your existing CLI login (`claude login` /
 `codex login`) by default — or add an API key under **Credentials** and attach
 it to an agent.
 
-From a terminal, `octo login --base http://localhost:8000` signs you in to the
-same data (see [`octo`](#octo) below); inside an agent's turn it is already
+From a terminal, `octox login --base http://localhost:8000` signs you in to the
+same data (see [`octox`](#octo) below); inside an agent's turn it is already
 signed in.
 
 ### Development mode
@@ -303,29 +303,29 @@ octopus history rollback       # Move session history back to the legacy table (
 octopus runtime serve          # Serve this box as a runtime over the wire protocol
 ```
 
-### `octo`
+### `octox`
 
-`octo` is the client for `/api/v1` — standard library only, so it starts in
+`octox` is the client for `/api/v1` — standard library only, so it starts in
 about 170 ms. JSON by default, `--human` for tables; `--limit`, `--cursor` and
 `--all` page any list; exit codes say what went wrong (2 usage, 3 not found,
 4 not allowed, 5 unreachable).
 
 ```bash
-octo login --base https://your-octopus   # once, from a terminal (an agent's turn needs no login)
-octo whoami                              # who this bearer is, and what it may do
-octo agents list | sessions list --agent Octo | sessions read <id> --tail 20
-octo schedule list | create --prompt "…" --cron "0 9 * * 1-5" | update <id> --disable | delete <id>
-octo bg run "pytest -q" | bg list | bg show <id> | bg cancel <id>
-octo ledger list --active | list --all-agents --window 7d | show <session> | events <session>
-octo monitor server | overview --window 24h | report latency
-octo monitor events --failed --exclude-route '/mcp/*' | samples --metric server_pss_mb | logs --level warning
-octo health --base https://bak.example    # is an instance up? (no sign-in)
+octox login --base https://your-octopus   # once, from a terminal (an agent's turn needs no login)
+octox whoami                              # who this bearer is, and what it may do
+octox agents list | sessions list --agent Octo | sessions read <id> --tail 20
+octox schedule list | create --prompt "…" --cron "0 9 * * 1-5" | update <id> --disable | delete <id>
+octox bg run "pytest -q" | bg list | bg show <id> | bg cancel <id>
+octox ledger list --active | list --all-agents --window 7d | show <session> | events <session>
+octox monitor server | overview --window 24h | report latency
+octox monitor events --failed --exclude-route '/mcp/*' | samples --metric server_pss_mb | logs --level warning
+octox health --base https://bak.example    # is an instance up? (no sign-in)
 ```
 
 ## Tech Stack
 
 **Backend**: Python 3.12 · FastAPI · `claude` + `codex` CLI subprocesses ·
-aiosqlite · APScheduler · cryptography (Fernet) · `octo` over `/api/v1` ·
+aiosqlite · APScheduler · cryptography (Fernet) · `octox` over `/api/v1` ·
 connector MCP namespaces served
 in-process over streamable-HTTP
 **Frontend**: React 19 · TypeScript (strict) · Vite · zustand · Tailwind v4 · Radix

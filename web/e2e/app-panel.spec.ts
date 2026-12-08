@@ -1,6 +1,6 @@
 /**
  * Applications in the conversation (docs/plans/apps-in-the-conversation.md
- * §4–§5), in a real browser: an agent's `octo apps open` card opens the app
+ * §4–§5), in a real browser: an agent's `octox apps open` card opens the app
  * beside the chat at that page; a second card moves the open app by its hash
  * without reloading it; the app's own navigation is reflected in the panel's
  * header; Back, full width, close; an app asking Octopus to open a page; the
@@ -87,8 +87,8 @@ async function readyApp(request: APIRequestContext): Promise<AppRow> {
   return row;
 }
 
-/** An `octo apps open` call as a Claude `Bash` row: its stdout is the JSON
- * the card reads, a refusal is `octo`'s error object on stderr after the
+/** An `octox apps open` call as a Claude `Bash` row: its stdout is the JSON
+ * the card reads, a refusal is `octox`'s error object on stderr after the
  * exit-code line the CLI records. The server works out `message.octo` from the
  * command as it reads the row back. */
 function openCall(id: string, target: string, title: string, linkApp: string | null) {
@@ -112,7 +112,7 @@ function openCall(id: string, target: string, title: string, linkApp: string | n
 }
 
 /** The same call as the `mcp__apps__open` tool of transcripts from before
- * `octo`, which must keep drawing its card. */
+ * `octox`, which must keep drawing its card. */
 function legacyOpenCall(id: string, target: string, title: string, linkApp: string) {
   return [
     {

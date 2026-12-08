@@ -51,7 +51,7 @@ def test_turn_argv_full_config(tmp_path):
     assert "--dangerously-bypass-approvals-and-sandbox" in argv
     assert argv[argv.index("-C") + 1] == str(tmp_path)
     di = next(a for a in argv if a.startswith("developer_instructions="))
-    assert "PERSONA" in di and "== Octopus: the `octo` command ==" in di
+    assert "PERSONA" in di and "== Octopus: the `octox` command ==" in di
     # A connector, over HTTP, its bearer read from a per-key env var; nothing
     # of Octopus's own is MCP any more.
     assert 'mcp_servers.gmail_e2.url="http://h/mcp/gmail/mcp"' in joined
@@ -78,7 +78,7 @@ def test_turn_argv_new_turn_and_no_home(tmp_path):
 
 def test_turn_argv_keeps_the_turns_path_in_codex_shell_commands(tmp_path):
     """Codex runs a command as `bash -lc` unless told otherwise, and a login
-    shell resets PATH from /etc/profile — `octo` was not found in a real turn.
+    shell resets PATH from /etc/profile — `octox` was not found in a real turn.
     The setting precedes `resume` (its parser takes no exec-level -c)."""
     for resume in (None, "thread-1"):
         ctx = _assemble_ctx(

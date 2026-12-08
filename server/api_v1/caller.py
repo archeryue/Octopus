@@ -2,12 +2,12 @@
 
 One dependency turns the bearer into a `Caller`; every route then names the
 one scope it needs with `require(...)`. What a client can see and do is
-decided here and nowhere else — `octo` does not know who is calling, and a
+decided here and nowhere else — `octox` does not know who is calling, and a
 route does not re-derive it.
 
 Three bearers open this surface:
 
-- **An account's** (`octo login`, the same bearer the SPA signs in with) — a
+- **An account's** (`octox login`, the same bearer the SPA signs in with) — a
   person, with everything their account has. `monitor:read` is install-wide
   data (multi-tenancy.md §8), so it is an admin's alone.
 - **The install token, before any account exists** — the single operator of a

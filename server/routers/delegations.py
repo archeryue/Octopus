@@ -3,7 +3,7 @@
 What the conversation's delegation cards read and the cancel button they
 offer: a thin translation layer between HTTP and the in-process
 `DelegationManager`. An agent starts, continues and answers a delegation
-through `octo` (`/api/v1/delegations`, octo-cli.md §8), not here.
+through `octox` (`/api/v1/delegations`, octo-cli.md §8), not here.
 
 Both routes are session-scoped (`/api/sessions/{sid}/delegations`)
 because a delegation always has a parent session. The delegation id

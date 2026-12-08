@@ -22,6 +22,7 @@ from ..harness import BackendForkNotSupported, get_harness
 from ..models import MessageContent
 from ..runtime import RuntimeOffline, get_runtime
 from .base import (
+    WITHDRAWN_SESSION_CLOSED,
     ForkError,
     Session,
     SessionManagerBase,
@@ -706,8 +707,7 @@ class ForkingMixin(SessionManagerBase):
             )
             self._forget_backend(parent)
         parent._pending_queue.clear()
-        parent._pending_questions.clear()
-        self._cancel_all_question_timers(parent)
+        await self._withdraw_questions(parent, WITHDRAWN_SESSION_CLOSED)
 
         if self.db:
             await self.db.update_session_field(parent.id, archived=True)

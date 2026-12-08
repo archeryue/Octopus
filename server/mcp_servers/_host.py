@@ -13,7 +13,7 @@ the change, and removing the loopback hop at the same time would rewrite
 every tool body for no additional saving.
 
 Only the connector namespaces are left (octo-cli.md §8): Octopus's own
-interface is `octo`, which calls `/api/v1` with the session's bearer.
+interface is `octox`, which calls `/api/v1` with the session's bearer.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 /**
- * The chip of the `octo bg run` call that started a task.
+ * The chip of the `octox bg run` call that started a task.
  *
  * Not simply the first chip: a model sometimes gets a call wrong first —
  * a missing argument, a refusal — and runs it again. The first call's chip

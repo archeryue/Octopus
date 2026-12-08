@@ -69,3 +69,22 @@ describe("steered marker", () => {
     expect(container.querySelector(".msg-steered-marker")).toBeNull();
   });
 });
+
+describe("MessageBubble question_withdrawn", () => {
+  it("says the question will not be answered, and why", () => {
+    const { getByTestId } = render(
+      <MessageBubble
+        message={{
+          role: "system",
+          type: "question_withdrawn",
+          tool_use_id: "q1",
+          content: "the turn was interrupted",
+        }}
+        sessionId="s1"
+      />
+    );
+    expect(getByTestId("question-withdrawn").textContent).toBe(
+      "No longer waiting for an answer: the turn was interrupted"
+    );
+  });
+});

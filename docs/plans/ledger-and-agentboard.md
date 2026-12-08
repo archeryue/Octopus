@@ -1,11 +1,11 @@
 # The Ledger and AgentBoard: every Agent's work, in one place
 
-> **Status:** shipped — The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octo ledger`, and the bundled AgentBoard app shows it to the person.
+> **Status:** shipped — The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octox ledger`, and the bundled AgentBoard app shows it to the person.
 
 > Today an Agent's sessions cannot see each other, and the person is the one who
 > remembers what each of them is doing. This plan gives the account one record
 > of all its work — the **Ledger** — written by the system from what actually
-> happens, readable by every agent through `octo` and by the person through a
+> happens, readable by every agent through `octox` and by the person through a
 > bundled app, **AgentBoard**. Nothing is pushed into a turn: an agent learns the
 > picture when it asks for it, so a session costs exactly what it costs today.
 >
@@ -23,7 +23,7 @@ An Agent's sessions share configuration, not state
 ([`agent-router-and-channels.md`](agent-router-and-channels.md) §1). A session
 starts blind to the work in flight next to it, under the same Agent or another
 one; two sessions redo or contradict each other; and the only place the whole
-picture exists is the person's head. `octo sessions list` / `read` (step 1 of
+picture exists is the person's head. `octox sessions list` / `read` (step 1 of
 [`octo-cli.md`](octo-cli.md)) can reach every transcript, but a transcript is
 thousands of rows — nobody, model or person, reads twelve of them to find out
 what is going on.
@@ -32,10 +32,10 @@ what is going on.
 
 1. **The direct path costs nothing.** No turn waits on the Ledger, and nothing is
    injected into a turn. The only addition to a session is one sentence in the
-   tools prompt saying `octo ledger` exists. A regression test holds this (§8).
+   tools prompt saying `octox ledger` exists. A regression test holds this (§8).
 2. **Written by the system, from events.** Never by a model as a duty: what the
    Ledger says is what happened.
-3. **Read by pulling.** An agent runs `octo ledger …` when the task calls for it;
+3. **Read by pulling.** An agent runs `octox ledger …` when the task calls for it;
    the person opens AgentBoard. Decided 2026-12-07: pull only, no
    start-of-session card (§10).
 4. **One account, one picture — unless an agent is told otherwise.** It is a
@@ -86,7 +86,7 @@ ledger_events
   `RuntimeProfile` names them (§6), and nothing outside `server/harness/` knows a
   tool's name. Shell redirections are not guessed at.
 - **`ledger_events`** is the timeline: what an item did, in order, for the
-  AgentBoard detail view and `octo ledger events`. Text is capped (300 chars); the
+  AgentBoard detail view and `octox ledger events`. Text is capped (300 chars); the
   transcript remains the full record.
 
 ### 3.2 Written from the broadcast bus, off the turn's path
@@ -131,19 +131,19 @@ One new scope, `ledger:read`, given to a person, the operator and every session
 | `GET /api/v1/ledger/{session_id}` | One item, with its files and counts. |
 | `GET /api/v1/ledger/{session_id}/events` | Its timeline, newest first, paged. |
 
-### 4.2 `octo ledger`
+### 4.2 `octox ledger`
 
 ```
-octo ledger list [--agent NAME] [--active] [--state S] [--all-agents]
+octox ledger list [--agent NAME] [--active] [--state S] [--all-agents]
                  [--origin O] [--window 7d] [--q TEXT] [--human]
-octo ledger show <session>
-octo ledger events <session>
+octox ledger show <session>
+octox ledger events <session>
 ```
 
 From inside a session `list` defaults to the caller's own Agent, and
 `--all-agents` widens it to every agent the caller may see (§5); a person sees
-all by default. Both harness guides gain one sentence under the existing `octo`
-paragraph: what `octo ledger` is for, and to use it when work may overlap with
+all by default. Both harness guides gain one sentence under the existing `octox`
+paragraph: what `octox ledger` is for, and to use it when work may overlap with
 another session's.
 
 ## 5. Who may see whose work
@@ -210,9 +210,9 @@ Artifacts app reads its routes.
   structural test); migrations; the profile hook on both backends.
 - **The direct path is unchanged.** For both backends, a turn's argv, env and
   system prompt are identical with the Ledger running or not, but for the one
-  `octo ledger` sentence; and a turn's event loop never awaits a Ledger write.
+  `octox ledger` sentence; and a turn's event loop never awaits a Ledger write.
 - **Real CLI.** On Claude and on Codex, a session asked what its Agent's other
-  sessions are doing answers from `octo ledger`.
+  sessions are doing answers from `octox ledger`.
 - **E2E.** AgentBoard lists items by lane, filters by agent, opens an item and its
   session, and follows a turn live; the agent page's two settings persist and take
   effect.
@@ -222,7 +222,7 @@ Artifacts app reads its routes.
 1. Schema, `LedgerManager` (queue + writer), the profile hook.
 2. Backfill.
 3. `ledger:read`, the routes, `Caller.may_read_agent` across every v1 read.
-4. `octo ledger`, the harness-guide sentence.
+4. `octox ledger`, the harness-guide sentence.
 5. The agent page's two settings.
 6. AgentBoard.
 7. Every tier; docs.
@@ -251,6 +251,13 @@ above, or says more:
   with the work, so a rename alone would never reach a poller). Both tables are
   in `OWNED_TABLES`, so `adopt_orphan_rows` gives them an owner with the rest.
   The agent columns are `INTEGER NOT NULL DEFAULT 1`, on every existing agent.
+- **`questions_pending` counts a question until it ends** — answered
+  (`question_answer`) or withdrawn (`question_withdrawn`), never at a turn's
+  idle. An agent's own `octox ask` ends its turn on purpose and needs its
+  person until the answer, so a reset at idle hid exactly that from the board
+  (octo-cli.md §8); every question that does end with its turn is withdrawn,
+  with its frame, before the idle. A restart still zeroes the counter
+  (`reset_ledger_live_state`): no question outlives the process.
 - **Event kinds.** `turn_interrupted` joins the list: an interrupt is neither a
   turn that ended nor a failure, and is not counted in `errors`. The two error
   frames that are not failures now carry a `code` (`interrupted`,
@@ -272,7 +279,7 @@ above, or says more:
 - **Reads.** `LedgerPage.as_of` is five seconds before the read, so a write
   committing while a page is read is seen by the next poll; a row can come
   twice, and AgentBoard keeps the newer copy by session id. Items carry the
-  agent's name and avatar, so neither `octo` nor the board needs a second
+  agent's name and avatar, so neither `octox` nor the board needs a second
   call.
 - **Visibility.** `Caller.readable_agents` / `may_read_agent`, computed once
   per request for a session caller; `readable_agent` (agents) and
@@ -283,7 +290,7 @@ above, or says more:
   itself; install telemetry, an admin's alone, with no transcript in it).
   `tests/test_ledger_api.py::test_no_v1_read_returns_a_private_agents_work`
   walks every v1 GET and fails for a new path parameter it cannot fill.
-- **Codex's shell.** The real Codex test found that `octo` was not on the
+- **Codex's shell.** The real Codex test found that `octox` was not on the
   PATH of a Codex command at all: Codex ran each one as `bash -lc`, and a
   login shell rebuilds PATH from `/etc/profile`, dropping the dir
   `child_env.agent_path` puts first. Every Codex turn now passes
@@ -298,7 +305,7 @@ above, or says more:
 Tests: `tests/test_ledger.py` (writer, batching, the callback held off the
 database, restart, backfill on both backends and resumed after a cut, the
 profile hook, the migration), `tests/test_ledger_api.py` (routes, paging,
-`changed_since`, the four combinations, the sweep, `octo ledger`, the direct
+`changed_since`, the four combinations, the sweep, `octox ledger`, the direct
 path), `tests/test_ledger_real.py` (Claude and Codex learn a sibling's work
-through `octo ledger`), `web/e2e/agent-board.spec.ts`, and vitest for the
+through `octox ledger`), `web/e2e/agent-board.spec.ts`, and vitest for the
 rename frame and the agent page's settings.

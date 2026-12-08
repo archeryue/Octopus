@@ -32,7 +32,7 @@ function useResultOf(sessionId: string, message: Message): Message | undefined {
   );
 }
 
-/** The card for one `octo apps open` call (or an older `mcp__apps__open`), read from the call's own
+/** The card for one `octox apps open` call (or an older `mcp__apps__open`), read from the call's own
  * tool_result (by `tool_use_id`) — the link Octopus validated. */
 export function AppLinkForToolUse({ sessionId, message }: { sessionId: string; message: Message }) {
   const outcome = appLinkOutcome(useResultOf(sessionId, message));
@@ -60,7 +60,7 @@ export function AppLinkForToolUse({ sessionId, message }: { sessionId: string; m
   return <AppLinkCard sessionId={sessionId} link={outcome.link} />;
 }
 
-/** The card for one `octo artifacts publish` call (or an older `mcp__artifacts__publish`, §6.5): the artifact,
+/** The card for one `octox artifacts publish` call (or an older `mcp__artifacts__publish`, §6.5): the artifact,
  * opened in the Artifacts app beside the chat. The same card as an app link,
  * captioned with the file's path rather than the app's page. */
 export function ArtifactForToolUse({ sessionId, message }: { sessionId: string; message: Message }) {

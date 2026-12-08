@@ -32,13 +32,13 @@ describe("cardedResultIds", () => {
   });
 });
 
-describe("octo calls (octo-cli.md §8.4)", () => {
+describe("octox calls (octo-cli.md §8.4)", () => {
   const octo = (id: string, noun: string, verb: string | null, args: Record<string, unknown> = {}): Message => ({
     role: "assistant",
     type: "tool_use",
     tool_name: "Bash",
     tool_use_id: id,
-    tool_input: { command: `octo ${noun} ${verb ?? ""}` },
+    tool_input: { command: `octox ${noun} ${verb ?? ""}` },
     octo: { noun, verb, args },
   });
 

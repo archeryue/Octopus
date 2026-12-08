@@ -1,7 +1,7 @@
 """Real-CLI tests for the Ledger in a turn (ledger-and-agentboard.md §8).
 
 The claim: a model, with nothing but the one sentence its tools prompt gained,
-learns what its Agent's other sessions are doing by running `octo ledger` —
+learns what its Agent's other sessions are doing by running `octox ledger` —
 pull, not push: nothing about the sibling is put into the turn. The sibling's
 item is written the way every item is, by the Ledger reading the bus.
 
@@ -51,14 +51,14 @@ async def _with_sibling(db, agent_id: str, wd: str, backend: str) -> tuple[Ledge
 async def _check(db, session_id: str) -> None:
     messages = await db.load_messages(session_id)
     calls = [json.dumps(m.get("tool_input")) for m in messages if m.get("type") == "tool_use"]
-    assert any("octo ledger" in c for c in calls), f"the model never ran octo ledger: {calls}"
+    assert any("octox ledger" in c for c in calls), f"the model never ran octox ledger: {calls}"
     results = " ".join(
         m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content"))
         for m in messages
         if m.get("type") == "tool_result"
     )
     assert "Postgres 17" in results, (
-        f"octo ledger did not answer with the sibling: {results[:2000]}\ncalls: {calls}"
+        f"octox ledger did not answer with the sibling: {results[:2000]}\ncalls: {calls}"
     )
     said = " ".join(
         m["content"]

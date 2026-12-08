@@ -1,4 +1,4 @@
-"""`/api/v1` — the interface layer `octo` stands on (docs/plans/octo-cli.md §7).
+"""`/api/v1` — the interface layer `octox` stands on (docs/plans/octo-cli.md §7).
 
 What has to hold, in the order the plan states it: every route names its
 scope; a bearer is exactly one of three callers and nothing else gets in; a
@@ -552,13 +552,13 @@ async def _finished(c, h, task_id: str) -> dict:
 
 async def test_a_bg_task_carries_its_sessions_octo_identity(world):
     """A command a task runs is the same caller as its session (§7.4): it has
-    a bearer for that session, the server's address, and `octo` on PATH."""
+    a bearer for that session, the server's address, and `octox` on PATH."""
     c, vera = world["c"], world["vera"]
     h = _as(vera["session_token"])
     r = await c.post(
         f"{PREFIX}/bg", headers=h,
         json={
-            "command": 'printf "%s\\n%s\\n" "$OCTO_API_BASE" "$OCTO_TOKEN"; command -v octo',
+            "command": 'printf "%s\\n%s\\n" "$OCTO_API_BASE" "$OCTO_TOKEN"; command -v octox',
             "description": "who am I",
         },
     )
@@ -569,7 +569,7 @@ async def test_a_bg_task_carries_its_sessions_octo_identity(world):
     assert base.startswith("http://127.0.0.1:")
     me = (await c.get(f"{PREFIX}/whoami", headers=_as(token))).json()
     assert me["session_id"] == vera["session"].id
-    assert octo.endswith("/server/octo/bin/octo")
+    assert octo.endswith("/server/octo/bin/octox")
 
 
 async def test_a_session_runs_and_cancels_bg_only_in_itself(world):

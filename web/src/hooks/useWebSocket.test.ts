@@ -336,3 +336,50 @@ describe("session_renamed (ledger-and-agentboard.md §3.1)", () => {
     expect(useSessionStore.getState().sessions).toBe(before);
   });
 });
+
+describe("question_withdrawn", () => {
+  beforeEach(() => {
+    useSessionStore.setState({ messages: {}, pendingQuestions: {} });
+  });
+
+  it("takes the form away and says why, next to the question", () => {
+    handleWsMessage({
+      type: "question_request",
+      session_id: "s1",
+      question_id: "q1",
+      questions: [{ question: "Switch octopus?", options: [{ label: "Confirm" }] }],
+    });
+    expect(useSessionStore.getState().pendingQuestions.s1).toHaveLength(1);
+
+    handleWsMessage({
+      type: "question_withdrawn",
+      session_id: "s1",
+      question_id: "q1",
+      reason: "the turn that asked for it ended before it was answered",
+    });
+
+    const state = useSessionStore.getState();
+    // No Confirm left to press: a stale one would have run the action.
+    expect(state.pendingQuestions.s1 ?? []).toEqual([]);
+    const last = state.messages.s1.at(-1);
+    expect(last).toMatchObject({
+      role: "system",
+      type: "question_withdrawn",
+      tool_use_id: "q1",
+      content: "the turn that asked for it ended before it was answered",
+    });
+  });
+
+  it("leaves another question's form alone", () => {
+    for (const qid of ["q1", "q2"]) {
+      handleWsMessage({
+        type: "question_request",
+        session_id: "s1",
+        question_id: qid,
+        questions: [{ question: qid, options: [] }],
+      });
+    }
+    handleWsMessage({ type: "question_withdrawn", session_id: "s1", question_id: "q1", reason: "x" });
+    expect(useSessionStore.getState().pendingQuestions.s1.map((q) => q.question_id)).toEqual(["q2"]);
+  });
+});

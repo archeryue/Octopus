@@ -336,14 +336,26 @@ async def test_answer_long_poll_timeout_is_not_recorded_as_an_error(client, monk
     created = await client.post("/api/sessions", headers=HEADERS, json={"name": "Asker"})
     sid = created.json()["id"]
 
+    from server.session_manager import session_manager
+
+    qid = await session_manager.create_pending_question(
+        sid, [{"question": "Go?", "options": [{"label": "Yes"}, {"label": "No"}]}]
+    )
     resp = await client.get(
-        f"/api/sessions/{sid}/questions/q-unknown/answer?timeout=1", headers=HEADERS
+        f"/api/sessions/{sid}/questions/{qid}/answer?timeout=1", headers=HEADERS
     )
     assert resp.status_code == 408
     poll = [e for e in events if e.detail["route"].endswith("/answer")]
     assert len(poll) == 1
     assert poll[0].error_code is None
     assert poll[0].detail["long_poll"] is True
+
+    # A question this process never had is not "no answer yet": a caller
+    # re-polls a 408 at once, and would do so for ever.
+    unknown = await client.get(
+        f"/api/sessions/{sid}/questions/q-unknown/answer?timeout=1", headers=HEADERS
+    )
+    assert unknown.status_code == 404
 
     missing = await client.get("/api/sessions/nonexistent", headers=HEADERS)
     assert missing.status_code == 404

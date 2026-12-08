@@ -37,7 +37,7 @@ describe("appToolOutcome", () => {
     expect(appToolOutcome(result(blocks))).toEqual({ kind: "card", text: "2 notes", card: RECORD });
   });
 
-  it("reads what `octo apps call` printed, and octo's refusal", () => {
+  it("reads what `octox apps call` printed, and octox's refusal", () => {
     const body = JSON.stringify({ text: "2 notes", card: RECORD });
     expect(appToolOutcome(result(`${body}\n`))).toEqual({ kind: "card", text: "2 notes", card: RECORD });
     const refused = `Exit code 2\n${JSON.stringify({ error: { status: 422, message: "arguments don't match" } })}`;

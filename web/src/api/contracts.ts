@@ -1310,8 +1310,12 @@ export interface paths {
         /**
          * Wait For Answer
          * @description The connector action's long-poll. Returns when the person (or the
-         *     session-level auto-answer timeout) submits. 408 on per-call timeout —
-         *     the caller loops and retries.
+         *     session-level auto-answer timeout) submits.
+         *
+         *     Every other ending has its own status, so the caller knows which one is
+         *     "ask again": 408 — no answer yet, ask again; 410 — withdrawn, it will never
+         *     be answered (the detail says why); 404 — no such question here; 503 —
+         *     this server is restarting, and the question goes with it.
          */
         get: operations["wait_for_answer_api_sessions__session_id__questions__question_id__answer_get"];
         put?: never;
@@ -2261,6 +2265,30 @@ export interface paths {
         patch: operations["update_notifier_api_notifiers__notifier_id__patch"];
         trace?: never;
     };
+    "/api/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preferences
+         * @description The caller's preferences; `timezone` is null until a browser reports one.
+         */
+        get: operations["get_preferences_api_preferences_get"];
+        /**
+         * Update Preferences
+         * @description Record the caller's time zone (an IANA name, e.g. `America/Los_Angeles`).
+         */
+        put: operations["update_preferences_api_preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/activity": {
         parameters: {
             query?: never;
@@ -2720,7 +2748,7 @@ export interface paths {
          * Call App Tool
          * @description Run one of an app's tools on its backend, for a session: the card it
          *     draws belongs to that conversation. `tool` is the app's own name for it,
-         *     or the qualified `<app>__<tool>` `octo apps tools` shows.
+         *     or the qualified `<app>__<tool>` `octox apps tools` shows.
          */
         post: operations["call_app_tool_api_v1_apps__app__tools__tool__post"];
         delete?: never;
@@ -3247,7 +3275,7 @@ export interface components {
         };
         /**
          * AppCall
-         * @description `octo apps call <app> <tool> --json '{…}'` — one of an app's tools,
+         * @description `octox apps call <app> <tool> --json '{…}'` — one of an app's tools,
          *     run on its backend for the calling session.
          */
         AppCall: {
@@ -3479,7 +3507,7 @@ export interface components {
         };
         /**
          * AppOpen
-         * @description `octo apps open <app> [<target>] [--title]` — a link into one of the
+         * @description `octox apps open <app> [<target>] [--title]` — a link into one of the
          *     account's apps, drawn in the conversation as a card. The app is the
          *     path's; an empty body opens its front page.
          */
@@ -3507,7 +3535,7 @@ export interface components {
         };
         /**
          * AppSummary
-         * @description What `octo apps list` tells an agent about one application (§9).
+         * @description What `octox apps list` tells an agent about one application (§9).
          */
         AppSummary: {
             /** Id */
@@ -3557,7 +3585,7 @@ export interface components {
          * AppToolSummary
          * @description One of an app's tools as an agent sees it (§4): `name` is the app's
          *     own, `qualified` the name unique across the account's apps
-         *     (`<app>__<tool>`); `octo apps call` takes either.
+         *     (`<app>__<tool>`); `octox apps call` takes either.
          */
         AppToolSummary: {
             /** Name */
@@ -3716,7 +3744,7 @@ export interface components {
         };
         /**
          * ArtifactPublishV1
-         * @description `octo artifacts publish <path> [--title]` — a file in the session's
+         * @description `octox artifacts publish <path> [--title]` — a file in the session's
          *     working directory, for the person to look at.
          */
         ArtifactPublishV1: {
@@ -5191,6 +5219,14 @@ export interface components {
             /** Ids */
             ids: string[];
         };
+        /**
+         * Preferences
+         * @description What the person has told Octopus about themselves (schedule-tool.md §10).
+         */
+        Preferences: {
+            /** Timezone */
+            timezone?: string | null;
+        };
         /** QuestionAsk */
         QuestionAsk: {
             /** Questions */
@@ -5818,6 +5854,14 @@ export interface components {
             } | null;
             /** Enabled */
             enabled?: boolean | null;
+        };
+        /**
+         * UpdatePreferencesRequest
+         * @description The browser's own IANA zone, e.g. `America/Los_Angeles`.
+         */
+        UpdatePreferencesRequest: {
+            /** Timezone */
+            timezone: string;
         };
         /**
          * UpdateScheduleRequest
@@ -10517,6 +10561,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotifierInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferences_api_preferences_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_preferences_api_preferences_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
                 };
             };
             /** @description Validation Error */

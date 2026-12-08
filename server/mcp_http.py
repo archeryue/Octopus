@@ -9,7 +9,7 @@ namespace keeps its own mount, the config key — and therefore every
 `mcp__<key>__<tool>` name — is preserved exactly.
 
 Only connectors are served here: outside services reached with an
-installation's credentials. Octopus's own interface is `octo` over `/api/v1`
+installation's credentials. Octopus's own interface is `octox` over `/api/v1`
 (octo-cli.md §8); the six namespaces that were it are gone.
 
 Connector namespaces mount once per *kind*, not per installation: the config

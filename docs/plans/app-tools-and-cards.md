@@ -2,7 +2,7 @@
 
 > **Status:** shipped — An Application declares tools its backend runs, the agent calls them by name, and each result is a card the app describes and Octopus draws, which stays current after the call.
 
-> **Since octo step 4 (2026-12-08):** the agent reaches this through `octo`, not MCP tools — `octo apps tools` and `octo apps call` over `/api/v1/apps`; the cards are unchanged. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
+> **Since octo step 4 (2026-12-08):** the agent reaches this through `octox`, not MCP tools — `octox apps tools` and `octox apps call` over `/api/v1/apps`; the cards are unchanged. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
 Builds on [`apps-in-the-conversation.md`](apps-in-the-conversation.md) (links,
 the side panel, the card) and [`application-backends.md`](application-backends.md)

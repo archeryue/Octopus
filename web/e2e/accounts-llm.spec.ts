@@ -21,7 +21,7 @@ import { startedBgChip } from "./bgChip";
  *
  *   1. requests carry a session bearer, and `OCTOPUS_AUTH_TOKEN` opens nothing;
  *   2. a working directory has to resolve inside the account's own workspace;
- *   3. `octo` calling back into Octopus presents the session's signed bearer
+ *   3. `octox` calling back into Octopus presents the session's signed bearer
  *      (`OCTO_TOKEN`) rather than the install token — get this wrong and
  *      *everything an agent does through Octopus* fails on the first
  *      account's first turn;
@@ -29,7 +29,7 @@ import { startedBgChip } from "./bgChip";
  *      reach the browser that started it.
  *
  * So: claim the install, sign in as the account, and make the model run
- * `octo bg run` — the call that reaches furthest back into the server. If the
+ * `octox bg run` — the call that reaches furthest back into the server. If the
  * chip completes and the injected follow-up turn lands, all four hold.
  */
 
@@ -41,7 +41,7 @@ const OWNER = { username: "archer", password: "owner-password-1" };
 const SENTINEL = "ACCOUNTS-BG-OK-41907";
 
 test.describe("A real turn under an account @llm", () => {
-  test("octo bg run round-trips for an account that owns its session", async ({
+  test("octox bg run round-trips for an account that owns its session", async ({
     page,
     request,
   }) => {
@@ -104,20 +104,20 @@ test.describe("A real turn under an account @llm", () => {
       "Account Bg Run"
     );
 
-    // 4. The turn. `octo bg run` is the probe because it is the call that
-    //    reaches furthest back into the server: `octo` POSTs `/api/v1/bg`
+    // 4. The turn. `octox bg run` is the probe because it is the call that
+    //    reaches furthest back into the server: `octox` POSTs `/api/v1/bg`
     //    with the session bearer the turn was given, and that route is scoped
     //    to the session's owner.
     const prompt =
       "Run this in your shell RIGHT NOW, exactly: " +
-      `octo bg run 'sleep 3 && echo ${SENTINEL}' --description 'accounts probe'\n` +
+      `octox bg run 'sleep 3 && echo ${SENTINEL}' --description 'accounts probe'\n` +
       "After running it, say 'started' and end your turn. When the " +
       "follow-up bg-task-result turn arrives, reply by echoing " +
       `'${SENTINEL}' verbatim.`;
     await page.locator(".chat-input-bar textarea").fill(prompt);
     await page.locator("button.btn-send").click();
 
-    // The chip appearing at all means `octo` reached the route with a bearer
+    // The chip appearing at all means `octox` reached the route with a bearer
     // it accepted — i.e. the session's bearer works as a credential.
     const chip = startedBgChip(page);
     await expect(chip).toBeVisible({ timeout: 90_000 });

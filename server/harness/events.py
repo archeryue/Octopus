@@ -146,7 +146,7 @@ class HarnessEvent:
     # writes if its result is not an error; on any other event they are
     # already written. Empty for everything that writes nothing.
     paths_written: list[str] = field(default_factory=list)
-    # On a `tool_use` that is an `octo` command, what it asked for:
+    # On a `tool_use` that is an `octox` command, what it asked for:
     # `{noun, verb, args}` (octo_call.py). The UI draws its cards from it.
     octo: dict[str, Any] | None = None
     raw: dict[str, Any] | None = field(default=None, repr=False)

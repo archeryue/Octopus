@@ -5,7 +5,7 @@
     tools its backend runs;
   - `GET /apps/{app}/tools`: one app's tools with their input schemas;
   - `POST /apps/{app}/open`: a validated link, which the conversation draws as a
-    card from the `octo apps open` call's own output;
+    card from the `octox apps open` call's own output;
   - `POST /apps/{app}/tools/{tool}`: run a tool for the calling session;
     `{text, card}`, the card drawn from the call's output and moved on later by
     the app's backend.
@@ -111,7 +111,7 @@ async def call_app_tool(
 ):
     """Run one of an app's tools on its backend, for a session: the card it
     draws belongs to that conversation. `tool` is the app's own name for it,
-    or the qualified `<app>__<tool>` `octo apps tools` shows."""
+    or the qualified `<app>__<tool>` `octox apps tools` shows."""
     session_id = session_for(caller, req.session)
     own_session_only(caller, session_id)
     if session_manager.get_session(session_id, caller.user_id) is None:

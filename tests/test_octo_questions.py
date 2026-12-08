@@ -1,4 +1,4 @@
-"""`octo ask` — an agent asking its person (octo-cli.md §8.3).
+"""`octox ask` — an agent asking its person (octo-cli.md §8.3).
 
 The question is put in front of the person as the same form as before, and
 the call returns at once with its id. The answer — the person's, or the

@@ -4,13 +4,13 @@ Covers:
   * `BgTaskManager` lifecycle — spawn/cancel/timeout/cap/persist
   * `mark_in_flight_bg_tasks_interrupted` on startup
   * `render_delivery_prompt` shape (the synthesized text we inject)
-  * The way in: `POST /api/v1/bg` with a session's bearer, which `octo bg
+  * The way in: `POST /api/v1/bg` with a session's bearer, which `octox bg
     run` sends (octo-cli.md §8), and the SPA's session-scoped reads and
     cancel, which stay
   * `SessionManager.deliver_bg_result` glue — verifies the synthesized
     prompt flows through `start_message` and broadcasts a user_message
-  * `octo bg` from the CLI end to end, and what a turn is given to reach it:
-    the `octo` identity in its env and the guide in its system prompt — no
+  * `octox bg` from the CLI end to end, and what a turn is given to reach it:
+    the `octox` identity in its env and the guide in its system prompt — no
     `bg` MCP server any more
 """
 
@@ -445,7 +445,7 @@ async def api_client(tmp_path):
 
 async def _rest_session(wd):
     """A live session of the install's system agent (pre-accounts era) and the
-    bearer its own `octo` would carry."""
+    bearer its own `octox` would carry."""
     agent = await session_manager.db.get_system_agent(user_id=None)
     sess = await session_manager.create_session(agent["id"], name="rest", working_dir=str(wd))
     return sess, {"Authorization": f"Bearer {mint(sess.id, None, None)}"}
@@ -514,7 +514,7 @@ async def test_rest_cancel_running(api_client):
 
 
 async def test_v1_cancel_running(api_client):
-    """`octo bg cancel` — the session's own bearer cancels its own task."""
+    """`octox bg cancel` — the session's own bearer cancels its own task."""
     client, wd = api_client
     _, octo = await _rest_session(wd)
     task_id = (await _start(client, octo, command="sleep 30")).json()["id"]
@@ -554,7 +554,7 @@ async def test_rest_session_required(api_client):
         headers={"Authorization": f"Bearer {mint('no-such', None, None)}"},
     )
     assert r.status_code in (401, 404)
-    # The SPA's start route is gone: an agent starts a task through `octo`.
+    # The SPA's start route is gone: an agent starts a task through `octox`.
     gone = await client.post(
         "/api/sessions/no-such/bg-tasks", json={"command": "true"}, headers=HEADERS
     )
@@ -651,12 +651,12 @@ async def test_deliver_bg_result_returns_false_for_missing_session():
 
 
 # ---------------------------------------------------------------------------
-# `octo bg`, end to end
+# `octox bg`, end to end
 # ---------------------------------------------------------------------------
 
 
 async def test_octo_bg_run_show_and_cancel(world, capsys):  # noqa: F811
-    """What `mcp__bg__run` / `list` / `cancel` did, as `octo bg` does it: the
+    """What `mcp__bg__run` / `list` / `cancel` did, as `octox bg` does it: the
     command and its description reach the task, the answer is JSON with the
     task's id (which the chip reads), and a refusal is an exit code and the
     server's own words on stderr."""
@@ -704,7 +704,7 @@ async def test_octo_bg_run_needs_the_bg_capability(world, capsys):  # noqa: F811
 
 
 def test_a_turn_has_no_bg_mcp_server(tmp_path):
-    """Background tasks are `octo bg run`, not an MCP namespace: a turn's MCP
+    """Background tasks are `octox bg run`, not an MCP namespace: a turn's MCP
     config holds its connectors and nothing of Octopus's own."""
     from server.harness import RunConfig, get_harness
 
@@ -756,18 +756,18 @@ def test_the_system_prompt_teaches_bg_usage_only_with_the_capability(tmp_path):
         return argv[argv.index("--append-system-prompt") + 1]
 
     sp = prompt_of(["bg"])
-    assert 'octo bg run <command> --description' in sp
+    assert 'octox bg run <command> --description' in sp
     assert "[bg-task-result]" in sp
     # Bright-line rule (replaced the older "≥30s" heuristic): test suites,
     # builds and installs always go to the background, and Claude's own note
     # on its Bash tool says why.
     assert "test suites" in sp
-    assert "Use `octo bg run` unconditionally" in sp
+    assert "Use `octox bg run` unconditionally" in sp
     assert "mcp__bg__run" not in sp
 
     without = prompt_of(["ask"])
-    assert "octo bg run" not in without
-    assert "octo bg list" in without, "reading is always open"
+    assert "octox bg run" not in without
+    assert "octox bg list" in without, "reading is always open"
 
 
 async def test_a_bg_command_does_not_see_the_servers_configuration(manager, db, tmp_path, monkeypatch):

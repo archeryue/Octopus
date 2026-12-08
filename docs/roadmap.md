@@ -3,7 +3,7 @@
 What to build when Archer is back in the US, in his order. Each item links to
 the plan that holds its design; this page is the list, not the design.
 
-1. `octo` first. Its step 1 (`/api/v1`, bearers, scopes) is the ground the
+1. `octox` first. Its step 1 (`/api/v1`, bearers, scopes) is the ground the
    Ledger and AgentBoard are built on; they are its step 2.
 2. Antigravity next. It sits behind the harness contract and depends on
    neither of the others.
@@ -15,36 +15,36 @@ Archer's call on 2026-12-05. The plan stays as written.
 
 The Router architecture ([`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md):
 Router, Agent Chat, Channels, Router notes, Watchdog, Ontology) is off the list,
-by Archer's call on 2026-12-07. Its Ledger and Board survive as `octo` step 2,
+by Archer's call on 2026-12-07. Its Ledger and Board survive as `octox` step 2,
 [`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md).
 
 ---
 
-## 1. `octo` — the CLI and its interface layer
+## 1. `octox` — the CLI and its interface layer
 
 Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
 
 1. `/api/v1` for what exists (sessions, agents, schedules, bg, monitor), with
-   scopes and tenant checks; `octo` over it; the session bearer and base URL in
+   scopes and tenant checks; `octox` over it; the session bearer and base URL in
    every turn's environment.
-   *Done when* the nightly SRE check runs on `octo` alone.
+   *Done when* the nightly SRE check runs on `octox` alone.
    **Built and live** (2026-12-07, plan §7; production `3b8b702`): every read
-   the SRE check makes is an `octo` command, exercised against a passive copy of
-   the live data, and the nightly check's prompt now uses `octo` alone.
+   the SRE check makes is an `octox` command, exercised against a passive copy of
+   the live data, and the nightly check's prompt now uses `octox` alone.
 2. **The Ledger and AgentBoard**
    ([`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md)): a
    system-written record of every session's work across all Agents,
-   `/api/v1/ledger` + `octo ledger` for agents (pull only, nothing injected), two
+   `/api/v1/ledger` + `octox ledger` for agents (pull only, nothing injected), two
    per-agent visibility settings enforced across every v1 read, and the bundled
    AgentBoard app for the person.
    **Built and live** (2026-12-08, plan §11; production `a56a36d`): the Ledger
    backfilled every existing session on first start, and a live session reads
-   the other Agents' work through `octo ledger list --all-agents`. Both CLIs
+   the other Agents' work through `octox ledger list --all-agents`. Both CLIs
    do it in the real-CLI tier.
 3. Application permissions: manifest scopes, confirmation, scoped app tokens.
    *Later*, by Archer's call on 2026-12-08: no app backend needs Octopus's
    data yet ([`plans/octo-cli.md`](plans/octo-cli.md) §6).
-4. `octo` replaces the Octopus MCP namespaces (bg, schedule, ask_agent, ask,
+4. `octox` replaces the Octopus MCP namespaces (bg, schedule, ask_agent, ask,
    artifacts, apps); connectors stay MCP. Agents get six capabilities; an
    agent schedules only itself and asks another agent to schedule itself.
    **Built** (2026-12-08, plan §8 and §8.8; branch `octo-mcp-v1`, not deployed

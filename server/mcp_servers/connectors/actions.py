@@ -134,6 +134,13 @@ async def _await_answer(
             return None
         if r.status_code == 408:
             continue
+        if r.status_code == 503:
+            return (
+                "Error: Octopus restarted before the confirmation was answered. "
+                "Nothing was done; ask again if it is still wanted."
+            )
+        if r.status_code == 410:
+            return f"Error: the confirmation was {_detail(r)}. Nothing was done."
         return f"Error: the confirmation went away ({r.status_code}): {_detail(r)}. Nothing was done."
     return "Error: nobody answered the confirmation. Nothing was done."
 

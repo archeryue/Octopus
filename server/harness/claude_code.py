@@ -46,16 +46,16 @@ from .run import oneshot_cwd
 logger = logging.getLogger(__name__)
 
 
-# What the `octo` guide's background-task section adds for Claude Code
+# What the `octox` guide's background-task section adds for Claude Code
 # (octo_guide.py): how its own Bash tool treats a long command.
 _SHELL_NOTE = """\
-Use `octo bg run` unconditionally for those, however fast you think they \
+Use `octox bg run` unconditionally for those, however fast you think they \
 will be, and never Bash, not even synchronously: Claude Code backgrounds a \
 long Bash command by itself, and such commands are often killed with nothing \
 captured, which wastes minutes and confuses the user. Bash is for what is \
 surely under ten seconds — `ls`, `git status`, one file read, one grep. If you \
 reach for `| tail -N` because you expect a lot of output, that is already a \
-`octo bg run`."""
+`octox bg run`."""
 
 
 def _apply_env_credential(env: dict[str, str], credential: HarnessCredential | None) -> None:
@@ -136,7 +136,7 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
 
     Flags: `--print` one-shot mode; `--output-format=stream-json` + `--verbose`
     for parseable events; `--dangerously-skip-permissions` (the host is the
-    only thing spawning this); `--disallowedTools AskUserQuestion` (`octo ask` is
+    only thing spawning this); `--disallowedTools AskUserQuestion` (`octox ask` is
     the way to ask) plus any agent denies; `--mcp-config` JSON
     for the connector servers; `--append-system-prompt`; optional
     `--allowedTools`/`--model`/`--resume`; `--` then the prompt."""

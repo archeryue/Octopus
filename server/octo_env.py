@@ -2,7 +2,7 @@
 
 Two variables, the same for every backend and every process a session starts
 — its turns, the shells those run, and its bg tasks — so that whatever runs
-`octo` inside a session is that session as far as the server can tell.
+`octox` inside a session is that session as far as the server can tell.
 
 - `OCTO_TOKEN` is the session's MCP scope bearer: signed, expiring, naming
   the session and its owner. Minted per process, like the bearers the MCP

@@ -213,6 +213,11 @@ passive 时多一个 `data_as_of`（§7.2）。启动没完成或者已经开始
 - `docker stop` 先发 SIGTERM，宽限期过了才 SIGKILL。uvicorn 收到 SIGTERM 会走 lifespan 的关闭流程（`stop_all_held_processes`、`backend_supervisor.shutdown()`、`db.close()` 等）。宽限期设 30 秒；drain 之后这一步应该很快。
 - **`init: true`。** Octopus 会起大量子进程（CLI、bg task、app backend），容器里的 PID 1 必须能回收僵尸进程。
 - 测试：发 SIGTERM 之后，所有子进程都退出、数据库正常关闭（WAL 已 checkpoint）。`tests/test_sigterm.py` 用一个真实的 `octopus serve` 子进程和一个 application 后端子进程来测。uvicorn（0.29 起）在优雅关闭之后会重新抛出 SIGTERM，所以正常停止的退出码是 143，不是 0。实测 `docker stop` 约 1 秒。
+- **挂着的请求不能拖住退出（2026-12-08）。** uvicorn 的关闭顺序是：先停止接收新连接，再**等所有正在进行的请求结束**，最后才跑 lifespan 的关闭流程；而且默认等多久都行。那天切换时，一个连接器 action 的 Confirm 长轮询（每次 60 秒）正挂着，uvicorn 一直等它，30 秒后 `docker stop` 发了 SIGKILL：停止花了 39 秒（上一次 4 秒），lifespan 的关闭一步也没跑（CLI 没停、Ledger 没 flush、数据库没 close）。现在：
+  - `instance.watch_exit_signals()`（lifespan 启动时装上）把自己接在 uvicorn 的信号处理之前：SIGTERM 一到，`instance.stopping` 就成立，**早于** uvicorn 开始等请求。
+  - 等回答的长轮询（`GET …/questions/{id}/answer`）看到 stopping 立刻返回 503（"Octopus is restarting"），调用方不再重试，告诉模型什么都没做。
+  - 兜底：`octopus serve` 给 uvicorn 设了 `timeout_graceful_shutdown = shutdown_grace_seconds`（默认 10 秒）。任何不理会 stopping 的请求最多拖 10 秒就被取消，lifespan 的关闭仍在 30 秒内跑完。
+  - 测试：`tests/test_sigterm.py::test_sigterm_with_a_confirm_long_poll_open_exits_at_once` 在真实进程里挂一个长轮询再发 SIGTERM：要求轮询 3 秒内拿到 503、进程 5 秒内退出、日志有 "Application shutdown complete"。在 00e6152 上它失败（30 秒还没退出），修复后 4 秒内通过。
 
 ## 8. 发布（release）
 

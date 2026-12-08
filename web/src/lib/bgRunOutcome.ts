@@ -1,9 +1,9 @@
 /**
  * What became of one background-task call, read from its own tool_result:
- * `octo bg run`, or an older transcript's `mcp__bg__run`.
+ * `octox bg run`, or an older transcript's `mcp__bg__run`.
  *
  * The tool_use cannot carry the task id — the server mints it — but the
- * result does: `octo bg run` prints the task as JSON (`{"id": …}`), and the
+ * result does: `octox bg run` prints the task as JSON (`{"id": …}`), and the
  * MCP tool answered "Started bg task `<id>` …". Anything else means no task
  * exists: a call the model got wrong comes back as an `is_error` result, one
  * Octopus refused prints its error. Either way no task will ever register,

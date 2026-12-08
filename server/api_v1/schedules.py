@@ -3,7 +3,7 @@
 The same create / update / delete the SPA's `/api/schedules` uses
 (`routers/schedules.py`), behind one scope check. A session reads every
 schedule of its account and writes only its own agent's (schedule-tool.md §4);
-another agent is asked to schedule something through `octo agents ask`
+another agent is asked to schedule something through `octox agents ask`
 (octo-cli.md §8.2).
 """
 
@@ -119,7 +119,10 @@ async def create_schedule(
             cron=req.cron,
             interval_seconds=req.interval_seconds,
             run_at=req.run_at,
-            tz=req.timezone,
+            # Unnamed, the zone is the person's, as their browser reported it
+            # (schedule-tool.md §10) — not the server's, which in a container
+            # is UTC and would move a "9am" by the person's whole offset.
+            tz=req.timezone or await schedules_router._get_db().get_timezone(caller.user_id),
         )
     except ScheduleParseError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
@@ -147,7 +150,11 @@ async def update_schedule(
 ):
     existing = await _writable_row(caller, schedule_id)
     try:
-        updates = schedules_router.schedule_updates(existing, req)
+        updates = schedules_router.schedule_updates(
+            existing,
+            req,
+            default_tz=await schedules_router._get_db().get_timezone(caller.user_id),
+        )
     except ScheduleParseError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
     if not updates:

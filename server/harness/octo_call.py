@@ -1,26 +1,26 @@
-"""Which shell tool calls are `octo` commands (octo-cli.md §8.4).
+"""Which shell tool calls are `octox` commands (octo-cli.md §8.4).
 
 The conversation draws cards for some of what an agent does through Octopus —
 a background task's chip, an app link, an artifact, an app tool's data card, a
 delegation. Those used to be MCP tool calls, recognised by name. They are now
-shell commands, so the harness says which shell calls are `octo` and what they
+shell commands, so the harness says which shell calls are `octox` and what they
 asked for, as `{noun, verb, args}` on the tool-use frame and on every message
 read back, and the UI keys its cards on that.
 
 Two halves. Getting the command string out of a shell tool call is a fact about
 the CLI, so each profile does it (`RuntimeProfile.shell_command`). Reading the
-command is the same everywhere, and uses `octo`'s own parser, so a command is
-recognised exactly when `octo` would run it the same way.
+command is the same everywhere, and uses `octox`'s own parser, so a command is
+recognised exactly when `octox` would run it the same way.
 
-A command is recognised when its last command is an `octo` call whose output
+A command is recognised when its last command is an `octox` call whose output
 nothing redirects: its stdout ends the tool's result, and a card reads the last
 JSON line of that (`web/src/lib/octoCall.ts`), so what earlier commands printed
 does not get in the way. Codex in particular batches a turn's work into one
-script — check memory, write a file, then `octo artifacts publish` it. Before
+script — check memory, write a file, then `octox artifacts publish` it. Before
 the call: anything. In it: `VAR=value` assignments and a trailing `2>&1`. After
 it: nothing but a `;` or a line end. A pipe, a redirect to a file, a command
 after it, a background `&` or a subshell around it: not recognised, since the
-output a card would read is no longer `octo`'s.
+output a card would read is no longer `octox`'s.
 """
 
 from __future__ import annotations
@@ -40,6 +40,10 @@ _OPERATORS = ";&|<>()\n"
 _SEPARATORS = {"&&", "||", ";", "&", "\n", ";;"}
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _UNREADABLE = object()
+# The command's name, and the one it had until 2026-12-08 (octo-cli.md §8.9).
+# A transcript keeps the commands it ran under the old name, and its cards are
+# recomputed on every read, so they are still read as calls.
+COMMAND_NAMES = frozenset({"octox", "octo"})
 
 
 @functools.cache
@@ -50,7 +54,7 @@ def _parser() -> Any:
 
 
 def _parse(argv: list[str]) -> Any:
-    """`argv` read exactly as `octo` reads it (`octo.cli.parse_args`), on a
+    """`argv` read exactly as `octox` reads it (`octo.cli.parse_args`), on a
     parser built once."""
     from ..octo.cli import prepare_argv
 
@@ -78,7 +82,7 @@ def _is_separator(word: str) -> bool:
 
 
 def _last_command_argv(script: str) -> Any:
-    """`octo`'s argv if the script's last command is a plain `octo` call,
+    """`octox`'s argv if the script's last command is a plain `octox` call,
     None if it is something else, `_UNREADABLE` if the script does not lex."""
     words = _words(script)
     if words is None:
@@ -99,13 +103,13 @@ def _last_command_argv(script: str) -> Any:
         return None  # ends in `&`, or pipes / redirects / a subshell in the call
     while last and _ASSIGNMENT.match(last[0]):
         last = last[1:]
-    if not last or last[0].rsplit("/", 1)[-1] != "octo":
+    if not last or last[0].rsplit("/", 1)[-1] not in COMMAND_NAMES:
         return None
     return last[1:]
 
 
 def _octo_argv(command: str) -> list[str] | None:
-    """The argv of the `octo` call that ends `command`, if one does.
+    """The argv of the `octox` call that ends `command`, if one does.
 
     Read from the end: the last line first, then the last two, and so on until
     the text lexes, so a heredoc or quoted prose earlier in a script (an
@@ -120,11 +124,11 @@ def _octo_argv(command: str) -> list[str] | None:
 
 
 def recognize(command: str | None) -> dict[str, Any] | None:
-    """`{noun, verb, args}` for a command that is an `octo` call, else None.
+    """`{noun, verb, args}` for a command that is an `octox` call, else None.
 
-    `verb` is None for a noun that has none (`octo ask`, `octo whoami`);
-    `args` holds what the call was given, by `octo`'s own names. A command
-    `octo` would refuse (unknown noun, missing argument, `--help`) is None:
+    `verb` is None for a noun that has none (`octox ask`, `octox whoami`);
+    `args` holds what the call was given, by `octox`'s own names. A command
+    `octox` would refuse (unknown noun, missing argument, `--help`) is None:
     nothing came of it to draw."""
     if not command:
         return None
@@ -146,18 +150,18 @@ def recognize(command: str | None) -> dict[str, Any] | None:
 
 
 def of_event(profile: Any, event: HarnessEvent) -> dict[str, Any] | None:
-    """The `octo` call a live tool-use event makes, through its run's profile."""
+    """The `octox` call a live tool-use event makes, through its run's profile."""
     if event.type != "tool_use":
         return None
     return recognize(profile.shell_command(event.tool_name, event.tool_input))
 
 
 def of_message(tool_name: str | None, tool_input: Any) -> dict[str, Any] | None:
-    """The `octo` call a stored tool-use row makes.
+    """The `octox` call a stored tool-use row makes.
 
     A row does not say which CLI wrote it — a session can change backends — so
     each profile is asked in turn to read it as its own shell call. The first
-    that finds an `octo` command wins; a call is one CLI's or the other's, so
+    that finds an `octox` command wins; a call is one CLI's or the other's, so
     two cannot disagree."""
     if not isinstance(tool_input, dict):
         return None

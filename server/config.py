@@ -77,6 +77,11 @@ class Settings(BaseSettings):
     # `_MAX_HELD_PROCESSES`, so one busy account cannot evict everyone else's
     # warm processes (H4).
     max_held_processes_per_user: int = 2
+    # How long `octopus serve` lets open requests finish once told to exit,
+    # before it cancels them and runs its own shutdown (`main.run`). EndlexAPI
+    # stops a container with a 30 s timeout, and the teardown after this (CLIs,
+    # app backends, the Ledger, the database) needs the rest of it.
+    shutdown_grace_seconds: float = 10.0
     host: str = "0.0.0.0"
     port: int = 8000
     default_working_dir: str = "."

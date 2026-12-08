@@ -1,7 +1,7 @@
 """Reading the Ledger, and who may read whose work
 (docs/plans/ledger-and-agentboard.md §4, §5, §8).
 
-`/api/v1/ledger` lists, shows and pages; `octo ledger` is its client; and the
+`/api/v1/ledger` lists, shows and pages; `octox ledger` is its client; and the
 two per-agent settings decide, for every `/api/v1` read and not only the
 Ledger, whether a session of one agent may see the work of another. The sweep
 at the end walks every v1 read route, so a route added later without the
@@ -382,7 +382,7 @@ async def test_an_agent_filter_naming_a_private_agent_is_a_404(board):
         assert r.status_code == 404, route
 
 
-# ------------------------------------------------------------------- octo
+# ------------------------------------------------------------------- octox
 
 
 async def test_octo_ledger_inside_a_session_starts_at_its_own_agent(board, capsys):
@@ -426,15 +426,15 @@ async def test_octo_ledger_human_table(board, capsys):
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])
 @pytest.mark.parametrize("capabilities", [(), ("bg",), ("bg", "schedule", "delegate", "ask", "artifacts", "apps")])
 def test_the_octo_guide_gains_one_sentence_and_nothing_else_changes(backend, capabilities):
-    """The only thing the Ledger adds to a turn is the sentence naming `octo
-    ledger` in the `octo` guide — once, whatever the agent may do, since a read
+    """The only thing the Ledger adds to a turn is the sentence naming `octox
+    ledger` in the `octox` guide — once, whatever the agent may do, since a read
     needs no capability; argv and env are built without it."""
     from server.harness.octo_guide import render_octo_guide
 
     prompt = render_octo_guide(capabilities, shell_note=get_harness(backend).profile.shell_note)
     flat = " ".join(prompt.split())
-    assert flat.count("`octo ledger list` is the Ledger") == 1
-    assert "octo ledger show <session>" in flat
+    assert flat.count("`octox ledger list` is the Ledger") == 1
+    assert "octox ledger show <session>" in flat
 
 
 @pytest.mark.parametrize("backend", ["claude-code", "codex"])

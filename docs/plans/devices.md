@@ -1,10 +1,10 @@
 # Devices
 
-> **Status:** in-progress — Design: machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octo device …` and a small outbound-connecting daemon, `octod`.
+> **Status:** in-progress — Design: machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octox device …` and a small outbound-connecting daemon, `octod`.
 
 > An agent today can act only where its session runs. This plan lets a user
 > connect the machines they own and grant agents the use of them. It is built
-> **after `octo`** ([`octo-cli.md`](octo-cli.md)), because device control is a
+> **after `octox`** ([`octo-cli.md`](octo-cli.md)), because device control is a
 > part of that standard CLI and stands on its interface layer, identity and
 > scopes. Nothing is built yet.
 
@@ -71,13 +71,13 @@ As a device it is a capability provider and the place approvals are asked for
 ## 3. Design
 
 **Devices are Octopus's own, managed directly — not through a Runtime.**
-Pairing, grants, approvals, Ledger records and `octo device …` are Octopus
+Pairing, grants, approvals, Ledger records and `octox device …` are Octopus
 features, and a standalone Octopus on `LocalRuntime` has Devices. Everything
 lives in this repository:
 
 - the server side (registry, grants, approvals, `/api/v1/devices`) in Python,
   in the Octopus backend;
-- the `octo device …` verbs in `octo` ([`octo-cli.md`](octo-cli.md));
+- the `octox device …` verbs in `octox` ([`octo-cli.md`](octo-cli.md));
 - `octod` in Go, under `octod/`, as its own Go module with its own build and
   tests.
 
@@ -89,11 +89,11 @@ together in one commit, tested and released together.
  ┌───────────────────────────┐   outbound,     ┌──────────────────────────────┐
  │ octod                     │   one long-lived│ device registry · grants     │
  │  exec · files · ports     │ ───────────────▶│ approvals · audit (Ledger)   │
- │  jobs · capabilities      │◀── commands ────│ /api/v1/devices  (octo layer) │
+ │  jobs · capabilities      │◀── commands ────│ /api/v1/devices  (octox layer) │
  │  the device's own creds   │   on the same   └──────────────┬───────────────┘
  │  never leave it           │   connection                   │
  └───────────────────────────┘                  an agent, in its own runtime:
-                                                octo device exec gpu1 -- nvidia-smi
+                                                octox device exec gpu1 -- nvidia-smi
 ```
 
 ### 3.1 `octod`, the daemon
@@ -105,7 +105,7 @@ together in one commit, tested and released together.
   a machine that comes and goes needs.
 - **Pairing.**
   - `octod pair` prints a one-time code.
-  - The user confirms it in Octopus (or `octo device approve <code>`).
+  - The user confirms it in Octopus (or `octox device approve <code>`).
   - The daemon gets a device key, scoped to that user's account.
   - Revoking the key on the site cuts the device off at once.
 - **It reports what it is:** OS and architecture, CPU / GPU / memory / disk, the
@@ -134,20 +134,20 @@ together in one commit, tested and released together.
   - Python does not qualify: it needs an interpreter and dependencies on the
     user's machine.
 
-### 3.2 Device control is part of `octo`
+### 3.2 Device control is part of `octox`
 
 It is the standard CLI ([`octo-cli.md`](octo-cli.md)), not a separate tool. It
 uses the same interface layer (`/api/v1/devices`), the same bearers, the same
 scopes, JSON output and progressive help.
 
 ```
-octo devices                                   # list: online?, kind, capabilities
-octo device show <dev>
-octo device exec <dev> -- <command…>           # run, stream output, exit code
-octo device cp <dev>:<path> <path>             # and the other direction
-octo device forward <dev>:<port> [--public]    # e.g. a notebook server, opened from the phone
-octo device notify <phone> <text>              # capability devices
-octo bg run --device <dev> <command>           # a long job; its result returns as a new turn
+octox devices                                   # list: online?, kind, capabilities
+octox device show <dev>
+octox device exec <dev> -- <command…>           # run, stream output, exit code
+octox device cp <dev>:<path> <path>             # and the other direction
+octox device forward <dev>:<port> [--public]    # e.g. a notebook server, opened from the phone
+octox device notify <phone> <text>              # capability devices
+octox bg run --device <dev> <command>           # a long job; its result returns as a new turn
 ```
 
 The last line is what makes a GPU box useful. A training run takes hours. The
@@ -181,7 +181,7 @@ to the same CLI, for people.
 
 Claude Code's and Codex's built-in read, search and edit tools act on the
 filesystem of the machine the CLI runs on. An agent in its Runtime reaching a
-laptop through `octo device exec` would edit through `cat` and `sed`, which is
+laptop through `octox device exec` would edit through `cat` and `sed`, which is
 worse and costs more tokens.
 
 The answer is the ordinary workflow, not running the harness on the device:
@@ -194,7 +194,7 @@ What this does not cover is uncommitted local work on the device (§8).
 
 ### 3.5 Offline
 
-- A device that is offline is reported as such — `octo` exits with a distinct
+- A device that is offline is reported as such — `octox` exits with a distinct
   code and the reason. Nothing hangs.
 - A job may be **queued** for the device's return (`--when-online`), shown in the
   Ledger as waiting. DeepSeek does the same for intermittently online machines.
@@ -272,15 +272,15 @@ first version therefore ships with all of these:
 
 ## 6. Order of work
 
-This plan starts **after `octo` step 1** ([`octo-cli.md`](octo-cli.md) §3), whose
+This plan starts **after `octox` step 1** ([`octo-cli.md`](octo-cli.md) §3), whose
 interface layer, bearers and scopes it extends.
 
 1. **Shell devices.** `octod` (pairing, outbound connection, `exec`, files,
    forward), the device registry and grants on the interface layer, the
-   `octo device …` verbs, Ledger records.
+   `octox device …` verbs, Ledger records.
    *Done when* an agent on the Octopus box runs a command on a paired laptop
    under a grant, and the Ledger shows it.
-2. **Jobs and approvals.** `octo bg run --device`, `--when-online` queueing, the
+2. **Jobs and approvals.** `octox bg run --device`, `--when-online` queueing, the
    phone approval flow for sensitive actions.
 3. **Phones as capability devices** (§3.7).
 4. **Cloud device providers** (§3.6), Lambda first.

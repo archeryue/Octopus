@@ -18,7 +18,7 @@ def test_the_servers_configuration_is_withheld_and_the_shell_is_not():
         "ANTHROPIC_API_KEY": "user-own", "GOPATH": "/go", "HTTPS_PROXY": "p",
     })
     assert not any(k.startswith("OCTOPUS_") for k in env)
-    # The shell's PATH is kept, with `octo`'s shim in front (octo-cli.md §7.4).
+    # The shell's PATH is kept, with `octox`'s shim in front (octo-cli.md §7.4).
     assert env == {"PATH": f"{OCTO_BIN_DIR}:/usr/bin", "HOME": "/h", "ANTHROPIC_API_KEY": "user-own",
                    "GOPATH": "/go", "HTTPS_PROXY": "p"}
 

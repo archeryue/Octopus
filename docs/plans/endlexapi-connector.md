@@ -150,7 +150,20 @@ An action marked `confirm` runs only on an explicit "yes" from a person, given f
    confirmation `{question_id, session_id, installation_id, action, args_digest,
    used: false}`. Confirmations are held in memory, so a restart voids pending ones,
    which is correct.
-2. The tool long-polls the existing answer route, as `ask.py` does.
+2. The tool long-polls the existing answer route, as `ask.py` does. Only `408`
+   ("no answer yet") is polled again. The question can also end without an answer,
+   and each way says so at once rather than at the end of the poll: `410` when it is
+   **withdrawn** (the turn that asked ended, an interrupt, the session closed — the
+   detail says which), `404` for a question this process never had, and `503` while
+   the server is stopping. The tool then reports that nothing was done.
+
+   A confirmation is withdrawn when the turn that asked for it ends. A CLI can give
+   up on a tool call while the host still waits (Claude Code's MCP timeout is 300 s),
+   and on 2026-12-08 two such `switch` calls kept polling for up to 35 minutes with
+   their forms live: pressing either would have run a switch the model had already
+   been told failed. Withdrawn, the form leaves the page (`question_withdrawn`, kept
+   in the transcript with its reason), a late answer finds no question, and step 3
+   has no confirmation to accept.
 3. The tool calls `POST …/actions/{name} {args, confirmation: question_id}`. The host
    runs the action only if the question was answered **by a person** (not the
    auto-answer), the person **selected** "Confirm" (free text, even "Confirm", does

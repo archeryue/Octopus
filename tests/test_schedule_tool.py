@@ -1,5 +1,5 @@
 """An agent's own schedules, through `/api/v1/schedules` with its session's
-bearer — the surface `octo schedule` drives (schedule-tool.md §4; octo-cli.md
+bearer — the surface `octox schedule` drives (schedule-tool.md §4; octo-cli.md
 §8.2).
 
 What a session's bearer changes, and is tested here: the agent is *derived*
@@ -7,7 +7,7 @@ from the session (a session names no other agent, so it cannot act for one),
 the recurrence is stated outright and validated rather than parsed out of
 English, and the schedule write is the agent's `schedule` capability. Reads
 span the account; writes reach this agent's schedules alone. Another agent is
-asked to schedule something through `octo agents ask` (test_delegations.py).
+asked to schedule something through `octox agents ask` (test_delegations.py).
 """
 
 from __future__ import annotations

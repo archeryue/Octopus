@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from ..config import settings
+from ..instance import instance
 from ..models import MessageContent, MessageRole
 from .base import (
     PendingQuestion,
@@ -21,6 +23,24 @@ from .base import (
     SessionManagerBase,
     logger,
 )
+
+
+@dataclass(frozen=True)
+class QuestionWait:
+    """How a wait for a question's answer ended (`wait_for_question_answer`).
+
+    * `answered` — `answer` is the text.
+    * `pending` — the wait timed out with the question still open; ask again.
+    * `withdrawn` — it will never be answered: `reason` says why.
+    * `unknown` — no such question in this process (never asked, or asked
+      before a restart).
+    * `stopping` — this process is exiting; the question goes with it.
+    """
+
+    state: Literal["answered", "pending", "withdrawn", "unknown", "stopping"]
+    answer: str | None = None
+    reason: str | None = None
+
 
 
 class QuestionsMixin(SessionManagerBase):
@@ -37,7 +57,7 @@ class QuestionsMixin(SessionManagerBase):
         `question_request` WS event so the frontend renders the form, and
         schedules the auto-answer timeout. Returns the question_id.
 
-        `answer_as_turn` is an agent's own question (`octo ask`, octo-cli.md
+        `answer_as_turn` is an agent's own question (`octox ask`, octo-cli.md
         §8.3): its answer starts a new turn. Otherwise something waits for the
         answer inside its own call (`wait_for_question_answer`), as a
         connector action's confirmation does.
@@ -81,28 +101,98 @@ class QuestionsMixin(SessionManagerBase):
         session_id: str,
         question_id: str,
         timeout: float = 60.0,
-    ) -> str | None:
+    ) -> QuestionWait:
         """Long-poll waiter behind `GET …/questions/{qid}/answer`, which a
         connector action's call loops on while it waits for the Confirm.
 
-        Returns the answer text when the user (or auto-answer) submits,
-        None on timeout. The caller retries on None until it gets an answer
-        or hits its own outer limit.
+        Returns as soon as the question is answered or withdrawn, or the
+        process starts stopping; `pending` after `timeout`. Only `pending`
+        means "ask again": an unknown question answers at once and says so,
+        rather than as `pending`, which a caller would loop on as fast as it
+        could ask.
         """
         session = self.sessions.get(session_id)
         if session is None:
-            return None
+            return QuestionWait("unknown")
+        settled = self._settled_question(session, question_id)
+        if settled is not None:
+            return settled
         ev = session._pending_question_events.get(question_id)
         if ev is None:
-            # Already-delivered case: answer might be sitting in the
-            # answers dict from a fast delivery; return immediately.
-            ans = session._pending_question_answers.get(question_id)
-            return ans
+            return QuestionWait("unknown")
+        if instance.stopping:
+            return QuestionWait("stopping")
+        answered = asyncio.ensure_future(ev.wait())
+        stopping = asyncio.ensure_future(instance.until_stopping())
         try:
-            await asyncio.wait_for(ev.wait(), timeout=timeout)
-        except TimeoutError:
-            return None
-        return session._pending_question_answers.get(question_id)
+            await asyncio.wait(
+                {answered, stopping}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            for fut in (answered, stopping):
+                fut.cancel()
+        settled = self._settled_question(session, question_id)
+        if settled is not None:
+            return settled
+        return QuestionWait("stopping" if instance.stopping else "pending")
+
+    @staticmethod
+    def _settled_question(session: Session, question_id: str) -> QuestionWait | None:
+        answer = session._pending_question_answers.get(question_id)
+        if answer is not None:
+            return QuestionWait("answered", answer=answer)
+        reason = session._withdrawn_questions.get(question_id)
+        if reason is not None:
+            return QuestionWait("withdrawn", reason=reason)
+        return None
+
+    async def _withdraw_questions(
+        self, session: Session, reason: str, *, blocking_only: bool = False
+    ) -> int:
+        """End the session's open questions without an answer.
+
+        The one way a question stops being answerable, whatever ended what it
+        would have unblocked: its form leaves the page (`question_withdrawn`),
+        its auto-answer timer stops, and anything waiting on it is woken to
+        learn why. Without the wake-up a connector action's call, abandoned by
+        its CLI, kept long-polling a Confirm for up to 35 minutes — and a
+        person pressing that stale Confirm would have run the action.
+
+        `blocking_only` keeps an agent's own `octox ask` questions, whose answer
+        starts a later turn and so outlives the turn that asked.
+        """
+        withdrawn = 0
+        for question_id, pending in list(session._pending_questions.items()):
+            if blocking_only and pending.answer_as_turn:
+                continue
+            session._pending_questions.pop(question_id, None)
+            self._cancel_question_timer(session, question_id)
+            session._withdrawn_questions[question_id] = reason
+            ev = session._pending_question_events.get(question_id)
+            if ev is not None:
+                ev.set()
+            # Kept in the transcript next to the question, so a reload still
+            # shows why it went unanswered.
+            note = MessageContent(
+                role=MessageRole.system,
+                type="question_withdrawn",
+                tool_use_id=question_id,
+                content=reason,
+            )
+            seq = await self._persist_message(session, note)
+            event: dict[str, Any] = {
+                "type": "question_withdrawn",
+                "session_id": session.id,
+                "question_id": question_id,
+                "reason": reason,
+            }
+            if seq is not None:
+                event["seq"] = seq
+            await self._broadcast(event)
+            withdrawn += 1
+        if not blocking_only:
+            self._cancel_all_question_timers(session)
+        return withdrawn
 
     async def answer_question(
         self,
@@ -226,7 +316,7 @@ class QuestionsMixin(SessionManagerBase):
     USER_ANSWER_PREFIX = "[user-answer"
 
     async def _answer_as_turn(self, session: Session, question_id: str, answer_text: str) -> None:
-        """Start the turn that hands an `octo ask` answer to the model.
+        """Start the turn that hands an `octox ask` answer to the model.
 
         Queued behind a turn still running, as every injection is
         (`start_message`), so an answer given while the asking turn is still
