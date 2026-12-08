@@ -153,12 +153,11 @@ interface layer, so even operational reads stop opening the database.
   `octo` first. Any agent with a shell can use it — Claude, Codex, sub-agents,
   scripts, an Application's `start.sh` — and it costs no per-turn tokens until
   used.
-- **What needs the turn machinery stays MCP.** That is `bg` (its result comes
-  back as a new turn), `ask` (asking the user, which blocks on the UI), and the
-  delegation tools' reply injection. Their bodies call the same interface layer.
-- Whether a namespace that is pure data (e.g. `schedule`) is retired in favour of
-  `octo` is decided by measurement: per-turn tokens, and how often a model picks
-  the right tool. It is not decided by preference.
+- **Decided 2026-12-08: `octo` is the only internal interface** (§8). The
+  turn machinery does not need a tool call to stay open. A bg result, an
+  agent's reply and now a question's answer all come back as a new turn.
+  The cards in the conversation key on the `octo` call (§8.4). MCP stays
+  only for the connectors, which are outside services.
 
 ---
 
