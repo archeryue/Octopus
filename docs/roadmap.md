@@ -47,15 +47,18 @@ Plan: [`plans/octo-cli.md`](plans/octo-cli.md) §3.
 4. `octox` replaces the Octopus MCP namespaces (bg, schedule, ask_agent, ask,
    artifacts, apps); connectors stay MCP. Agents get six capabilities; an
    agent schedules only itself and asks another agent to schedule itself.
-   **Built** (2026-12-08, plan §8 and §8.8; branch `octo-mcp-v1`, not deployed
-   yet).
+   **Built and live** (2026-12-08, plan §8, §8.8 and §8.9; production
+   `00a2889`): the command is `octox` (renamed from `octo` the same day, since
+   the operations agent is called Octo), every agent was told through A2A and
+   keeps it in its own memory, and an unnamed schedule zone is the person's.
 5. A static binary, when a VM image wants it.
 
 ## 2. Antigravity as a third harness backend
 
-Plan: `plans/antigravity-backend.md`, written in step 1. What is established
-so far comes from Google's docs and from probing `agy` 1.5.24 in the sandbox
-container (2026-12-04).
+Plan: [`plans/antigravity-backend.md`](plans/antigravity-backend.md). What it
+states about `agy` was observed on real signed-in turns (agy 1.5.26,
+2026-12-08); the notes below are from the first probe, without a sign-in
+(1.5.24, 2026-12-04).
 
 - **Transport: ACP, not `-p`.** `agy acp` (JSON-RPC over stdio) lets a second
   prompt steer a running turn, takes MCP servers per session (HTTP needs
@@ -76,6 +79,9 @@ container (2026-12-04).
    a real turn shows: the `session/update` kinds, MCP HTTP `headers`
    pass-through, system-prompt append, the web-search tool's name, and resume.
    Write the plan.
+   **Done** (2026-12-08): signed in with Archer's subscription; every one of
+   them confirmed on a real turn, plus shell output, permissions, steering,
+   cancel and `ask_question` (plan §1).
 2. ACP in the harness engine: a third `StdinMode`, a JSON-RPC driver that
    answers the agent's requests (permission → policy or Octopus's approval UI,
    question → the ask form), all inside `server/harness/`.
