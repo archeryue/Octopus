@@ -106,4 +106,26 @@ async def test_real_codex_learns_its_siblings_work_from_the_ledger(tmp_path, mon
         await teardown()
 
 
+
+@pytest.mark.real_agy
+@pytest.mark.asyncio
+async def test_real_agy_learns_its_siblings_work_from_the_ledger(tmp_path, monkeypatch):
+    from tests.test_backend_antigravity_real import agy_agent
+
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    ledger = None
+    try:
+        agent = await agy_agent(db, monkeypatch)
+        ledger, _ = await _with_sibling(db, agent["id"], wd, "antigravity")
+        session = await session_manager.create_session(
+            agent_id=agent["id"], name="asker", working_dir=wd, backend="antigravity"
+        )
+        await _turn(session.id, PROMPT)
+        await _check(db, session.id)
+    finally:
+        if ledger is not None:
+            await ledger.stop()
+        await teardown()
+
+
 assert os  # the PATH setup in test_octo_real runs at its import

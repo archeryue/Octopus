@@ -19,17 +19,18 @@ class HarnessCredential:
     Two shapes, picked by the harness profile's `credential_style`:
       - ``env_secret`` (Claude): ``secret`` is a plaintext API key / OAuth
         token, applied as an env var (ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN).
-      - ``home_dir`` (Codex): ``home_dir`` is a CODEX_HOME directory holding
-        ``auth.json``; ``secret`` is unused.
+      - ``home_dir`` (Codex, Antigravity): ``home_dir`` is a directory the
+        CLI keeps its own sign-in in — a CODEX_HOME holding ``auth.json``, or
+        a home holding agy's ``.gemini/``; ``secret`` is unused.
 
     ``secret`` is plaintext at this point — decrypted upstream by the
     credential resolver. The profile is responsible for never logging it.
     """
 
-    backend: str            # "claude-code" | "codex"
+    backend: str            # a registered harness kind
     auth_type: str          # "api_key" | "oauth"
     secret: str = ""        # plaintext key/token (env_secret style)
-    home_dir: str | None = None   # CODEX_HOME dir (home_dir style)
+    home_dir: str | None = None   # the CLI's own directory (home_dir style)
 
 
 @dataclass

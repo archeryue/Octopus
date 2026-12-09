@@ -1,9 +1,10 @@
 # Octopus Architecture
 
-**Octopus is a personal agent platform.** It turns the local **Claude Code**
-and **Codex** CLIs into durable, always-on agents you reach from a browser,
-or your phone. It drives the `claude` / `codex` CLIs directly via
-their stream-JSON protocols — there is **no `claude-code-sdk` dependency** and
+**Octopus is a personal agent platform.** It turns the local **Claude Code**,
+**Codex** and **Antigravity** CLIs into durable, always-on agents you reach
+from a browser, or your phone. It drives the `claude` / `codex` / `agy` CLIs
+directly — Claude's and Codex's stream-JSON, Antigravity's Agent Client
+Protocol — there is **no `claude-code-sdk` dependency** and
 no extra per-token API cost beyond the CLI's own auth (your subscription or an
 attached API key).
 
@@ -67,7 +68,7 @@ In development, Vite serves the SPA on port 5173 with HMR and proxies `/api`,
 ## The agent model
 
 An **Agent** is the durable definition of an assistant: name/avatar, system
-prompt, model, default backend (`claude-code` | `codex`), an attached credential,
+prompt, model, default backend (`claude-code` | `codex` | `antigravity`), an attached credential,
 its MCP/tool set, tool allow/deny policy, and enabled connectors. Agents **own**
 their Sessions and Schedules. A protected **Default Agent**
 ("Octo", `is_system=1`) always exists.
@@ -146,7 +147,7 @@ One install serves several people, each fully isolated (design:
 | `large_prompts.py` | Spills any synthesized prompt over ~100 KB to a file and hands the model a small `Read` pointer (avoids `E2BIG` on argv). |
 | `attachments.py` / `file_viewer.py` | Per-session upload cache; working-dir-scoped file reads for the viewer. |
 | `connector_manager.py` + `connectors/` | Connector framework (see below). |
-| `credentials` (`oauth_login.py`, `oauth_providers.py`, `oauth_errors.py`, `codex_login.py`) | Stored backend credentials: API keys, OAuth logins, and Codex device-auth in-app login. |
+| `credentials` (`oauth_login.py`, `oauth_providers.py`, `oauth_errors.py`, `codex_login.py`, `antigravity_login.py`) | Stored backend credentials: API keys, OAuth logins, Codex device-auth and Antigravity's Google sign-in, in-app. A directory credential (Codex, Antigravity) is a directory the CLI keeps its own token in; the harness says where and which file marks it signed in. |
 | `tunnel.py` | `cloudflared tunnel --url` subprocess manager; parses the public URL, monitors, stops gracefully. |
 | `notifiers/` | Notification destinations (webhook), pluggable. |
 | `fork_helpers.py` | Pure helpers for `/rewind`: git-anchor capture at turn-start, side-effect classification over parent rows, safe-revert preflight + git-stash execution. |
@@ -173,11 +174,13 @@ The harness is the **only** place that talks to a model runtime. There is one
 |---|---|
 | `harness.py` | The `Harness` front door (one per backend kind). |
 | `profile.py` | `RuntimeProfile` — the per-backend data record + small collaborators (argv builder, event parser, capability flags). Capabilities (e.g. native memory, premature-exit recovery) are derived from the profile. |
-| `run.py` | `HarnessRun` — universal subprocess + JSONL stream engine (4 MiB line limit, graceful shutdown, PATH discovery incl. nvm). |
+| `run.py` | `HarnessRun` — universal subprocess + JSONL stream engine (4 MiB line limit, graceful shutdown, PATH discovery incl. nvm). Three stdin modes: the prompt in argv (Codex), JSON lines on stdin (Claude), and `ACP`, a JSON-RPC conversation both ways (Antigravity) — opening the session, steering as a further prompt, cancel, permission requests answered by the agent's tool policy. |
+| `acp.py` | The Agent Client Protocol, as a transport and nothing about any agent: the connection, the tool policy, the permission answer ([`plans/antigravity-backend.md`](plans/antigravity-backend.md)). |
 | `assembly.py` | Shared per-turn assembly: the connector MCP entries, system-prompt composition (the `octox` guide from `octo_guide.py`, connectors blurb, memory blurb), working-dir absolutization. `octo_call.py` says which shell calls are `octox` commands. |
 | `events.py` | Backend-neutral `HarnessEvent` DTOs (`text`, `thinking`, `tool_use`, `tool_result`, `question_request`, `result`, `error`, `session_started`). |
 | `claude_code.py` | Claude profile — `claude --print --output-format=stream-json` argv, event normalization, JSONL transcript codec, `run_oneshot`. |
 | `codex.py` | Codex profile — `codex exec --json` argv (per-turn `-c` TOML overrides for MCP), event normalization, `run_oneshot`. Runs exactly once per turn. |
+| `antigravity.py` | Antigravity profile — `agy acp --gemini-dir <home>/.gemini`, agy's tools mapped onto Octopus's names (`Bash`, `Write`, `Edit`, `Read`, `WebSearch`, `mcp__*`, `Task`), its questions onto Octopus's, native `session/fork`, print-mode `run_oneshot`. Every spawn carries `AGY_CLI_DISABLE_AUTO_UPDATE=true`: agy otherwise rewrites its own executable. |
 | `registry.py` | `get_harness(backend)` / `available_backends()` (a kind appears only when its CLI resolves on PATH; `claude-code` is always listed). |
 | `login.py` | `LoginDriver` protocol for in-app credential login flows. |
 
@@ -395,7 +398,7 @@ POST               /api/sessions/{id}/duplicate                  # /fork: filesy
 # Schedules (interval + cron), credentials, connectors, notifiers
 GET/POST           /api/schedules
 GET/PATCH/DELETE   /api/schedules/{id}
-GET/POST/PATCH/DELETE  /api/credentials/...            # + OAuth + Codex login
+GET/POST/PATCH/DELETE  /api/credentials/...            # + OAuth (Claude, Antigravity) + Codex login
 GET                /api/connectors/catalog
 PUT/DELETE         /api/connectors/{kind}/oauth-client
 POST/GET/PATCH/DELETE /api/connectors[/{id}]
@@ -539,7 +542,7 @@ provisioned on agent create, kept on archive, removed on hard delete.
 | `host` / `port` | `0.0.0.0` / `8000` | Bind address. |
 | `default_working_dir` | `.` | Workspace base for the install-era (no-account) owner; accounts work under `users_root/<id>/`. |
 | `db_path` | `octopus.db` | SQLite file. |
-| `attachments_dir` / `large_prompts_dir` / `agents_dir` / `codex_home_dir` | under `~/.octopus/` | Upload cache · large-prompt spill · agent memory roots · per-credential Codex auth. |
+| `attachments_dir` / `large_prompts_dir` / `agents_dir` / `codex_home_dir` / `antigravity_home_dir` | under `~/.octopus/` | Upload cache · large-prompt spill · agent memory roots · per-credential Codex auth · per-credential Antigravity home. |
 | `data_dir` | — | Puts every path setting not given explicitly under one directory (how the Docker image is laid out). |
 | `passive` | `false` | Serve a copy of the data: start nothing, refuse writes and turns (a release's preflight, the mirror). |
 | `deploy_token_file` | — | The token `/api/admin/*` accepts (EndlexAPI's). |
@@ -555,7 +558,7 @@ provisioned on agent create, kept on archive, removed on hard delete.
   single `Harness` + `HarnessRun` engine parameterized by a `RuntimeProfile`
   value per backend. Adding a backend is a new profile, not a new class tree.
 - **CLIs, not an SDK.** Octopus spawns `claude --print` / `codex exec --json`
-  and parses their stream-JSON itself (`harness/run.py`), so there's no
+  / `agy acp` and speaks their protocols itself (`harness/run.py`), so there's no
   `claude-code-sdk` dependency and behavior tracks the CLIs directly.
 - **Agent-centric data model.** Sessions and schedules hang off an agent; `SessionManager` reads agent config live each turn, so edits
   take effect on the next turn without restart.
@@ -644,7 +647,7 @@ octox login --base URL | whoami | agents | sessions | schedule | bg | ledger | m
 - **Backend**: Python 3.12 · FastAPI · uvicorn · pydantic-settings · aiosqlite
   (WAL) · APScheduler · cryptography (Fernet) · MCP namespaces served in-process
   (streamable-HTTP) · httpx.
-- **Model runtime**: `claude` + `codex` CLI subprocesses (stream-JSON) via the
+- **Model runtime**: `claude` + `codex` (stream-JSON) and `agy` (ACP) CLI subprocesses via the
   harness layer — no `claude-code-sdk`.
 - **Frontend**: React 19 · TypeScript (strict) · Vite · zustand · Tailwind v4 ·
   Radix · react-markdown · react-virtuoso.
@@ -653,9 +656,9 @@ octox login --base URL | whoami | agents | sessions | schedule | bg | ledger | m
 ## Tests
 
 ```bash
-.venv/bin/pytest -m "not real"    # 2,154 backend, hermetic (no CLI, no network)
-.venv/bin/pytest -m real          # 43 that drive a live model (needs a signed-in claude / codex)
-cd web && bun run test            # 491 frontend unit (vitest)
+.venv/bin/pytest -m "not real"    # 2,417 backend, hermetic (no CLI, no network)
+.venv/bin/pytest -m real          # 64 that drive a live model (needs a signed-in claude / codex / agy)
+cd web && bun run test            # 525 frontend unit (vitest)
 cd web && bun run typecheck       # TypeScript check (tsc -b)
-cd web && bun run test:e2e        # 137 Playwright e2e (93 fast UI-only + 44 real-CLI @llm)
+cd web && bun run test:e2e        # 143 Playwright e2e (98 fast UI-only + 45 real-CLI @llm)
 ```

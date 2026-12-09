@@ -187,6 +187,32 @@ async def test_a_server_speaking_another_version_is_refused(served, monkeypatch)
     await rt.close()
 
 
+async def test_a_runtime_whose_layout_lacks_a_path_is_refused(served, monkeypatch):
+    """A runtime built before a layout field existed (`antigravity_home`,
+    say) is refused when it connects, naming the field — not left to fail
+    at the first file op that needs it."""
+    import json
+
+    real = RemoteRuntime._request
+
+    async def older(self, method, path, **kw):
+        answer = await real(self, method, path, **kw)
+        if path == "/v1/info":
+            info = json.loads(answer)
+            for part in info["paths"].values():
+                part.pop("antigravity_home")
+            return json.dumps(info).encode()
+        return answer
+
+    # The reference server is a process of its own, so the older layout is
+    # made on this side of the wire.
+    monkeypatch.setattr(RemoteRuntime, "_request", older)
+    rt = RemoteRuntime(served.url, TOKEN)
+    with pytest.raises(RuntimeError, match="lays out no antigravity_home"):
+        await rt.start()
+    await rt.close()
+
+
 async def test_a_tenant_id_cannot_name_a_path(served):
     rt = await _remote(served)
     try:

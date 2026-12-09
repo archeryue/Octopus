@@ -20,6 +20,7 @@ Capability = Literal["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
 class BackendKind(str, Enum):
     claude_code = "claude-code"
     codex = "codex"
+    antigravity = "antigravity"
 
 
 class CreateSessionRequest(BaseModel):

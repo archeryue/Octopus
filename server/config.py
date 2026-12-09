@@ -33,6 +33,7 @@ DATA_DIR_LAYOUT: dict[str, str] = {
     "attachments_dir": "attachments",
     "large_prompts_dir": "large-prompts",
     "codex_home_dir": "codex",
+    "antigravity_home_dir": "antigravity",
     "agents_dir": "agents",
     "applications_dir": "applications",
     "fork_dir": "fork",
@@ -116,6 +117,10 @@ class Settings(BaseSettings):
     # in-app Codex login gets `<codex_home_dir>/<credential_id>/`, which holds
     # the `auth.json` Codex writes + manages. `~` expanded at use time.
     codex_home_dir: str = "~/.octopus/codex"
+    # Per-credential home for the Antigravity CLI (antigravity-backend.md §6):
+    # `<antigravity_home_dir>/<credential_id>/.gemini/` is all of agy's state,
+    # its Google sign-in included. `~` expanded at use time.
+    antigravity_home_dir: str = "~/.octopus/antigravity"
     # Per-agent durable state root (docs/plans/memory.md §2). Each agent gets
     # `<agents_dir>/<agent_id>/memory/` — the canonical native, agent-written
     # markdown memory both harnesses point at (Claude via

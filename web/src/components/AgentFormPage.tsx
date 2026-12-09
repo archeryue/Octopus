@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { IconArchive, IconPlus, IconTrash, IconUsers } from "@tabler/icons-react";
 import { setAgentPinned } from "../api/agents";
 import { fetchAgentConnectors, toggleAgentConnector } from "../api/connectors";
+import { backendLabel } from "../lib/backends";
 import { openAgentChat } from "../lib/openAgentChat";
 import { pinnedInOrder } from "../lib/sidebarPins";
 import {
@@ -56,6 +57,10 @@ export function AgentFormPage({
   const credentials = useSessionStore((s) => s.credentials);
   const installations = useSessionStore((s) => s.connectorInstallations);
   const availableBackends = useSessionStore((s) => s.availableBackends);
+  const backendDisplay = useSessionStore((s) => s.backendDisplay);
+  // Every backend the server knows, plus the agent's own even before that
+  // answer arrives — the picker must always show what the agent is set to.
+  const knownBackends = useSessionStore((s) => s.registeredBackends);
   const showChat = useSessionStore((s) => s.showChat);
   const openAgentForm = useSessionStore((s) => s.openAgentForm);
   const setActiveAgentId = useSessionStore((s) => s.setActiveAgentId);
@@ -71,6 +76,9 @@ export function AgentFormPage({
   const [avatar, setAvatar] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [backend, setBackend] = useState("claude-code");
+  const registeredBackends = knownBackends.includes(backend)
+    ? knownBackends
+    : [...knownBackends, backend];
   const [credentialId, setCredentialId] = useState("");
   const [toolAllow, setToolAllow] = useState("");
   const [toolDeny, setToolDeny] = useState("");
@@ -403,8 +411,13 @@ export function AgentFormPage({
                       overridable per session
                     </span>
                   </Label>
-                  <div className="agent-backend-select grid grid-cols-2 gap-3" role="radiogroup">
-                    {["claude-code", "codex"].map((b) => {
+                  <div
+                    className={`agent-backend-select grid gap-3 ${
+                      registeredBackends.length > 2 ? "grid-cols-3" : "grid-cols-2"
+                    }`}
+                    role="radiogroup"
+                  >
+                    {registeredBackends.map((b) => {
                       const picked = backend === b;
                       const usable = availableBackends.includes(b);
                       return (
@@ -422,7 +435,11 @@ export function AgentFormPage({
                           }}
                           role="radio"
                           aria-checked={picked}
-                          title={usable ? undefined : `${b} is not installed here`}
+                          title={
+                            usable
+                              ? undefined
+                              : `${backendLabel(backendDisplay, b)} is not installed here`
+                          }
                         >
                           <span className="flex items-center gap-2">
                             <span
@@ -435,7 +452,7 @@ export function AgentFormPage({
                                 picked ? "font-semibold text-primary" : "text-gray-900"
                               }`}
                             >
-                              {b === "claude-code" ? "Claude Code" : "Codex"}
+                              {backendLabel(backendDisplay, b)}
                             </span>
                           </span>
                         </button>

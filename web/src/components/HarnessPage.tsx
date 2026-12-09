@@ -10,6 +10,7 @@ import {
   useSessionStore,
   type CredentialInfo,
 } from "../stores/sessionStore";
+import { backendLabel } from "../lib/backends";
 import { HarnessCliStatus } from "./HarnessCliStatus";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
@@ -62,17 +63,20 @@ async function friendlyErrorMessage(
   return `Could not ${action} — HTTP ${res.status}`;
 }
 
-// The credential dialog is a small state machine spanning two backends:
-//   choose → (Claude: awaiting_code → submitting) | (Codex: device → polling)
+// The credential dialog is a small state machine over the two ways a backend
+// signs in (`GET /api/backends` → `login.method`):
+//   choose → (redirect: starting → awaiting_code → submitting)
+//          | (device: label → starting → device, polling)
+// The redirect flow is Claude's and Antigravity's; it names its backend.
 type FlowState =
   | { kind: "idle" }
   | { kind: "choose" }
-  | { kind: "claude_starting" }
-  | { kind: "claude_awaiting_code"; loginId: string; deviceUrl: string }
-  | { kind: "claude_submitting" }
-  | { kind: "codex_label" }
-  | { kind: "codex_starting" }
-  | { kind: "codex_device"; loginId: string; url: string; code: string }
+  | { kind: "redirect_starting"; backend: string }
+  | { kind: "redirect_awaiting_code"; backend: string; loginId: string; deviceUrl: string }
+  | { kind: "redirect_submitting"; backend: string }
+  | { kind: "device_label"; backend: string }
+  | { kind: "device_starting"; backend: string }
+  | { kind: "device_code"; backend: string; loginId: string; url: string; code: string }
   | { kind: "error"; message: string };
 
 export function HarnessPage({
@@ -86,6 +90,12 @@ export function HarnessPage({
   // Which agents a credential is bound to — the design puts "in use by Agent"
   // on every card, because that's what makes an expired token urgent.
   const agents = useSessionStore((s) => s.agents);
+  const registeredBackends = useSessionStore((s) => s.registeredBackends);
+  const backendDisplay = useSessionStore((s) => s.backendDisplay);
+  const backendSignIn = useSessionStore((s) => s.backendSignIn);
+  const label_ = (kind: string) => backendLabel(backendDisplay, kind);
+  // The backends that can be signed in to from here, in the server's order.
+  const signInBackends = registeredBackends.filter((b) => backendSignIn[b]);
 
   const [open, setOpen] = useState(false);
   const [flow, setFlow] = useState<FlowState>({ kind: "idle" });
@@ -161,22 +171,35 @@ export function HarnessPage({
     setCode("");
     setCopiedCode(false);
     setOpen(true);
-    if (c.backend === "claude-code") {
-      void startClaudeLogin();
+    if (backendSignIn[c.backend]?.method === "device_code") {
+      void startDeviceLogin(c.backend, c.id, c.label);
     } else {
-      void startCodexLogin(c.id, c.label);
+      void startRedirectLogin(c.backend, c.id);
     }
   };
 
-  // --------------------------------------------------------------- Claude OAuth
+  const choose = (backend: string) => {
+    if (backendSignIn[backend]?.method === "device_code") {
+      setFlow({ kind: "device_label", backend });
+    } else {
+      void startRedirectLogin(backend);
+    }
+  };
 
-  const startClaudeLogin = async () => {
-    setFlow({ kind: "claude_starting" });
+  // --------------------------------------------------------------- redirect
+
+  const startRedirectLogin = async (backend: string, reauthCredentialId?: string) => {
+    setFlow({ kind: "redirect_starting", backend });
     try {
       const res = await fetch(`${API}/oauth/start`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ backend: "claude-code" }),
+        // A directory-backed sign-in (Antigravity) is redone in the
+        // credential's own home, so its target is named before it starts.
+        body: JSON.stringify({
+          backend,
+          reauth_credential_id: reauthCredentialId ?? null,
+        }),
       });
       if (!res.ok) {
         setFlow({
@@ -187,7 +210,8 @@ export function HarnessPage({
       }
       const body: { login_id: string; device_url: string } = await res.json();
       setFlow({
-        kind: "claude_awaiting_code",
+        kind: "redirect_awaiting_code",
+        backend,
         loginId: body.login_id,
         deviceUrl: body.device_url,
       });
@@ -197,13 +221,13 @@ export function HarnessPage({
   };
 
   const submitCode = async () => {
-    if (flow.kind !== "claude_awaiting_code") return;
+    if (flow.kind !== "redirect_awaiting_code") return;
     if (!label.trim() || !code.trim()) {
       setFlow({ kind: "error", message: "Label and code are both required" });
       return;
     }
     const loginId = flow.loginId;
-    setFlow({ kind: "claude_submitting" });
+    setFlow({ kind: "redirect_submitting", backend: flow.backend });
     try {
       const res = await fetch(`${API}/oauth/complete`, {
         method: "POST",
@@ -232,9 +256,13 @@ export function HarnessPage({
     }
   };
 
-  // --------------------------------------------------------------- Codex device
+  // --------------------------------------------------------------- device code
+  //
+  // The one device-code sign-in is Codex's, served at `/codex/*`; a second
+  // backend signing in this way would get routes of its own there.
 
-  const startCodexLogin = async (
+  const startDeviceLogin = async (
+    backend: string,
     reauthCredentialId?: string,
     labelOverride?: string
   ) => {
@@ -243,7 +271,7 @@ export function HarnessPage({
       setFlow({ kind: "error", message: "A label is required" });
       return;
     }
-    setFlow({ kind: "codex_starting" });
+    setFlow({ kind: "device_starting", backend });
     try {
       const res = await fetch(`${API}/codex/start`, {
         method: "POST",
@@ -256,29 +284,30 @@ export function HarnessPage({
       if (!res.ok) {
         setFlow({
           kind: "error",
-          message: await friendlyErrorMessage(res, "start Codex sign-in"),
+          message: await friendlyErrorMessage(res, `start ${label_(backend)} sign-in`),
         });
         return;
       }
       // `start` returns immediately; the URL + code arrive via status polling.
       const body: { login_id: string } = await res.json();
-      setFlow({ kind: "codex_device", loginId: body.login_id, url: "", code: "" });
+      setFlow({ kind: "device_code", backend, loginId: body.login_id, url: "", code: "" });
     } catch (e) {
       setFlow({ kind: "error", message: String(e) });
     }
   };
 
-  // While the Codex device step is showing, poll the login status until Codex
+  // While the device step is showing, poll the login status until the CLI
   // reports the browser authorization completed (or failed).
   const flowKind = flow.kind;
-  const codexLoginId = flow.kind === "codex_device" ? flow.loginId : null;
+  const deviceLoginId = flow.kind === "device_code" ? flow.loginId : null;
+  const deviceBackend = flow.kind === "device_code" ? flow.backend : "";
   useEffect(() => {
-    if (flowKind !== "codex_device" || !codexLoginId) return;
+    if (flowKind !== "device_code" || !deviceLoginId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const res = await fetch(`${API}/codex/${codexLoginId}/status`, {
+        const res = await fetch(`${API}/codex/${deviceLoginId}/status`, {
           headers,
         });
         if (cancelled) return;
@@ -298,15 +327,16 @@ export function HarnessPage({
           if (body.state === "error" || body.state === "cancelled") {
             setFlow({
               kind: "error",
-              message: body.message || "Codex sign-in did not complete.",
+              message: body.message || `${label_(deviceBackend)} sign-in did not complete.`,
             });
             return;
           }
-          // Still pending — surface the URL + code as soon as codex emits them.
+          // Still pending — surface the URL + code as soon as the CLI emits them.
           if (body.verification_url && body.user_code) {
             setFlow({
-              kind: "codex_device",
-              loginId: codexLoginId,
+              kind: "device_code",
+              backend: deviceBackend,
+              loginId: deviceLoginId,
               url: body.verification_url,
               code: body.user_code,
             });
@@ -324,12 +354,21 @@ export function HarnessPage({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flowKind, codexLoginId]);
+  }, [flowKind, deviceLoginId]);
 
+  // Closing the dialog ends the sign-in it was showing. A redirect login is
+  // a process on the server too (Antigravity's `agy acp --login`, Claude's
+  // PKCE exchange), so it is cancelled as surely as a device-code one.
   const cancelInflightLogin = async () => {
-    if (flow.kind === "codex_device") {
+    const route =
+      flow.kind === "device_code"
+        ? `${API}/codex/cancel`
+        : flow.kind === "redirect_awaiting_code"
+        ? `${API}/oauth/cancel`
+        : null;
+    if (route && "loginId" in flow) {
       try {
-        await fetch(`${API}/codex/cancel`, {
+        await fetch(route, {
           method: "POST",
           headers,
           body: JSON.stringify({ login_id: flow.loginId }),
@@ -363,6 +402,13 @@ export function HarnessPage({
   };
 
   // --------------------------------------------------------------- Render
+
+  // The backend the dialog is signing in to, once one is chosen.
+  const flowBackend =
+    flow.kind === "idle" || flow.kind === "choose" || flow.kind === "error"
+      ? null
+      : flow.backend;
+  const flowSignIn = flowBackend ? backendSignIn[flowBackend] ?? null : null;
 
   const brokenCount = credentials.filter(
     (c) => c.needs_reconnect
@@ -403,18 +449,17 @@ export function HarnessPage({
               >
                 <div className="flex items-start gap-3.5">
                   <span
-                    className={`tile tile-lg credential-badge backend-${c.backend} ${
-                      c.backend === "claude-code" ? "tile-warm" : "tile-blue"
-                    }`}
+                    className={`tile tile-lg credential-badge backend-${c.backend} tile-blue`}
+                    aria-hidden="true"
                   >
-                    {c.backend === "claude-code" ? "◲" : "◼"}
+                    {label_(c.backend).charAt(0)}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="credential-label truncate text-[15px] font-semibold text-gray-950">
                       {c.label}
                     </div>
                     <div className="mt-1 font-mono text-[11.5px] text-gray-700">
-                      {c.backend === "claude-code" ? "Claude Code" : "Codex"} ·{" "}
+                      {label_(c.backend)} ·{" "}
                       {c.auth_type === "oauth" ? "OAuth" : "API key"}
                     </div>
                   </div>
@@ -486,7 +531,7 @@ export function HarnessPage({
                 <IconPlus size={16} />
               </span>
               <span className="text-[13px]">
-                Sign in to Claude Code or Codex
+                Sign in to {signInBackends.map(label_).join(", ") || "an engine"}
               </span>
             </button>
           )}
@@ -502,8 +547,8 @@ export function HarnessPage({
             <span className="font-semibold text-primary">
               Engines are decoupled from agents.
             </span>{" "}
-            Memory, sessions and history live on the agent — swap an agent from
-            Claude Code to Codex without losing any of it.
+            Memory, sessions and history live on the agent — move an agent to
+            another engine without losing any of it.
           </p>
         </div>
       </div>
@@ -512,72 +557,64 @@ export function HarnessPage({
         <DialogContent className="credential-dialog">
           <DialogHeader>
             <DialogTitle>
-              {flow.kind === "codex_label" ||
-              flow.kind === "codex_starting" ||
-              flow.kind === "codex_device"
-                ? "Sign in with Codex"
-                : flow.kind === "choose"
-                ? "Add a credential"
-                : "Sign in with Claude Code"}
+              {flowBackend ? `Sign in with ${label_(flowBackend)}` : "Add a credential"}
             </DialogTitle>
             <DialogDescription>
-              {flow.kind === "choose"
+              {!flowBackend || !flowSignIn
                 ? "Connect an AI backend so its sessions can authenticate."
-                : flow.kind === "codex_label" ||
-                  flow.kind === "codex_starting" ||
-                  flow.kind === "codex_device"
-                ? "Authorize Octopus with your ChatGPT account on any device."
+                : flowSignIn.method === "device_code"
+                ? `Authorize Octopus with your ${flowSignIn.with} account on any device.`
+                : flowSignIn.keeps === "directory"
+                ? `Sign in with your ${flowSignIn.with} account. The sign-in stays in a directory of its own on the server; Octopus never holds the token.`
                 : "Octopus stores the resulting long-lived API key encrypted at rest."}
             </DialogDescription>
           </DialogHeader>
 
           {/* Step 0 — choose backend */}
           {flow.kind === "choose" && (
-            <div className="credential-choose grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                className="btn-choose-claude flex flex-col items-start gap-1 rounded-lg border border-border p-4 text-left hover:border-primary/60 hover:bg-accent/40 transition-colors"
-                onClick={startClaudeLogin}
-              >
-                <span className="text-sm font-semibold text-foreground">
-                  Claude Code
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  Sign in with Anthropic (OAuth).
-                </span>
-              </button>
-              <button
-                type="button"
-                className="btn-choose-codex flex flex-col items-start gap-1 rounded-lg border border-border p-4 text-left hover:border-primary/60 hover:bg-accent/40 transition-colors"
-                onClick={() => setFlow({ kind: "codex_label" })}
-              >
-                <span className="text-sm font-semibold text-foreground">
-                  Codex
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  Sign in with ChatGPT (device code).
-                </span>
-              </button>
+            <div
+              className={`credential-choose grid gap-3 ${
+                signInBackends.length > 2 ? "grid-cols-3" : "grid-cols-2"
+              }`}
+            >
+              {signInBackends.map((b) => {
+                const how = backendSignIn[b]!;
+                return (
+                  <button
+                    key={b}
+                    type="button"
+                    className={`btn-choose-${b} flex flex-col items-start gap-1 rounded-lg border border-border p-4 text-left hover:border-primary/60 hover:bg-accent/40 transition-colors`}
+                    onClick={() => choose(b)}
+                  >
+                    <span className="text-sm font-semibold text-foreground">
+                      {label_(b)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      Sign in with {how.with} (
+                      {how.method === "device_code" ? "device code" : "OAuth"}).
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {(flow.kind === "claude_starting" ||
-            flow.kind === "codex_starting") && (
+          {(flow.kind === "redirect_starting" || flow.kind === "device_starting") && (
             <div className="text-sm text-muted-foreground">
-              {flow.kind === "codex_starting"
-                ? "Asking Codex for a device code…"
+              {flow.kind === "device_starting"
+                ? `Asking ${label_(flow.backend)} for a device code…`
                 : "Preparing OAuth login…"}
             </div>
           )}
 
-          {/* Codex — collect a label before starting (needed at sign-in time) */}
-          {flow.kind === "codex_label" && (
+          {/* Device code — collect a label before starting (needed at sign-in time) */}
+          {flow.kind === "device_label" && (
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <Label htmlFor="codex-label">Label</Label>
+                <Label htmlFor="device-label">Label</Label>
                 <Input
-                  id="codex-label"
-                  placeholder="e.g. ChatGPT Plus"
+                  id="device-label"
+                  placeholder={`e.g. ${backendSignIn[flow.backend]?.with ?? ""} account`}
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   autoFocus
@@ -586,24 +623,24 @@ export function HarnessPage({
             </div>
           )}
 
-          {/* Codex — waiting on codex to fetch the device code */}
-          {flow.kind === "codex_device" && !flow.url && (
+          {/* Device code — waiting on the CLI to fetch it */}
+          {flow.kind === "device_code" && !flow.url && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <span className="inline-block size-2 rounded-full bg-primary animate-pulse" />
-              Asking Codex for a device code…
+              Asking {label_(flow.backend)} for a device code…
             </div>
           )}
 
-          {/* Codex — device code displayed; polling for authorization */}
-          {flow.kind === "codex_device" && flow.url && (
+          {/* Device code — displayed; polling for authorization */}
+          {flow.kind === "device_code" && flow.url && (
             <div className="space-y-4">
               <div>
                 <div className="text-sm text-foreground mb-2">
                   <span className="font-semibold">Step 1.</span> Open this link
-                  and sign in to ChatGPT:
+                  and sign in to {backendSignIn[flow.backend]?.with}:
                 </div>
                 <a
-                  className="codex-device-url block break-all rounded-md border border-dashed border-border bg-muted/40 px-3 py-2 text-xs font-mono text-primary hover:underline"
+                  className="device-url block break-all rounded-md border border-dashed border-border bg-muted/40 px-3 py-2 text-xs font-mono text-primary hover:underline"
                   href={flow.url}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -617,7 +654,7 @@ export function HarnessPage({
                   one-time code:
                 </div>
                 <div className="flex items-center gap-2">
-                  <code className="codex-user-code flex-1 rounded-md border border-border bg-input px-3 py-2 text-center text-lg font-mono font-semibold tracking-widest text-foreground">
+                  <code className="device-user-code flex-1 rounded-md border border-border bg-input px-3 py-2 text-center text-lg font-mono font-semibold tracking-widest text-foreground">
                     {flow.code}
                   </code>
                   <Button
@@ -642,8 +679,8 @@ export function HarnessPage({
             </div>
           )}
 
-          {/* Claude — paste the code from the callback page */}
-          {flow.kind === "claude_awaiting_code" && (
+          {/* Redirect — paste the code from the callback page */}
+          {flow.kind === "redirect_awaiting_code" && (
             <div className="space-y-4">
               <div>
                 <div className="text-sm text-foreground mb-2">
@@ -689,9 +726,11 @@ export function HarnessPage({
             </div>
           )}
 
-          {flow.kind === "claude_submitting" && (
+          {flow.kind === "redirect_submitting" && (
             <div className="text-sm text-muted-foreground">
-              Exchanging code for token…
+              {backendSignIn[flow.backend]?.keeps === "directory"
+                ? `${label_(flow.backend)} is finishing the sign-in…`
+                : "Exchanging code for token…"}
             </div>
           )}
 
@@ -711,16 +750,16 @@ export function HarnessPage({
                 Cancel
               </Button>
             )}
-            {flow.kind === "codex_label" && (
+            {flow.kind === "device_label" && (
               <Button
-                className="btn-codex-start"
-                onClick={() => startCodexLogin()}
+                className="btn-device-start"
+                onClick={() => startDeviceLogin(flow.backend)}
                 disabled={!label.trim()}
               >
                 Continue
               </Button>
             )}
-            {flow.kind === "claude_awaiting_code" && (
+            {flow.kind === "redirect_awaiting_code" && (
               <Button
                 className="btn-cred-submit"
                 onClick={submitCode}

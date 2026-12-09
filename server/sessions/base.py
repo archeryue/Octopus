@@ -544,6 +544,7 @@ class SessionManagerBase:
         *,
         owner: str | None,
         style: str = "env_secret",
+        backend: str | None = None,
         context: str = "",
         require_auth: bool = True,
     ) -> HarnessCredential | None:
@@ -556,7 +557,6 @@ class SessionManagerBase:
     _MAX_TRANSIENT_RETRIES = 2
     _TRANSIENT_RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt
     _OAUTH_REFRESH_LEEWAY_SEC = 300
-    _BACKEND_DISPLAY = {"claude-code": "Claude Code", "codex": "Codex"}
     AUTO_ANSWER_TEXT = (
         "No human is available to answer this question right now. "
         "Proceed with the task autonomously and try hard to finish it without "

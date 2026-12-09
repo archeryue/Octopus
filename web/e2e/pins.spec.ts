@@ -9,9 +9,10 @@
  */
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const headers = { Authorization: `Bearer ${TOKEN}` };
 
 const PIN_A = "E2E Pin Alpha";

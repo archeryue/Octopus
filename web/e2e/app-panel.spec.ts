@@ -15,9 +15,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const headers = { Authorization: `Bearer ${TOKEN}` };
 const jsonHeaders = { ...headers, "Content-Type": "application/json" };
 

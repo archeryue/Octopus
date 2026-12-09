@@ -196,10 +196,11 @@ async def _subdirs(root: str) -> list[str]:
 async def move_files_to_owners(db: Any) -> dict[str, int]:
     """Move what each account owns out of the install's shared directories
     into its own (runtime-providers.md §12): a session's uploads and prompt
-    spills, and a Codex credential's CODEX_HOME.
+    spills, and a directory-backed credential's home (a Codex CODEX_HOME, an
+    Antigravity home).
 
     Every account once kept them in the install's one `attachments`,
-    `large-prompts` and `codex` directory, so an install that gained accounts
+    `large-prompts`, `codex` and `antigravity` directory, so an install that gained accounts
     before that was fixed has them there still. Run at bootstrap, for what it
     adopts, and at every start, for an install upgraded with the files already
     in place; what nobody owns stays, since the shared directory *is* the
@@ -208,7 +209,7 @@ async def move_files_to_owners(db: Any) -> dict[str, int]:
     rt = get_runtime()
     users = UserManager(db)
     install = rt.paths(None)
-    moved = {"attachments": 0, "large_prompts": 0, "codex_home": 0}
+    moved = {"attachments": 0, "large_prompts": 0, "codex_home": 0, "antigravity_home": 0}
     for kind in ("attachments", "large_prompts"):
         root = str(getattr(install, kind))
         for name in await _subdirs(root):
@@ -222,19 +223,20 @@ async def move_files_to_owners(db: Any) -> dict[str, int]:
             )
             moved[kind] += 1
 
-    root = str(install.codex_home)
-    for name in await _subdirs(root):
-        row = await db.get_credential(name, UNSCOPED)  # unscoped: finding each credential's owner
-        owner = row.get("user_id") if row else None
-        if owner is None:
-            continue
-        dst = posixpath.join(str(rt.paths(owner).codex_home), name)
-        await _into_owner(owner, posixpath.join(root, name), dst)
-        # The row names its directory (routers/credentials.py); keep it true.
-        await db.update_credential(
-            name, secret_encrypted=encrypt(dst, await users.data_key_for(owner))
-        )
-        moved["codex_home"] += 1
+    for kind in ("codex_home", "antigravity_home"):
+        root = str(getattr(install, kind))
+        for name in await _subdirs(root):
+            row = await db.get_credential(name, UNSCOPED)  # unscoped: finding each credential's owner
+            owner = row.get("user_id") if row else None
+            if owner is None:
+                continue
+            dst = posixpath.join(str(getattr(rt.paths(owner), kind)), name)
+            await _into_owner(owner, posixpath.join(root, name), dst)
+            # The row names its directory (routers/credentials.py); keep it true.
+            await db.update_credential(
+                name, secret_encrypted=encrypt(dst, await users.data_key_for(owner))
+            )
+            moved[kind] += 1
 
     if any(moved.values()):
         logger.info("moved files to their owners' directories: %s", moved)

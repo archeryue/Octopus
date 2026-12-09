@@ -49,6 +49,13 @@ async def _bootstrap(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     db = Database(":memory:")
     await db.initialize()
+    # `/api/v1` looks an agent up by name or id through the agents router's
+    # manager (`octox ledger --agent …`, `octox agents show`); without one of
+    # this database's, that answered 500 — or another test's database.
+    from server.agent_manager import AgentManager
+    from server.routers import agents as agents_router
+
+    monkeypatch.setattr(agents_router, "_manager", AgentManager(db))
     deps.forget_accounts_exist()
     session_manager.sessions.clear()
     await session_manager.initialize(db)
@@ -121,6 +128,25 @@ async def test_real_codex_knows_itself_through_octo(tmp_path, monkeypatch):
         agent = await AgentManager(db).create_agent(name="Codexy", backend="codex", user_id=None)
         session = await session_manager.create_session(
             agent_id=agent["id"], name="octo", working_dir=wd, backend="codex"
+        )
+        await _turn(session.id, PROMPT)
+        await _check(db, session.id)
+    finally:
+        await teardown()
+
+
+@pytest.mark.real_agy
+@pytest.mark.asyncio
+async def test_real_agy_knows_itself_through_octo(tmp_path, monkeypatch):
+    """The same in an Antigravity turn: `octox` through agy's `run_command`,
+    signed in through a credential row as production is."""
+    from tests.test_backend_antigravity_real import agy_agent
+
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        agent = await agy_agent(db, monkeypatch)
+        session = await session_manager.create_session(
+            agent_id=agent["id"], name="octo", working_dir=wd, backend="antigravity"
         )
         await _turn(session.id, PROMPT)
         await _check(db, session.id)

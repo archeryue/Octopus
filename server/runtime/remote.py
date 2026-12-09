@@ -413,6 +413,21 @@ class RemoteRuntime:
                 f"the runtime at {self.url} speaks {parsed.get('protocol')!r}, "
                 f"this server {wire.PROTOCOL_VERSION!r}"
             )
+        # The layout is every `UserPaths` field, and a field is added when a
+        # new kind of tenant state is (an Antigravity credential's home, for
+        # one). A runtime that predates one would otherwise connect and fail
+        # with a KeyError at the first file op that needs it; refused here, it
+        # says which, and that the runtime is the one to upgrade.
+        paths = parsed.get("paths") or {}
+        missing = sorted(
+            {f for f in wire.PATH_FIELDS for part in ("install", "tenant")
+             if f not in (paths.get(part) or {})}
+        )
+        if missing:
+            raise RuntimeError(
+                f"the runtime at {self.url} lays out no {', '.join(missing)}: it "
+                f"predates this server's layout; upgrade the runtime"
+            )
         self._info = parsed
 
     async def close(self) -> None:

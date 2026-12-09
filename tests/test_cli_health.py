@@ -17,6 +17,11 @@ import pytest
 
 from server.harness import health
 from server.harness.health import CliHealthMonitor, check, is_older, parse_version
+from server.harness.registry import get_harness
+
+
+def get_profile(backend: str):
+    return get_harness(backend).profile
 
 
 @pytest.fixture
@@ -204,6 +209,59 @@ async def test_npm_latest_is_none_when_the_registry_is_unreachable(monkeypatch):
     assert await health.npm_latest("@openai/codex") is None
 
 
+@pytest.mark.asyncio
+async def test_manifest_latest_reads_a_release_manifest(monkeypatch):
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"version": "1.5.27", "url": "https://x/cli.tar.gz", "sha512": "ab"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        health.httpx, "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+    )
+    assert await health.manifest_latest("https://updates.example/m.json") == "1.5.27"
+    # A profile's source is a manifest when it is a URL, a package otherwise.
+    assert await health.latest_release("https://updates.example/m.json") == "1.5.27"
+    assert await health.latest_release("@openai/codex") == "1.5.27"
+    assert seen[:2] == ["https://updates.example/m.json"] * 2
+    assert seen[2] == "https://registry.npmjs.org/@openai/codex/latest"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(503, text="down"),
+        httpx.Response(200, json={"version": ""}),
+        httpx.Response(200, json={"url": "https://x/cli.tar.gz"}),
+    ],
+)
+async def test_manifest_latest_is_none_when_the_manifest_cannot_say(monkeypatch, response):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        health.httpx, "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(lambda r: response), **kw),
+    )
+    assert await health.manifest_latest("https://updates.example/m.json") is None
+
+
+@pytest.mark.asyncio
+async def test_agy_is_checked_against_its_manifest_with_self_update_off(bindir):
+    # agy rewrites its own executable unless told exactly `true`; the version
+    # check is a spawn like any other and must not be the one that updates it.
+    _cli(
+        bindir, "agy",
+        '[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] && echo 1.5.26 || echo "self-updating…"',
+    )
+    lookup = _latest("1.5.27")
+    h = await check("antigravity", lookup)
+    assert (h.status, h.version, h.latest) == ("outdated", "1.5.26", "1.5.27")
+    assert lookup.calls == [get_profile("antigravity").release_manifest]
+
+
 # ------------------------------------------------------------------- monitor
 
 
@@ -215,12 +273,14 @@ async def test_the_monitor_checks_every_harness(bindir):
     snap = mon.snapshot()
     assert snap["claude-code"]["status"] == "ok"
     assert snap["codex"]["status"] == "missing"
+    assert snap["antigravity"]["status"] == "missing"
 
 
 @pytest.mark.asyncio
 async def test_a_change_of_state_is_logged_once(bindir, caplog):
     caplog.set_level(logging.INFO, logger="server.harness.health")
     _cli(bindir, "claude", 'echo "2.0.14 (Claude Code)"')
+    _cli(bindir, "agy", "echo 1.5.27")
     mon = CliHealthMonitor(_latest(None))
     await mon.refresh()
     await mon.refresh()

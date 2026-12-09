@@ -80,6 +80,7 @@ class ForkingMixin(SessionManagerBase):
                         eff_cred_id,
                         owner=row["user_id"],
                         style=harness.profile.credential_style,
+                        backend=harness.backend,
                         context=f"fork recovery {fork_id}",
                         require_auth=False,
                     )

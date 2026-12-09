@@ -33,6 +33,12 @@ ARG GCLOUD_VERSION=545.0.0
 ARG GCLOUD_SHA256=16fb293a0db21de13ef089a321f8ea51338f087d03b012cc00d5a9093bc5ffad
 ARG CLAUDE_CODE_VERSION=2.1.332
 ARG CODEX_VERSION=0.164.0
+# Antigravity's CLI is not on npm: Google publishes one tarball per release,
+# named with its sha512 in the updater's manifest
+# (antigravity-cli-auto-updater-…/manifests/linux_amd64.json).
+ARG AGY_VERSION=1.5.27
+ARG AGY_BUILD=1.5.27-6126849739325440
+ARG AGY_SHA512=10e4b681c388e020d56f25e07c1838d5dee2a23a57b2cd36bc354c02a58d212b6cbc3b0b7e713c8acd697ac1e74317abbd60aeebb6351ae21c3a158c7ecef8be
 ARG PLAYWRIGHT_VERSION=1.58.2
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -45,6 +51,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     # update written into a container's layer is gone on the next start.
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_AUTOUPDATE=1 \
+    # agy reads exactly `true`; `1` or `TRUE` leave it rewriting its own
+    # executable (antigravity-backend.md §1).
+    AGY_CLI_DISABLE_AUTO_UPDATE=true \
     CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=true \
     PATH=/opt/node/bin:/opt/bun/bin:/opt/google-cloud-sdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -100,6 +109,20 @@ RUN npm install -g --no-fund --no-audit \
  && chmod -R a+rX /opt/ms-playwright \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/* /root/.npm
+
+# agy, checked against the manifest's sha512 and read-only, so a self-update
+# that slipped past AGY_CLI_DISABLE_AUTO_UPDATE cannot rewrite it in place.
+RUN set -eux; \
+    test "$(dpkg --print-architecture)" = amd64; \
+    curl -fsSL -o /tmp/agy.tar.gz \
+      "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}/linux-x64/cli_linux_x64.tar.gz"; \
+    echo "${AGY_SHA512}  /tmp/agy.tar.gz" | sha512sum -c -; \
+    mkdir -p /opt/agy; \
+    tar -xzf /tmp/agy.tar.gz -C /opt/agy; \
+    rm /tmp/agy.tar.gz; \
+    chmod 0555 /opt/agy/antigravity; \
+    ln -s /opt/agy/antigravity /usr/local/bin/agy; \
+    agy --version | grep -qx "${AGY_VERSION}"
 
 # The user the server runs as: UID 1000 with the host's home path, so files it
 # writes into the mounts stay the host user's, and the absolute paths stored

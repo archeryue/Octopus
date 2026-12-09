@@ -30,7 +30,7 @@ class TestPaths:
         a, b = paths_for("u1"), paths_for("u2")
         assert a.workspace != b.workspace
         assert not str(a.workspace).startswith(str(b.workspace))
-        for name in ("agents", "applications", "attachments", "codex_home", "forks"):
+        for name in ("agents", "applications", "attachments", "codex_home", "antigravity_home", "forks"):
             assert getattr(a, name) != getattr(b, name)
 
     def test_before_accounts_the_legacy_layout_is_kept(self):

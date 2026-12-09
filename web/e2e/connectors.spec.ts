@@ -1,11 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 // Connectors UI against the real backend. No real third-party OAuth is needed:
 // configuring an OAuth client (or creating a custom connector) just flips a
 // connector to "available" — which is the browser-only setup flow we verify.
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 
 async function login(page: Page) {
   await page.goto("/");

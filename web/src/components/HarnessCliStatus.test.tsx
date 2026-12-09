@@ -10,6 +10,9 @@ import { useSessionStore } from "../stores/sessionStore";
 import { HarnessCliStatus, type CliHealth } from "./HarnessCliStatus";
 
 const AT = "2026-11-30T00:00:00+00:00";
+// What `/api/backends` names each kind — the component takes the name from
+// there rather than knowing any backend itself.
+const DISPLAY = { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const row = (over: Partial<CliHealth>): CliHealth => ({
   backend: "claude-code",
   status: "ok",
@@ -29,7 +32,11 @@ function stub(get: Record<string, CliHealth>, post?: Record<string, CliHealth> |
       return { ok: true, status: 200, json: async () => ({ health: post }) };
     }
     expect(String(url)).toBe(`${window.location.origin}/api/backends`);
-    return { ok: true, status: 200, json: async () => ({ available: [], models: {}, health: get }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ available: [], models: {}, display: DISPLAY, health: get }),
+    };
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;

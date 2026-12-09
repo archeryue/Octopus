@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 // Full-stack Codex proof: the backend selector appears when codex is
 // available, a Codex session is created through the UI, and a real codex
@@ -6,7 +7,7 @@ import { test, expect, type Page } from "@playwright/test";
 // host running the e2e backend (codex-backend.md §6 / Phase E).
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const OWNED = new Set(["Codex E2E"]);
 
 /** Click the new-session "+" on the default "Octo" agent's row. The button is

@@ -20,6 +20,7 @@ namespace package — `import conftest` is NOT reliable under pytest).
 from __future__ import annotations
 
 import functools
+import os
 import shutil
 import subprocess
 
@@ -105,4 +106,54 @@ def codex_cli_works() -> bool:
         ],
         timeout=90,
         cwd=tempfile.gettempdir(),
+    )
+
+
+def agy_test_home() -> str | None:
+    """The Antigravity credential home the real tier runs as: a directory
+    holding agy's `.gemini/`, named by AGY_TEST_HOME (the sandbox's
+    `with-agy-home` sets it). agy keeps its sign-in there and nowhere a test
+    could find by itself, so without it there is no signed-in agy."""
+    home = os.environ.get("AGY_TEST_HOME")
+    if not home:
+        return None
+    token = os.path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+    return home if os.path.isfile(token) else None
+
+
+@functools.lru_cache(maxsize=1)
+def agy_cli_works() -> bool:
+    """True only if `agy` is installed AND its test home is signed in. Probed
+    with a real print-mode call, whose JSON says SUCCESS only when a model
+    answered — a lapsed token answers `status: ERROR` (after agy's own wait),
+    and an exit code alone would not say so."""
+    import json
+    import tempfile
+
+    exe = _resolve_cli("agy")
+    home = agy_test_home()
+    if exe is None or home is None:
+        return False
+    argv = [exe, "-p", "Reply with OK.", "--output-format", "json", "--disable-slash-commands"]
+    env = {**os.environ, "HOME": home, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    for limit in (120, 240):
+        try:
+            proc = subprocess.run(
+                argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit,
+                cwd=tempfile.gettempdir(), env=env,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return False
+        for line in reversed(proc.stdout.decode(errors="replace").splitlines()):
+            if line.strip().startswith("{"):
+                try:
+                    return json.loads(line).get("status") == "SUCCESS"
+                except ValueError:
+                    return False
+        return False
+    raise CliProbeTimeout(
+        "agy did not answer a trivial probe within 120s or 240s. This is NOT a "
+        "lapsed login — tests must not be skipped on it."
     )

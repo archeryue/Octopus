@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..crypto import decrypt, encrypt
-from ..harness import HarnessCredential
+from ..harness import HarnessCredential, get_harness, has_backend
 from ..models import CredentialStatus
 from ..oauth_errors import RefreshErrorCode
 from ..oauth_providers import OAuthTokenSet, get_provider
@@ -68,12 +68,14 @@ class CredentialsMixin(SessionManagerBase):
         their credential, so the owner check cannot be skipped by one of them.
         The harness's profile `credential_style` picks the shape: `env_secret`
         decrypts the secret (refreshing an OAuth bundle if near expiry);
-        `home_dir` resolves the CODEX_HOME directory.
+        `home_dir` resolves the credential's directory (CODEX_HOME, an
+        Antigravity home).
         """
         return await self.resolve_credential_by_id(
             self.effective_credential_id(session, agent),
             owner=session.user_id,
             style=harness.profile.credential_style,
+            backend=harness.backend,
             context=context or f"session {session.id}",
             require_auth=require_auth,
         )
@@ -84,6 +86,7 @@ class CredentialsMixin(SessionManagerBase):
         *,
         owner: str | None,
         style: str = "env_secret",
+        backend: str | None = None,
         context: str = "",
         require_auth: bool = True,
     ) -> HarnessCredential | None:
@@ -92,16 +95,24 @@ class CredentialsMixin(SessionManagerBase):
         missing/needs_reconnect, or it can't be resolved — the caller then runs
         with whatever auth the CLI finds on its own. `context` labels log lines.
 
+        `backend` is the harness that will use it, when the caller knows: a
+        credential of another CLI's resolves like a missing one, because one
+        CLI's sign-in handed to another is at best useless (a Codex home as an
+        Antigravity `--gemini-dir`) and at worst a secret sent where it was
+        never meant to go.
+
         `owner` is the account the credential is used for. The row is looked
         up through it, so another account's credential resolves exactly like a
         missing one (multi-tenancy-gaps.md H2): it used to be decrypted with
         *its* owner's key and handed to this owner's CLI.
 
-        - ``home_dir`` (Codex): the credential is directory-backed; its dir is
-          deterministic (`<paths(owner).codex_home>/<credential_id>/`). The row is still
-          read, for the owner check — resolving the directory from the id
-          alone ran any account's Codex subscription for whoever named it — and
-          a completed login (auth.json present) is required.
+        - ``home_dir`` (Codex, Antigravity): the credential is directory-backed;
+          its dir is deterministic, named by its harness's `credential_home`
+          (`<paths(owner).codex_home>/<credential_id>/` for Codex). The row is
+          still read, for the owner check — resolving the directory from the
+          id alone ran any account's subscription for whoever named it — and a
+          completed login (the harness's `credential_marker` present) is
+          required.
         - ``env_secret`` (Claude): decrypt the secret; refresh an OAuth bundle
           if near expiry, else use the long-lived key as-is.
 
@@ -130,15 +141,33 @@ class CredentialsMixin(SessionManagerBase):
             )
             return None
 
-        if style == "home_dir":
-            from ..codex_login import codex_home_for
+        if backend is not None and row.get("backend") != backend:
+            logger.warning(
+                "%s: credential %s is a %s sign-in, not %s; running without auth override",
+                context or "caller", cred_id, row.get("backend"), backend,
+            )
+            return None
 
-            home = codex_home_for(owner, cred_id)
+        if style == "home_dir":
+            # The credential's own harness says where its directory is and
+            # which file marks a finished sign-in (Codex: CODEX_HOME and
+            # auth.json; Antigravity: its home and the OAuth token file).
+            profile = (
+                get_harness(row["backend"]).profile if has_backend(row.get("backend")) else None
+            )
+            if profile is None or profile.credential_home is None:
+                logger.warning(
+                    "%s: credential %s (%s) is not a directory-backed sign-in; "
+                    "running without auth override",
+                    context or "caller", cred_id, row.get("backend"),
+                )
+                return None
+            home = profile.credential_home(owner, cred_id)
             if require_auth and not await get_runtime().exists(
-                owner, posixpath.join(home, "auth.json")
+                owner, posixpath.join(home, profile.credential_marker)
             ):
-                return None  # inherit the host default ~/.codex (option A)
-            return HarnessCredential(backend="codex", auth_type="oauth", home_dir=home)
+                return None  # inherit the CLI's own default sign-in (option A)
+            return HarnessCredential(backend=profile.backend, auth_type="oauth", home_dir=home)
 
         if not require_auth:
             # Secret-backed (Claude): no per-credential on-disk artifact store to

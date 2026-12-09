@@ -57,6 +57,8 @@ def _stream_profile(
     return RuntimeProfile(
         backend="fake",
         binary=sys.executable,
+        display_name="Fake",
+        sign_in_with="",
         shell_note="",
         credential_style="env_secret",
         premature_exit_recovery=False,

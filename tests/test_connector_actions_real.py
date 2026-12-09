@@ -58,7 +58,7 @@ class VerifiedConsole(FakeConsole):
         return super().__call__(request)
 
 
-async def _release_turn(tmp_path, monkeypatch, answer: str):
+async def _release_turn(tmp_path, monkeypatch, answer: str, backend: str = "claude-code"):
     monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
     db = Database(":memory:")
     await db.initialize()
@@ -76,10 +76,15 @@ async def _release_turn(tmp_path, monkeypatch, answer: str):
     asked: list[str] = []
     try:
         inst = await mgr.install_fields(kind="endlexapi", fields=FIELDS, label=None, user_id=None)
-        agent = await db.get_system_agent(user_id=None)
+        if backend == "antigravity":
+            from tests.test_backend_antigravity_real import agy_agent
+
+            agent = await agy_agent(db, monkeypatch)
+        else:
+            agent = await db.get_system_agent(user_id=None)
         await mgr.set_agent_connector(agent["id"], inst["id"], True, None)
         session = await session_manager.create_session(
-            agent_id=agent["id"], name="release", working_dir=wd
+            agent_id=agent["id"], name="release", working_dir=wd, backend=backend
         )
 
         async def person() -> None:
@@ -130,3 +135,17 @@ async def test_real_claude_cancel_switches_nothing(tmp_path, monkeypatch):
     posts, asked, done, transcript = await _release_turn(tmp_path, monkeypatch, CANCEL)
     assert done, transcript
     assert posts == ["/apps/octopus/deploy"]
+
+
+@pytest.mark.real_agy
+@pytest.mark.asyncio
+async def test_real_agy_switches_only_after_confirm(tmp_path, monkeypatch):
+    """The connector reached from agy's own MCP client, over the namespace
+    Octopus serves in-process — agy opens with `server/discover` before
+    `initialize` (antigravity-backend.md §1) — with the same Confirm."""
+    posts, asked, done, transcript = await _release_turn(
+        tmp_path, monkeypatch, CONFIRM, backend="antigravity"
+    )
+    assert done, transcript
+    assert "Switch octopus to its verified candidate" in asked[0]
+    assert posts == ["/apps/octopus/deploy", "/apps/octopus/switch"]

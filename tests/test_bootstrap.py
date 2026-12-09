@@ -323,7 +323,9 @@ async def test_bootstrap_moves_an_adopted_sessions_files_to_its_owner(legacy, tm
 
     summary = await bootstrap_first_account(db, username="archer", password="password1")
     uid = summary["user_id"]
-    assert summary["files_moved"] == {"attachments": 1, "large_prompts": 1, "codex_home": 0}
+    assert summary["files_moved"] == {
+        "attachments": 1, "large_prompts": 1, "codex_home": 0, "antigravity_home": 0,
+    }
 
     moved = await get_path(uid, "s-old", rec.id)
     assert moved is not None and open(moved, "rb").read() == b"from before"
@@ -332,7 +334,7 @@ async def test_bootstrap_moves_an_adopted_sessions_files_to_its_owner(legacy, tm
     assert not (tmp_path / "shared-lp" / "s-old").exists()
     # Idempotent: a second pass (every start runs one) finds nothing to move.
     assert await move_files_to_owners(db) == {
-        "attachments": 0, "large_prompts": 0, "codex_home": 0,
+        "attachments": 0, "large_prompts": 0, "codex_home": 0, "antigravity_home": 0,
     }
 
 
@@ -389,3 +391,38 @@ async def test_an_accounts_codex_home_moves_to_its_own_directory(legacy, tmp_pat
     cred = await session_manager.resolve_credential_by_id("cx-1", owner=uid, style="home_dir")
     assert cred is not None and cred.home_dir == home
     assert (await move_files_to_owners(db))["codex_home"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_accounts_antigravity_home_moves_to_its_own_directory(legacy, tmp_path, monkeypatch):
+    """An Antigravity credential is a home holding agy's `.gemini/`, kept
+    like a Codex home: it moves under the account that owns the row, the row
+    is re-pointed, and the sign-in still resolves for an Antigravity turn."""
+    from server.antigravity_login import TOKEN_FILE, antigravity_home_for
+    from server.bootstrap import move_files_to_owners
+
+    db, _agent = legacy
+    monkeypatch.setattr(settings, "antigravity_home_dir", str(tmp_path / "shared-agy"))
+    await db.save_credential(
+        credential_id="ag-1", backend="antigravity", label="Google", auth_type="oauth",
+        secret_encrypted=encrypt(str(tmp_path / "shared-agy" / "ag-1"), "the-old-token"),
+        created_at="2026-01-01T00:00:00Z", user_id=None,
+    )
+    shared = tmp_path / "shared-agy" / "ag-1"
+    (shared / TOKEN_FILE).parent.mkdir(parents=True)
+    (shared / TOKEN_FILE).write_text("{}")
+
+    summary = await bootstrap_first_account(db, username="archer", password="password1")
+    uid = summary["user_id"]
+    assert summary["files_moved"]["antigravity_home"] == 1
+    home = antigravity_home_for(uid, "ag-1")
+    assert home == str(paths_for(uid).antigravity_home / "ag-1")
+    assert (paths_for(uid).antigravity_home / "ag-1" / TOKEN_FILE).is_file()
+    assert not shared.exists()
+    row = await db.get_credential("ag-1", uid)
+    assert decrypt(row["secret_encrypted"], await UserManager(db).data_key_for(uid)) == home
+    cred = await session_manager.resolve_credential_by_id(
+        "ag-1", owner=uid, style="home_dir", backend="antigravity"
+    )
+    assert cred is not None and cred.home_dir == home and cred.backend == "antigravity"
+    assert (await move_files_to_owners(db))["antigravity_home"] == 0

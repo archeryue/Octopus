@@ -135,6 +135,33 @@ class StdinMode(str, Enum):
     #: stdin, which therefore stays open for the life of the process.
     STREAM_JSON = "stream_json"
 
+    #: The CLI is an Agent Client Protocol agent (`acp.py`): stdin and stdout
+    #: carry JSON-RPC both ways for the life of the process, the prompt is a
+    #: `session/prompt` request, and the agent's own requests (permission)
+    #: are answered on the same pipe (antigravity-backend.md §2).
+    ACP = "acp"
+
+    @property
+    def holds_process(self) -> bool:
+        """Whether one process serves many turns — and so whether a turn can
+        be steered while it runs: both need a channel that stays open after
+        the prompt is delivered (inline-steering.md §8)."""
+        return self is not StdinMode.CLOSE_AFTER_SPAWN
+
+
+@dataclass(frozen=True)
+class AcpBinding:
+    """What an ACP profile supplies beside its argv (antigravity-backend.md
+    §3). `turn` renders the session params, model and tool policy of a turn
+    (an `acp.AcpTurnSpec`); `tool_identity` names the tool a permission
+    request is for, in Octopus's vocabulary, with the argument a
+    Claude-style policy entry matches (`Bash(git:*)`) — the same mapping the
+    profile's parser uses for the transcript, so the policy and what the
+    person reads agree. Typed loosely to keep `acp` out of this module."""
+
+    turn: Callable[[TurnContext], Any]
+    tool_identity: Callable[[dict[str, Any]], tuple[str, str | None]]
+
 
 def _writes_nothing(_event: Any) -> list[str]:
     return []
@@ -148,8 +175,13 @@ def _no_shell(_tool_name: str | None, _tool_input: Any) -> str | None:
 class RuntimeProfile:
     """Everything that differs between harness kinds, as one record."""
 
-    backend: str                 # "claude-code" | "codex" (matches the persisted field)
-    binary: str                  # "claude" | "codex"
+    backend: str                 # "claude-code" | "codex" | "antigravity" (the persisted field)
+    binary: str                  # "claude" | "codex" | "agy"
+    # What the person reads: "Claude Code", "Codex", "Antigravity".
+    display_name: str
+    # Whose account the person signs in with: "Anthropic", "ChatGPT",
+    # "Google". Shown by the sign-in chooser; "" for a CLI with no sign-in.
+    sign_in_with: str
     # What the `octox` guide's background-task section adds for this CLI: how
     # its own shell tool treats a long command (octo_guide.py). "" for nothing.
     shell_note: str
@@ -215,6 +247,9 @@ class RuntimeProfile:
     # (harness-errors.md §5) can say whether the installed one is current.
     # None = no registry to ask; the check still reports missing/broken.
     npm_package: str | None = None
+    # Where a CLI that is not on npm publishes its current release: a JSON
+    # manifest with a `version` (agy's updater manifest). Same use.
+    release_manifest: str | None = None
     # Collaborators (optional features):
     login: LoginDriver | None = None
     transcript_codec: TranscriptCodec | None = None
@@ -245,3 +280,28 @@ class RuntimeProfile:
     # tool is the shell, and how the CLI wraps the command, are facts about
     # the CLI; `octo_call` reads the command itself.
     shell_command: Callable[[str | None, Any], str | None] = _no_shell
+    # Set exactly when `stdin_mode` is ACP.
+    acp: AcpBinding | None = None
+    # What every process of this CLI is given, whatever it is run for — a
+    # turn, a one-shot, a sign-in, a version check. Antigravity: its
+    # self-updater switched off, so the verified build is the one that runs.
+    cli_env: dict[str, str] = field(default_factory=dict)
+    # A `home_dir` credential is a directory the CLI keeps its sign-in in.
+    # `credential_home(tenant, credential_id)` is where, in the owner's
+    # runtime; `credential_marker` is the file, relative to it, whose presence
+    # means the sign-in completed (Codex: `auth.json`). Both None/"" for
+    # `env_secret`.
+    credential_home: Callable[[str | None, str], str] | None = None
+    credential_marker: str = ""
+
+    def __post_init__(self) -> None:
+        if (self.stdin_mode is StdinMode.ACP) != (self.acp is not None):
+            raise ValueError(
+                f"{self.backend}: an ACP profile needs an AcpBinding, and only it"
+            )
+        directory = (self.credential_home is not None, bool(self.credential_marker))
+        if directory != ((True, True) if self.credential_style == "home_dir" else (False, False)):
+            raise ValueError(
+                f"{self.backend}: a home_dir credential needs credential_home and "
+                "credential_marker, and only it"
+            )

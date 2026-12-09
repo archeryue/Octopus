@@ -11,12 +11,13 @@ import {
 import { join, dirname } from "path";
 import { tmpdir } from "os";
 import { fileURLToPath } from "url";
+import { E2E_SERVER } from "../playwright.config";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const TOKEN = "changeme";
-const SERVER_URL = "http://localhost:8765";
+const SERVER_URL = `${E2E_SERVER}`;
 const API = `${SERVER_URL}/api/sessions`;
 
 /** Click the new-session "+" on the default "Octo" agent's row. The button is

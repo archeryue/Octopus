@@ -339,6 +339,7 @@ async def create_agent_schedule_from_text(
         agent.get("credential_id"),
         owner=agent.get("user_id"),
         style=harness.profile.credential_style,
+        backend=harness.backend,
         context=f"schedule-parse agent {agent_id}",
     )
     try:

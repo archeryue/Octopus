@@ -27,8 +27,8 @@ import * as path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
-const ORIGIN = "http://localhost:8765";
+const API = `${E2E_SERVER}/api`;
+const ORIGIN = `${E2E_SERVER}`;
 const headers = { Authorization: `Bearer ${TOKEN}` };
 const jsonHeaders = { ...headers, "Content-Type": "application/json" };
 
@@ -116,6 +116,7 @@ class H(BaseHTTPRequestHandler):
 
 ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 `;
+import { E2E_SERVER } from "../playwright.config";
 
 const tool = (name: string, description: string, schema: object = { type: "object", properties: {} }) => ({
   name,

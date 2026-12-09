@@ -21,7 +21,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -30,7 +30,7 @@ from .. import deps
 from ..auth import verify_token
 from ..crypto import encrypt
 from ..deps import ScopeUser, SessionMgr
-from ..harness import LoginDriver, LoginMethod, get_harness, has_backend
+from ..harness import LoginDriver, LoginMethod, all_backends, get_harness, has_backend
 from ..models import (
     AuthType,
     BackendKind,
@@ -39,7 +39,6 @@ from ..models import (
     CredentialStatus,
     UpdateCredentialRequest,
 )
-from ..oauth_login import LoginState
 from ..oauth_providers import OAuthTokenSet
 
 if TYPE_CHECKING:  # annotations only
@@ -206,12 +205,16 @@ def _login_driver(backend: str) -> LoginDriver:
 
 
 class OAuthStartRequest(BaseModel):
-    # Defaults to claude-code because this is the *redirect* flow, which is
-    # Claude's login method. Codex is wired too, by device code, in the
-    # `/codex/*` routes below. `oauth_start` asks the harness and refuses any
-    # backend whose driver logs in some other way, so the field is a real
-    # choice rather than a placeholder.
+    # The redirect flow — authorize URL, then a pasted code — is how Claude
+    # and Antigravity sign in (Codex uses a device code, `/codex/*` below).
+    # `oauth_start` asks the harness and refuses a backend whose driver logs
+    # in some other way.
     backend: BackendKind = BackendKind.claude_code
+    # Re-authorization of a directory-backed credential (Antigravity): the
+    # sign-in is redone in the credential's own home, so it is named before
+    # the process starts. A secret-backed credential (Claude) names its target
+    # on `complete` instead (`credential_id` there), since nothing is on disk.
+    reauth_credential_id: str | None = None
 
 
 class OAuthStartResponse(BaseModel):
@@ -233,6 +236,40 @@ class OAuthCancelRequest(BaseModel):
     login_id: str
 
 
+def _redirect_login(login_id: str, user_id: str | None) -> tuple[str, LoginDriver, Any]:
+    """The backend, driver and record of a redirect sign-in this account
+    started. A login id is one driver's: each is asked whether it holds it.
+
+    Someone else's login answers exactly like an unknown one — an unguessable
+    id is why that has never gone wrong, not a reason it is authorised
+    (multi-tenancy.md §5)."""
+    for backend in all_backends():
+        driver = get_harness(backend).login
+        if driver is None or driver.method != LoginMethod.oauth_redirect:
+            continue
+        record = driver.get(login_id)
+        if record is not None:
+            if getattr(record, "user_id", None) != user_id:
+                break
+            return backend, driver, record
+    raise HTTPException(status_code=404, detail="unknown login_id")
+
+
+async def _reauth_target(
+    db: Database, credential_id: str, backend: str, user_id: str | None
+) -> dict:
+    """The credential a re-authorization renews: this account's, of this
+    backend — another CLI's sign-in cannot be renewed by this one."""
+    existing = await db.get_credential(credential_id, user_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="credential not found")
+    if existing["backend"] != backend:
+        raise HTTPException(
+            status_code=400, detail="credential backend mismatch for re-authorization"
+        )
+    return existing
+
+
 @router.post(
     "/oauth/start",
     response_model=OAuthStartResponse,
@@ -246,14 +283,19 @@ async def oauth_start(
     # No row is written here — `oauth_complete` is where the credential lands.
     # The owner is remembered on the login session, so only the account that
     # started a sign-in can finish it.
-    login = get_harness(req.backend.value).login
+    backend = req.backend.value
+    login = get_harness(backend).login
     if login is None or login.method != LoginMethod.oauth_redirect:
         raise HTTPException(
             status_code=400,
-            detail=f"OAuth redirect login isn't available for {req.backend.value}",
+            detail=f"OAuth redirect login isn't available for {backend}",
         )
+    if req.reauth_credential_id is not None:
+        await _reauth_target(_require_db(), req.reauth_credential_id, backend, user_id)
     try:
-        session = await login.start(user_id=user_id)
+        session = await login.start(
+            reauth_credential_id=req.reauth_credential_id, user_id=user_id
+        )
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
@@ -289,34 +331,35 @@ async def oauth_complete(
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ):
-    """Submit the code copied from the OAuth callback, exchange it for a
-    long-lived API key via Anthropic's OAuth + api-key endpoints, and
-    persist the credential.
+    """Submit the code copied from the OAuth callback and persist the
+    credential, in the shape its harness keeps one (`credential_style`):
 
-    Two completion shapes from the orchestrator:
-      - `session.token` set → Console org user with a fresh sk-ant- key.
-        Stored as auth_type=oauth, no expiry tracking needed.
-      - `session.oauth_tokens` set → Pro/Max subscriber whose token can't
-        mint an API key. We store the full OAuthTokenSet as JSON, with
-        token_expires_at populated so the resolver knows when to refresh.
+      - ``env_secret`` (Claude): the login exchanged the code itself, for a
+        long-lived key (`session.token`, a Console org user) or a refreshable
+        token set (`session.oauth_tokens`, a Pro/Max subscriber, stored with
+        `token_expires_at` so the resolver knows when to refresh).
+      - ``home_dir`` (Antigravity): the CLI exchanged it and keeps the token
+        in the credential's home; the row names that directory.
     """
     db = _require_db()
-    started = _login_driver(BackendKind.claude_code.value).get(req.login_id)
-    if started is None or getattr(started, "user_id", None) != user_id:
-        # Only the account that started the sign-in may finish it. An
-        # unguessable login id is why this has never gone wrong, not a reason it
-        # is authorised (multi-tenancy.md §5).
-        raise HTTPException(status_code=404, detail="unknown login_id")
+    backend, driver, started = _redirect_login(req.login_id, user_id)
+    profile = get_harness(backend).profile
+    if profile.credential_style == "home_dir":
+        if req.credential_id is not None and req.credential_id != started.credential_id:
+            raise HTTPException(
+                status_code=400,
+                detail="this sign-in renews the credential it was started for",
+            )
+    elif req.credential_id is not None:
+        await _reauth_target(db, req.credential_id, backend, user_id)
     try:
-        session = await _login_driver(BackendKind.claude_code.value).submit_code(
-            req.login_id, req.code
-        )
+        session = await driver.submit_code(req.login_id, req.code)
     except KeyError:
         raise HTTPException(status_code=404, detail="unknown login_id")
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    if session.state != LoginState.success:
+    if session.state.value != "success":
         raise HTTPException(
             status_code=500,
             detail=session.message or "login completed without a usable result",
@@ -325,10 +368,20 @@ async def oauth_complete(
     created_at = datetime.now(UTC).isoformat()
     secret_key = await deps.data_key_for(user_id)
 
-    if session.token:
+    if profile.credential_style == "home_dir":
+        # No secret: the credential *is* the directory. The row names it
+        # (encrypted, harmless) so it is self-describing; the resolver finds
+        # it from the id through the harness (`credential_home`).
+        secret_encrypted = encrypt(session.home, secret_key)
+        token_expires_at: str | None = None
+        reauth_id = req.credential_id or (session.credential_id if session.reauth else None)
+        new_id = session.credential_id
+    elif session.token:
         # API-key path: long-lived sk-ant- key from create_api_key endpoint.
         secret_encrypted = encrypt(session.token, secret_key)
-        token_expires_at: str | None = None
+        token_expires_at = None
+        reauth_id = req.credential_id
+        new_id = uuid.uuid4().hex[:12]
     elif session.oauth_tokens:
         # OAuth-token path: store the full token set; resolver refreshes.
         ts = session.oauth_tokens
@@ -336,6 +389,8 @@ async def oauth_complete(
         token_expires_at = datetime.fromtimestamp(
             ts.expires_at_epoch, tz=UTC
         ).isoformat()
+        reauth_id = req.credential_id
+        new_id = uuid.uuid4().hex[:12]
     else:
         # State machine guarantees one of the two is set on success, but
         # be defensive — a third shape sneaking in would otherwise corrupt
@@ -348,20 +403,13 @@ async def oauth_complete(
     # Re-authorization in place: update the existing row's secret + clear the
     # needs_reconnect flag so every agent/session already bound to this
     # credential id keeps working (harness-credential-reauth.md §5).
-    if req.credential_id is not None:
+    if reauth_id is not None:
         # Scoped (multi-tenancy-gaps.md H3): unscoped, this wrote the caller's
         # token — encrypted under the caller's key — into another account's
         # row, which then could not be decrypted by its owner.
-        existing = await db.get_credential(req.credential_id, user_id)
-        if existing is None:
-            raise HTTPException(status_code=404, detail="credential not found")
-        if existing["backend"] != BackendKind.claude_code.value:
-            raise HTTPException(
-                status_code=400,
-                detail="credential backend mismatch for re-authorization",
-            )
+        await _reauth_target(db, reauth_id, backend, user_id)
         await db.update_credential(
-            req.credential_id,
+            reauth_id,
             label=req.label,
             secret_encrypted=secret_encrypted,
             token_expires_at=token_expires_at,
@@ -369,14 +417,13 @@ async def oauth_complete(
             needs_reconnect=False,
             last_refresh_error_code=None,
         )
-        updated = await db.get_credential(req.credential_id, user_id)
+        updated = await db.get_credential(reauth_id, user_id)
         assert updated is not None
         return _row_to_info(updated)
 
-    cid = uuid.uuid4().hex[:12]
     await db.save_credential(
-        credential_id=cid,
-        backend=BackendKind.claude_code.value,
+        credential_id=new_id,
+        backend=backend,
         label=req.label,
         auth_type=AuthType.oauth.value,
         secret_encrypted=secret_encrypted,
@@ -390,10 +437,10 @@ async def oauth_complete(
         user_id=user_id,
     )
     if token_expires_at is not None:
-        await db.update_credential(cid, token_expires_at=token_expires_at)
+        await db.update_credential(new_id, token_expires_at=token_expires_at)
     return CredentialInfo(
-        id=cid,
-        backend=BackendKind.claude_code,
+        id=new_id,
+        backend=BackendKind(backend),
         label=req.label,
         auth_type=AuthType.oauth,
         created_at=created_at,
@@ -409,10 +456,11 @@ async def oauth_cancel(
 ):
     """Abort an in-flight login (kills the subprocess). Idempotent, and only
     for a login this account started."""
-    driver = _login_driver(BackendKind.claude_code.value)
-    started = driver.get(req.login_id)
-    if started is not None and getattr(started, "user_id", None) == user_id:
-        await driver.cancel(req.login_id)
+    try:
+        _backend, driver, _started = _redirect_login(req.login_id, user_id)
+    except HTTPException:
+        return
+    await driver.cancel(req.login_id)
 
 
 # ---------------------------------------------------------------------------

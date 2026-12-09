@@ -4,7 +4,7 @@ One `Harness` class configured by a `RuntimeProfile` value per backend
 kind (no per-framework subclasses). See docs/plans/harness-layer.md.
 
 Profiles self-register on import; importing this package wires them up
-(the claude_code/codex imports below run their `register(...)` calls).
+(the claude_code/codex/antigravity imports below run their `register(...)` calls).
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from .registry import (
     DEFAULT_BACKEND,
     all_backends,
     available_backends,
+    backend_display_name,
     get_harness,
     has_backend,
     register,
@@ -70,12 +71,15 @@ __all__ = [
     "has_backend",
     "all_backends",
     "available_backends",
+    "backend_display_name",
     "DEFAULT_BACKEND",
 ]
 
 # Profile registration: importing the profile modules runs their
-# `register(Harness(...))` side effects.
-from . import (
-    claude_code,  # noqa: E402,F401  (registers the claude-code harness)
-    codex,  # noqa: E402,F401  (registers the codex harness)
-)
+# `register(Harness(...))` side effects, in this order — the order every list
+# of backends is shown in (the agent form's picker, the Harness page).
+# isort: off
+from . import claude_code  # noqa: E402,F401  (registers the claude-code harness)
+from . import codex  # noqa: E402,F401  (registers the codex harness)
+from . import antigravity  # noqa: E402,F401  (registers the antigravity harness)
+# isort: on

@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import json
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
@@ -160,6 +161,11 @@ class _ScopeMiddleware:
         # tool call rather than when it finishes (multi-tenancy-gaps.md H5).
         from .deps import verified_scope
 
+        if scope.get("method") == "POST" and b"mcp-session-id" not in headers:
+            replayed = await self._refuse_discover(receive, send)
+            if replayed is None:
+                return
+            receive = replayed
         resolved = await verified_scope(bearer)
         if resolved is None:
             logger.warning("mcp/%s: call carried no verifiable scope", self.name)
@@ -168,6 +174,67 @@ class _ScopeMiddleware:
             await self.app(scope, receive, self._log_bad_request(scope, headers, send))
         finally:
             reset_current_scope(token)
+
+    async def _refuse_discover(self, receive: Receive, send: Send) -> Receive | None:
+        """Answer a sessionless `server/discover` as the method it is not.
+
+        A client of the 2026-07-28 MCP revision (agy's) opens with
+        `server/discover` and falls back to `initialize` when the server says
+        it has no such method. The SDK here predates it, and to the SDK any
+        request before `initialize` is a request without a session — a 400
+        "Missing session ID", which is not the answer that client falls back
+        on (antigravity-backend.md §1). So it is answered here, as JSON-RPC
+        says an unknown method is: `-32601`, status 200.
+
+        Returns the `receive` the SDK should read the request from — the body
+        is read here to look at it, so it is handed on replayed — or None
+        once the request has been answered.
+        """
+        chunks: list[bytes] = []
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                # A disconnect before the body ended: nothing to answer.
+                return None
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        body = b"".join(chunks)
+        try:
+            request = json.loads(body) if body.strip() else None
+        except ValueError:
+            request = None
+        if isinstance(request, dict) and request.get("method") == "server/discover":
+            reply = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request.get("id"),
+                    "error": {"code": -32601, "message": "Method not found: server/discover"},
+                }
+            ).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(reply)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": reply})
+            return None
+
+        replayed = False
+
+        async def replay() -> Any:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        return replay
 
     def _log_bad_request(self, scope: Scope, headers: dict[bytes, bytes], send: Send) -> Send:
         """Log why the SDK answered 400, then pass the response through.

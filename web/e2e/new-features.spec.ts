@@ -4,9 +4,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { startedBgChip } from "./bgChip";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const SERVER_URL = "http://localhost:8765";
+const SERVER_URL = `${E2E_SERVER}`;
 const API = `${SERVER_URL}/api`;
 
 /** Click the new-session "+" on the default "Octo" agent's row. The button is
@@ -827,7 +828,7 @@ test.describe("Credentials Panel", () => {
     // Code in the backend chooser.
     await page.locator(".btn-manage-harness").click();
     await page.locator(".btn-credential-add").first().click();
-    await page.locator(".btn-choose-claude").click();
+    await page.locator(".btn-choose-claude-code").click();
 
     // The sign-in dialog opens
     const dialog = page.locator('[role="dialog"]', {
@@ -903,14 +904,14 @@ test.describe("Credentials Panel", () => {
       hasText: "Sign in with Codex",
     });
     await expect(dialog).toBeVisible();
-    await dialog.locator("#codex-label").fill("ChatGPT E2E");
-    await dialog.locator(".btn-codex-start").click();
+    await dialog.locator("#device-label").fill("ChatGPT E2E");
+    await dialog.locator(".btn-device-start").click();
 
     // The device URL + one-time code render.
-    await expect(dialog.locator(".codex-device-url")).toContainText(
+    await expect(dialog.locator(".device-url")).toContainText(
       "auth.openai.com/codex/device"
     );
-    await expect(dialog.locator(".codex-user-code")).toContainText("TEST-CODE9");
+    await expect(dialog.locator(".device-user-code")).toContainText("TEST-CODE9");
 
     // Polling reports success → dialog closes and the credential appears,
     // badged as Codex.
@@ -919,6 +920,68 @@ test.describe("Credentials Panel", () => {
     await expect(item).toBeVisible();
     await expect(item.locator(".credential-badge.backend-codex")).toBeVisible();
     await expect(item).toContainText("Codex");
+  });
+
+  test("sign-in with Antigravity pastes the code back and keeps a directory", async ({
+    page,
+  }) => {
+    // agy holds the token itself, in the credential's own home: the dialog
+    // says so, and the paste-back flow is the redirect one. The backend side
+    // is tests/test_antigravity_login.py against a fake agy.
+    let started: Record<string, unknown> | null = null;
+    let completed: Record<string, unknown> | null = null;
+    await page.route("**/api/credentials/oauth/start", async (route) => {
+      started = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          login_id: "agy-login",
+          device_url:
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=abc",
+        }),
+      });
+    });
+    await page.route("**/api/credentials/oauth/complete", async (route) => {
+      completed = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          id: "agy-cred-1",
+          backend: "antigravity",
+          label: "Google E2E",
+          auth_type: "oauth",
+          created_at: "2026-12-09T00:00:00Z",
+        }),
+      });
+    });
+
+    await login(page);
+    await page.locator(".btn-manage-harness").click();
+    await page.locator(".btn-credential-add").first().click();
+    await page.locator(".btn-choose-antigravity").click();
+
+    const dialog = page.locator('[role="dialog"]', {
+      hasText: "Sign in with Antigravity",
+    });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Octopus never holds the token");
+    await expect(dialog.locator(".credential-device-url")).toContainText(
+      "accounts.google.com"
+    );
+    expect(started).toMatchObject({ backend: "antigravity" });
+
+    await dialog.locator("#cred-label").fill("Google E2E");
+    await dialog.locator("#cred-code").fill("4/0AbCdEf");
+    await dialog.locator(".btn-cred-submit").click();
+
+    await expect(dialog).toHaveCount(0);
+    expect(completed).toMatchObject({ login_id: "agy-login", code: "4/0AbCdEf" });
+    const item = page.locator(".credential-item", { hasText: "Google E2E" });
+    await expect(item).toBeVisible();
+    await expect(item.locator(".credential-badge.backend-antigravity")).toBeVisible();
+    await expect(item).toContainText("Antigravity");
   });
 
   test("create-session form shows credential selector when credentials exist", async ({
@@ -1605,7 +1668,7 @@ test.describe("Settings dialog", () => {
     // General — shows the current origin + Version. We compare against
     // window.location.origin from the page itself rather than the test
     // file's SERVER_URL because Playwright loads the vite dev server
-    // (:5174) which proxies API/WS to the backend on :8765.
+    // (E2E_WEB) which proxies API/WS to the backend (E2E_SERVER).
     const general = page.locator('[role="tabpanel"]:visible');
     const origin = await page.evaluate(() => window.location.origin);
     await expect(general).toContainText(origin);

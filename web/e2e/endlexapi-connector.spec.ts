@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 // The EndlexAPI connector (docs/plans/endlexapi-connector.md) against a fake
 // console this spec serves on loopback: a connector with typed credentials is
@@ -10,7 +11,7 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 // Nothing reaches the real api.endlex.ai.
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const HEADERS = { Authorization: `Bearer ${TOKEN}` };
 const CLIENT_ID = "e2e-client.access";
 const CLIENT_SECRET = "e2e-secret";

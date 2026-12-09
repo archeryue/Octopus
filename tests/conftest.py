@@ -68,7 +68,7 @@ def _ppid(pid: int) -> int | None:
 
 
 def _surviving_cli_pids() -> list[int]:
-    """Live `claude` / `codex` processes descended from this pytest run.
+    """Live `claude` / `codex` / `agy` processes descended from this pytest run.
 
     Ancestry is checked, not just the name: this box runs a production Octopus
     with CLIs of its own, and a test suite has no business killing those.
@@ -85,7 +85,8 @@ def _surviving_cli_pids() -> list[int]:
             cmdline = (entry / "cmdline").read_bytes().decode("utf-8", "replace")
         except OSError:
             continue
-        if "claude" not in cmdline and "codex" not in cmdline:
+        argv0 = os.path.basename(cmdline.split("\0", 1)[0])
+        if argv0 not in _MODEL_CLIS and "claude" not in cmdline and "codex" not in cmdline:
             continue
         cur: int | None = pid
         for _ in range(8):  # a CLI sits a couple of hops below us at most
@@ -112,8 +113,9 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
 
     The rest are redirected for the same reason, before a test finds them:
     `attachments_dir` (uploads), `large_prompts_dir` (prompt spills),
-    `codex_home_dir` (one `CODEX_HOME` per Codex credential — a sign-in
-    test would otherwise leave a login inside the deployed install),
+    `codex_home_dir` / `antigravity_home_dir` (one home per Codex or
+    Antigravity credential — a sign-in test would otherwise leave a login
+    inside the deployed install),
     `applications_dir`, `fork_dir` (a full-copy /fork's working-dir
     copy) and `history_db_path` (the install's session history, which
     LocalRuntime keeps in a file of its own — a test's transcript must not land
@@ -132,6 +134,7 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, "attachments_dir", str(root / "attachments"))
     monkeypatch.setattr(settings, "large_prompts_dir", str(root / "large-prompts"))
     monkeypatch.setattr(settings, "codex_home_dir", str(root / "codex"))
+    monkeypatch.setattr(settings, "antigravity_home_dir", str(root / "antigravity"))
     monkeypatch.setattr(settings, "applications_dir", str(root / "applications"))
     monkeypatch.setattr(settings, "fork_dir", str(root / "fork"))
     monkeypatch.setattr(settings, "history_db_path", str(root / "octopus-history.db"))
@@ -195,7 +198,9 @@ def _close_history_files():
         managed.provider.close_now()
 
 
-_MODEL_CLIS = {"claude", "codex"}
+# By executable name; `antigravity` is what agy's release tarball calls the
+# binary `agy` links to.
+_MODEL_CLIS = {"claude", "codex", "agy", "antigravity"}
 
 
 @pytest.fixture(autouse=True)
@@ -336,12 +341,14 @@ def pytest_runtest_setup(item):
     marked tests run.
     """
     from server.harness.run import _which_with_fallback
-    from tests.cli_gate import claude_cli_works, codex_cli_works
+    from tests.cli_gate import agy_cli_works, claude_cli_works, codex_cli_works
 
     checks = (
         # marker         predicate                                    skip reason
         ("real_claude", claude_cli_works, "claude CLI unavailable or not signed in"),
         ("real_codex", codex_cli_works, "codex CLI unavailable or not signed in"),
+        ("real_agy", agy_cli_works,
+         "agy unavailable or AGY_TEST_HOME not signed in (run under with-agy-home)"),
         ("claude_bin", lambda: _which_with_fallback("claude") is not None,
          "claude CLI not installed"),
         ("codex_bin", lambda: _which_with_fallback("codex") is not None,

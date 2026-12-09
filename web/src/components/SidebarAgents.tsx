@@ -10,6 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { reorderAgentPins, setAgentPinned } from "../api/agents";
 import { fetchInstallations } from "../api/connectors";
+import { backendLabel } from "../lib/backends";
 import { selectSession } from "../lib/selectSession";
 import { sidebarAgents, withPinOrder } from "../lib/sidebarPins";
 import { useSessionStore, type Agent, type SessionInfo } from "../stores/sessionStore";
@@ -71,6 +72,7 @@ export function SidebarAgents() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const credentials = useSessionStore((s) => s.credentials);
   const availableBackends = useSessionStore((s) => s.availableBackends);
+  const backendDisplay = useSessionStore((s) => s.backendDisplay);
 
   const headers = { Authorization: `Bearer ${token}` };
 
@@ -99,6 +101,7 @@ export function SidebarAgents() {
       .then((d) => {
         if (d?.available) setAvailableBackends(d.available);
         if (d?.models) useSessionStore.getState().setBackendModels(d.models);
+        if (d) useSessionStore.getState().setBackendInfo(d);
       })
       .catch(() => {});
     // Connector installations are global; the agent form reads them to render
@@ -424,7 +427,7 @@ export function SidebarAgents() {
                       >
                         {availableBackends.map((b) => (
                           <option key={b} value={b}>
-                            {b === "claude-code" ? "Claude Code" : "Codex"}
+                            {backendLabel(backendDisplay, b)}
                           </option>
                         ))}
                       </select>

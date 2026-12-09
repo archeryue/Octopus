@@ -315,6 +315,57 @@ class TestServedToolCalls:
             assert AppStatus.should_exit is False
 
     @pytest.mark.asyncio
+    async def test_agys_opening_discover_is_refused_and_initialize_follows(self):
+        """agy's MCP client opens with `server/discover` (protocol 2026-07-28)
+        and falls back to `initialize` when that is refused
+        (antigravity-backend.md §1). The namespace must refuse it as a
+        JSON-RPC error — `-32601`, not the SDK's 400 "Missing session ID" —
+        so the fallback happens at once; and the `initialize` after it, whose
+        body was read to look at it, must still reach the SDK whole."""
+        import httpx
+
+        from tests.callback_api import start_callback_api
+
+        api = await start_callback_api()
+        headers = {
+            "Authorization": f"Bearer {mint('s-1')}",
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        url = f"http://127.0.0.1:{api.port}/mcp/github/mcp"
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                discover = await client.post(
+                    url,
+                    json={"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {}},
+                    headers=headers,
+                )
+                init = await client.post(
+                    url,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {},
+                            "clientInfo": {"name": "antigravity", "version": "1.5.27"},
+                        },
+                    },
+                    headers=headers,
+                )
+        finally:
+            await api.stop()
+        assert discover.status_code == 200, discover.text
+        assert discover.json() == {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "error": {"code": -32601, "message": "Method not found: server/discover"},
+        }
+        assert init.status_code == 200, init.text
+        assert b"serverInfo" in init.content
+
+    @pytest.mark.asyncio
     async def test_a_400_is_logged_with_the_sdks_reason(self, caplog):
         """The Monitor only records the status; the reason is in the body.
 

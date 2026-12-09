@@ -1,4 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 // A session opens at its newest message and stays there
 // (docs/plans/chat-scroll.md §9). Every case asserts the gap to the bottom —
@@ -11,7 +12,7 @@ import { test, expect, type Page, type APIRequestContext } from "@playwright/tes
 // most.
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const AT_BOTTOM = 2;
 
 // Every session this spec makes is named "Scroll …"; remove them afterwards.
@@ -194,7 +195,7 @@ const growNewest = (page: Page, px: number) =>
 
 test.describe("Chat scroll", () => {
   test("@webkit images that arrive late leave the view at the bottom", async ({ page, request }) => {
-    const md = Array.from({ length: 4 }, (_, i) => `![chart ${i}](http://localhost:8765/scroll-test-${i}.png)`).join("\n\n");
+    const md = Array.from({ length: 4 }, (_, i) => `![chart ${i}](${E2E_SERVER}/scroll-test-${i}.png)`).join("\n\n");
     await importSession(request, "Scroll Late Images", transcript("img", 40, md));
     await page.route("**/scroll-test-*.png", async (route) => {
       await new Promise((r) => setTimeout(r, 800));

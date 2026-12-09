@@ -331,6 +331,8 @@ async def lifespan(app: FastAPI):
     await oauth_login_manager.shutdown()
     from .codex_login import codex_login_manager
     await codex_login_manager.shutdown()
+    from .antigravity_login import agy_login_manager
+    await agy_login_manager.shutdown()
 
     await bg_task_manager.shutdown()
     app_agent_manager.shutdown()
@@ -521,9 +523,37 @@ async def list_backends(_: str = Depends(verify_token)):
             models[kind] = list(get_harness(kind).profile.models)
         except Exception:
             models[kind] = []
+    from .harness import all_backends
     from .harness.health import cli_health
 
-    return {"available": available, "models": models, "health": cli_health.snapshot()}
+    # Everything the UI says about a backend comes from here, so a backend
+    # added to the harness needs no frontend change to be named, picked or
+    # signed in to: `registered` in display order, what each is called, and
+    # how it signs in — the method (`oauth_redirect` | `device_code`), whose
+    # account, and whether the result is a secret Octopus keeps encrypted or
+    # a directory the CLI keeps its own token in. null: no in-app sign-in.
+    registered = all_backends()
+    display = {k: get_harness(k).profile.display_name for k in registered}
+    login: dict[str, dict[str, str] | None] = {}
+    for k in registered:
+        profile, driver = get_harness(k).profile, get_harness(k).login
+        login[k] = (
+            {
+                "method": driver.method.value,
+                "with": profile.sign_in_with,
+                "keeps": "directory" if profile.credential_style == "home_dir" else "secret",
+            }
+            if driver is not None
+            else None
+        )
+    return {
+        "available": available,
+        "registered": registered,
+        "display": display,
+        "login": login,
+        "models": models,
+        "health": cli_health.snapshot(),
+    }
 
 
 @app.post("/api/backends/health")

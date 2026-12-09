@@ -23,9 +23,10 @@
  */
 
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const SERVER_URL = "http://localhost:8765";
+const SERVER_URL = `${E2E_SERVER}`;
 const API = `${SERVER_URL}/api`;
 
 const OWNED_AGENTS = new Set(["E2E DelegTarget"]);

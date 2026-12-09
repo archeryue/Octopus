@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from ..config import settings
-from ..harness import HarnessRun
+from ..harness import HarnessRun, backend_display_name
 from ..models import MessageContent, MessageRole
 from ..oauth_errors import RefreshErrorCode
 from .base import (
@@ -70,7 +70,7 @@ class OutcomesMixin(SessionManagerBase):
     ) -> dict[str, Any]:
         """Persist + return the error for a watchdog-stopped turn
         (turn-safety.md §3)."""
-        display = self._BACKEND_DISPLAY.get(backend, backend)
+        display = backend_display_name(backend)
         if reason == "idle":
             human = (
                 f"This turn was stopped after {limit}s with no activity from "
@@ -129,7 +129,7 @@ class OutcomesMixin(SessionManagerBase):
             )
             if row:
                 label = row.get("label")
-        display = self._BACKEND_DISPLAY.get(backend, backend)
+        display = backend_display_name(backend)
         if cred_id is not None:
             quoted = f" “{label}”" if label else ""
             human = (
@@ -228,7 +228,7 @@ class OutcomesMixin(SessionManagerBase):
         """Persist + return a clear error once transient retries are exhausted,
         so a provider-side blip doesn't read as a silent failure of the user's
         request (harness-transient-retry.md §4)."""
-        display = self._BACKEND_DISPLAY.get(backend, backend)
+        display = backend_display_name(backend)
         if attempts > 0:
             tail = (
                 f"kept failing with a transient error after {attempts} "
@@ -267,7 +267,7 @@ class OutcomesMixin(SessionManagerBase):
         no reply and no error. `code` is `provider_rejected` when the provider
         refused the request itself (a 400, an unknown model), `turn_failed`
         otherwise."""
-        display = self._BACKEND_DISPLAY.get(backend, backend)
+        display = backend_display_name(backend)
         if code == "provider_rejected":
             lead = f"{display} rejected this request, so it was not retried."
         else:

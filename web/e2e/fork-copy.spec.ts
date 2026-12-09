@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { E2E_STATE_DIR } from "../playwright.config";
+import { E2E_STATE_DIR, E2E_SERVER } from "../playwright.config";
 
 // Pure-UI e2e for the /fork copy-dir duplicate (session-fork.md). No real
 // LLM turn: we import a parent session pointing at a SMALL temp working dir,
@@ -17,7 +17,7 @@ import { E2E_STATE_DIR } from "../playwright.config";
 const FORK_DIR = join(E2E_STATE_DIR, "fork");
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const OWNED = new Set([
   "Fork-Copy E2E Parent",
   "copy",

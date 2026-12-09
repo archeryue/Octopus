@@ -180,6 +180,7 @@ markers = [
     "real: talks to a real CLI/model; deselect with -m 'not real'",
     "real_claude: needs a claude CLI that is installed AND signed in",
     "real_codex: needs a codex CLI that is installed AND signed in",
+    "real_agy: needs agy installed AND AGY_TEST_HOME signed in to Antigravity",
     "claude_bin: needs only the claude binary on PATH, not a login",
     "codex_bin: needs only the codex binary on PATH, not a login",
 ]

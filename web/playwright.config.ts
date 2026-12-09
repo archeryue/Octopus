@@ -33,6 +33,27 @@ export const E2E_METRICS_DB = path.join(os.tmpdir(), "octopus-e2e-metrics.db");
 // install they actually run. Removed in global-teardown.
 export const E2E_STATE_DIR = path.join(os.tmpdir(), "octopus-e2e-state");
 
+// The four ports a run listens on. Fixed by default, so a run is the same run
+// everywhere; each can be moved by its environment variable, because on a
+// shared box any of them may already be someone else's (2026-12-09: another
+// account's preview held the API port, and the suite refused to start rather
+// than test against it). Every spec takes its URLs from here, never a literal.
+const port = (name: string, fallback: number): number => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new Error(`${name}=${raw} is not a port`);
+  }
+  return n;
+};
+export const E2E_API_PORT = port("OCTOPUS_E2E_API_PORT", 8765);
+export const E2E_WEB_PORT = port("OCTOPUS_E2E_WEB_PORT", 5174);
+/** The shared backend, as a spec's API calls reach it. */
+export const E2E_SERVER = `http://localhost:${E2E_API_PORT}`;
+/** The dev server the browser loads the app from. */
+export const E2E_WEB = `http://localhost:${E2E_WEB_PORT}`;
+
 // Accounts get a backend of their own (accounts.spec.ts). Claiming an install
 // is a one-way door — it retires the token every other spec signs in with —
 // so it cannot be done to the shared server. A second uvicorn on its own port,
@@ -46,7 +67,7 @@ export const E2E_STATE_DIR = path.join(os.tmpdir(), "octopus-e2e-state");
 // non-`@llm` runs, because two idle servers were destabilising the real-CLI
 // half; the cause turned out to be two *workers* driving two `claude`
 // processes at once, and `test:e2e:llm` runs serially now (package.json).
-export const E2E_ACCOUNTS_PORT = 8766;
+export const E2E_ACCOUNTS_PORT = port("OCTOPUS_E2E_ACCOUNTS_PORT", 8766);
 
 // Every APIRequestContext in a run shares one keep-alive socket pool
 // (playwright-core's happyEyeballs agent: `keepAlive: true`, no idle timeout),
@@ -57,7 +78,7 @@ export const E2E_ACCOUNTS_PORT = 8766;
 // socket, so the server must not either while a run lasts: an hour is longer
 // than any bucket.
 const UVICORN = "cd .. && .venv/bin/uvicorn server.main:app --host 0.0.0.0 --timeout-keep-alive 3600";
-export const E2E_ACCOUNTS_WEB_PORT = 5175;
+export const E2E_ACCOUNTS_WEB_PORT = port("OCTOPUS_E2E_ACCOUNTS_WEB_PORT", 5175);
 export const E2E_ACCOUNTS_STATE_DIR = path.join(
   os.tmpdir(),
   "octopus-e2e-accounts",
@@ -94,7 +115,7 @@ export default defineConfig({
   // (45 s).
   workers: 2,
   use: {
-    baseURL: "http://localhost:5174",
+    baseURL: E2E_WEB,
     headless: true,
   },
   projects: [
@@ -129,8 +150,8 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `${UVICORN} --port 8765`,
-      port: 8765,
+      command: `${UVICORN} --port ${E2E_API_PORT}`,
+      port: E2E_API_PORT,
       reuseExistingServer: true,
       timeout: 10_000,
       env: {
@@ -142,11 +163,11 @@ export default defineConfig({
         PATH: `${process.env.HOME ?? ""}/.local/bin:${process.env.PATH ?? ""}`,
         OCTOPUS_AUTH_TOKEN: "changeme",
         // Tell pydantic-settings the actual uvicorn port (matches the
-        // `port: 8765` above and `--port 8765` in the command). The bg
+        // `port` above and `--port` in the command). The bg
         // MCP server reads settings.port to build OCTOPUS_API_BASE; the
         // default 8000 would have its callback POSTs hit a dead socket
         // and leave the BgTaskChip stuck in "Waiting for bg task…".
-        OCTOPUS_PORT: "8765",
+        OCTOPUS_PORT: `${E2E_API_PORT}`,
         OCTOPUS_DB_PATH: ":memory:",
         // Not the repo's octopus-metrics.db: see E2E_METRICS_DB above.
         OCTOPUS_METRICS_DB_PATH: E2E_METRICS_DB,
@@ -173,18 +194,20 @@ export default defineConfig({
         OCTOPUS_ATTACHMENTS_DIR: path.join(E2E_STATE_DIR, "attachments"),
         OCTOPUS_LARGE_PROMPTS_DIR: path.join(E2E_STATE_DIR, "large-prompts"),
         OCTOPUS_CODEX_HOME_DIR: path.join(E2E_STATE_DIR, "codex"),
+        // Antigravity sign-ins, one home each; antigravity.spec seeds one here.
+        OCTOPUS_ANTIGRAVITY_HOME_DIR: path.join(E2E_STATE_DIR, "antigravity"),
         // A full-copy /fork copies the whole working dir here (fork-copy.spec).
         OCTOPUS_FORK_DIR: path.join(E2E_STATE_DIR, "fork"),
       },
     },
     {
-      command: "bun dev --port 5174",
-      port: 5174,
+      command: `bun dev --port ${E2E_WEB_PORT}`,
+      port: E2E_WEB_PORT,
       reuseExistingServer: true,
       timeout: 10_000,
       env: {
         ...process.env,
-        OCTOPUS_API_PORT: "8765",
+        OCTOPUS_API_PORT: `${E2E_API_PORT}`,
       },
     },
     {
@@ -225,6 +248,7 @@ export default defineConfig({
           "large-prompts",
         ),
         OCTOPUS_CODEX_HOME_DIR: path.join(E2E_ACCOUNTS_STATE_DIR, "codex"),
+        OCTOPUS_ANTIGRAVITY_HOME_DIR: path.join(E2E_ACCOUNTS_STATE_DIR, "antigravity"),
         OCTOPUS_FORK_DIR: path.join(E2E_ACCOUNTS_STATE_DIR, "fork"),
       },
     },

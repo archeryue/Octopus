@@ -1438,16 +1438,15 @@ export interface paths {
         put?: never;
         /**
          * Oauth Complete
-         * @description Submit the code copied from the OAuth callback, exchange it for a
-         *     long-lived API key via Anthropic's OAuth + api-key endpoints, and
-         *     persist the credential.
+         * @description Submit the code copied from the OAuth callback and persist the
+         *     credential, in the shape its harness keeps one (`credential_style`):
          *
-         *     Two completion shapes from the orchestrator:
-         *       - `session.token` set → Console org user with a fresh sk-ant- key.
-         *         Stored as auth_type=oauth, no expiry tracking needed.
-         *       - `session.oauth_tokens` set → Pro/Max subscriber whose token can't
-         *         mint an API key. We store the full OAuthTokenSet as JSON, with
-         *         token_expires_at populated so the resolver knows when to refresh.
+         *       - ``env_secret`` (Claude): the login exchanged the code itself, for a
+         *         long-lived key (`session.token`, a Console org user) or a refreshable
+         *         token set (`session.oauth_tokens`, a Pro/Max subscriber, stored with
+         *         `token_expires_at` so the resolver knows when to refresh).
+         *       - ``home_dir`` (Antigravity): the CLI exchanged it and keeps the token
+         *         in the credential's home; the row names that directory.
          */
         post: operations["oauth_complete_api_credentials_oauth_complete_post"];
         delete?: never;
@@ -3906,7 +3905,7 @@ export interface components {
          * BackendKind
          * @enum {string}
          */
-        BackendKind: "claude-code" | "codex";
+        BackendKind: "claude-code" | "codex" | "antigravity";
         /** BgCancel */
         BgCancel: {
             /** Task Id */
@@ -5123,6 +5122,8 @@ export interface components {
         OAuthStartRequest: {
             /** @default claude-code */
             backend: components["schemas"]["BackendKind"];
+            /** Reauth Credential Id */
+            reauth_credential_id?: string | null;
         };
         /** OAuthStartResponse */
         OAuthStartResponse: {

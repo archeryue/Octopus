@@ -742,6 +742,13 @@ class _DeviceLoginDriver:
         await remove_codex_home(tenant, credential_id)
 
 
+def _credential_home(tenant: str | None, credential_id: str) -> str:
+    """A Codex credential's CODEX_HOME (`codex_login.py`)."""
+    from ..codex_login import codex_home_for
+
+    return codex_home_for(tenant, credential_id)
+
+
 # ------------------------------------------------------------------ profile
 
 
@@ -899,8 +906,12 @@ CODEX = RuntimeProfile(
     models=(),
     backend="codex",
     binary="codex",
+    display_name="Codex",
+    sign_in_with="ChatGPT",
     npm_package="@openai/codex",
     credential_style="home_dir",
+    credential_home=_credential_home,
+    credential_marker="auth.json",
     premature_exit_recovery=False,
     auth_error_patterns=_CODEX_AUTH_ERROR_PATTERNS,
     transient_error_patterns=_CODEX_TRANSIENT_ERROR_PATTERNS,

@@ -301,8 +301,10 @@ no stdin — so it needs nothing new.
 
 What it does need is stated here so a second provider cannot get it wrong: the
 credential the CLI writes lands **inside the runtime**, under
-`paths(tenant).codex_home`. It is not copied back out, and the server never
-holds it. A provider whose filesystem does not persist across `release()` will
+`paths(tenant).codex_home` (Antigravity's, `agy acp --login`, under
+`paths(tenant).antigravity_home` — that one also reads the pasted code from
+stdin, which `exec` already carries). It is not copied back out, and the
+server never holds it. A provider whose filesystem does not persist across `release()` will
 log the user out every time the tenant goes idle, which is a provider bug, not
 a login bug.
 
@@ -749,7 +751,10 @@ install and as templates with `{tenant}` in place of the account id, and the
 callback base the same way. `paths()` and `callback_base()` stay synchronous
 and pure on the client, computed from those templates. A tenant id is
 `[A-Za-z0-9_-]{1,64}` on both ends, so no tenant can name a directory outside
-the layout.
+the layout. The layout is every `UserPaths` field; a field is added with a new
+kind of tenant state (`antigravity_home`, 2026-12-09), and a client refuses at
+connect a runtime whose layout lacks one it knows, naming it — the runtime is
+the one to upgrade.
 
 **Operations.** One `POST /v1/<op>` per operation, a JSON body
 `{"tenant": …, <arguments>}`, answered `{"value": …}`. File contents are not

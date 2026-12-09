@@ -17,9 +17,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { E2E_SERVER, E2E_WEB } from "../playwright.config";
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const headers = { Authorization: `Bearer ${TOKEN}` };
 const jsonHeaders = { ...headers, "Content-Type": "application/json" };
 
@@ -289,8 +290,8 @@ async function artifactsApp(request: import("@playwright/test").APIRequestContex
 
 /** The app in a page of its own, signed in as the panel would sign it in. */
 async function openApp(browser: Browser, hash: string, opts: BrowserContextOptions = {}) {
-  const context = await browser.newContext({ baseURL: "http://localhost:5174", ...opts });
-  await context.addCookies([{ name: "octopus_app_token", value: TOKEN, url: "http://localhost:5174/apps" }]);
+  const context = await browser.newContext({ baseURL: `${E2E_WEB}`, ...opts });
+  await context.addCookies([{ name: "octopus_app_token", value: TOKEN, url: `${E2E_WEB}/apps` }]);
   const page = await context.newPage();
   await page.goto(`/apps/${appId}/index.html${hash}`);
   return { context, page };

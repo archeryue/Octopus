@@ -1,7 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api/sessions";
+const API = `${E2E_SERVER}/api/sessions`;
 
 /** Click the new-session "+" on the default "Octo" agent's row. The button is
  * per-agent now, and specs share one in-memory backend DB, so a bare
@@ -131,7 +132,7 @@ test.describe("Session Management", () => {
     // The "To Delete" entry leaves the list, and nothing takes its place…
     await expect(target).toHaveCount(0);
     // …but it was put away, not destroyed: the history is still there.
-    const all = await request.get("http://localhost:8765/api/sessions", {
+    const all = await request.get(`${E2E_SERVER}/api/sessions`, {
       headers: { Authorization: "Bearer changeme" },
       params: { include_archived: "true" },
     });

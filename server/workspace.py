@@ -46,6 +46,9 @@ class UserPaths:
     attachments: Path
     large_prompts: Path
     codex_home: Path
+    # One home per Antigravity sign-in (`<id>/.gemini/`), as `codex_home` is
+    # one CODEX_HOME per Codex sign-in.
+    antigravity_home: Path
     # A full-copy /fork's private copy of its working directory
     # (session-fork.md): one account's files, so under that account.
     forks: Path
@@ -61,6 +64,7 @@ class UserPaths:
             self.attachments,
             self.large_prompts,
             self.codex_home,
+            self.antigravity_home,
             self.forks,
             self.history.parent,
         ):
@@ -92,6 +96,7 @@ def paths_for(user_id: str | None) -> UserPaths:
             attachments=_expand(settings.attachments_dir),
             large_prompts=_expand(settings.large_prompts_dir),
             codex_home=_expand(settings.codex_home_dir),
+            antigravity_home=_expand(settings.antigravity_home_dir),
             forks=_expand(settings.fork_dir),
             history=_expand(settings.history_db_path),
         )
@@ -103,6 +108,7 @@ def paths_for(user_id: str | None) -> UserPaths:
         attachments=root / "attachments",
         large_prompts=root / "large-prompts",
         codex_home=root / "codex",
+        antigravity_home=root / "antigravity",
         forks=root / "forks",
         history=root / "history.db",
     )

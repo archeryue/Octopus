@@ -101,14 +101,40 @@ async def npm_latest(package: str) -> str | None:
         return None
 
 
+async def manifest_latest(url: str) -> str | None:
+    """The `version` of a release manifest — what a self-updating CLI that is
+    not on npm (agy) publishes as its current build."""
+    try:
+        async with httpx.AsyncClient(timeout=REGISTRY_TIMEOUT) as client:
+            res = await client.get(url)
+        if res.status_code != 200:
+            logger.info("release manifest answered %s: %s", res.status_code, url)
+            return None
+        version = res.json().get("version")
+        return version if isinstance(version, str) and parse_version(version) == version else None
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.info("release manifest unreachable (%s): %s", url, exc)
+        return None
+
+
+async def latest_release(source: str) -> str | None:
+    """The current release named by a profile's source: a manifest URL, or an
+    npm package name."""
+    if source.startswith("https://"):
+        return await manifest_latest(source)
+    return await npm_latest(source)
+
+
 LatestLookup = Callable[[str], Awaitable[str | None]]
 
 
-async def _installed_version(binary: str) -> tuple[str | None, str | None, str | None]:
+async def _installed_version(
+    binary: str, env: dict[str, str] | None = None
+) -> tuple[str | None, str | None, str | None]:
     """`(path, version, detail)` for `binary --version`, run through the runtime
     under no tenant — it is a fact about the host, not anybody's work."""
     try:
-        argv, kwargs = prepare_spawn([binary, "--version"], {"env": {}})
+        argv, kwargs = prepare_spawn([binary, "--version"], {"env": dict(env or {})})
     except FileNotFoundError:
         return None, None, f"{binary} is not installed on this host"
     path = argv[0]
@@ -134,13 +160,14 @@ async def _installed_version(binary: str) -> tuple[str | None, str | None, str |
     return path, version, None
 
 
-async def check(backend: str, latest_lookup: LatestLookup = npm_latest) -> CliHealth:
+async def check(backend: str, latest_lookup: LatestLookup = latest_release) -> CliHealth:
     """One harness's CLI, checked now."""
     profile = get_harness(backend).profile
-    path, version, detail = await _installed_version(profile.binary)
+    path, version, detail = await _installed_version(profile.binary, profile.cli_env)
     latest = None
-    if version is not None and profile.npm_package:
-        latest = await latest_lookup(profile.npm_package)
+    source = profile.npm_package or profile.release_manifest
+    if version is not None and source:
+        latest = await latest_lookup(source)
     status: HealthStatus
     if path is None:
         status = "missing"
@@ -169,7 +196,7 @@ class CliHealthMonitor:
     of it — so the log says when a CLI went missing rather than repeating it
     every interval."""
 
-    def __init__(self, latest_lookup: LatestLookup = npm_latest) -> None:
+    def __init__(self, latest_lookup: LatestLookup = latest_release) -> None:
         self._latest_lookup = latest_lookup
         self._results: dict[str, CliHealth] = {}
         self._task: asyncio.Task[None] | None = None

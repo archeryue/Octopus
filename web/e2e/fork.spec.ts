@@ -1,4 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 // Pure-UI e2e for session tree-rewind / fork (session-rewind.md §6).
 // No real LLM turn: we import a parent session, drive the per-message "Fork
@@ -8,7 +9,7 @@ import { test, expect, type Page, type APIRequestContext } from "@playwright/tes
 // sidebar as a plain top-level session (no nesting, no "@msg" badge).
 
 const TOKEN = "changeme";
-const API = "http://localhost:8765/api";
+const API = `${E2E_SERVER}/api`;
 const OWNED = new Set(["Fork E2E Parent"]);
 
 test.afterAll(async ({ request }) => {

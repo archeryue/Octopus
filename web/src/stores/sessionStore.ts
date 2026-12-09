@@ -16,6 +16,7 @@ import type {
 import type { ViewerSource } from "../lib/viewerSource";
 import type { AppCardRecord } from "../lib/appCard";
 import type { ArtifactRead } from "../api";
+import type { BackendSignIn } from "../lib/backends";
 
 // Re-export contract types under the names the rest of the frontend
 // already uses. Source of truth is `web/src/api/contracts.ts`, regenerated
@@ -231,10 +232,22 @@ interface SessionStore {
   showChat: () => void;
 
   // Which AI backends this host can run (GET /api/backends). 'claude-code'
-  // is always present; 'codex' only when the binary resolves. Drives the
+  // is always present; any other only when its CLI resolves. Drives the
   // backend selector in the session-create form (codex-backend.md §6).
   availableBackends: string[];
   setAvailableBackends: (b: string[]) => void;
+  // Every backend this server knows, in display order, what each is called
+  // and how it signs in — all from the same `GET /api/backends`, so a backend
+  // added to the harness needs no change here to be named, picked or signed
+  // in to (antigravity-backend.md §6).
+  registeredBackends: string[];
+  backendDisplay: Record<string, string>;
+  backendSignIn: Record<string, BackendSignIn | null>;
+  setBackendInfo: (info: {
+    registered?: string[];
+    display?: Record<string, string>;
+    login?: Record<string, BackendSignIn | null>;
+  }) => void;
   // Model shortlist per backend, from the same `GET /api/backends`. Feeds
   // `/model`'s picker; empty for a backend whose accepted names this build
   // does not claim to know (see RuntimeProfile.models).
@@ -562,6 +575,15 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   availableBackends: ["claude-code"],
   setAvailableBackends: (availableBackends) => set({ availableBackends }),
+  registeredBackends: ["claude-code"],
+  backendDisplay: {},
+  backendSignIn: {},
+  setBackendInfo: ({ registered, display, login }) =>
+    set((s) => ({
+      registeredBackends: registered ?? s.registeredBackends,
+      backendDisplay: display ?? s.backendDisplay,
+      backendSignIn: login ?? s.backendSignIn,
+    })),
   backendModels: {},
   setBackendModels: (backendModels) => set({ backendModels }),
 

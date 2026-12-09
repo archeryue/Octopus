@@ -45,6 +45,13 @@ def all_profiles() -> list[RuntimeProfile]:
     return [h.profile for h in _REGISTRY.values()]
 
 
+def backend_display_name(backend: str | None) -> str:
+    """What the person reads for a backend kind; the kind itself for one this
+    build does not know (a row written by a newer one)."""
+    harness = _REGISTRY.get(backend or DEFAULT_BACKEND)
+    return harness.profile.display_name if harness else str(backend)
+
+
 def available_backends() -> list[str]:
     """Registered kinds whose CLI resolves on this host."""
     return [b for b, h in _REGISTRY.items() if h.is_available()]

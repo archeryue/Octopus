@@ -6,7 +6,9 @@ event queue, and graceful shutdown — exactly the machinery that used to
 live in `SubprocessJsonlBackend`. The two things that differ per harness
 come from the `RuntimeProfile` it's constructed with: how to build argv
 (`profile.build_turn_argv`) and how to normalize a stdout line
-(`profile.new_event_parser()`), plus whether to close stdin after spawn.
+(`profile.new_event_parser()`), plus what stdin is for (`StdinMode`) — and,
+for an Agent Client Protocol agent, the JSON-RPC conversation that replaces a
+prompt in argv or on stdin (`acp.py`, antigravity-backend.md §2).
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from ..runtime import (
     terminate_process_group,
 )
 from ..runtime import StdinMode as RuntimeStdin
-from . import assembly, octo_call
+from . import acp, assembly, octo_call
 from .events import HarnessCredential, HarnessEvent
 from .octo_guide import render_octo_guide
 from .profile import OneShotContext, RuntimeProfile, StdinMode, TurnContext
@@ -54,6 +56,10 @@ _STREAM_END = object()
 # anything short of pathological emit cleanly; pipe backpressure keeps
 # memory bounded.
 _STDOUT_LINE_LIMIT_BYTES = 4 * 1024 * 1024
+
+# How long an interrupted ACP turn may take to settle after `session/cancel`
+# before the process is stopped regardless.
+_ACP_CANCEL_GRACE_S = 3.0
 
 
 def _fallback_path_dirs() -> list[str]:
@@ -296,6 +302,21 @@ class HarnessRun:
         # successfully" path used to look like from the UI: a card that never
         # finished and an answer that never arrived.
         self._idle_handler: Callable[[HarnessEvent], Awaitable[None]] | None = None
+        # ACP state (StdinMode.ACP only). The connection lives as long as the
+        # process; the session id is the agent's, opened once per process
+        # (`session/new` or `session/load`); `_acp_prompts` counts the
+        # `session/prompt` requests of the current turn still unanswered —
+        # a steer is another one, and the turn ends when the last settles.
+        self._acp: acp.AcpConnection | None = None
+        self._acp_spec: acp.AcpTurnSpec | None = None
+        self._acp_session: str | None = None
+        self._acp_ready = asyncio.Event()
+        self._acp_opening_failed = False
+        self._acp_replaying = False
+        self._acp_prompts = 0
+        self._acp_last: dict[str, Any] | None = None
+        self._acp_error: acp.AcpError | None = None
+        self._acp_tasks: set[asyncio.Task[Any]] = set()
 
     @property
     def profile(self) -> RuntimeProfile:
@@ -406,6 +427,13 @@ class HarnessRun:
             self._read_stderr(), name=f"{self._profile.backend}-stderr"
         )
 
+        if self._profile.stdin_mode is StdinMode.ACP:
+            assert self._profile.acp is not None
+            self._acp = acp.AcpConnection(self._write_stdin)
+            self._acp_spec = self._profile.acp.turn(ctx)
+            self._acp_track(self._acp_open(prompt, resume_id))
+            return
+
         # CLOSE_AFTER_SPAWN: the prompt is in argv and the CLI must not wait
         # on stdin. Codex reads stdin even with a positional prompt and blocks
         # forever waiting on EOF, so the close is what lets the turn proceed.
@@ -436,6 +464,9 @@ class HarnessRun:
         stdin the prompt simply hasn't been delivered, and pretending otherwise
         would hang the turn waiting for a reply to a question never asked.
         """
+        if self._profile.stdin_mode is StdinMode.ACP:
+            await self._acp_send_prompt(text)
+            return frame_uuid or str(uuid_module.uuid4())
         if self._profile.stdin_mode is not StdinMode.STREAM_JSON:
             raise RuntimeError(
                 f"{self._profile.backend} does not take input on stdin"
@@ -513,10 +544,10 @@ class HarnessRun:
     def reusable(self) -> bool:
         """Whether this backend can serve more than one turn per process.
 
-        Only `STREAM_JSON` can: a backend whose prompt lives in argv is, by
-        construction, one process per turn.
+        `STREAM_JSON` and `ACP` can: a backend whose prompt lives in argv is,
+        by construction, one process per turn.
         """
-        return self._profile.stdin_mode is StdinMode.STREAM_JSON
+        return self._profile.stdin_mode.holds_process
 
     async def send_turn(self, prompt: str) -> None:
         """Run another turn on the process already up.
@@ -536,6 +567,11 @@ class HarnessRun:
         # turn would duplicate messages.
         self._event_queue = asyncio.Queue()
         self._stream_closed = False
+        if self._profile.stdin_mode is StdinMode.ACP:
+            self._acp_last = None
+            self._acp_error = None
+            await self._acp_send_prompt(prompt)
+            return
         self._initial_uuid = await self.send_user_frame(prompt)
 
     async def stream(self) -> AsyncIterator[HarnessEvent]:
@@ -551,6 +587,11 @@ class HarnessRun:
         proc = self._process
         if proc is None:
             return
+
+        if self._acp is not None:
+            self._acp.close("the agent was stopped")
+        for pending in list(self._acp_tasks):
+            await drain_cancelled(pending, "acp request")
 
         # Closing stdin lets the CLI exit gracefully (flush its result first).
         if proc.stdin and not proc.stdin.is_closing():
@@ -598,7 +639,25 @@ class HarnessRun:
     async def interrupt(self) -> None:
         """Best-effort cancel of the in-flight turn. stop() does
         stdin-close → SIGTERM → SIGKILL escalation, which is sufficient;
-        MCP-server children die with their parent."""
+        MCP-server children die with their parent.
+
+        An ACP agent is asked first (`session/cancel`) and given a moment to
+        settle: it then records the turn as cancelled in its own history, so
+        the next `session/load` resumes a conversation that says so, instead
+        of one cut off mid-tool-call."""
+        if (
+            self._acp is not None
+            and self._acp_session is not None
+            and self._acp_prompts > 0
+            and self.is_alive()
+        ):
+            try:
+                await self._acp.notify("session/cancel", {"sessionId": self._acp_session})
+                async with asyncio.timeout(_ACP_CANCEL_GRACE_S):
+                    while self._acp_prompts > 0 and self.is_alive():
+                        await asyncio.sleep(0.05)
+            except (TimeoutError, RuntimeError, OSError) as e:
+                logger.info("acp cancel did not settle the turn: %s", e)
         await self.stop()
 
     # ------------------------------------------------------------------ helpers
@@ -641,6 +700,12 @@ class HarnessRun:
         obj = parse_json_line(line)
         if obj is None:
             return
+        if self._acp is not None:
+            await self._handle_acp_inbound(obj)
+            return
+        await self._handle_obj(obj)
+
+    async def _handle_obj(self, obj: dict[str, Any]) -> None:
         out = self._parser.parse(obj)
         for event in out.events:
             event.paths_written = self._profile.written_paths(event)
@@ -674,6 +739,8 @@ class HarnessRun:
         except Exception:
             logger.exception("stdout reader crashed")
         finally:
+            if self._acp is not None:
+                await self._acp_channel_closed()
             if not self._stream_closed:
                 self._stream_closed = True
                 try:
@@ -693,3 +760,280 @@ class HarnessRun:
             raise
         except Exception:
             logger.exception("stderr reader crashed")
+
+    # ------------------------------------------------------------------ ACP
+
+    async def _write_stdin(self, data: bytes) -> None:
+        proc = self._process
+        if proc is None or proc.stdin is None or proc.stdin.is_closing():
+            raise RuntimeError("CLI stdin is not open")
+        proc.stdin.write(data)
+        await proc.stdin.drain()
+
+    def _acp_track(self, coro: Awaitable[Any]) -> None:
+        task = asyncio.ensure_future(coro)
+        self._acp_tasks.add(task)
+        task.add_done_callback(self._acp_tasks.discard)
+
+    async def _acp_open(self, prompt: str, resume_id: str | None) -> None:
+        """Open the agent's session and send the turn's prompt.
+
+        `session/load` replays the whole conversation as updates before it
+        answers (antigravity-backend.md §1); those are history the transcript
+        already has, so they are not this turn's events and are dropped.
+        """
+        assert self._acp is not None and self._acp_spec is not None
+        spec = self._acp_spec
+        try:
+            await self._acp.request(
+                "initialize",
+                {
+                    "protocolVersion": acp.PROTOCOL_VERSION,
+                    "clientCapabilities": acp.CLIENT_CAPABILITIES,
+                },
+            )
+            if resume_id:
+                self._acp_replaying = True
+                try:
+                    opened = await self._acp.request(
+                        "session/load", {"sessionId": resume_id, **spec.session_params}
+                    )
+                finally:
+                    self._acp_replaying = False
+                session_id = resume_id
+            else:
+                opened = await self._acp.request("session/new", spec.session_params)
+                session_id = str((opened or {}).get("sessionId") or "")
+                if not session_id:
+                    raise acp.AcpError("session/new", 0, "the agent opened no session")
+            self._acp_session = session_id
+            await self._handle_obj(acp.session_opened(session_id, opened))
+            if spec.model and spec.model != acp.current_model(opened):
+                await self._acp.request(
+                    "session/set_model", {"sessionId": session_id, "modelId": spec.model}
+                )
+        except acp.AcpError as e:
+            self._acp_opening_failed = True
+            self._acp_ready.set()
+            await self._acp_fail(e)
+            return
+        self._acp_ready.set()
+        try:
+            await self._acp_send_prompt(prompt)
+        except (acp.AcpError, RuntimeError, OSError) as e:
+            await self._acp_fail(
+                e if isinstance(e, acp.AcpError)
+                else acp.AcpError("session/prompt", acp.CONNECTION_CLOSED, str(e))
+            )
+
+    async def _acp_send_prompt(self, text: str) -> None:
+        """Send one `session/prompt` and settle the turn when it is the last.
+
+        Returns once the request is written — what `send_user_frame` promises
+        a steer — and waits for the answer in the background. Sent while a
+        prompt is still running, the agent folds it into that turn: the
+        earlier request answers at once and this one carries the turn on
+        (antigravity-backend.md §1), which is why the turn ends on the last
+        answer, not the first.
+        """
+        assert self._acp is not None
+        if self._stream_closed and self._acp_prompts == 0:
+            # The turn already ended: a frame now would start a new one that
+            # nobody is reading. The caller queues it instead.
+            raise RuntimeError("the turn has ended")
+        # A steer can arrive while the session is still opening. `_acp_ready`
+        # is set when it opens *or* fails to, so it never waits on nothing.
+        await self._acp_ready.wait()
+        session_id = self._acp_session
+        if session_id is None or self._acp_opening_failed:
+            raise RuntimeError("the agent's session did not open")
+        self._acp_prompts += 1
+        try:
+            pending = await self._acp.start_request(
+                "session/prompt",
+                {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+            )
+        except BaseException:
+            self._acp_prompts -= 1
+            raise
+        self._acp_track(self._acp_await_prompt(pending))
+
+    async def _acp_await_prompt(self, pending: asyncio.Future[Any]) -> None:
+        try:
+            self._acp_last = await pending
+        except acp.AcpError as e:
+            self._acp_error = e
+        finally:
+            self._acp_prompts -= 1
+        if self._acp_prompts > 0:
+            return
+        if self._acp_error is not None:
+            await self._acp_fail(self._acp_error)
+        else:
+            await self._handle_obj(acp.turn_end(self._acp_session or "", self._acp_last))
+
+    async def _acp_fail(self, error: acp.AcpError) -> None:
+        if self._stream_closed:
+            return
+        await self._handle_obj(acp.turn_failed(self._acp_session, error))
+
+    async def _handle_acp_inbound(self, obj: dict[str, Any]) -> None:
+        assert self._acp is not None
+        kind = acp.classify(obj)
+        if kind == "response":
+            if not self._acp.resolve(obj):
+                logger.debug("acp: response to nothing outstanding: %s", str(obj)[:200])
+        elif kind == "request":
+            # Answered off the reader: an answer is a write, and the reader
+            # must keep reading while it happens.
+            self._acp_track(self._acp_answer(obj))
+        elif kind == "notification":
+            if self._acp_replaying and obj.get("method") == "session/update":
+                return
+            await self._handle_obj(obj)
+        else:
+            logger.warning("acp: not JSON-RPC: %s", str(obj)[:200])
+
+    async def _acp_answer(self, request: dict[str, Any]) -> None:
+        """Answer one of the agent's own requests.
+
+        Only permission is ours to give, and it is given by the agent's tool
+        policy (antigravity-backend.md §4). Octopus offered no files and no
+        terminal (`acp.CLIENT_CAPABILITIES`), so anything else is refused as
+        unknown rather than answered with something made up.
+        """
+        assert self._acp is not None and self._acp_spec is not None
+        method = request.get("method")
+        params = request.get("params") or {}
+        try:
+            if method == "session/request_permission" and self._profile.acp is not None:
+                tool_call = params.get("toolCall") or {}
+                name, argument = self._profile.acp.tool_identity(tool_call)
+                allowed = self._acp_spec.policy.permits(name, argument)
+                if not allowed:
+                    logger.info(
+                        "%s: %s denied by the agent's tool policy",
+                        self._profile.backend, name,
+                    )
+                await self._acp.respond(
+                    request.get("id"),
+                    result=acp.permission_answer(params.get("options") or [], allowed),
+                )
+            else:
+                await self._acp.respond(
+                    request.get("id"),
+                    error=(acp.METHOD_NOT_FOUND, f"the client does not offer {method}"),
+                )
+        except (RuntimeError, OSError) as e:
+            logger.info("acp: could not answer %s: %s", method, e)
+
+    async def _acp_channel_closed(self) -> None:
+        """The agent's stdout closed. Whatever it still owed is failed now,
+        so a turn in flight ends with an error that says so — not a stream
+        that simply stops."""
+        assert self._acp is not None
+        owed = self._acp_prompts > 0 or not self._acp_ready.is_set()
+        self._acp.close("the agent exited")
+        if not self._acp_ready.is_set():
+            self._acp_opening_failed = True
+            self._acp_ready.set()
+        if owed and not self._stream_closed:
+            tail = " | ".join(self._stderr_lines[-3:])
+            await self._acp_fail(
+                acp.AcpError(
+                    "session/prompt",
+                    acp.CONNECTION_CLOSED,
+                    "the agent exited" + (f": {tail}" if tail else ""),
+                )
+            )
+
+
+async def acp_exchange(
+    tenant: TenantId,
+    argv: list[str],
+    kwargs: dict[str, Any],
+    body: Callable[[acp.AcpConnection], Awaitable[Any]],
+    *,
+    timeout: float,
+) -> Any:
+    """A short ACP conversation outside any turn — what a native fork is
+    (`session/load` then `session/fork`). `body` gets the connection and its
+    result is returned; the process is stopped afterwards whatever happened.
+
+    Nothing of a model runs here, so nothing may be granted: a permission
+    request is refused, and anything else the agent asks is unknown.
+    """
+    argv, kwargs = prepare_spawn(argv, kwargs)
+    await ensure_cwd(tenant, kwargs)
+    proc = await get_runtime().exec(
+        spawn_spec(tenant, argv, kwargs, stdin="pipe", line_limit=_STDOUT_LINE_LIMIT_BYTES)
+    )
+    stderr_tail: list[str] = []
+
+    async def write(data: bytes) -> None:
+        if proc.stdin is None or proc.stdin.is_closing():
+            raise RuntimeError("the agent's stdin is closed")
+        proc.stdin.write(data)
+        await proc.stdin.drain()
+
+    conn = acp.AcpConnection(write)
+
+    async def read_stdout() -> None:
+        assert proc.stdout is not None
+        try:
+            async for raw in proc.stdout:
+                line = raw.decode(errors="replace").strip()
+                obj = parse_json_line(line) if line else None
+                if obj is None:
+                    continue
+                kind = acp.classify(obj)
+                if kind == "response":
+                    conn.resolve(obj)
+                elif kind == "request":
+                    params = obj.get("params") or {}
+                    if obj.get("method") == "session/request_permission":
+                        await conn.respond(
+                            obj.get("id"),
+                            result=acp.permission_answer(params.get("options") or [], False),
+                        )
+                    else:
+                        await conn.respond(
+                            obj.get("id"),
+                            error=(acp.METHOD_NOT_FOUND, f"the client does not offer {obj.get('method')}"),
+                        )
+        finally:
+            conn.close("the agent exited" + (f": {' | '.join(stderr_tail[-3:])}" if stderr_tail else ""))
+
+    async def read_stderr() -> None:
+        if proc.stderr is None:
+            return
+        async for raw in proc.stderr:
+            line = raw.decode(errors="replace").rstrip()
+            if line:
+                stderr_tail.append(line)
+                del stderr_tail[:-20]
+
+    readers = [
+        asyncio.create_task(read_stdout(), name="acp-exchange-stdout"),
+        asyncio.create_task(read_stderr(), name="acp-exchange-stderr"),
+    ]
+    try:
+        async with asyncio.timeout(timeout):
+            return await body(conn)
+    finally:
+        if proc.stdin is not None and not proc.stdin.is_closing():
+            try:
+                proc.stdin.close()
+            except (OSError, RuntimeError, ValueError) as e:
+                logger.debug("closing the agent's stdin failed: %s", e)
+        try:
+            # agy exits on stdin EOF in well under a second (probe 6).
+            await asyncio.wait_for(proc.wait(), timeout=3.0)
+        except TimeoutError:
+            _terminate_process_group(proc, signal.SIGKILL)
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=3.0)
+            except TimeoutError:
+                logger.warning("acp exchange: the agent did not exit after SIGKILL")
+        for task in readers:
+            await drain_cancelled(task, "acp exchange reader")

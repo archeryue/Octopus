@@ -1,8 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
-const AGENTS_API = "http://localhost:8765/api/agents";
-const SESSIONS_API = "http://localhost:8765/api/sessions";
+const AGENTS_API = `${E2E_SERVER}/api/agents`;
+const SESSIONS_API = `${E2E_SERVER}/api/sessions`;
 
 // Agent names this spec creates — cleaned up in afterAll so reruns against
 // the same in-memory server don't accumulate (and unique-name create works).

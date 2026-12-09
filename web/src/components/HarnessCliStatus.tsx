@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { IconRefresh } from "@tabler/icons-react";
+import { backendLabel } from "../lib/backends";
 import { useSessionStore } from "../stores/sessionStore";
 
 /** One harness CLI's last check (harness-errors.md §5) — `/api/backends` →
@@ -13,11 +14,6 @@ export interface CliHealth {
   detail: string | null;
   checked_at: string;
 }
-
-const DISPLAY: Record<string, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-};
 
 const PILL: Record<CliHealth["status"], { cls: string; label: string }> = {
   ok: { cls: "pill-success", label: "Installed" },
@@ -37,6 +33,7 @@ export function HarnessCliStatus() {
   // or the one person on an install that has no accounts yet.
   const canRecheck = !!identity && (identity.is_admin || identity.user_id === null);
   const [health, setHealth] = useState<Record<string, CliHealth> | null>(null);
+  const display = useSessionStore((s) => s.backendDisplay);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +42,11 @@ export function HarnessCliStatus() {
       const res = await fetch(`${window.location.origin}/api/backends`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) setHealth(((await res.json()).health ?? {}) as Record<string, CliHealth>);
+      if (res.ok) {
+        const body = await res.json();
+        setHealth((body.health ?? {}) as Record<string, CliHealth>);
+        useSessionStore.getState().setBackendInfo(body);
+      }
     } catch {
       // The page still works without it; the section says "not checked yet".
     }
@@ -114,7 +115,7 @@ export function HarnessCliStatus() {
               >
                 <div className="flex items-center gap-3">
                   <span className="text-[14px] font-semibold text-gray-950">
-                    {DISPLAY[h.backend] ?? h.backend}
+                    {backendLabel(display, h.backend)}
                   </span>
                   <span className="font-mono text-[12px] text-gray-800">
                     {h.version ?? "—"}
