@@ -30,6 +30,7 @@ import {
 } from "../lib/composerHistory";
 import { OctopusLogo } from "./OctopusLogo";
 import { CredentialPicker } from "./CredentialPicker";
+import { EngineBanner } from "./EngineBanner";
 import { PageHeader } from "./PageHeader";
 import { QuestionPrompt, type AnswerPayload } from "./QuestionPrompt";
 import { ToolApproval } from "./ToolApproval";
@@ -1560,6 +1561,7 @@ export function ChatView({
       onDrop={isArchived ? undefined : handleDrop}
     >
       {header}
+      {activeSession && <EngineBanner session={activeSession} agent={activeAgent} />}
       {forkBanner}
       {delegationBanner}
 

@@ -70,6 +70,31 @@ afterEach(() => {
 });
 
 describe("AgentFormPage", () => {
+  it("says, before saving, that existing conversations stay on the old engine", () => {
+    // harness-errors.md §4.1: Vera moved to Antigravity and her Codex
+    // conversation looked moved too. The form now says what stays.
+    const vera = agent({ id: "vera", name: "Vera", backend: "codex", is_system: false });
+    mount("vera", [vera]);
+    const conv = (id: string, backend: string, agent_id = "vera") =>
+      ({ id, name: id, agent_id, backend, status: "idle" }) as SessionInfo;
+    act(() => {
+      useSessionStore.setState({
+        registeredBackends: ["claude-code", "codex", "antigravity"],
+        backendDisplay: { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity" },
+        sessions: [conv("a", "codex"), conv("b", "codex"), conv("c", "claude-code"), conv("d", "codex", "other")],
+      });
+    });
+    expect(document.querySelector(".agent-engine-change-note")).toBeNull();
+
+    fireEvent.click(document.querySelector(".btn-agent-backend-antigravity")!);
+    const note = document.querySelector(".agent-engine-change-note")!;
+    expect(note).toHaveTextContent("Its 2 existing conversations stay on Codex");
+    expect(note).toHaveTextContent("New conversations with Vera use Antigravity");
+
+    fireEvent.click(document.querySelector(".btn-agent-backend-codex")!);
+    expect(document.querySelector(".agent-engine-change-note")).toBeNull();
+  });
+
   it("POSTs a new agent and returns to chat", async () => {
     fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
       init?.method === "POST"

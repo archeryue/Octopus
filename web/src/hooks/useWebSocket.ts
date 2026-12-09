@@ -483,6 +483,19 @@ export function handleWsMessage(data: Record<string, unknown>) {
       );
       break;
     }
+    case "session_credential_changed": {
+      // Its agent moved to another backend and the session kept the
+      // credential it was running on (harness-errors.md §4.1): the header's
+      // credential chip names it from now on.
+      const id = data.session_id as string;
+      const credential_id = (data.credential_id as string | null) ?? null;
+      const store = getState();
+      if (!store.sessions.some((s) => s.id === id && s.credential_id !== credential_id)) break;
+      store.setSessions(
+        store.sessions.map((s) => (s.id === id ? { ...s, credential_id } : s))
+      );
+      break;
+    }
     case "session_forked": {
       // A /fork duplicate was created (session-fork.md). The parent is
       // untouched, so we only ADD the new session to the list. The initiating

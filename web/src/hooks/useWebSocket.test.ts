@@ -337,6 +337,28 @@ describe("session_renamed (ledger-and-agentboard.md §3.1)", () => {
   });
 });
 
+describe("session_credential_changed (harness-errors.md §4.1)", () => {
+  const row = (id: string, credential_id: string | null) =>
+    ({ id, name: id, agent_id: "ag1", status: "idle", credential_id }) as never;
+
+  it("names the credential the session kept when its agent changed backend", () => {
+    useSessionStore.setState({ sessions: [row("s1", null), row("s2", null)] });
+    handleWsMessage({ type: "session_credential_changed", session_id: "s1", credential_id: "cx" });
+    expect(useSessionStore.getState().sessions.map((s) => s.credential_id)).toEqual([
+      "cx",
+      null,
+    ]);
+  });
+
+  it("leaves the list as it is when nothing changes", () => {
+    const before = [row("s1", "cx")];
+    useSessionStore.setState({ sessions: before });
+    handleWsMessage({ type: "session_credential_changed", session_id: "s1", credential_id: "cx" });
+    handleWsMessage({ type: "session_credential_changed", session_id: "nope", credential_id: "cx" });
+    expect(useSessionStore.getState().sessions).toBe(before);
+  });
+});
+
 describe("question_withdrawn", () => {
   beforeEach(() => {
     useSessionStore.setState({ messages: {}, pendingQuestions: {} });

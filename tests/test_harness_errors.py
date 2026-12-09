@@ -313,6 +313,43 @@ async def test_the_auth_prompt_carries_the_providers_words(manager, monkeypatch)
     assert (await manager.db.get_credential(cid, user_id=None))["needs_reconnect"] is True
 
 
+_CODEX_401 = (
+    "unexpected status 401 Unauthorized: Missing bearer or basic authentication "
+    "in header, url: https://api.openai.com/v1/responses"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_left_on_its_old_backend_says_so(manager, monkeypatch):  # noqa: F811
+    """harness-errors.md §4.1, the incident: Vera moved to Antigravity, her
+    Codex conversation ran Codex on no credential, and was told its sign-in
+    "has expired". It never had one; its agent had moved on."""
+    agent = await manager.db.get_system_agent(user_id=None)
+    assert (agent.get("backend") or "claude-code") != "codex"
+    session = await _session(manager, backend="codex")
+    _script(monkeypatch, manager, [_Attempt([
+        HarnessEvent(type="result", is_error=True, content=_CODEX_401),
+    ])])
+    events = await _run(manager, session)
+    [auth] = [e for e in events if e.get("code") == "auth_expired"]
+    assert "This conversation runs on Codex" in auth["message"]
+    assert f"{agent['name']} now uses Claude Code" in auth["message"]
+    assert "header" in auth["message"] and "new conversation" in auth["message"]
+    assert "expired" not in auth["message"].split("What it said")[0]
+
+
+@pytest.mark.asyncio
+async def test_no_credential_anywhere_says_where_to_set_one(manager, monkeypatch):  # noqa: F811
+    session = await _session(manager, backend="claude-code")
+    _script(monkeypatch, manager, [_Attempt([
+        HarnessEvent(type="result", is_error=True, content="Invalid API key · Please run /login"),
+    ])])
+    events = await _run(manager, session)
+    [auth] = [e for e in events if e.get("code") == "auth_expired"]
+    assert "No Claude Code credential is set on this conversation or its agent" in auth["message"]
+    assert "Harness" in auth["message"]
+
+
 # ------------------------------------------------------------- the harnesses
 
 

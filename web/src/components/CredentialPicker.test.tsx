@@ -153,4 +153,32 @@ describe("CredentialPicker", () => {
     openMenu();
     expect(screen.getByText(/No claude-code credentials/)).toBeTruthy();
   });
+
+  it("names the engine the conversation runs on", () => {
+    useSessionStore.setState({ backendDisplay: { "claude-code": "Claude Code", codex: "Codex" } });
+    mount(session({ backend: "codex" }), []);
+    expect(screen.getByLabelText(/Change this session/).querySelector(".credential-chip-engine"))
+      .toHaveTextContent("Codex");
+  });
+
+  it("does not lend a conversation the credential of an agent that moved engine", () => {
+    // harness-errors.md §4.1, the incident: Vera moved to Antigravity with a
+    // Google sign-in; her Codex conversation stayed on Codex, on no credential.
+    // The chip showed the Google sign-in, so it looked like Antigravity.
+    useSessionStore.setState({
+      backendDisplay: { codex: "Codex", antigravity: "Antigravity" },
+    });
+    mount(
+      session({ backend: "codex" }),
+      [credential({ id: "g1", label: "Google", backend: "antigravity" })],
+      [agent({ name: "Vera", backend: "antigravity", credential_id: "g1" } as Partial<Agent>)]
+    );
+    const chip = screen.getByLabelText(/Change this session/);
+    expect(chip).toHaveTextContent("Codex");
+    expect(chip).toHaveTextContent("host default");
+    expect(chip).not.toHaveTextContent("Google");
+    openMenu();
+    expect(screen.getByText("Host default sign-in")).toBeTruthy();
+    expect(screen.queryByText(/Agent's credential/)).toBeNull();
+  });
 });

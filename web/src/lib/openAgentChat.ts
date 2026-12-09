@@ -12,7 +12,7 @@ const API = window.location.origin;
  * temporary place in the sidebar (sidebar-pins.md §5).
  */
 export async function openAgentChat(agentId: string): Promise<void> {
-  const { sessions, token } = useSessionStore.getState();
+  const { sessions } = useSessionStore.getState();
   const latest = sessions
     .filter(
       (s) =>
@@ -23,6 +23,13 @@ export async function openAgentChat(agentId: string): Promise<void> {
     await selectSession(latest.id, agentId);
     return;
   }
+  await startAgentChat(agentId);
+}
+
+/** A new conversation with the agent, opened — on the agent's engine and
+ * credential as they are now. */
+export async function startAgentChat(agentId: string): Promise<void> {
+  const { token } = useSessionStore.getState();
   const res = await fetch(`${API}/api/agents/${agentId}/sessions`, {
     method: "POST",
     headers: {

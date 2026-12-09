@@ -1138,6 +1138,58 @@ test.describe("Session credential picker", () => {
     await page.locator(".credential-option-inherit").click();
     await expect(chip).toContainText("host default");
   });
+
+  test("a conversation left on another engine than its agent says so", async ({
+    page,
+    request,
+  }) => {
+    // harness-errors.md §4.1: an agent moved engine, its older conversation
+    // stayed where it was, and the page made it look moved. The header names
+    // the conversation's own engine, the notice says the agent has moved on,
+    // and offers the new conversation that is on the agent's engine.
+    const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+    const agents = (await (await request.get(`${API}/agents`, { headers })).json()) as {
+      id: string;
+      name: string;
+      backend: string;
+    }[];
+    const octo = agents.find((a) => a.name === "Octo")!;
+    expect(octo.backend).toBe("claude-code");
+    const made = await request.post(`${API}/sessions`, {
+      headers,
+      data: { name: "Left On Codex", agent_id: octo.id, backend: "codex", working_dir: "/tmp" },
+    });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    const left = await made.json();
+    let fresh: string | null = null;
+
+    try {
+      await login(page);
+      await page.locator(".session-item .session-name", { hasText: "Left On Codex" }).click();
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText("Left On Codex");
+      await expect(page.locator(".credential-chip .credential-chip-engine")).toHaveText("Codex");
+      const banner = page.getByTestId("engine-banner");
+      await expect(banner).toContainText("This conversation runs on Codex");
+      await expect(banner).toContainText("Octo now uses Claude Code");
+
+      const created = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" && r.url().endsWith(`/api/agents/${octo.id}/sessions`)
+      );
+      await banner.locator(".btn-engine-new-chat").click();
+      const started = await (await created).json();
+      fresh = started.id as string;
+      expect(started.backend).toBe("claude-code");
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText(started.name);
+      await expect(page.getByTestId("engine-banner")).toHaveCount(0);
+      await expect(page.locator(".credential-chip .credential-chip-engine")).toHaveText(
+        "Claude Code"
+      );
+    } finally {
+      await request.delete(`${API}/sessions/${left.id}`, { headers });
+      if (fresh) await request.delete(`${API}/sessions/${fresh}`, { headers });
+    }
+  });
 });
 
 test.describe("AskUserQuestion rendering @llm", () => {

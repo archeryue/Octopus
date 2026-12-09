@@ -139,11 +139,7 @@ class OutcomesMixin(SessionManagerBase):
                 "resend your message."
             )
         else:
-            human = (
-                f"Authentication failed (401) for {display}. The CLI's own "
-                "sign-in has expired — re-authorize the backend, then resend "
-                "your message."
-            )
+            human = await self._no_credential_words(session, backend, display)
         human += _in_their_words(words)
         seq = await self._persist_message(
             session,
@@ -162,6 +158,39 @@ class OutcomesMixin(SessionManagerBase):
         if seq is not None:
             event["seq"] = seq
         return event
+
+    async def _no_credential_words(
+        self, session: Session, backend: str, display: str
+    ) -> str:
+        """Why a turn that ran on no credential was refused, said as it is
+        (harness-errors.md §4.1). It used to say the CLI's own sign-in "has
+        expired", which sent the person to re-authorize something that never
+        existed: in a container the CLI has no sign-in of its own, and the
+        usual reason there was none is that the session's agent had moved to
+        another backend and taken its credential with it."""
+        agent = (
+            await self.db.get_agent(session.agent_id, user_id=session.user_id)
+            if self.db and session.agent_id
+            else None
+        )
+        agent_backend = (agent or {}).get("backend") or "claude-code"
+        if agent is not None and agent_backend != backend:
+            name = agent.get("name") or "its agent"
+            return (
+                f"Authentication failed (401) for {display}. This conversation "
+                f"runs on {display}, but {name} now uses "
+                f"{backend_display_name(agent_backend)}, so it has no {display} "
+                "credential to run on. Choose one for it from the credential in "
+                f"the conversation's header, or start a new conversation with "
+                f"{name}."
+            )
+        return (
+            f"Authentication failed (401) for {display}. No {display} "
+            "credential is set on this conversation or its agent, and the "
+            "CLI's own sign-in was refused. Sign in under Harness, choose that "
+            "credential for the agent or this conversation, then resend your "
+            "message."
+        )
 
     async def _surface_stale_session(
         self, session: Session, *, backend: str, replayed: int = 0, omitted: int = 0

@@ -29,6 +29,55 @@ from .base import (
 
 class CredentialsMixin(SessionManagerBase):
 
+    async def keep_credential_on_backend_change(
+        self, agent: dict[str, Any], new_backend: str
+    ) -> list[str]:
+        """An agent is moving off `agent['backend']`: pin its credential onto
+        every session of its that ran on the old backend through it, so they
+        go on working there (harness-errors.md §4.1). Returns their ids.
+
+        A session keeps the backend it was created with, and inherits its
+        agent's credential only while the agent is on that backend
+        (`effective_credential_id`). So switching an agent from Codex to
+        Antigravity used to leave its Codex conversations on the CLI's own
+        sign-in, which a container does not have: every one of them broke with
+        a 401 the moment the agent was saved. The person chose (2026-12-09)
+        that a conversation stays where it is and keeps working, rather than
+        moving with its agent. Archived sessions are pinned too, so one that
+        comes back works the same."""
+        old_backend = agent.get("backend") or "claude-code"
+        credential_id = agent.get("credential_id")
+        if not credential_id or old_backend == new_backend or self.db is None:
+            return []
+        rows = await self.db.load_sessions(include_archived=True, user_id=agent.get("user_id"))
+        pinned: list[str] = []
+        for row in rows:
+            if (
+                row.get("agent_id") != agent["id"]
+                or row.get("credential_id")
+                or (row.get("backend") or "claude-code") != old_backend
+            ):
+                continue
+            await self.db.update_session_field(row["id"], credential_id=credential_id)
+            live = self.sessions.get(row["id"])
+            if live is not None:
+                live.credential_id = credential_id
+                await self._broadcast(
+                    {
+                        "type": "session_credential_changed",
+                        "session_id": live.id,
+                        "credential_id": credential_id,
+                    },
+                    user_id=live.user_id,
+                )
+            pinned.append(row["id"])
+        if pinned:
+            logger.info(
+                "agent %s moved %s -> %s: kept credential %s on %d session(s)",
+                agent["id"], old_backend, new_backend, credential_id, len(pinned),
+            )
+        return pinned
+
     @staticmethod
     def effective_credential_id(
         session: Session, agent: dict[str, Any] | None

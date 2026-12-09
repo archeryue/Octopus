@@ -1,5 +1,12 @@
 import { useState } from "react";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
+import { backendLabel } from "../lib/backends";
+import {
+  effectiveCredentialId,
+  inheritedCredentialId,
+  onAgentBackend,
+  sessionBackend,
+} from "../lib/sessionEngine";
 import { useSessionStore, type SessionInfo } from "../stores/sessionStore";
 import {
   DropdownMenu,
@@ -21,6 +28,12 @@ const API = window.location.origin;
  *
  * Only credentials matching the session's own backend are offered; the server
  * refuses a mismatch anyway (a Codex sign-in can't run a Claude session).
+ *
+ * It names the engine too, and the credential by the server's own rule
+ * (`lib/sessionEngine`): an agent moved to another engine no longer lends its
+ * credential to the conversations it left behind, and the chip used to show
+ * that credential anyway — a Codex conversation wearing an Antigravity
+ * sign-in, until its turn failed (harness-errors.md §4.1).
  */
 export function CredentialPicker({ session }: { session: SessionInfo }) {
   const token = useSessionStore((s) => s.token);
@@ -29,11 +42,18 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
   const setSessions = useSessionStore((s) => s.setSessions);
   const [busy, setBusy] = useState(false);
 
+  const display = useSessionStore((s) => s.backendDisplay);
+
   const agent = agents.find((a) => a.id === session.agent_id);
-  const usable = credentials.filter((c) => c.backend === session.backend);
-  const effectiveId = session.credential_id ?? agent?.credential_id ?? null;
+  const backend = sessionBackend(session);
+  const engine = backendLabel(display, backend);
+  const usable = credentials.filter((c) => c.backend === backend);
+  const effectiveId = effectiveCredentialId(session, agent);
   const effective = credentials.find((c) => c.id === effectiveId);
-  const inherited = !session.credential_id && !!agent?.credential_id;
+  const inherited = inheritedCredentialId(session, agent) !== null;
+  // What "no credential of its own" falls back to: the agent's, only while
+  // the agent is on this engine.
+  const agentLends = !!agent?.credential_id && onAgentBackend(session, agent);
 
   const choose = async (credentialId: string | null) => {
     if (busy) return;
@@ -57,6 +77,9 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
   };
 
   const label = effective?.label ?? "host default";
+  const title = effective
+    ? `Runs on ${engine}, credential: ${effective.label}${inherited ? " (from the agent)" : ""}`
+    : `Runs on ${engine}, with no credential — the CLI's own sign-in`;
 
   return (
     <DropdownMenu>
@@ -64,19 +87,17 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
         <button
           type="button"
           className="credential-chip pill pill-neutral transition-colors hover:border-primary-100 hover:bg-primary-50"
-          title={
-            effective
-              ? `Credential: ${effective.label}${inherited ? " (from the agent)" : ""}`
-              : "No credential attached — using the CLI's own login"
-          }
-          aria-label="Change this session's credential"
+          title={title}
+          aria-label={`${title}. Change this session's credential`}
         >
           <span
             className={`size-1.5 rounded-sm ${
               effective?.needs_reconnect ? "bg-warn" : "bg-warn/70"
             }`}
           />
-          {label}
+          <span className="credential-chip-engine font-medium">{engine}</span>
+          <span aria-hidden className="opacity-50">·</span>
+          <span className="credential-chip-label">{label}</span>
           <IconChevronDown size={12} className="opacity-60" />
         </button>
       </DropdownMenuTrigger>
@@ -100,7 +121,7 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
         ))}
         {usable.length === 0 && (
           <DropdownMenuItem disabled>
-            No {session.backend} credentials
+            No {engine} credentials
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
@@ -109,8 +130,8 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
           onClick={() => choose(null)}
         >
           <span className="flex-1 truncate">
-            {agent?.credential_id
-              ? `Agent's credential (${agent.name})`
+            {agentLends
+              ? `Agent's credential (${agent?.name})`
               : "Host default sign-in"}
           </span>
           {!session.credential_id && <IconCheck size={14} className="text-primary" />}

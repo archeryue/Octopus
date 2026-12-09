@@ -131,10 +131,17 @@ async def update_agent(
     # exclude_unset so omitting a field leaves it untouched while explicitly
     # passing null clears a nullable field (model/credential_id/avatar).
     fields = req.model_dump(exclude_unset=True)
+    before = await session_manager.db.get_agent(agent_id, user_id)
     try:
         agent = await _get_manager().update_agent(agent_id, user_id, **fields)
     except AgentError as e:
         raise _agent_http_error(e)
+    if before is not None and fields.get("backend") is not None:
+        # Its sessions stay on the backend they were created with; this keeps
+        # the credential they were running on (harness-errors.md §4.1).
+        await session_manager.keep_credential_on_backend_change(
+            before, str(agent.get("backend"))
+        )
     await _publish(session_manager, "agent_updated", agent)
     return AgentRead(**agent)
 

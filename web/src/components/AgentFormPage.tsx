@@ -76,6 +76,17 @@ export function AgentFormPage({
   const [avatar, setAvatar] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [backend, setBackend] = useState("claude-code");
+  // A conversation stays on the engine it was created with (harness-errors.md
+  // §4.1): moving the agent changes its new conversations only. Said before
+  // saving, so a conversation left behind is not mistaken for a moved one.
+  const staying = editing
+    ? sessions.filter(
+        (s) =>
+          s.agent_id === editing.id &&
+          (s.backend || "claude-code") === (editing.backend || "claude-code") &&
+          (editing.backend || "claude-code") !== backend
+      ).length
+    : 0;
   const registeredBackends = knownBackends.includes(backend)
     ? knownBackends
     : [...knownBackends, backend];
@@ -408,7 +419,7 @@ export function AgentFormPage({
                   <Label>
                     Engine
                     <span className="ml-2 font-normal text-gray-700">
-                      overridable per session
+                      for new conversations
                     </span>
                   </Label>
                   <div
@@ -477,6 +488,17 @@ export function AgentFormPage({
                     from Harness · memory lives on the agent, survives engine
                     swaps
                   </p>
+                  {staying > 0 && editing && (
+                    <p className="agent-engine-change-note rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-[12.5px] text-warn-foreground">
+                      {staying === 1
+                        ? "Its 1 existing conversation stays"
+                        : `Its ${staying} existing conversations stay`}{" "}
+                      on {backendLabel(backendDisplay, editing.backend || "claude-code")},
+                      with the credential {staying === 1 ? "it runs" : "they run"} on now.
+                      New conversations with {editing.name} use{" "}
+                      {backendLabel(backendDisplay, backend)}.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2">

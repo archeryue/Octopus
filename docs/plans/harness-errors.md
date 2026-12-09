@@ -92,6 +92,40 @@ kept.
   A credential whose `backend` is not the harness's is left alone and the
   mismatch logged; the user still gets the auth prompt for the turn.
 
+### 4.1 An agent changes engine; its conversations stay, and say so
+
+A session keeps the backend it was created with, and inherits its agent's
+credential only while the agent is on that backend (`effective_credential_id`).
+On 2026-12-09 Vera moved from Codex to Antigravity. The agent form cleared her
+Codex credential (it cannot be an Antigravity agent's), and her "review"
+conversation, still on Codex, ran Codex on no credential at all. In a container
+the CLI has no sign-in of its own, so the turn got a 401, reported as "the CLI's
+own sign-in has expired". Meanwhile the header's credential chip worked out the
+effective credential as "the session's, else the agent's", so it showed the new
+Google sign-in and the conversation looked switched.
+
+The person decided a conversation **stays on its engine** and keeps working,
+rather than moving with its agent. Everything else follows from that:
+
+- **It keeps its credential.** When `PATCH /api/agents/{id}` changes the
+  backend, `keep_credential_on_backend_change` pins the agent's old credential
+  onto every session of the agent's that was running on the old backend
+  through it: archived ones too, but not one with its own credential or on
+  another backend. Each live one is broadcast as `session_credential_changed`.
+  A refused change pins nothing.
+- **The page tells the truth.**
+  - The chip computes the credential by the server's rule
+    (`web/src/lib/sessionEngine.ts`) and names the engine ("Codex · …").
+  - A conversation whose agent is on another engine carries a notice saying
+    so, with **New conversation on <engine>** (`EngineBanner`).
+  - Before saving, the agent form says how many existing conversations stay
+    on the old engine. The Engine label reads "for new conversations".
+- **The error says what happened.** A 401 on no credential names the reason:
+  "This conversation runs on Codex, but Vera now uses Antigravity, so it has no
+  Codex credential to run on…". Otherwise it says no credential is set on the
+  conversation or its agent. Nothing claims a sign-in expired that never
+  existed.
+
 ## 5. Harness CLI health
 
 `server/harness/health.py` checks each registered harness's CLI:
@@ -165,6 +199,12 @@ updates are rare, and a release is the one path that tests what ships.
 - `tests/test_cli_health.py` — the four states against real shell-script CLIs
   through the real spawn path, the registry lookup, the monitor's logging,
   sharing and timer, and the two routes.
+- `tests/test_agent_backend_change.py` — the pin through the real route
+  (which sessions, archived too, the broadcast, a refused change), and in
+  `tests/test_harness_errors.py` the two no-credential messages. On the client,
+  the chip (`CredentialPicker.test.tsx`), `EngineBanner.test.tsx`, the form's
+  note (`AgentFormPage.test.tsx`), the broadcast (`useWebSocket.test.ts`) and
+  the e2e "a conversation left on another engine than its agent says so".
 - `tests/test_cli_updates.py` — every pin is an `ARG` of the Dockerfile, the
   request per backend, who is told and who may start one, someone else's
   agent, nothing to update, and the second click.
