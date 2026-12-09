@@ -34,12 +34,12 @@ shortcut. Do the real thing the first time.
 
 You MUST verify your changes before considering them done:
 
-1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,481 tests; all of them
+1. **Backend unit tests**: `.venv/bin/pytest tests/ -v` (2,501 tests; all of them
    run on a dev box with the three CLIs installed and signed in — a skip means a
    lapsed login, not a passing suite). The real-CLI tier is selected by marker,
    not by listing filenames:
 
-   - `pytest -m "not real"` — the hermetic tier: 2,417 tests, ~155 s, no CLI
+   - `pytest -m "not real"` — the hermetic tier: 2,437 tests, ~155 s, no CLI
      required. This is what the pre-commit hook and `scripts/check.sh` run.
    - `pytest -m real` — the 64 tests that drive a live model. `real_claude`
      (33), `real_codex` (14) and `real_agy` (15) want a CLI that is installed
@@ -55,19 +55,19 @@ You MUST verify your changes before considering them done:
    import is what used to make a plain `--collect-only` spawn a real `claude`
    call (16.44 s vs 0.80 s). Run with the nvm bin prepended so `codex`
    resolves (see Conventions).
-2. **Frontend unit tests**: `cd web && bun run test` (525 tests)
+2. **Frontend unit tests**: `cd web && bun run test` (530 tests)
 3. **TypeScript check**: `cd web && bun run typecheck` (`tsc -b --force`).
    Not `tsc --noEmit`: `web/tsconfig.json` is a solution file — `"files": []`
    plus two references — so `--noEmit` on it checks *zero* files and exits 0
    whatever is broken. It passed for months while `bun run build` failed.
-4. **E2E tests**: `cd web && bun run test:e2e` (143 tests, no skips, ~6 min,
+4. **E2E tests**: `cd web && bun run test:e2e` (144 tests, no skips, ~6 min,
    Playwright auto-starts servers). It *is* the two buckets, run as two
    invocations — not one run that covers both. The accounts spec needs a second
    backend and dev server of its own (`playwright.config.ts`: claiming an
    install retires the token every other spec signs in with), and with those two
    idle servers up the real-CLI half failed a different Chat test on each of two
    runs. So the buckets are also the unit of iteration —
-   `bun run test:e2e:fast` (98 pure-UI tests, ~65 s — login / accounts /
+   `bun run test:e2e:fast` (99 pure-UI tests, ~65 s — login / accounts /
    sessions /
    dialogs / sidebar / sidebar pins / virtualized chat / attachments / etc.) and
    `bun run test:e2e:llm` (45 real-LLM tests, ~5 min, **one worker** — two
@@ -91,14 +91,14 @@ You MUST verify your changes before considering them done:
 
 | Suite | Tool | Command | Count | Scope |
 |-------|------|---------|-------|-------|
-| Backend unit | pytest | `pytest -m "not real"` | 2417 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process connector MCP namespaces, an agent's six capabilities (their scopes, the guide, the migration from `mcp_servers`) and which shell calls are `octox` calls, `octox ask` answered as a turn, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octox` client over it, and the Ledger (its writer off the bus, backfill, and `Caller.may_read_agent` on every v1 read of another agent's work), a question ending explicitly (withdrawn at turn end, interrupt, archive; a SIGTERM with a Confirm long-poll open exits at once), and whose clock a schedule runs on (the person's reported time zone, adopted at bootstrap), and the Antigravity backend — the ACP transport and tool policy, agy's recorded turns mapped onto the transcript's vocabulary, the engine against a scripted agy (steer, cancel, stale load, unknown model, not signed in, the agent dying, a question, fork), Google sign-in against a fake `agy acp --login`, and the MCP namespace answering `server/discover`. No CLI, no network beyond loopback. ~155 s. |
+| Backend unit | pytest | `pytest -m "not real"` | 2437 | The whole backend, hermetically: config, models, session manager, database + migrations, REST + WS routers, harness layer, connectors (OAuth, typed credentials, host-executed actions and their confirmation), delegations, applications, scheduler, token rotation, accounts + keys + workspace confinement + tenant isolation (behavioural *and* structural — no route may go unscoped), the in-process connector MCP namespaces, an agent's six capabilities (their scopes, the guide, the migration from `mcp_servers`) and which shell calls are `octox` calls, `octox ask` answered as a turn, monitoring, and the Runtime interface (LocalRuntime *and* RemoteRuntime over the wire protocol against the provider conformance suite, the server-side ensure/release lifecycle, every spawn site and file access going through it, offline at every caller, history migration and rollback), artifacts' versions, restore and thumbnails, and `/api/v1` (every route one scope, each caller kind, tenant and own-session limits, paging, monitor events/samples/logs) with the `octox` client over it, and the Ledger (its writer off the bus, backfill, and `Caller.may_read_agent` on every v1 read of another agent's work), a question ending explicitly (withdrawn at turn end, interrupt, archive; a SIGTERM with a Confirm long-poll open exits at once), and whose clock a schedule runs on (the person's reported time zone, adopted at bootstrap), and the Antigravity backend — the ACP transport and tool policy, agy's recorded turns mapped onto the transcript's vocabulary, the engine against a scripted agy (steer, cancel, stale load, unknown model, not signed in, the agent dying, a question, fork), Google sign-in against a fake `agy acp --login`, and the MCP namespace answering `server/discover`; and a CLI update as a release — only the admin told of one or able to start it, each pin an `ARG` of the Dockerfile. No CLI, no network beyond loopback. ~155 s. |
 | Real-CLI tier | pytest | `pytest -m real` | 64 | The cases that must drive a live model: all three backends end to end (Antigravity's turn, command, write, resume, held process, steer, tool policy, models, native fork, print mode, not signed in), an agent releasing through the EndlexAPI connector (deploy, then switch only after Confirm), delegation chains, an agent scheduling itself and another asking it to (A2A), an agent asking the person with `octox ask` and acting on the answer turn, an agent linking a page in an app, an agent publishing an artifact, an agent calling an app's own tool on both CLIs, memory read-back, fork copy, codex login, and an agent finding its own session through `octox` on every CLI, an agent learning a sibling session's work from `octox ledger` on every CLI, and the EndlexAPI connector reached from agy's own MCP client. Needs a signed-in CLI. |
-| Frontend unit | vitest | `cd web && bun run test` | 525 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card by kind (server thumbnail, pdf.js first page, excerpt, table corner, page title, version badge; missing and edited) and Save as artifact, app-tool data cards (fixed heights from their shape, live versions), the Artifacts app's Markdown renderer, a connector's typed-credentials form, an app's connector picker, an agent's two Ledger settings, a withdrawn question, the browser's time-zone report, a late agent save that must not end a reopened form, and the Harness page's sign-in drawn from the server's backend list (Antigravity's paste-back, a device code's label, a renewal in place). ~4 s. |
-| E2E | Playwright | `cd web && bun run test:e2e` | 143 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors (an EndlexAPI connector against a fake console, and a real turn that switches only after Confirm), applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page, gallery thumbnails, a PDF drawn by pdf.js, image stepping, versions with diff and restore, the phone layout), app-tool cards (drawn, opened, updated live by the app's backend, kept across a reload), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, AgentBoard (lanes, filters, an item's timeline, following work live) and an agent's two Ledger settings, Antigravity's sign-in and a real Antigravity chat turn, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (98, ~80 s) skips the `@llm` half; `:llm` (45, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
+| Frontend unit | vitest | `cd web && bun run test` | 530 | Zustand store, `useWebSocket`, and every component with logic worth pinning — delegation and sub-agent cards, fork dialog, app icons and backends, streaming buffer, sidebar fold and pins, the All tab, mobile drawer, viewport height, the sign-in screen's two eras, the account page, the file viewer and its sources, app links, the app panel and its store, the artifact card by kind (server thumbnail, pdf.js first page, excerpt, table corner, page title, version badge; missing and edited) and Save as artifact, app-tool data cards (fixed heights from their shape, live versions), the Artifacts app's Markdown renderer, a connector's typed-credentials form, an app's connector picker, an agent's two Ledger settings, a withdrawn question, the browser's time-zone report, a late agent save that must not end a reopened form, and the Harness page's sign-in drawn from the server's backend list (Antigravity's paste-back, a device code's label, a renewal in place), and an outdated CLI's Update, the admin's only. ~4 s. |
+| E2E | Playwright | `cd web && bun run test:e2e` | 144 | The product as a user meets it, in a real browser: login, sessions, real Claude turns, steering, queue + interrupt, mobile layout, connectors (an EndlexAPI connector against a fake console, and a real turn that switches only after Confirm), applications, the file preview, an app beside the conversation, Artifacts (an upload, Save as artifact, the sandboxed HTML page, gallery thumbnails, a PDF drawn by pdf.js, image stepping, versions with diff and restore, the phone layout), app-tool cards (drawn, opened, updated live by the app's backend, kept across a reload), sidebar pins (drag + keyboard reorder), `/rewind`, the monitor page, AgentBoard (lanes, filters, an item's timeline, following work live) and an agent's two Ledger settings, Antigravity's sign-in and a real Antigravity chat turn, an outdated CLI handed to an agent to release, and accounts end to end (claim the install, invite, register, isolation, sign-out, password change) against a backend of their own. `:fast` (99, ~80 s) skips the `@llm` half; `:llm` (45, ~5 min) is the rest, and `test:e2e` is the two in sequence. |
 
 For what any individual test covers, ask the suite rather than this table:
 `pytest --collect-only -q`, or `-m real` / `-m "not real"` to see a tier. A
-hand-written inventory of 2,481 tests cannot stay true, and it cost ~16 KB of
+hand-written inventory of 2,501 tests cannot stay true, and it cost ~16 KB of
 every session's context to try.
 
 ## Project Structure
@@ -236,6 +236,13 @@ agents, which gained `POST /api/agents/{id}/unarchive` for the same section).
   every spawn carries it (`RuntimeProfile.cli_env`) and the image's copy is
   read-only. `GET /api/backends` names each backend and says how it signs in
   (`web/src/lib/backends.ts`), so the UI names none of them itself.
+- `server/cli_updates.py` — Updating a harness CLI is a release
+  (`docs/plans/harness-errors.md` §5.1): the image pins every CLI
+  (`RuntimeProfile.image_pins`), so the Harness page's **Update** installs
+  nothing — `POST /api/backends/{backend}/update` (admin only) opens a session
+  of one of the admin's agents asked to move the pin, pass every suite and
+  release it, staging before production. Only the admin is told a newer
+  release exists (`CliHealth.version_only` for everyone else).
 
 ### Connectors
 

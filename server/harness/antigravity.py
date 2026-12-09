@@ -757,6 +757,9 @@ ANTIGRAVITY = RuntimeProfile(
     ),
     npm_package=None,  # not on npm: a signed binary from Google's updater
     release_manifest=RELEASE_MANIFEST,
+    # The build id and the sha512 come from the same manifest as the version:
+    # the tarball's path names the build, and the image checks the sha.
+    image_pins=("AGY_VERSION", "AGY_BUILD", "AGY_SHA512"),
     login=_AgyLoginDriver(),
     transcript_codec=None,  # no handoff/pull transcript format
     written_paths=written_paths,

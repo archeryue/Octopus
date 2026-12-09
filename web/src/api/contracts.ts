@@ -2938,7 +2938,9 @@ export interface paths {
          *     A harness kind appears only when its CLI resolves on PATH. `claude-code`
          *     is always listed (the default) even if not yet installed, matching the
          *     historical contract. `health` is the last CLI check per registered kind
-         *     (harness-errors.md §5) — empty until the first one finishes.
+         *     (harness-errors.md §5) — empty until the first one finishes — and says
+         *     that a newer release exists only to whoever can release it (§5.1): the
+         *     admin, or the operator of an install with no accounts yet.
          */
         get: operations["list_backends_api_backends_get"];
         put?: never;
@@ -2966,6 +2968,30 @@ export interface paths {
          *     on the host and reports on the install, not on anybody's account.
          */
         post: operations["recheck_backends_api_backends_health_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backends/{backend}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Backend Cli
+         * @description Release a newer version of a harness CLI (harness-errors.md §5.1): hand
+         *     it to one of the caller's agents as a session that moves the image's pins
+         *     and releases them, staging before production. Nothing is installed here.
+         *     The admin's alone; 201 with the new session, or 200 with the one already
+         *     releasing this version.
+         */
+        post: operations["update_backend_cli_api_backends__backend__update_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4063,6 +4089,21 @@ export interface components {
              * @enum {string}
              */
             tone: "ok" | "warn" | "error" | "busy";
+        };
+        /**
+         * CliUpdateRequest
+         * @description The Harness page's Update (harness-errors.md §5.1): which of the admin's
+         *     agents releases the new CLI.
+         */
+        CliUpdateRequest: {
+            /** Agent Id */
+            agent_id: string;
+        };
+        /** CliUpdateStarted */
+        CliUpdateStarted: {
+            session: components["schemas"]["SessionInfo"];
+            /** Created */
+            created: boolean;
         };
         /** CodexLoginCancelRequest */
         CodexLoginCancelRequest: {
@@ -12003,7 +12044,9 @@ export interface operations {
     };
     list_backends_api_backends_get: {
         parameters: {
-            query?: never;
+            query?: {
+                token?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12017,6 +12060,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12039,6 +12091,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_backend_cli_api_backends__backend__update_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                backend: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CliUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliUpdateStarted"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CliUpdateStarted"];
                 };
             };
             /** @description Validation Error */

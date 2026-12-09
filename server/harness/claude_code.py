@@ -852,6 +852,7 @@ CLAUDE_CODE = RuntimeProfile(
     display_name="Claude Code",
     sign_in_with="Anthropic",
     npm_package="@anthropic-ai/claude-code",
+    image_pins=("CLAUDE_CODE_VERSION",),
     shell_note=_SHELL_NOTE,
     credential_style="env_secret",
     premature_exit_recovery=True,

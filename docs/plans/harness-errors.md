@@ -104,7 +104,7 @@ npm registry with a 5 s bound. Four states:
 |---|---|---|
 | `missing` | the binary does not resolve | install it |
 | `broken` | it resolves, but `--version` fails, hangs or prints no version — with what it said | reinstall it |
-| `outdated` | it runs, and its package has published a newer release | upgrade it |
+| `outdated` | it runs, and its package has published a newer release | release it (§5.1) |
 | `ok` | it runs, and is current or the registry could not be asked | — |
 
 An unreachable registry is not evidence of anything, so it reads as `ok` with
@@ -123,6 +123,41 @@ the operator only (it spawns processes on the host); concurrent callers share
 one check. The Harness page shows each CLI's version, state and — when it is
 not working — its own words, with "Check again" for the operator.
 
+### 5.1 Updating a CLI is a release, and the admin's
+
+The image pins every CLI (`Dockerfile`: `CLAUDE_CODE_VERSION`, `CODEX_VERSION`,
+`AGY_VERSION`/`AGY_BUILD`/`AGY_SHA512`) and turns every self-updater off. An
+update written into a running container's layer is gone at its next start,
+and it would run a version no suite has tried. So an update is a release that
+moves the pin, decided by the person on 2026-12-09 over three alternatives
+(install in place into a persistent prefix; both; only reword the badge):
+updates are rare, and a release is the one path that tests what ships.
+
+- **Who is told.** `GET /api/backends` says a newer release exists only to
+  whoever can release it: the admin, or the operator of an install with no
+  accounts yet. Everybody else gets `CliHealth.version_only()` — `outdated`
+  reads as `ok`, without `latest` or the detail that names it. `missing` and
+  `broken` are everybody's news and stay as they are.
+- **Who can start one.** `POST /api/backends/{backend}/update` `{agent_id}`,
+  `OperatorUser` only; the agent must be the caller's own and live. 409 when
+  the CLI is not `outdated` (or not checked yet), 404 for an unknown backend.
+- **What it does.** Octopus holds neither the source nor a way to deploy, so
+  it installs nothing: `server/cli_updates.py` opens a session of that agent's
+  named `Update <CLI> to <version>` and starts a turn opening
+  `[cli-update:<backend>]`. The request is self-contained: the pins to move
+  (`RuntimeProfile.image_pins`, the version's first; agy's build and sha512
+  from the manifest the version came from, whichever release it names by
+  then), reading the CLI's changes for anything Octopus depends on, every suite
+  against the new version, commit and merge, then staging before production
+  under the install's own release rules. The production switch still waits on
+  the person's Confirm in the EndlexAPI connector.
+- **Twice.** A live session of the caller's with that name is the release
+  already under way: the route answers 200 with it rather than starting a
+  second one of the same change.
+- **The page.** On an `outdated` row the admin gets **Update…**: what will
+  happen, which agent does it (the sidebar's pinned agents first, archived
+  never), and **Release <version>**, which opens the session.
+
 ## 6. Tests
 
 - `tests/test_harness_errors.py` — each incident in §1 replayed through
@@ -130,6 +165,12 @@ not working — its own words, with "Check again" for the operator.
 - `tests/test_cli_health.py` — the four states against real shell-script CLIs
   through the real spawn path, the registry lookup, the monitor's logging,
   sharing and timer, and the two routes.
+- `tests/test_cli_updates.py` — every pin is an `ARG` of the Dockerfile, the
+  request per backend, who is told and who may start one, someone else's
+  agent, nothing to update, and the second click.
+- `web/src/components/HarnessCliUpdate.test.tsx` and the e2e "an outdated
+  CLI is updated by handing the release to an agent" — the button for the
+  admin only, the agent picker, the session opened, a refusal shown.
 - `web/src/components/HarnessCliStatus.test.tsx`,
   `web/src/hooks/useWebSocket.test.ts` — the section and the
   `credential_updated` refetch.

@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ.pop("CLAUDECODE", None)
 
 import uvicorn
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,10 +32,12 @@ from .connector_actions import set_actions as set_connector_actions
 from .connector_manager import ConnectorManager
 from .database import Database
 from .delegations import delegation_manager
+from .deps import ScopeUser
 from .instance import TurnsRefused, instance
 from .ledger import ledger_manager
 from .mcp_http import lifespan as mcp_lifespan
 from .mcp_http import mount_all as mount_mcp
+from .models import CliUpdateRequest, CliUpdateStarted
 from .monitor import Event as _MonEvent
 from .monitor import MetricsStore, logbuffer
 from .monitor import record as _mon_record
@@ -504,12 +506,14 @@ app.include_router(api_v1.router)
 
 
 @app.get("/api/backends")
-async def list_backends(_: str = Depends(verify_token)):
+async def list_backends(user: deps.SignedInUser, _: str = Depends(verify_token)):
     """Which AI backends are usable on this host (codex-backend.md §6.1).
     A harness kind appears only when its CLI resolves on PATH. `claude-code`
     is always listed (the default) even if not yet installed, matching the
     historical contract. `health` is the last CLI check per registered kind
-    (harness-errors.md §5) — empty until the first one finishes."""
+    (harness-errors.md §5) — empty until the first one finishes — and says
+    that a newer release exists only to whoever can release it (§5.1): the
+    admin, or the operator of an install with no accounts yet."""
     from .harness import available_backends, get_harness
 
     available = available_backends()
@@ -552,8 +556,14 @@ async def list_backends(_: str = Depends(verify_token)):
         "display": display,
         "login": login,
         "models": models,
-        "health": cli_health.snapshot(),
+        "health": cli_health.snapshot(updates=_may_update_clis(user)),
     }
+
+
+def _may_update_clis(user: dict | None) -> bool:
+    """`SignedInUser` is None only before accounts exist, when the one person
+    holding the install token is its operator."""
+    return user is None or bool(user.get("is_admin"))
 
 
 @app.post("/api/backends/health")
@@ -568,6 +578,50 @@ async def recheck_backends(
 
     await cli_health.refresh()
     return {"health": cli_health.snapshot()}
+
+
+@app.post(
+    "/api/backends/{backend}/update",
+    response_model=CliUpdateStarted,
+    responses={201: {"model": CliUpdateStarted}},
+)
+async def update_backend_cli(
+    backend: str,
+    req: CliUpdateRequest,
+    response: Response,
+    session_manager: deps.SessionMgr,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+    *,
+    _operator: deps.OperatorUser,
+):
+    """Release a newer version of a harness CLI (harness-errors.md §5.1): hand
+    it to one of the caller's agents as a session that moves the image's pins
+    and releases them, staging before production. Nothing is installed here.
+    The admin's alone; 201 with the new session, or 200 with the one already
+    releasing this version."""
+    from .cli_updates import UpdateRefused, start_update
+    from .harness import has_backend
+    from .harness.health import cli_health
+
+    if not has_backend(backend):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown backend: {backend}")
+    agent = await session_manager.db.get_agent(req.agent_id, user_id)
+    if agent is None or agent.get("archived"):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Agent not found")
+    try:
+        started = await start_update(
+            session_manager, backend=backend, health=cli_health.current(backend), agent=agent
+        )
+    except UpdateRefused as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+    response.status_code = status.HTTP_201_CREATED if started.created else status.HTTP_200_OK
+    from .routers.sessions import _to_session_info
+
+    return CliUpdateStarted(
+        session=_to_session_info(session_manager.sessions[started.session_id]),
+        created=started.created,
+    )
 
 
 @app.get("/health")

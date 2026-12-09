@@ -123,6 +123,7 @@ One install serves several people, each fully isolated (design:
 | File | Purpose |
 |---|---|
 | `main.py` | FastAPI app + lifespan. Clears the `CLAUDECODE` env var so a nested `claude` subprocess behaves normally. Wires DB, SessionManager, ScheduleRunner, ConnectorManager, AgentManager, the in-process connector MCP namespaces, the metrics store, optional CloudflareTunnel. Registers routers, `GET /api/backends`, `GET /health`, and the SPA static mount. |
+| `cli_updates.py` | A harness CLI's update as a release (harness-errors.md §5.1): the request that moves the image's pins (`RuntimeProfile.image_pins`), opened as a session of one of the admin's agents; nothing is installed in place. |
 | `config.py` | Pydantic settings from `.env` (prefix `OCTOPUS_`) — see **Configuration** below. |
 | `auth.py` / `users.py` / `bootstrap.py` | Accounts: login → session bearer, register-against-invite, password change, admin invites/disable, first-account bootstrap. Requests present a session bearer (`Authorization` / WS `?token=`), or the install token before any account exists; `deps.py` resolves the scoped `user_id`. |
 | `crypto.py` | Encryption at rest: a server-held **master key** wraps each account's data-encryption key (DEK), which Fernet-encrypts that account's secrets. Install-era secrets (before the first account) are keyed by `OCTOPUS_AUTH_TOKEN`. A password only authenticates. |
@@ -449,6 +450,8 @@ POST               /api/v1/apps/{app}/open | /apps/{app}/tools/{tool}  # apps:wr
 GET                /api/v1/monitor/server | /overview | /reports/{name} | /events | /samples | /logs  # monitor:read
 
 GET                /api/backends                        # harnesses usable here
+POST               /api/backends/health                 # check every CLI again (operator)
+POST               /api/backends/{backend}/update       # hand a CLI's release to an agent (admin)
 GET                /health
 ```
 

@@ -984,6 +984,70 @@ test.describe("Credentials Panel", () => {
     await expect(item).toContainText("Antigravity");
   });
 
+  test("an outdated CLI is updated by handing the release to an agent", async ({
+    page,
+    request,
+  }) => {
+    // harness-errors.md §5.1: the operator sees the newer release and an
+    // Update that installs nothing — it opens a session of the chosen agent's
+    // that releases the new pin. Which versions this host has is not under
+    // test, so the check's answer is set; the release session is a real one,
+    // so opening it is. What the server asks the agent is
+    // tests/test_cli_updates.py.
+    const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+    const agents = (await (await request.get(`${API}/agents`, { headers })).json()) as {
+      id: string;
+      name: string;
+    }[];
+    const octo = agents.find((a) => a.name === "Octo")!;
+    const made = await request.post(`${API}/sessions`, {
+      headers,
+      data: { name: "Update Claude Code to 9.9.9", agent_id: octo.id },
+    });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    const session = await made.json();
+
+    await page.route("**/api/backends", async (route) => {
+      const real = await (await route.fetch()).json();
+      real.health = {
+        ...real.health,
+        "claude-code": {
+          backend: "claude-code",
+          status: "outdated",
+          version: "9.9.8",
+          latest: "9.9.9",
+          path: "/opt/node/bin/claude",
+          detail: "claude 9.9.8 is installed; 9.9.9 is the current release",
+          checked_at: "2026-12-09T00:00:00+00:00",
+        },
+      };
+      await route.fulfill({ json: real });
+    });
+    let asked: Record<string, unknown> | null = null;
+    await page.route("**/api/backends/claude-code/update", async (route) => {
+      asked = route.request().postDataJSON();
+      await route.fulfill({ status: 201, json: { session, created: true } });
+    });
+
+    try {
+      await login(page);
+      await page.locator(".btn-manage-harness").click();
+      const row = page.locator(".cli-health-row.cli-claude-code");
+      await expect(row).toContainText("9.9.8 → 9.9.9");
+      await row.locator(".btn-cli-update").click();
+      await expect(row.locator(".cli-update")).toContainText("staging first");
+      await row.locator(".cli-update-agent").selectOption({ label: "Octo" });
+      await row.locator(".btn-cli-update-start").click();
+
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText(
+        "Update Claude Code to 9.9.9"
+      );
+      expect(asked).toEqual({ agent_id: octo.id });
+    } finally {
+      await request.delete(`${API}/sessions/${session.id}`, { headers });
+    }
+  });
+
   test("create-session form shows credential selector when credentials exist", async ({
     page,
     request,

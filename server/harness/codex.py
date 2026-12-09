@@ -909,6 +909,7 @@ CODEX = RuntimeProfile(
     display_name="Codex",
     sign_in_with="ChatGPT",
     npm_package="@openai/codex",
+    image_pins=("CODEX_VERSION",),
     credential_style="home_dir",
     credential_home=_credential_home,
     credential_marker="auth.json",

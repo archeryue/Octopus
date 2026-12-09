@@ -51,9 +51,6 @@ V1_SCOPE_MARKERS = ("AnyCaller", "Annotated[Caller,")
 # (method, path) -> why this one carries no account scope.
 UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ("GET", "/health"): "liveness; says nothing about anybody's data",
-    ("GET", "/api/backends"): (
-        "which harnesses this box has installed — a property of the install"
-    ),
     ("GET", "/api/auth/state"): (
         "whether this install has accounts yet; the sign-in screen cannot ask "
         "the right question without it, and it is answered before anyone is "

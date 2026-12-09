@@ -250,6 +250,11 @@ class RuntimeProfile:
     # Where a CLI that is not on npm publishes its current release: a JSON
     # manifest with a `version` (agy's updater manifest). Same use.
     release_manifest: str | None = None
+    # The `ARG`s of Octopus's Dockerfile that pin this CLI in the image, the
+    # version's first. The image is the only place a CLI is upgraded — never in
+    # place (harness-errors.md §5.1) — so an update is a release that moves
+    # these; `tests/test_cli_updates.py` fails for a name the Dockerfile lacks.
+    image_pins: tuple[str, ...] = ()
     # Collaborators (optional features):
     login: LoginDriver | None = None
     transcript_codec: TranscriptCodec | None = None

@@ -921,6 +921,20 @@ class NotifierType(str, Enum):
     webhook = "webhook"
 
 
+class CliUpdateRequest(BaseModel):
+    """The Harness page's Update (harness-errors.md §5.1): which of the admin's
+    agents releases the new CLI."""
+
+    agent_id: str
+
+
+class CliUpdateStarted(BaseModel):
+    #: The session releasing the update, to open.
+    session: SessionInfo
+    #: False when a session already releasing this version was opened instead.
+    created: bool
+
+
 class Preferences(BaseModel):
     """What the person has told Octopus about themselves (schedule-tool.md §10)."""
 

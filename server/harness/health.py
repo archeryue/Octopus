@@ -25,7 +25,7 @@ import logging
 import re
 import signal
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -65,6 +65,15 @@ class CliHealth:
 
     def to_dict(self) -> dict[str, str | None]:
         return asdict(self)
+
+    def version_only(self) -> CliHealth:
+        """What someone who cannot update the CLI is shown (§5.1): whether it
+        is there and works, and which version — not that a newer one exists.
+        An update is a release only the install's admin can start, so telling
+        everyone else one is waiting is a prompt they can do nothing with."""
+        if self.status != "outdated":
+            return replace(self, latest=None)
+        return replace(self, status="ok", latest=None, detail=None)
 
 
 def parse_version(text: str) -> str | None:
@@ -202,8 +211,17 @@ class CliHealthMonitor:
         self._task: asyncio.Task[None] | None = None
         self._refreshing: asyncio.Task[dict[str, CliHealth]] | None = None
 
-    def snapshot(self) -> dict[str, dict[str, str | None]]:
-        return {kind: h.to_dict() for kind, h in self._results.items()}
+    def snapshot(self, *, updates: bool = True) -> dict[str, dict[str, str | None]]:
+        """The last answer per harness; with `updates=False`, as
+        `CliHealth.version_only` shows it."""
+        return {
+            kind: (h if updates else h.version_only()).to_dict()
+            for kind, h in self._results.items()
+        }
+
+    def current(self, backend: str) -> CliHealth | None:
+        """The last answer for one harness, or None before its first check."""
+        return self._results.get(backend)
 
     async def refresh(self) -> dict[str, CliHealth]:
         """Check every harness. Callers arriving while a check is already

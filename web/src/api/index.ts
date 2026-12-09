@@ -14,6 +14,7 @@
 import type { components } from "./contracts";
 
 export type AgentRead = components["schemas"]["AgentRead"];
+export type CliUpdateStarted = components["schemas"]["CliUpdateStarted"];
 export type ApplicationRead = components["schemas"]["ApplicationRead"];
 export type ApplicationCreate = components["schemas"]["ApplicationCreate"];
 export type ApplicationUpdate = components["schemas"]["ApplicationUpdate"];
