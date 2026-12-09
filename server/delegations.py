@@ -105,6 +105,15 @@ class DelegationRunState:
     # wrap-up here) can leave nothing in flight even though the relay turn
     # hasn't happened yet. The flag remembers the intent instead of the timing.
     _awaiting_sub_relay: bool = False
+    # True from the moment this child asks with `octox ask` (a question whose
+    # answer arrives as a new turn) until the end of the turn that asked. The
+    # same lesson as `_awaiting_sub_relay`: remember the intent, not the
+    # timing. Sampling "is a question still pending?" when the turn ends lost
+    # the race against a fast answer: the parent answered while the child was
+    # still wrapping up, the question was no longer pending at the result,
+    # and "I've put the question in front of the user" was relayed as the
+    # reply while the answer's own turn went unheard (agent-collaboration.md §5.5).
+    _awaiting_answer_turn: bool = False
 
     def to_public_dict(self) -> dict[str, Any]:
         """API-shape for ``GET /sessions/{sid}/delegations`` and the
@@ -410,6 +419,7 @@ class DelegationManager:
         rec.finished_at = None
         rec._terminal_injected = False
         rec._awaiting_sub_relay = False
+        rec._awaiting_answer_turn = False
         rec.request = request
 
         # Compose a thin reopen-the-conversation prompt. We don't
@@ -793,17 +803,22 @@ class DelegationManager:
                 rec.captured_text.append(text)
             return
         if kind == "question_request":
+            if self._asks_for_an_answer_turn(sid, msg.get("question_id")):
+                rec._awaiting_answer_turn = True
             await self._inject_question(rec, msg)
             return
         if kind == "result":
-            if not msg.get("is_error") and self._awaiting_answer_turn(sid):
+            if not msg.get("is_error") and rec._awaiting_answer_turn:
                 # The child asked with `octox ask` and ended its turn, as it is
                 # told to (octo-cli.md §8.3). The question is in the parent's
-                # hands as `[agent-question:…]`; its answer starts the child's
-                # next turn, and that turn's result is the reply.
+                # hands as `[agent-question:…]` — perhaps answered already, the
+                # answer's turn queued behind this one. That turn's result is
+                # the reply, and what this turn said while asking is not.
+                rec._awaiting_answer_turn = False
+                rec.captured_text = []
                 logger.debug(
-                    "delegation %s ended a turn with a question pending; "
-                    "deferring terminal injection",
+                    "delegation %s ended the turn that asked a question; "
+                    "deferring terminal injection to the answer's turn",
                     rec.delegation_id,
                 )
                 return
@@ -850,14 +865,15 @@ class DelegationManager:
             await self._inject_terminal(rec)
             return
 
-    def _awaiting_answer_turn(self, session_id: str) -> bool:
-        """Whether the child has a question out whose answer arrives as a new
-        turn (`octox ask`) rather than inside a call still running."""
+    def _asks_for_an_answer_turn(self, session_id: str, question_id: Any) -> bool:
+        """Whether this question's answer arrives as a new turn (`octox ask`)
+        rather than inside a call still running (a connector action's
+        confirmation). Read as the question is asked, when it is certainly
+        still pending."""
         assert self.session_mgr is not None
         child = self.session_mgr.get_session(session_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
-        if child is None:
-            return False
-        return any(p.answer_as_turn for p in child._pending_questions.values())
+        pending = child._pending_questions.get(question_id) if child and question_id else None
+        return bool(pending and pending.answer_as_turn)
 
     async def _inject_question(
         self, rec: DelegationRunState, msg: dict[str, Any]

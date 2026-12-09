@@ -420,6 +420,17 @@ expressible in its normal language/tool loop:
 - Do nothing. The child stays waiting indefinitely. The user can
   open the child session and answer in the UI as the manual fallback.
 
+**An `octox ask` question and the turn that asked it.** Since `octox ask`
+(octo-cli.md §8.3), a child asks and *ends its turn*. Its answer arrives as
+the next turn. So the turn that asked is not the reply: the delegation waits
+for the answer's turn and relays only what that turn said. The listener
+records the intent when the question is asked (`_awaiting_answer_turn`, set
+on the `question_request` of an answer-as-turn question). It used to sample
+"is a question still pending?" when the turn ended. That lost the race the
+real tier found on 2026-12-09: the parent answered while the child was still
+finishing the asking turn, nothing was pending at its result, and "I've put
+the question in front of the user" went back as the reply.
+
 ### 5.6 `mcp__ask_agent__cancel` and `mcp__ask_agent__list`
 
 `mcp__ask_agent__cancel(delegation_id, reason?)` →

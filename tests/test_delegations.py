@@ -1906,6 +1906,41 @@ async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypa
     assert injected[0][0] == parent.id
     assert injected[0][1].startswith(f"[agent-reply:Vera delegation={cid}]")
     assert "Using Postgres." in injected[0][1]
+    assert "Asked." not in injected[0][1]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_before_the_asking_turn_ends_still_waits_for_its_turn(
+    dm, mgr, db, monkeypatch
+):
+    """agent-collaboration.md §5.5, from the real tier: the parent answered while
+    the child was still wrapping up the turn that asked. At that turn's result
+    the question was no longer pending, so the delegation finished on "I've
+    put the question in front of the user" and the answer's turn went unheard.
+    What decides the deferral is that the child asked, not what is pending
+    when its turn happens to end."""
+    rec, qid, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=True)
+    cid = rec.delegation_id
+    injected.clear()
+
+    # The answer arrives first; its turn queues behind the one still running.
+    await dm.answer_pending_question(cid, "Postgres", user_id=None)
+    assert [sid for sid, _ in injected] == [cid]
+    injected.clear()
+
+    # The asking turn ends: not the reply.
+    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "I've asked."})
+    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    assert rec.state == "running"
+    assert injected == []
+
+    # The answer's turn ends: that is the reply, and only what it said.
+    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
+    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    assert rec.state == "completed"
+    [(sid, prompt)] = injected
+    assert sid == parent.id
+    assert "Using Postgres." in prompt and "I've asked." not in prompt
 
 
 @pytest.mark.asyncio
