@@ -2,7 +2,10 @@
 
 > **Status:** in-progress — Octopus renders MCP Apps (the MCP UI extension, `io.modelcontextprotocol/ui`) the way Claude does: a connector's interactive view inline in the conversation, expandable beside it, on a sandboxed origin of its own.
 
-Designed 2026-12-05; built last on the roadmap (item 4). Follows
+Designed 2026-12-05. Since 2026-12-09 it is part of [`plugins.md`](plugins.md)
+(roadmap item 4), which owns connectors (§3) and the proxy (§4): where the two
+differ, that plan holds. §5–§7, the sandbox, the protocol and the view, are
+built as written here. Follows
 [`app-tools-and-cards.md`](app-tools-and-cards.md), whose declarative cards are
 the light path this plan's views sit beside.
 

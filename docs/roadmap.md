@@ -9,8 +9,8 @@ the plan that holds its design; this page is the list, not the design.
    neither of the others.
 3. Channels next: people reach their Agents from the tools they already use.
    MCP (Claude, Gemini) is the first adapter.
-4. MCP Apps hosting last. It stands on the app tools and live cards, which
-   have shipped.
+4. Plugins last: connectors, Applications, remote MCP servers and skills on one
+   contract, with MCP Apps as what a plugin can show.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -103,59 +103,35 @@ in with an API key or ADC is deferred (plan §10).
 
 ## 3. Channels — reach an Agent from outside Octopus
 
-Added by Archer on 2026-12-09. No plan yet; writing it is the first step.
+Plan: [`plans/channels.md`](plans/channels.md). Added by Archer on 2026-12-09.
 
-A Channel lets a person talk to their Agents from a tool they already use. One
-layer holds what every Channel needs, and an adapter per tool carries messages
-in and replies out. It builds on what exists: delegation
-([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) and the
-conversations an Application holds with an Agent
-([`plans/app-agent-access.md`](plans/app-agent-access.md)).
+One Channel layer, and a small adapter per tool that only translates. MCP
+(Claude, Gemini) is the first, then Telegram, then Slack. The person names the
+Agent; there is no Router. Only the owner is answered.
 
-- **An outside thread is an Octopus session**, so it resumes, and can be read
-  and continued in Octopus.
-- **The person names the Agent.** No Router.
-- **Two ways back.** Telegram and Slack take a reply when it is ready. An MCP
-  client cannot be woken: a call waits a short while, then returns a handle the
-  client checks (Claude ends a tool call after 240 seconds).
-- **The owner only, by default.** An Agent runs commands on its owner's
-  machine with its owner's accounts, so a Channel answers nobody else and
-  reaches only the Agents chosen for it. Teammates need a restricted mode,
-  which is a later decision; the layer keeps the sender's identity so that it
-  can be added.
-- **What arrives may be steered by others** (a page Claude read, a forwarded
-  message). Actions that need a Confirm still need it, inside Octopus.
-
-1. The plan: the layer, the MCP adapter, sign-in and the limits.
-2. The Channel layer: threads to sessions, who may use it and which Agents it
-   reaches, replies, questions, files, cancel.
-3. The MCP adapter: Octopus as a remote MCP server for Claude and Gemini, with
-   OAuth sign-in, a list of connected clients that can each be disconnected,
-   the tools to ask an Agent and follow its work, and beside them read-only
-   tools over `/api/v1` (Ledger, sessions, artifacts, an app's tools).
+1. `TurnWatch`: one answer to "is the reply final", shared with delegation and
+   Applications.
+2. The core, its conformance suite, and two fake adapters.
+3. The MCP adapter, OAuth sign-in and the Channels page.
    *Done when* a real task given to an Agent from the Claude app and from the
    Gemini app comes back there with its result.
-4. Telegram: a bot, with replies pushed to the phone.
-5. Slack: tag an Agent in a thread, and it answers there.
-6. Every tier; docs.
+4. Telegram, with no change to the core.
+5. Slack, held to the same.
 
-## 4. Octopus as an MCP Apps host
+## 4. Plugins — one way to give an Agent something to use
 
-Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
-Archer's call on 2026-12-05. It builds on the app tools and live cards of
-[`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md), which have
-shipped (`fa757d5`).
+Plan: [`plans/plugins.md`](plans/plugins.md). Added by Archer on 2026-12-09. It
+takes in MCP Apps hosting, the former item, whose design stays in
+[`plans/mcp-apps-host.md`](plans/mcp-apps-host.md).
 
-1. Prove that a call through an Octopus proxy links to its tool-use id on
-   every CLI.
-2. Remote MCP connectors: add by URL, MCP-spec OAuth (discovery, DCR, PKCE),
-   tokens held by Octopus.
-3. The proxy: `/mcp/remote/<conn>`, app-only tools filtered, every call's
-   result recorded.
-4. The sandbox origin (a wildcard domain per connector, or a second port) and
-   its double iframe with the server's CSP.
-5. Views in the conversation: the host protocol, lazy mount, heights the
-   transcript can keep.
-6. Expand into the side panel; consent; device permissions.
-7. `ui/update-model-context` into the next turn.
-8. Every tier, with one real connector end to end.
+Connectors, Applications, remote MCP servers and skills become sources of one
+Plugin, with one contract, one path for every tool call, one permission rule
+and one way to show a result.
+
+1. The contract, the tool host and the conformance suite, with today's
+   connectors and app tools moved onto them.
+2. The Plugins page, in place of Connectors.
+3. Remote MCP servers by URL.
+4. Skills, and Agent Plugins packages.
+5. MCP Apps views: the sandbox origin, the host protocol, the side panel.
+6. Every tier, with a real published server end to end.

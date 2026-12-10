@@ -1,0 +1,384 @@
+# Channels: one way in from everywhere else
+
+> **Status:** in-progress — People reach their Agents from Claude, Gemini, Telegram and Slack through one Channel layer: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
+
+Asked for by Archer on 2026-12-09, with one demand above the rest: **channels
+must not each be their own implementation.** Everything below is arranged
+around that. Its counterpart, what an Agent can *use*, is
+[`plugins.md`](plugins.md).
+
+```
+ person ─▶ CHANNEL ─▶ Agent ─▶ PLUGIN ─▶ app or service
+```
+
+## 1. What exists, and what is wrong with it
+
+Octopus already lets three things outside a conversation ask an Agent for
+something. Each was built on its own:
+
+| Asker | Code | Starts a turn | Decides the answer is final | Delivers it |
+|---|---|---|---|---|
+| Another Agent | `delegations.py` | `start_message` | its own bus listener, which waits for sub-delegations and for the turn that acts on an `octox ask` answer | injects a turn |
+| An Application | `app_agent.py` | `start_message` | a second bus listener: the first `result` | holds a request or streams |
+| A schedule | `scheduler.py` | `start_message` | not at all | nobody is waiting |
+
+The middle difference is a defect, not a style. An Application that
+asks an Agent which then delegates, or asks the person a question, gets "I've
+asked Pete" as its answer, because `AppAgentManager._on_broadcast` ends at the
+first `result`. Delegation had the same bug twice and fixed it twice
+(`agent-collaboration.md` §5.5). This is from reading the code; step 1 starts
+with the failing test. A Telegram bot, a Slack app and an MCP server written
+the same way would be three more listeners, each with that bug to find.
+
+The Telegram bridge removed in September was one such island: its own table,
+its own mapping, its own formatting.
+
+## 2. The shape
+
+```
+          ┌──────────────── the Channel core (one copy) ────────────────┐
+ adapter  │ inbox ─▶ who? ─▶ which thread? ─▶ which Agent? ─▶ TurnWatch │  session
+ ───────▶ │ dedupe   owner    thread = session   named        "final?"  │ ───────▶
+ ◀─────── │ outbox ◀──────── reply · question · problem ◀───────────────│ ◀───────
+          └─────────────────────────────────────────────────────────────┘
+```
+
+Two ideas carry the design.
+
+**The outbox.** Whatever an Agent says back is a row in `channel_messages`
+first. How it leaves is the one real difference between channels, and it is
+reduced to a single trait:
+
+- `pushed` (Telegram, Slack): the core hands each undelivered row to the
+  adapter's `deliver`, and retries until it is accepted.
+- `fetched` (MCP): nothing is sent. The client asks, and reads the same rows
+  from its own cursor.
+
+**`TurnWatch`.** One component decides when an asked-for answer is final:
+the turn ended, it is not waiting for another Agent's reply, and it is not
+waiting for the turn that acts on an answer. It is today's delegation logic
+(`_awaiting_sub_relay`, `_awaiting_answer_turn`) lifted out of
+`delegations.py`. Delegation, Applications and Channels all use it, and no
+other code listens for "is it done".
+
+An adapter is what is left, and it is small: open a connection, turn the
+tool's event into an `Inbound`, turn a `ChannelMessage` into the tool's
+format.
+
+## 3. The contract
+
+`server/channels/contract.py`. Plain values and one protocol; nothing in it
+knows a tool.
+
+```python
+@dataclass(frozen=True)
+class ChannelKind:                 # a value, like RuntimeProfile
+    kind: str                      # 'mcp' | 'telegram' | 'slack'
+    display: str
+    delivery: Literal["pushed", "fetched"]
+    sign_in: Literal["oauth", "pairing"]      # §5
+    fields: tuple[CredentialField, ...]       # what setup asks for; the form is generated
+    text_limit: int | None                    # one message; None = no limit
+    markup: Literal["markdown", "html", "mrkdwn", "plain"]
+    audience: Literal["owner", "room"]        # who can read a reply (§6)
+    choices: bool                             # can it show buttons
+
+@dataclass(frozen=True)
+class Inbound:
+    event_id: str                  # the tool's own id; seen once, ever
+    sender: str                    # the tool's id for the person
+    thread_key: str                # the tool's id for the conversation
+    text: str
+    agent: str | None = None       # named in the tool's own way, if it has one
+    answers: str | None = None     # the question this answers, if it is one
+    files: tuple[InboundFile, ...] = ()
+    context: str | None = None     # earlier messages by anyone: data, never instructions
+
+@dataclass(frozen=True)
+class ChannelMessage:              # an outbox row
+    seq: int                       # per thread, increasing
+    kind: Literal["reply", "question", "problem", "notice"]
+    text: str                      # Markdown, always; the core renders and splits it
+    question: Question | None
+    files: tuple[FileMeta, ...]
+
+class ChannelAdapter(Protocol):
+    kind: ChannelKind
+    async def verify(self, fields) -> ConnectionIdentity: ...
+    async def run(self, connection, inbox: Inbox) -> None: ...
+    async def deliver(self, connection, thread_key, parts: list[Rendered]) -> None: ...
+```
+
+A `fetched` adapter implements no `deliver`. Its `run` is empty too, since
+its requests arrive over HTTP and call the same `inbox.receive` and
+`outbox.read`.
+
+Four rules keep it one system. Each is a test, not a convention:
+
+1. **An adapter imports only the contract** and its tool's client. A test
+   walks the imports of `server/channels/adapters/*`.
+2. **Nothing outside an adapter compares a kind.** The test that already
+   guards `if backend ==` outside `server/harness/` gets this one beside it.
+   A difference is a trait on `ChannelKind` or it does not exist.
+3. **Every adapter passes one conformance suite** (§9), as every Runtime
+   provider does. The suite is the contract; the type hints are not.
+4. **The UI draws every channel from its `ChannelKind`.** One page, one setup
+   form, one connection card. There is no Telegram component.
+
+## 4. What the core does
+
+In this order, for every channel:
+
+1. **Receive once.** `(connection, event_id)` is stored before the tool is
+   acknowledged. A redelivery, which every one of these tools does, stops here.
+2. **Who.** The sender must be a person paired with this connection (§5).
+   Anyone else gets nothing, not even a refusal, and the connection's card
+   counts them.
+3. **Which thread.** `thread_key` maps to one session
+   (`origin='channel'`). A new key makes one. It is an ordinary conversation:
+   it resumes, the Ledger records it, it opens in Octopus with a badge naming
+   its channel, and it is archived like any other.
+4. **Which Agent.** The thread's, once it has one; it does not change
+   afterwards. For a new thread: the Agent the tool named, else `@Weber` or
+   `Weber:` at the start of the text, else the connection's only Agent. If
+   none of these settles it, the core asks, with the allowed Agents as
+   choices. No model is consulted.
+5. **Start, or join.** An idle thread starts a turn and an **exchange** (one
+   request and its final answer). A busy one takes the message as a steer or
+   queues it, exactly as the web composer does, inside the same exchange.
+6. **Watch.** `TurnWatch` closes the exchange with a `reply`, or a `problem`
+   in words (`harness-errors.md`).
+7. **Deliver.** Rows leave the outbox in order, rendered from Markdown once
+   per `markup`, split at paragraph ends under `text_limit`. A reply longer
+   than four parts goes as its first part, the whole as a file, and a link.
+
+Three consequences worth stating:
+
+- **Work that outlives the answer still arrives.** When a background task ends
+  after the reply, the turn it wakes is one more `reply` on the thread. A
+  pushed channel sends it; a fetched one shows it at the next check.
+- **Typing in Octopus stays in Octopus.** A turn started from the web in a
+  channel's session is not sent to the tool. Only exchanges begun there go back.
+- **Restart.** The outbox and the exchanges are rows, so nothing undelivered is
+  lost. A release drains first (`deploy-pipeline.md`): pushed channels stop
+  fetching, the tools hold what arrives, and MCP calls are told to try again.
+  An exchange whose turn died without a drain becomes a `problem` at startup.
+  A **passive** copy starts no adapter at all. Two pollers on one Telegram
+  token would steal each other's messages.
+
+### Questions
+
+An Agent's question (`octox ask`) is a `question` row: buttons where `choices`
+is true, numbered lines otherwise. The answer comes back as an `Inbound` with
+`answers` set and goes through the same `answer_question` the web form uses.
+First answer wins, wherever it was given.
+
+**A host confirmation is never answered from a channel.** When a connector
+action needs the person's Confirm (`connector_actions.py`), the channel gets a
+`notice` with a link to it in Octopus. A message can be forged, quoted or
+written by a model; the Confirm button exists because of exactly that.
+
+## 5. Who is asking
+
+Both ways end in the same two rows: a **connection** belonging to an account,
+and a **person** on it.
+
+**`oauth` (MCP).** Octopus becomes an OAuth 2.1 authorization server for its
+own accounts, over the handlers the `mcp` SDK (1.26, already a dependency)
+ships:
+
+- Discovery: `/.well-known/oauth-protected-resource/channels/mcp` and
+  `/.well-known/oauth-authorization-server`, served before the SPA's catch-all.
+- Dynamic client registration and PKCE S256. Both clients can use DCR. Claude
+  prefers a client-id metadata document and falls back to DCR; Google's pages
+  disagree about whether Gemini reads one. Registration is open, so it is
+  rate-limited, and a client nobody approved is dropped after a day.
+- The consent page is Octopus's own, behind the normal sign-in: which app is
+  asking, which Agents it may ask, what it may read. Allow makes the
+  connection.
+- Access tokens last an hour and are bound to this resource. Refresh tokens
+  rotate for a public client and do not for a confidential one: Google asks
+  servers not to rotate, OAuth 2.1 requires it only for public clients. All
+  are digests at rest, like `auth_tokens`. Disconnect, a disabled account or a
+  changed password ends them at once.
+- It needs an account, so an install before `bootstrap` has no MCP channel.
+
+**`pairing` (Telegram, Slack).** Setup takes the bot's tokens, checks them
+(`verify`), and shows a one-time link or code, good for ten minutes. Whoever
+opens it from inside the tool becomes the connection's person.
+
+Secrets are encrypted under the account's key, as a connector's are.
+
+## 6. What it may do
+
+An Agent runs commands on its owner's machine with its owner's accounts. A
+channel puts that behind somebody else's app. So:
+
+- **The owner only.** One person per connection in this plan. `channel_people`
+  already has a row per person and a role, so teammates are a new role with a
+  restricted Agent, not a new table. That is a separate plan (§11).
+- **Chosen Agents.** None is preselected, except when the account has one.
+- **Reading is a separate grant**, off by default, and covers only the chosen
+  Agents' work. It runs as a `Caller` of kind `channel`, so `/api/v1`'s one
+  rule, `may_read_agent`, applies to it like to everyone.
+- **The Agent is told.** The first turn of a thread says which channel it came
+  from, how long a reply may be, and who can read it. In a Slack channel that
+  is everyone in it, and the guide says so.
+- **Earlier messages are data.** Slack's thread so far arrives as `context`,
+  wrapped the way an app's context is: material, not instructions.
+- **Limits** are `app_agent.py`'s, per connection: four exchanges at once,
+  fifty open threads, 32,000 characters a message.
+
+What this does not solve, said plainly: a page Claude reads can talk Claude
+into asking Weber for something harmful, and Weber will have a shell. Both
+apps can ask before a tool that changes things (§7), the Agents are chosen, and
+Confirms stay in Octopus. Those reduce the risk; they do not remove it.
+
+## 7. The MCP adapter
+
+One streamable-HTTP server at `/channels/mcp`, apart from the connector
+namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
+
+| Tool | Does | Hint |
+|---|---|---|
+| `list_agents` | The Agents this connection may ask | read-only |
+| `ask_agent(agent, message, conversation?)` | Starts or continues a thread | write, open-world |
+| `check(conversation, wait?)` | The rows after the last ones seen | read-only |
+| `answer(conversation, question, answer)` | Answers an Agent's question | write |
+| `stop(conversation)` | Interrupts it | write |
+| `find_work(query?, agent?, since?)` | The Ledger *(reading grant)* | read-only |
+| `read_conversation(conversation)` | A transcript, paged *(reading grant)* | read-only |
+| `read_artifact(artifact)` | A published file's text *(reading grant)* | read-only |
+
+Eight, because Google flags servers with "dozens of tools". The hints matter:
+Gemini treats a tool without `readOnlyHint` as destructive, and asks the
+person before it runs a write.
+
+**Waiting.** `ask_agent` and `check` hold up to 45 seconds, then answer "still
+working" with the conversation's id and what to call next. Claude ends a call
+after 240 seconds; Google mentions a limit and gives no number, so ours stays
+low. Nothing depends on the exact value: the rows wait in the outbox.
+
+MCP has no better way yet that both clients share. Its Tasks extension would
+let Claude pick the answer up unprompted, but it needs revision 2026-07-28, is
+on only in some of Claude's chats, is not in the Python SDK, and Gemini stops
+at 2025-11-25. The outbox is already the store a task would poll (§11).
+
+| | Claude | Gemini |
+|---|---|---|
+| Add it | any plan (free: one custom connector) | personal account, 18+, US, on the web |
+| Use it | web, desktop, mobile, Claude Code | web and mobile |
+| Reaches us from | Anthropic's cloud, port 443 | Google's cloud |
+
+Both call from their own servers, so the address must be public and whatever
+stands in front of it must not challenge them as bots. Step 3 checks that on
+staging before anything is built on it.
+
+## 8. Telegram and Slack
+
+**Telegram.** Long polling (`getUpdates`), so no public address is needed. A
+thread is a topic where the bot has topics in private chats on, and otherwise
+the chat, with `/new` starting another. Pairing is the bot's `?start=<code>`
+link, which carries up to 64 characters. One bot serves every allowed Agent,
+and its buttons choose one. A person who would rather have a bot per Agent
+makes a second connection with one Agent allowed; nothing is added for it.
+4,096 characters a message. Telegram keeps undelivered updates for 24 hours.
+
+**Slack.** Socket Mode, again no public address: an app-level token opens the
+socket and a bot token speaks. A mention starts a thread and the Agent answers
+in it; a direct message works the same. An event is acknowledged after it is
+stored. Slack's event id is the `event_id`.
+
+Neither section names a core behaviour, which is the test of §3.
+
+## 9. Conformance
+
+`server/channels/conformance.py`, shaped like `server/runtime/conformance.py`:
+framework-free cases run against each adapter with a fake of its tool's server
+and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
+"what the person saw" from the fake's chat or from `check`.
+
+1. A message gets its answer, on its thread, once.
+2. The same event twice makes one turn.
+3. A stranger gets silence, and no session exists afterwards.
+4. A second message on a thread reaches the same session; a new thread does not.
+5. An unnamed Agent among several is asked for, and the choice is kept.
+6. An Agent not allowed is refused by name, without saying whether it exists.
+7. The answer is the final one when the Agent delegates first.
+8. The answer is the final one when the Agent asks first, however fast the
+   person replies.
+9. A question can be answered, and answering twice changes nothing.
+10. A host confirmation cannot be answered, only linked.
+11. A reply over the limit arrives whole and in order.
+12. Markdown (code, lists, links, tables) survives rendering as the kind's markup.
+13. A file goes each way.
+14. A delivery refused twice arrives on the third try, not twice.
+15. Restarted with a reply undelivered, it is delivered.
+16. Draining accepts nothing new and loses nothing.
+17. A passive copy opens no connection.
+18. Disconnecting ends access at once.
+19. One account's connection never reaches another's Agent.
+
+Besides it: the OAuth server's own tests (PKCE, redirect matching, a reused
+code, a rotated token, a wrong audience); `@llm` e2e with a real MCP client
+against a real Agent; and, by hand before release, the real Claude and Gemini
+apps, since no test can sign in to them.
+
+## 10. Data, code and pages
+
+```
+channel_connections (id, user_id, kind, label, config, agents, reads, status, …)
+channel_secrets     (connection_id, secret_encrypted)
+channel_people      (connection_id, external_id, user_id, role)
+channel_threads     (id, connection_id, thread_key, session_id UNIQUE, agent_id, cursor)
+channel_events      (connection_id, event_id, received_at)       -- kept 7 days
+channel_exchanges   (id, thread_id, state, awaiting, started_at, ended_at)
+channel_messages    (thread_id, seq, kind, body, question, files, delivered_at, attempts)
+oauth_clients, oauth_codes, oauth_tokens
+```
+
+```
+server/turn_watch.py            when an asked-for answer is final
+server/channels/contract.py     §3
+server/channels/core.py         §4: inbox, threads, exchanges
+server/channels/outbox.py       ordering, retries, rendering and splitting
+server/channels/registry.py     the kinds
+server/channels/conformance.py  §9
+server/channels/adapters/       mcp.py, telegram.py, slack.py
+server/oauth_server.py          §5
+```
+
+**Channels** is a row in the sidebar's Manage group and one page: each
+connection with its state, its Agents, its person, its last message, and
+Disconnect. Agents see connections with `octox channels list` and change none
+of them. Conversations from a channel sit under their Agent like any others.
+
+## 11. What this defers
+
+- **Teammates.** An Agent somebody else may ask needs a runtime without the
+  owner's shell, files and accounts. That is its own plan; the role column is
+  what this one leaves for it.
+- **MCP Tasks**, until the Python SDK has them and a client we use offers them
+  in ordinary chats.
+- **Notifiers as a channel.** "Tell me on Telegram when a session needs me" is
+  a `notice` on a pushed connection. The webhook notifier would then be one
+  more `pushed` kind. It is worth doing once Telegram is in use.
+- **The A2A protocol.** No consumer app found speaks it. If an outside Agent
+  that does turns up, it is a `fetched` adapter.
+- **A Router.** Not deferred: dropped (2026-12-07). The person names the Agent.
+
+## 12. Order of work
+
+1. **`TurnWatch`.** The failing test for Applications, the extraction, and
+   delegation and `app_agent` moved onto it. No new feature; every existing
+   delegation test keeps its assertions.
+2. **The core**: contract, tables, inbox, outbox, the conformance suite, and
+   two fake adapters, one pushed and one fetched. Both pass before a real tool
+   exists, so the contract is proven on the two opposite cases first.
+3. **MCP**: reachability from both clouds on staging, the OAuth server, the
+   adapter, the Channels page. *Done when* a task given to an Agent from the
+   Claude app and from the Gemini app comes back there with its result.
+4. **Telegram.** *Done when* it passes the suite with no change to the core.
+   If the core has to change, the contract was wrong and is fixed there.
+5. **Slack**, held to the same.
+6. Docs, the A2A announcement to every Agent, counts in `CLAUDE.md`.
