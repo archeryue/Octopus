@@ -4,9 +4,10 @@
 
 Designed 2026-12-05. Since 2026-12-09 it is the second half of
 [`plugins.md`](plugins.md) (roadmap item 4). That plan owns what a view shares
-with an Application's card: the record, the frame, the heights, the actions and
-their consent. This one owns the remote MCP connector (§3), the proxy (§4), the
-sandbox (§5) and the protocol (§6). Follows
+with an App Card (the frame, the heights, the actions and their consent) and how
+an Application provides one, which §8 here only pointed at. This one owns the
+remote MCP connector (§3), the proxy (§4), the sandbox (§5) and the protocol
+(§6). Follows
 [`app-tools-and-cards.md`](app-tools-and-cards.md), whose declarative cards are
 the light path this plan's views sit beside.
 
@@ -209,12 +210,9 @@ that the model saw.
 
 ## 8. Octopus Applications as MCP Apps
 
-After §3–§7, an Octopus Application could serve its tools over an MCP endpoint
-of its own and attach `ui://` views to them. The declarative card of
-`app-tools-and-cards.md` stays the default, because it costs no iframe. A view
-is for what a card can't express. The app tools' route keeps working, so
-apps built before don't change. This section is the direction, and nothing in
-it is built by this plan beyond what §3–§7 need.
+Designed in [`plugins.md`](plugins.md) §2: a tool in `octopus.json` names a page
+of the app's own, which speaks this protocol and runs in this sandbox. The card
+of `app-tools-and-cards.md` stays for what a card can say.
 
 ## 9. Trust, stated plainly
 

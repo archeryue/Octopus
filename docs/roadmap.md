@@ -9,8 +9,8 @@ the plan that holds its design; this page is the list, not the design.
    neither of the others.
 3. Channels next: what can connect to Octopus Agents. MCP (Claude, Gemini) is
    the first adapter.
-4. Plugins last: what enriches the session interface, an Application's card and
-   an MCP App, as two forms of one thing.
+4. Plugins last: what enriches the session interface. MCP Apps, from third
+   parties and from your own Applications.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -125,13 +125,14 @@ Plan: [`plans/plugins.md`](plans/plugins.md). Added by Archer on 2026-12-09. It
 takes in MCP Apps hosting, the former item, whose design is
 [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md).
 
-A Plugin is what a tool call puts into the conversation: an Application's card,
-or an MCP App. Connectors and Applications are not Plugins; they provide them.
-Both forms share one record, one frame and one set of actions.
+A Plugin is an interactive page inside a session, written to the MCP Apps
+standard. A third party's MCP server can provide one, and so can an
+Application, beside its cards. Cards stay the Application's own; the two share
+the frame, the actions and the side panel.
 
-1. One Plugin for the cards that exist. Nothing looks different.
+1. Take out what cards and Plugins share. Nothing looks different.
 2. An MCP server as a connector, added by URL.
 3. The sandbox origin.
-4. MCP Apps as the second form, with no change to the record or the frame.
-5. An Application naming a view of its own.
+4. The Plugin host, with MCP servers as the first provider.
+5. Applications as the second, with no change to the host.
 6. Every tier, with a real MCP App end to end.

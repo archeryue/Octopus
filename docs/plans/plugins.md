@@ -1,229 +1,198 @@
 # Plugins: what enriches the Octopus session interface
 
-> **Status:** in-progress — An Application's card and an MCP App become two forms of one Plugin: one record, one frame, one set of actions and one way to stay current, inside the session.
+> **Status:** in-progress — A Plugin is an interactive interface inside a session, written to the MCP Apps standard; a third party's MCP server or one of your own Applications can provide one, and it shares its frame, actions and panel with App Cards.
 
-**A Plugin is what enriches the Octopus session interface. A Channel is what
-connects something outside to Octopus Agents** ([`channels.md`](channels.md)).
-That is the whole of the two ideas, in Archer's words (2026-12-09). Today's
-Plugins are an Application's card and an MCP App, and the demand is the same as
-for Channels: **no form may be its own implementation.**
+**A Plugin enriches the Octopus session interface. A Channel connects something
+outside to Octopus Agents** ([`channels.md`](channels.md)). Settled with Archer
+on 2026-12-09, with the demand Channels has too: **no provider may bring its
+own implementation.**
 
-## 1. What a Plugin is, and is not
+## 1. The words
 
-A Plugin is something interactive an Agent's work puts *into the session*,
-beside the words: a list of notes you can click, a build that
-fills its bar, a third party's picker or chart.
-
-| | Is | Is it a Plugin? |
+| | Is | Made by |
 |---|---|---|
-| **Application** | A program with pages that you open | No. It *provides* Plugins |
-| **Connector** | An account an Agent can act on: Gmail, GitHub, an MCP server | No. An MCP server *provides* Plugins |
-| **Application card** | What Sapphire shows in the chat | **Yes** |
-| **MCP App** | What an MCP server shows in the chat | **Yes** |
-| **Channel** | How a conversation is reached from elsewhere | No |
+| **Plugin** | An interactive page inside a session: a picker, a chart, an editor | A third party, or one of your Applications |
+| **App Card** | A small fixed summary an Application shows in a session. Octopus draws it from data | An Application |
+| **Application** | A program with pages of its own, which you open | Your Agents |
+| **Connector** | An account an Agent can act on | Octopus, or an MCP server you add |
 
-So nothing about connectors or Applications changes here: not how they are
-installed, signed in to, given to an Agent or called. A connector gives an
-Agent *tools*. A Plugin is what the person *sees and touches* because a tool
-was called.
+An Application can therefore show itself in three ways, from light to rich: a
+**card**, a **Plugin**, and its own **pages** beside the chat.
 
-There are two **forms**, and the difference between them is who draws:
+A card is not a Plugin. It is how an Application speaks in the chat, it has no
+life apart from it, and it already works
+([`app-tools-and-cards.md`](app-tools-and-cards.md)). What the two share is
+underneath (§4).
 
-- **Card.** The provider sends data in a closed vocabulary, Octopus draws it
-  ([`app-tools-and-cards.md`](app-tools-and-cards.md), shipped). Light, native,
-  safe by construction.
-- **View.** The provider sends a web page, and Octopus shows it in a sandbox on
-  another origin ([`mcp-apps-host.md`](mcp-apps-host.md), an open standard).
-  It can be anything, and is a stranger's code.
+**One standard for every Plugin: MCP Apps**
+([`mcp-apps-host.md`](mcp-apps-host.md)), whoever wrote it. That is what
+connects Octopus to the ecosystem, and it works both ways. A Plugin built for
+Claude runs here unchanged, and a Plugin an Application brings is one other
+hosts could show.
 
-## 2. What exists, and what would go wrong
-
-Cards ship today and are built around Applications: `app_cards` has an
-`app_id`, `DataCard` takes an app, updates arrive as `app_card_updated`, the
-panel holds an app. The MCP Apps plan, written before this one, would add its
-own record of each call, its own frame with its own heights, its own messages
-and its own consent. Beside them, `AppLinkCard` and `ArtifactCard` each carry
-a frame of their own already.
-
-Five questions, then, with a separate answer per form: how tall am I, am I
-current, what may a click do, what is left when my provider is gone, and how
-do I open larger. They should have one answer each.
-
-## 3. The shape
+## 2. Two providers, one path
 
 ```
- a tool call ─▶ provider ─▶ text ────────────▶ the model
-               (an Application,  └─ a Plugin ─▶ the person
-                an MCP server)         │
-                          ┌────────────┴──────── one copy ───────────────┐
-                          │ record · frame · height · updates · actions  │
-                          │ · consent · panel · what is left without it  │
-                          └──────┬────────────────────────────┬──────────┘
-                              Card body                   View body
-                           Octopus draws data        sandboxed page (MCP Apps)
+ an MCP server  ──┐   tools/call, ui:// resource
+                  ├──▶  Plugin host  ──▶  sandboxed page in the session
+ an Application ──┘   its backend, its own file
 ```
 
-The **provider** decides the form; either provider may use either. An
-Application shows a card by default and can name a view when a card cannot
-express it. An MCP server that names a `ui://` resource shows a view.
-
-### The record
-
-`plugins` replaces `app_cards`, one row per thing shown:
-
-```
-plugins (id, session_id, user_id, tool_use_id,
-         provider_kind 'app'|'connector', provider_id, tool,
-         form 'card'|'view',
-         state 'pending'|'ready'|'error', version,
-         height,          -- fixed by the first version (card) or last reported (view)
-         data,            -- card: its JSON. view: the resource, the call's input and result
-         model_context,   -- what it last told the model, if anything
-         created_at, updated_at)
-```
-
-It is the only truth about what is on screen. A reload, a second browser or a
-row scrolled back into view draws from it. The migration copies `app_cards`
-across and keeps its ids, so an Application's backend goes on updating
-`$OCTOPUS_CARDS_API/<card_id>` without a change.
-
-### The contract
-
-On the server a form is a value:
+A provider answers three questions, and nothing after that knows which it was:
 
 ```python
-@dataclass(frozen=True)
-class PluginForm:
-    form: Literal["card", "view"]
-    validate: Callable[[dict], dict]          # what may be stored
-    fits: Callable[[Plugin, dict], bool]      # may this version replace that one
-    as_text: Callable[[Plugin], str]          # for a place that cannot draw it (§6)
+class PluginProvider(Protocol):
+    async def views(self) -> list[ViewSpec]: ...       # which tools have an interface
+    async def resource(self, uri: str) -> Resource: ... # the page, its CSP and permissions
+    async def call(self, tool: str, args: dict) -> ToolResult: ...
 ```
 
-On the client it is a body: a component given `{plugin, act, size}`, where
-`act` is the only way out (§4). A body never fetches, never opens a window,
-never posts a message and never sets its own height.
+**An MCP server** is added by URL, once, with one sign-in. If its tools name a
+`ui://` resource it appears under Plugins; its tools reach Agents as a
+connector's do, whether or not it has one. `mcp-apps-host.md` §3 and §4 are
+that connector and the proxy in front of it.
 
-As for Channels, each rule is a test: a body imports only the contract;
-nothing outside a form compares a form; both forms pass one conformance suite.
+**An Application** names a page on a tool it already declares in
+`octopus.json`:
 
-## 4. Actions: one way out
+```json
+{
+  "name": "pick_note",
+  "description": "Let the person choose notes from the vault.",
+  "input_schema": { "type": "object", "properties": { "query": { "type": "string" } } },
+  "endpoint": "api/octopus/pick",
+  "view": { "page": "plugins/pick.html" }
+}
+```
 
-Everything a Plugin can cause goes through one function, `act`, with one
-policy. A card's button and a view's `postMessage` are two ways to write the
-same five things:
+- `page` is a file of the app's own, served to the host as
+  `ui://<app>/plugins/pick.html`. It speaks the same `ui/*` protocol as any MCP
+  App, so the page's author follows public documentation, not ours.
+- Its `tools/call` reaches that app's declared tools and no others, through
+  the route `octox apps call` uses.
+- The app has its Agents, its backend and its data already; nothing is
+  installed or signed in to. Archiving the app takes its Plugins with it.
+- The build brief teaches a building Agent when to choose which: a card to
+  *show* something, a Plugin when the person has to *do* something a card
+  cannot hold.
 
-| Action | Card | View (MCP Apps) | Octopus |
+A tool may have both. The Plugin is shown, and the card is what stands in its
+place wherever a Plugin cannot be drawn (§6).
+
+## 3. Where a Plugin runs
+
+Always on the sandbox origin, under the CSP its resource declares, with no
+Octopus cookie or token in reach: `mcp-apps-host.md` §5, §6. An Application's
+Plugin runs there too. One place to run means one thing to get right, and a
+page that behaves in the sandbox behaves in other hosts.
+
+What differs is trust, and it is a value on the provider, not a second path:
+a third party's Plugins ask the person before the first one loads (once or
+always), and your own Application's do not.
+
+## 4. What Plugins and App Cards share
+
+Built once, used by both. Today most of it is inside `DataCard`, `AppLinkCard`,
+`ArtifactCard` and `AppPanel`; step 1 takes it out.
+
+**The frame.** `SessionFrame` holds everything that appears in a session beside
+the words:
+
+- **Its height is known before anything loads.** A card's is computed from its
+  first version and never changes. A Plugin's is the last it reported, 240 px
+  the first time, at most 480. One that grows while it is above the reader waits
+  until it is seen (`chat-scroll.md` §5).
+- **Four states:** waiting, shown, failed, and *provider gone* (an archived
+  app, a disconnected server), which keeps its place and says so.
+- **Who it is from** is drawn by Octopus, outside the content, so no Plugin
+  can pass for another.
+- **Larger is the side panel**, the same one an Application's page opens in, and
+  the same sheet on a phone.
+- **Mounted when near.** For a card that costs nothing; for a Plugin it keeps a
+  long session from holding forty live pages.
+
+**The way out.** Whatever a click or a page can cause goes through one
+function with one policy:
+
+| Action | App Card | Plugin | What happens |
 |---|---|---|---|
-| `open` | `open`, `full`, an item's `target` | `ui/request-display-mode` | Beside the chat, in the panel |
-| `send` | `send` | `ui/message` | The text becomes the person's next message |
-| `call` | — | `tools/call` | The same provider's tool, never another's |
+| `open` | `open`, `full`, an item's `target` | `ui/request-display-mode` | Beside the chat |
+| `send` | `send` | `ui/message` | The person's next message |
+| `call` | — | `tools/call` | A tool of the same provider |
 | `link` | — | `ui/open-link` | A new tab, after naming the site |
-| `tell` | — | `ui/update-model-context` | Goes with the next turn, marked as the Plugin's words |
+| `tell` | — | `ui/update-model-context` | Goes to the Agent with the next turn, labelled as the Plugin's |
 
-- **A card's click is the person's click**, on a button Octopus drew with
-  words they can read, so `open` and `send` run at once, as today.
-- **A view's message is a program's.** It needs a recent click inside the view
-  to `open`, and consent the first time each provider wants to `send`.
-- **`call` is a view's only.** A card holds no state and calls nothing. Its row
-  sends a message and the Agent does the work, which is how Sapphire's
-  checklist works, and it stays so.
-- A `call` whose tool needs the person's Confirm still asks for it. A Plugin
-  gets no right its provider does not have.
+A card's click is the person's, on a button Octopus drew, so it acts at once. A
+Plugin's message is a program's: `open` needs a recent click inside it, and
+`send` asks the first time for each provider. A `call` whose tool needs the
+person's Confirm still asks for it.
 
-## 5. The frame
+**What stays apart**, because it is different: `app_cards` keeps a card's
+versions, which the app's backend moves on; `plugin_views` keeps a Plugin's
+resource, the call's input and result, its last height and what it last told
+the model, from which it is replayed after a reload. Neither table is a copy of
+the other.
 
-One component, `PluginFrame`, is in the transcript for every Plugin:
+## 5. Rules, each a test
 
-- **Height is known before anything loads**, from the record. A card's is
-  computed from its first version and never changes. A view's is the last it
-  reported, 240 px the first time, at most 480. A view that grows while it is
-  above the reader waits until it is seen (`chat-scroll.md` §5).
-- **States are the same for both:** waiting for the call, shown, failed, and
-  *provider gone*: an archived app, a disconnected server. The last keeps its
-  place and says so.
-- **Provenance is always visible:** the provider's icon and name, drawn by
-  Octopus outside the body, so a view cannot pass for another.
-- **Larger is the side panel**, one panel for an Application's page, a card
-  opened and a view expanded. `panelStore`'s entry gains the Plugin kind beside
-  the app. On a phone it is the sheet it already is.
-- **Bodies are mounted when near.** For a card that costs nothing. For a view
-  it is what keeps a long transcript from holding forty iframes; a remount
-  replays from the record.
+1. Nothing outside a provider asks which provider it is.
+2. Nothing outside `SessionFrame` sets a height or opens the panel for
+   something in a session.
+3. A card body and the Plugin host reach the app only through the one action
+   function.
+4. Both providers pass one conformance suite, with the same page:
 
-`DataCard` becomes the card body and keeps its four layouts. `AppLinkCard` and
-`ArtifactCard` move into the same frame, keeping their own bodies, as the cards
-Octopus's own apps show. A background task's chip, a delegation and a question
-form are not Plugins: they are the conversation's own machinery.
+   - the page gets its input and its result, and again after a reload;
+   - its frame moves nothing below it, before, during or after loading;
+   - it can call its provider's tools, and no one else's;
+   - `send` makes exactly one message, and queues behind a running turn;
+   - without a click it cannot open, and without consent it cannot send;
+   - an undeclared host is blocked; Octopus's cookie cannot be read;
+   - a message from any other frame is dropped;
+   - provider gone: the place stays, and nothing in it acts;
+   - the Agent's text is the same whether or not it ever draws;
+   - another account, or another provider, gets a 404.
 
-**Updates.** A new version is written to the record and broadcast as
-`plugin_updated`; on load the client takes `GET /api/sessions/{sid}/plugins`.
-Both replace today's card-only pair. A version is the last plus one, or 409.
+   App Cards run the cases that apply to them.
+
+Then e2e with the reference MCP App from `ext-apps`, served by a test MCP server
+and by a fixture Application; and on the real tier, each CLI calling one of
+each.
 
 ## 6. Where there is no Octopus page
 
-A conversation that arrives through a Channel may be read in Telegram. A
-Plugin still has to mean something there:
+A conversation that comes through a Channel may be read in Telegram. There, a
+card is written out: title, status, rows, a link, and its `send` actions as
+buttons if the Channel has them. A Plugin becomes its card if the tool has
+one, else its tool's text, and the link.
 
-- A **card** is data, so `as_text` writes it out: the title, its status, its
-  rows, and a link to it in Octopus. Where the Channel has buttons, its `send`
-  actions are buttons.
-- A **view** becomes its tool's text and the link.
+## 7. The Plugins page
 
-In the other direction, Claude draws MCP Apps itself, so an Octopus card could
-appear inside a Claude chat. That is worth having and is not free (§9).
+Lists every Plugin, grouped by provider: what it shows, which tools, whether it
+may load without asking, what it was allowed. *Add* takes an MCP server's URL.
+An Application's Plugins are listed with a link to the app and cannot be added
+or removed there, since they come and go with it. Connectors keeps its page.
 
-## 7. Trust
+## 8. What this defers
 
-- A card cannot run code, load from outside its app or act without a click.
-- A view runs on another origin, under the CSP its server declared, with no
-  cookie or token of Octopus in reach. The person allows a provider's views
-  once or always, before the first one loads.
-- What a Plugin `tell`s the model is data from that provider, labelled so,
-  latest only, at most 4 KB.
-- A provider touches its own Plugins only. Another's is a 404.
+- **Your Plugins inside Claude.** The Channel's MCP server could offer an
+  Application's tool with its page, and Claude would draw it. Written to the
+  same standard, the page is ready for that; it waits for Channels. One cost is
+  known: Claude's chats give no MCP Task to a tool that has a view.
+- **`pip`**, and tools a page offers the Agent: both optional in the standard.
+- **A directory of Plugins.** A URL is enough to start.
 
-## 8. Conformance
+## 9. Order of work
 
-`web/src/plugins/conformance.tsx` runs every body, and
-`tests/test_plugins.py` every form, through the same cases:
-
-1. The frame's height is the same before, during and after loading.
-2. An update changes what it says and moves nothing below it.
-3. A reload and a second browser show the same version.
-4. A failed call shows the failure, in place.
-5. A provider gone shows that, in place, and nothing can be clicked.
-6. The model's text is the same whether or not the Plugin ever draws.
-7. `open` puts it in the panel, and closing returns to the same spot.
-8. `send` makes exactly one message, and queues behind a running turn.
-9. An action the form does not have is refused, not ignored.
-10. A message from any frame but its own is dropped.
-11. One provider's Plugin is a 404 to another, and one account's to another.
-12. `as_text` gives something a person can use without the page.
-
-Then e2e: a fixture app's card, and the reference MCP App from `ext-apps`,
-through the same spec file. Real tier: each CLI makes one of each.
-
-## 9. What this defers
-
-- **Octopus cards inside Claude**, as MCP Apps on the Channel's MCP server. A
-  tool with a view also loses MCP Tasks in Claude's chats, so it wants a
-  tool of its own, and Channels working first.
-- **`pip`** and tools a view offers the Agent: both optional in the standard.
-- **A gallery of Plugins.** One is seen when its provider is used; there is
-  nothing to install.
-
-## 10. Order of work
-
-1. **One Plugin for what exists.** The record, the frame, `act`, the suite;
-   cards, app links and artifact cards moved onto them. Nothing looks
-   different, which is how it is judged.
-2. **An MCP server as a connector** (`mcp-apps-host.md` §3, §4): add by URL, sign
-   in, the proxy that records each call. This is Connectors' work, and useful
-   with no view at all. It wants the `mcp` SDK moved from 1.26 to 2.x, since
+1. **Take out what is shared**: `SessionFrame` and the action function, with
+   the cards and the panel moved onto them. Nothing looks different, which is
+   how it is judged.
+2. **An MCP server as a connector**, by URL (`mcp-apps-host.md` §3, §4). Useful
+   with no Plugin at all. It wants the `mcp` SDK moved from 1.26 to 2.x, since
    1.x stops at revision 2025-11-25.
-3. **The sandbox origin** (`mcp-apps-host.md` §5).
-4. **The view form** (`mcp-apps-host.md` §6, §7), on the record and frame of
-   step 1. *Done when* it passes the suite with no change to either.
-5. An Application naming a view of its own.
+3. **The sandbox origin** (§3).
+4. **The Plugin host** and the MCP server as its first provider.
+   *Done when* a published MCP App works in a session.
+5. **Applications as the second provider.** *Done when* it passes the suite with
+   no change to the host, and Sapphire has a Plugin that earns its place.
 6. Every tier; docs; the A2A announcement to every Agent.

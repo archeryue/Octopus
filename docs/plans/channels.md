@@ -64,6 +64,12 @@ somebody who wants Slack to reach fewer Agents than Claude does makes one.
 Because conversations belong to the Channel, one begun in Claude can be
 continued from Gemini or Telegram. An answer goes to the connection that asked.
 
+Three words, kept apart: the **Channel** is the object, a **connection** is one
+tool attached to it, an **adapter** is the code for one kind of tool and never
+appears on screen. The page says "Connect Slack", and Slack's own channels are
+always written "Slack channel". It is not called a bridge: a bridge joins two
+things, and one per tool is the design this replaces.
+
 **The outbox.** Whatever an Agent says back is a row in `channel_messages`
 first. Messages come *in* the same way from everyone: Claude's is a call to
 `ask_agent`, Telegram's is a chat message, and both are an `Inbound`. Only how
@@ -394,7 +400,7 @@ them with `octox channels list` and change none. Conversations from a channel si
 - **The A2A protocol.** No consumer app found speaks it. If an outside Agent
   that does turns up, it is a `fetched` adapter.
 - **A Router.** Not deferred: dropped (2026-12-07). The person names the Agent.
-- **Plugins elsewhere.** A card or an MCP App in a Channel's conversation is
+- **Cards and Plugins elsewhere.** Either one in a Channel's conversation is
   written out as text with a link ([`plugins.md`](plugins.md) §6), once both
   exist.
 
