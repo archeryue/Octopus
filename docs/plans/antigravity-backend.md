@@ -1,6 +1,6 @@
 # Antigravity as a third harness backend
 
-> **Status:** in-progress — Google's Antigravity CLI (`agy`) as a third harness backend beside Claude Code and Codex, driven over ACP, signed in with each person's own Google subscription.
+> **Status:** shipped — Google's Antigravity CLI (`agy`) as a third harness backend beside Claude Code and Codex, driven over ACP, signed in with each person's own Google subscription.
 
 > Octopus runs every turn through one harness contract
 > ([`harness-layer.md`](harness-layer.md)): a `RuntimeProfile` value per backend
@@ -248,12 +248,12 @@ offering neither is answered `cancelled`, which no agent takes as consent.
 
 ## 7. Order of work
 
+Every step is done, and live in production since 2026-12-09 (`5895a19`).
+
 1. **Capture what is not yet seen** — done (probe 3, §1): file tools, a
    failing command, `set_model`, fork, `/teamwork`, not signed in, an expired
    token. A quota error cannot be provoked on demand; its patterns come from
    the binary's own messages.
-Every step is done.
-
 2. **`acp.py` and `StdinMode.ACP`** in the engine, with the held process,
    steering, interrupt and the request dispatcher; hermetic tests against a
    scripted ACP peer built from the recorded frames.

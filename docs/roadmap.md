@@ -94,6 +94,9 @@ states about `agy` was observed on real signed-in turns (agy 1.5.26,
 5. Every tier: hermetic tests against a scripted ACP peer, and a `real_agy`
    marker with real-CLI and e2e cases alongside `real_claude` / `real_codex`.
 
+**Built and live** (2026-12-09; production `5895a19`): all five steps. Signing
+in with an API key or ADC is deferred (plan §10).
+
 ## 3. Octopus as an MCP Apps host
 
 Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
