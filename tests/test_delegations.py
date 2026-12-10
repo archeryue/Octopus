@@ -92,6 +92,12 @@ async def dm(mgr, db):
     dm.shutdown()
 
 
+async def _turn_begins(mgr, sid: str, prompt: str) -> None:
+    """A queued turn starts, as the session manager announces it: with the
+    prompt it carries. The fakes here take a prompt and run nothing."""
+    await mgr._broadcast({"type": "user_message", "session_id": sid, "content": prompt})
+
+
 async def _make_agent(db, name: str) -> dict:
     am = AgentManager(db)
     return await am.create_agent(name=name, user_id=None)
@@ -259,7 +265,7 @@ async def test_delegation_session_archived_after_terminal_inject(
     child._active_task = None
     # Drive the terminal event. _inject_terminal should both inject
     # into the parent AND archive the child.
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     assert rec.state == "completed"
@@ -437,7 +443,7 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
     # Drive Pete to terminal. If Vera was archived too early,
     # faithful_start_message raises and capture_logger_exception
     # records it — the assertions below fail.
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result",
         "session_id": pete_rec.delegation_id,
         "is_error": False,
@@ -460,7 +466,7 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
     # already done (he answered above, before she wrapped up), that turn isn't
     # her answer, so it must not finalise or archive her: Pete's reply is
     # queued into her session and she still owes Octo the relay.
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result",
         "session_id": vera_rec.delegation_id,
         "is_error": False,
@@ -470,7 +476,10 @@ async def test_nested_chain_intermediate_stays_alive_while_grandchild_runs(
     )
 
     # Turn 2 — the relay Pete's reply woke her for — fires her own terminal.
-    await dm._on_broadcast({
+    await _turn_begins(
+        mgr, *next(d for d in delivered if d[1].startswith("[agent-reply:Pete "))
+    )
+    await mgr._broadcast({
         "type": "result",
         "session_id": vera_rec.delegation_id,
         "is_error": False,
@@ -766,9 +775,9 @@ async def test_reply_injection_on_result(dm, mgr, db, monkeypatch):
     injected.clear()
 
     cid = rec.delegation_id
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Reviewed. "})
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Looks good."})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "Reviewed. "})
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "Looks good."})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
 
     assert rec.state == "completed"
     assert rec.finished_at is not None
@@ -814,28 +823,30 @@ async def test_parent_delegation_waits_for_its_own_sub_delegation(
     injected.clear()
 
     # Turn 1: Vera says she's asked Pete, then her turn ends.
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": vera_sid, "content": "Awaiting Pete."}
     )
-    await dm._on_broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
     assert vera_rec.state == "running", "Vera finalised before Pete answered"
     assert injected == [], f"Octo was told {injected!r} before Pete replied"
 
     # Pete answers → his terminal injection wakes Vera (into HER session).
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": pete_sid, "content": "HOP-7"}
     )
-    await dm._on_broadcast({"type": "result", "session_id": pete_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": pete_sid, "is_error": False})
     assert pete_rec.state == "completed"
     assert [sid for sid, _ in injected] == [vera_sid]
+    [(_, pete_reply)] = injected
     injected.clear()
 
     # Turn 2: Vera relays. No sub-delegation in flight now, so she finalises
     # and Octo finally hears the token.
-    await dm._on_broadcast(
+    await _turn_begins(mgr, vera_sid, pete_reply)
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": vera_sid, "content": "Pete says HOP-7"}
     )
-    await dm._on_broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
     assert vera_rec.state == "completed"
     assert len(injected) == 1
     target_sid, prompt = injected[0]
@@ -885,32 +896,34 @@ async def test_parent_delegation_waits_when_its_sub_delegation_finished_first(
 
     # Pete is quick: he answers while Vera is still wrapping up turn 1. His
     # terminal injection lands in Vera's session, queued behind that turn.
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": pete_sid, "content": "HOP-7"}
     )
-    await dm._on_broadcast({"type": "result", "session_id": pete_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": pete_sid, "is_error": False})
     assert pete_rec.state == "completed"
     assert [sid for sid, _ in injected] == [vera_sid]
+    [(_, pete_reply)] = injected
     injected.clear()
 
     # Only now does Vera's turn 1 end. Nothing is running under her — but she
     # still owes Octo the relay, so she must not finalise here.
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {
             "type": "assistant_text",
             "session_id": vera_sid,
             "content": "Delegation started to Pete. Waiting for their reply.",
         }
     )
-    await dm._on_broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
     assert vera_rec.state == "running", "Vera finalised on the turn that only asked Pete"
     assert injected == [], f"Octo was told {injected!r} instead of Pete's answer"
 
     # Turn 2 — woken by Pete's reply — is the relay, and it finalises her.
-    await dm._on_broadcast(
+    await _turn_begins(mgr, vera_sid, pete_reply)
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": vera_sid, "content": "Pete says HOP-7"}
     )
-    await dm._on_broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": vera_sid, "is_error": False})
     assert vera_rec.state == "completed"
     assert len(injected) == 1
     target_sid, prompt = injected[0]
@@ -943,10 +956,10 @@ async def test_plain_delegation_finalises_on_its_first_result(
     )
     injected.clear()
 
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "assistant_text", "session_id": rec.delegation_id, "content": "done"}
     )
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "result", "session_id": rec.delegation_id, "is_error": False}
     )
     assert rec.state == "completed"
@@ -978,7 +991,7 @@ async def test_parent_delegation_still_fails_fast_on_error(dm, mgr, db, monkeypa
     )
     injected.clear()
 
-    await dm._on_broadcast(
+    await mgr._broadcast(
         {"type": "result", "session_id": vera_rec.delegation_id, "is_error": True}
     )
     assert vera_rec.state == "failed"
@@ -1003,7 +1016,7 @@ async def test_error_injection_on_result_error(dm, mgr, db, monkeypatch):
     injected.clear()
 
     cid = rec.delegation_id
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": True})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": True})
 
     assert rec.state == "failed"
     assert len(injected) == 1
@@ -1029,7 +1042,7 @@ async def test_error_injection_on_error_event(dm, mgr, db, monkeypatch):
     injected.clear()
 
     cid = rec.delegation_id
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "error", "session_id": cid, "message": "harness died",
     })
 
@@ -1049,10 +1062,10 @@ async def test_post_terminal_events_ignored(dm, mgr, db, monkeypatch):
         parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     cid = rec.delegation_id
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     state_before = rec.state
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "late"})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": True})
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "late"})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": True})
     assert rec.state == state_before
 
 
@@ -1074,7 +1087,7 @@ async def test_empty_reply_gets_placeholder(dm, mgr, db, monkeypatch):
     )
     injected.clear()
     cid = rec.delegation_id
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     _, prompt = injected[0]
     assert "without producing any text" in prompt
 
@@ -1139,7 +1152,7 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
         parent_session_id=parent.id, agent_name="vera", request="round 1", user_id=None,
     )
     # Drive Vera to terminal so she auto-archives.
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     assert rec.state == "completed"
@@ -1170,12 +1183,12 @@ async def test_follow_up_happy_path(dm, mgr, db, monkeypatch):
     assert "round 2 — please re-check finding 3" in prompt
     # The full chain still works: Vera's NEW reply lands on Octo.
     injected.clear()
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "assistant_text",
         "session_id": rec.delegation_id,
         "content": "Re-checked. Looks fixed.",
     })
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     assert updated.state == "completed"
@@ -1230,7 +1243,7 @@ async def test_follow_up_rejects_wrong_parent(dm, mgr, db, monkeypatch):
     rec = await dm.start_delegation(
         parent_session_id=parent_a.id, agent_name="vera", request="r", user_id=None,
     )
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     with pytest.raises(DelegationError) as ex:
@@ -1251,7 +1264,7 @@ async def test_follow_up_rejects_empty_request(dm, mgr, db, monkeypatch):
     rec = await dm.start_delegation(
         parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     with pytest.raises(DelegationError) as ex:
@@ -1285,7 +1298,7 @@ async def test_route_follow_up_requires_live_parent(client, monkeypatch):
         headers=_octo(parent["id"]),
     )
     did = create.json()["delegation_id"]
-    await singleton_delegation_manager._on_broadcast({
+    await session_manager._broadcast({
         "type": "result", "session_id": did, "is_error": False,
     })
     # Evict the parent session from the live map (simulating archive
@@ -1332,7 +1345,7 @@ async def test_route_follow_up(client, monkeypatch):
 
     # Drive the delegation to terminal via the broadcast bus so the
     # record can be followed-up.
-    await singleton_delegation_manager._on_broadcast({
+    await session_manager._broadcast({
         "type": "result", "session_id": did, "is_error": False,
     })
 
@@ -1410,14 +1423,14 @@ async def test_cancel_delegation_single_inject_under_interrupt_broadcast(
 ):
     """The bug Vera caught: cancel_delegation() calls interrupt()
     which broadcasts an `error` event before returning; without the
-    state-flip-first dance, `_on_broadcast` would catch that error,
+    release-first order, the watch would catch that error,
     finalize the record as `failed`, and inject `[agent-error
     reason=child error]`. Then cancel_delegation would inject a
     SECOND `[agent-error reason=cancelled]` — two terminal turns
     for one cancellation.
 
-    With the fix, state flips to "cancelled" before interrupt fires,
-    so `_on_broadcast` short-circuits on `rec.state != "running"`."""
+    With the fix, state flips to "cancelled" and the watch is released
+    before interrupt fires, so nothing is listening for that error."""
     injected: list[tuple[str, str]] = []
 
     async def capture(sid, prompt, attachment_ids=None, **kw):
@@ -1428,7 +1441,7 @@ async def test_cancel_delegation_single_inject_under_interrupt_broadcast(
     async def fake_interrupt(sid):
         # Mirror the real session_manager.interrupt: broadcast an
         # `error` event on the child session before returning.
-        await dm._on_broadcast({
+        await mgr._broadcast({
             "type": "error",
             "session_id": sid,
             "message": "(interrupted by user)",
@@ -1526,10 +1539,10 @@ async def test_concurrent_delegations_to_same_target(dm, mgr, db, monkeypatch):
     injected.clear()
 
     # Send each child its own result.
-    await dm._on_broadcast({"type": "assistant_text", "session_id": rec1.delegation_id, "content": "one"})
-    await dm._on_broadcast({"type": "result", "session_id": rec1.delegation_id, "is_error": False})
-    await dm._on_broadcast({"type": "assistant_text", "session_id": rec2.delegation_id, "content": "two"})
-    await dm._on_broadcast({"type": "result", "session_id": rec2.delegation_id, "is_error": False})
+    await mgr._broadcast({"type": "assistant_text", "session_id": rec1.delegation_id, "content": "one"})
+    await mgr._broadcast({"type": "result", "session_id": rec1.delegation_id, "is_error": False})
+    await mgr._broadcast({"type": "assistant_text", "session_id": rec2.delegation_id, "content": "two"})
+    await mgr._broadcast({"type": "result", "session_id": rec2.delegation_id, "is_error": False})
 
     assert rec1.state == "completed"
     assert rec2.state == "completed"
@@ -1733,7 +1746,7 @@ async def test_question_request_routed_to_parent(dm, mgr, db, monkeypatch):
     )
     injected.clear()
 
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "question_request",
         "session_id": rec.delegation_id,
         "question_id": "q-abc",
@@ -1794,7 +1807,7 @@ async def test_question_with_empty_questions_does_not_crash(
         parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     captured.clear()
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "question_request",
         "session_id": rec.delegation_id,
         "question_id": "q-x",
@@ -1818,7 +1831,7 @@ async def test_terminated_delegations_ignore_questions(
         parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
     # Drive to terminal.
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     # Now a stray question_request should be a no-op.
@@ -1828,7 +1841,7 @@ async def test_terminated_delegations_ignore_questions(
         captured.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", capture)
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "question_request",
         "session_id": rec.delegation_id,
         "question_id": "q-stray",
@@ -1883,8 +1896,8 @@ async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypa
     injected.clear()
 
     # … and the child's turn ending does not finish the delegation.
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Asked."})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "Asked."})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     assert rec.state == "running"
     assert injected == []
 
@@ -1899,8 +1912,9 @@ async def test_a_child_waiting_on_octo_ask_is_not_finished(dm, mgr, db, monkeypa
     injected.clear()
 
     # That turn's result is the reply.
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await _turn_begins(mgr, cid, prompt)
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     assert rec.state == "completed"
     assert len(injected) == 1
     assert injected[0][0] == parent.id
@@ -1926,17 +1940,19 @@ async def test_an_answer_before_the_asking_turn_ends_still_waits_for_its_turn(
     # The answer arrives first; its turn queues behind the one still running.
     await dm.answer_pending_question(cid, "Postgres", user_id=None)
     assert [sid for sid, _ in injected] == [cid]
+    [(_, answer)] = injected
     injected.clear()
 
     # The asking turn ends: not the reply.
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "I've asked."})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "I've asked."})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     assert rec.state == "running"
     assert injected == []
 
     # The answer's turn ends: that is the reply, and only what it said.
-    await dm._on_broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
-    await dm._on_broadcast({"type": "result", "session_id": cid, "is_error": False})
+    await _turn_begins(mgr, cid, answer)
+    await mgr._broadcast({"type": "assistant_text", "session_id": cid, "content": "Using Postgres."})
+    await mgr._broadcast({"type": "result", "session_id": cid, "is_error": False})
     assert rec.state == "completed"
     [(sid, prompt)] = injected
     assert sid == parent.id
@@ -1952,7 +1968,7 @@ async def test_a_question_waited_on_inside_a_turn_does_not_hold_the_delegation(
     still pending finishes the delegation exactly as before."""
     rec, _, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=False)
     injected.clear()
-    await dm._on_broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": False})
+    await mgr._broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": False})
     assert rec.state == "completed"
     assert [sid for sid, _ in injected] == [parent.id]
 
@@ -1961,7 +1977,7 @@ async def test_a_question_waited_on_inside_a_turn_does_not_hold_the_delegation(
 async def test_an_error_still_fails_a_child_waiting_on_octo_ask(dm, mgr, db, monkeypatch):
     rec, _, parent, injected = await _child_asks(dm, mgr, db, monkeypatch, answer_as_turn=True)
     injected.clear()
-    await dm._on_broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": True})
+    await mgr._broadcast({"type": "result", "session_id": rec.delegation_id, "is_error": True})
     assert rec.state == "failed"
     assert len(injected) == 1
     assert injected[0][1].startswith(f"[agent-error:Vera delegation={rec.delegation_id} ")
@@ -2156,7 +2172,7 @@ async def test_answer_pending_question_after_terminal(
     rec = await dm.start_delegation(
         parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
     )
-    await dm._on_broadcast({
+    await mgr._broadcast({
         "type": "result", "session_id": rec.delegation_id, "is_error": False,
     })
     with pytest.raises(DelegationError) as ex:

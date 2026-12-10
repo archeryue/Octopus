@@ -280,28 +280,20 @@ except two:
 - **A delegation with a sub-delegation in flight does not finalise.**
   The load-bearing half of the note above. `ask_agent` is asynchronous, so
   Vera's turn-1 `result` arrives the instant she has asked Pete — it is not
-  her answer. `DelegationManager._on_broadcast` therefore skips terminal
-  injection while `_has_running_children(sid)` holds **or** the record's
-  `_awaiting_sub_relay` flag is set, and finalises on the next non-error
-  result (the turn Pete's reply wakes her for). Without this Octo received
-  "awaiting Pete's response" as Vera's reply and her session was archived
-  mid-chain, so the relay could never land — the 3-hop backend test could not
-  pass and had been skipping itself. An **error** result still finalises
-  immediately, so a crashed middle agent can't hang its caller.
+  her answer. Pete's reply is remembered as owed from the moment she asks, and
+  her answer is final at the end of the first turn that leaves nothing owed
+  (`server/turn_watch.py`, [`channels.md`](channels.md) §2). Without this Octo
+  received "awaiting Pete's response" as Vera's reply and her session was
+  archived mid-chain, so the relay could never land — the 3-hop backend test
+  could not pass and had been skipping itself. An **error** result still
+  finalises immediately, so a crashed middle agent can't hang its caller.
 
-  The flag exists because `_has_running_children` samples the registry at the
-  instant the turn ends, and that instant is a race: if Pete is quick, or
-  Vera's own wrap-up is slow, Pete is already `completed` when Vera's turn-1
-  `result` lands and nothing looks in flight — so she finalised with "I've
-  asked Pete" as her answer and Pete's real reply, already queued into her
-  session, was dropped on a record that was no longer `running`. What decides
-  the deferral is that she *asked* someone during the turn, not whether they
-  are still working when it ends, so `start_delegation` marks the caller's own
-  record and `_on_broadcast` consumes the mark on the deferred turn (a relay
-  turn that asks again re-arms it). The real-CLI 3-hop test only caught this
-  on runs slow enough to invert the two events; `test_delegations.py` now pins
-  both orderings, plus the one-hop case that must still finalise on its first
-  result.
+  Two earlier versions were wrong, each in a smaller way. Asking "is a
+  sub-delegation still running?" when the turn ends is a race a quick Pete wins.
+  A flag saying "she asked somebody this turn" survives that, and was cleared by
+  the end of *any* later turn, so a background task's result, or a second Agent
+  replying during the first one's relay, could pass for the answer. Hence the id
+  of each reply, cleared by the turn that carries it.
 - **No bridge fan-out.** Bridges only broadcast to `origin='user'` (and
   maybe `bridge`) sessions; a delegation must not also notify the
   user's Telegram chat. Single line in `BridgeManager._on_broadcast`.
@@ -423,9 +415,12 @@ expressible in its normal language/tool loop:
 **An `octox ask` question and the turn that asked it.** Since `octox ask`
 (octo-cli.md §8.3), a child asks and *ends its turn*. Its answer arrives as
 the next turn. So the turn that asked is not the reply: the delegation waits
-for the answer's turn and relays only what that turn said. The listener
-records the intent when the question is asked (`_awaiting_answer_turn`, set
-on the `question_request` of an answer-as-turn question). It used to sample
+for the answer's turn and relays only what that turn said. `turn_watch.py`
+records the question's id when it is asked, and counts it answered when the turn
+carrying `[user-answer question=<id>]` begins. A sub-delegation is remembered
+the same way, until `[agent-reply:… delegation=<id>]` begins a turn. Applications
+wait by the same rule, and Channels will ([`channels.md`](channels.md) §2). It
+used to sample
 "is a question still pending?" when the turn ended. That lost the race the
 real tier found on 2026-12-09: the parent answered while the child was still
 finishing the asking turn, nothing was pending at its result, and "I've put

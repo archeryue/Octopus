@@ -440,6 +440,56 @@ async def test_real_three_hop_chain(tmp_path, monkeypatch):
         await teardown()
 
 
+@pytest.mark.real_claude
+@pytest.mark.asyncio
+async def test_real_an_app_hears_the_relay_not_the_turn_that_asked(tmp_path, monkeypatch):
+    """An Application asks Vera, who has to ask Pete. Its one answer is the
+    relay. It used to be whatever Vera said while asking (channels.md §1)."""
+    from server.app_agent import AppAgentManager
+    from server.applications import ApplicationManager
+
+    db, mgr, dm, am, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    monkeypatch.setattr(settings, "applications_dir", str(tmp_path / "applications"))
+    apps, aam = ApplicationManager(), AppAgentManager()
+    apps.bind(session_mgr=mgr, db=db)
+    aam.bind(session_mgr=mgr, db=db, app_mgr=apps)
+    try:
+        vera = await am.create_agent(
+            name="Vera", model="haiku", backend="claude-code", user_id=None
+        )
+        await am.create_agent(
+            name="Pete", model="haiku", backend="claude-code", user_id=None,
+            system_prompt="The codeword is HOP-7. Whoever asks for it, tell them.",
+        )
+        app_dir = tmp_path / "applications" / "reader"
+        app_dir.mkdir(parents=True)
+        await db.save_application(
+            app_id="reader", name="Reader", description="", icon=None,
+            agent_id=vera["id"], session_id=None, app_dir=str(app_dir),
+            entrypoint="index.html", status="ready",
+            created_at="2026-12-10T00:00:00+00:00",
+            updated_at="2026-12-10T00:00:00+00:00", user_id=None,
+        )
+        row = await db.get_application("reader", user_id=None)
+        out = await aam.ask(
+            row,
+            message=(
+                "Only the agent Pete knows the codeword. Run exactly this in your "
+                "shell: octox agents ask Pete \"What is the codeword?\"\n"
+                "Then end your turn. When his [agent-reply:Pete ...] turn arrives, "
+                "reply with the codeword."
+            ),
+        )
+        assert "HOP-7" in out["reply"], out
+        assert ("agents", "ask") in await _octo_calls(db, out["conversation_id"])
+        [pete] = dm._records.values()
+        assert pete.state == "completed"
+    finally:
+        aam.shutdown()
+        apps.shutdown()
+        await teardown()
+
+
 # ---------------------------------------------------------------------------
 # Scheduling through A2A: an agent schedules only itself
 # ---------------------------------------------------------------------------

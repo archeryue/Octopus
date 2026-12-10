@@ -72,6 +72,8 @@ class QuestionsMixin(SessionManagerBase):
             answer_as_turn=answer_as_turn,
         )
         session._pending_question_events[question_id] = asyncio.Event()
+        if answer_as_turn:
+            self.turn_watch.expect(session_id, question_id, person=True)
 
         # Persist + broadcast a `question_request` matching the shape the
         # frontend already expects. The persisted MessageContent makes
@@ -333,6 +335,7 @@ class QuestionsMixin(SessionManagerBase):
                 question_id,
                 session.id,
             )
+            await self.turn_watch.undeliverable(session.id, question_id)
 
     def _schedule_question_timeout(self, session: Session, question_id: str) -> None:
         timeout = settings.ask_user_question_timeout_seconds

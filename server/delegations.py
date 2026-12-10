@@ -17,9 +17,9 @@ What this module owns:
 
   - The in-memory registry of live (and recently-finished) delegations,
     keyed by child-session id.
-  - The broadcast subscriber that watches the child's event stream and
-    captures the events that matter for delivery (the same filter
-    the quiet-mode filter uses: assistant_text + result + error).
+  - What happens when the child's answer is final. *When* that is belongs to
+    `turn_watch.py`, which delegations, Applications and Channels share.
+  - The broadcast subscriber that puts a child's question to its parent.
   - The cycle and depth guards that walk the parent chain.
   - The agent-name lookup (case-insensitive, ambiguity-rejecting).
   - The injection formatter: ``[agent-reply|agent-error:<name>
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 from .monitor import Event as _MonEvent
 from .monitor import record as _mon_record
 from .scoping import UNSCOPED
+from .turn_watch import Ending, Watch
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,6 @@ class DelegationRunState:
         default_factory=lambda: datetime.now(UTC).isoformat()
     )
     state: str = "running"  # "running" | "completed" | "failed" | "cancelled"
-    captured_text: list[str] = field(default_factory=list)
     finished_at: str | None = None
     error: str | None = None
     # Defence-in-depth: terminal injection must fire at most once per
@@ -97,23 +97,14 @@ class DelegationRunState:
     # crashing child; this flag forces a single emission no matter
     # how the producers interleave.
     _terminal_injected: bool = False
-    # True from the moment this child starts a sub-delegation until the end
-    # of its NEXT turn. Its own answer cannot exist in the turn that merely
-    # asked someone else — delegating is asynchronous, so that turn ends with
-    # "awaiting their reply". `_has_running_children` alone can't see this: it
-    # samples at the instant the turn ends, and a fast grandchild (or a slow
-    # wrap-up here) can leave nothing in flight even though the relay turn
-    # hasn't happened yet. The flag remembers the intent instead of the timing.
-    _awaiting_sub_relay: bool = False
-    # True from the moment this child asks with `octox ask` (a question whose
-    # answer arrives as a new turn) until the end of the turn that asked. The
-    # same lesson as `_awaiting_sub_relay`: remember the intent, not the
-    # timing. Sampling "is a question still pending?" when the turn ends lost
-    # the race against a fast answer: the parent answered while the child was
-    # still wrapping up, the question was no longer pending at the result,
-    # and "I've put the question in front of the user" was relayed as the
-    # reply while the answer's own turn went unheard (agent-collaboration.md §5.5).
-    _awaiting_answer_turn: bool = False
+    # What decides that the child's answer is final (turn_watch.py). Set while
+    # a round runs, and kept afterwards for what it heard.
+    _watch: Watch | None = None
+
+    @property
+    def captured_text(self) -> list[str]:
+        """What the child has said this round, as far as it is an answer."""
+        return self._watch.text if self._watch is not None else []
 
     def to_public_dict(self) -> dict[str, Any]:
         """API-shape for ``GET /sessions/{sid}/delegations`` and the
@@ -245,13 +236,11 @@ class DelegationManager:
         # (test fakes, especially), and the listener needs to find
         # us in _records.
         self._records[child.id] = rec
+        self._watch(rec)
         # The caller may itself be a delegation child (Octo → Vera → Pete).
-        # If so, whatever it says in THIS turn is "I've asked Pete", not its
-        # answer — hold its terminal injection until it has taken the turn
-        # that Pete's reply wakes it for.
-        caller_rec = self._records.get(parent.id)
-        if caller_rec is not None and caller_rec.state == "running":
-            caller_rec._awaiting_sub_relay = True
+        # Or an Application or a Channel may be waiting for it. Whatever it
+        # says in THIS turn is "I've asked Pete", not its answer.
+        self.session_mgr.turn_watch.expect(parent.id, child.id)
 
         composed = await self._compose_initial_prompt(
             parent_name=parent_name,
@@ -269,6 +258,7 @@ class DelegationManager:
             logger.exception(
                 "Failed to start child session %s for delegation", child.id
             )
+            self.session_mgr.turn_watch.release(rec._watch)
             rec.state = "failed"
             rec.error = f"failed to start child session: {exc}"
             rec.finished_at = datetime.now(UTC).isoformat()
@@ -308,12 +298,13 @@ class DelegationManager:
         # CRITICAL: transition the record state BEFORE calling
         # `interrupt()`. The interrupt broadcasts an `error` event
         # that our own `_on_broadcast` would otherwise turn into a
-        # spurious `[agent-error reason=child error]` injection,
+        # spurious `[agent-error reason=(interrupted by user)]` injection,
         # which would race with the `[agent-error reason=cancelled]`
         # we inject below — the parent would see two terminal turns
-        # for one cancellation. The `_on_broadcast` running-check
-        # guards against that as long as we flip state first.
+        # for one cancellation. Releasing the watch first is what
+        # prevents it.
         rec.state = "cancelled"
+        self.session_mgr.turn_watch.release(rec._watch)
         rec.error = reason or "cancelled by caller"
         rec.finished_at = datetime.now(UTC).isoformat()
         try:
@@ -414,13 +405,12 @@ class DelegationManager:
         # registry view (and any /list_agent_tasks consumer) reflects
         # the new round's ask without losing the chain identity.
         rec.state = "running"
-        rec.captured_text = []
         rec.error = None
         rec.finished_at = None
         rec._terminal_injected = False
-        rec._awaiting_sub_relay = False
-        rec._awaiting_answer_turn = False
         rec.request = request
+        self._watch(rec)
+        self.session_mgr.turn_watch.expect(parent_session_id, rec.delegation_id)
 
         # Compose a thin reopen-the-conversation prompt. We don't
         # repeat the original briefing — the child already has it in
@@ -444,6 +434,7 @@ class DelegationManager:
             logger.exception(
                 "Failed to start follow-up turn on child %s", rec.delegation_id
             )
+            self.session_mgr.turn_watch.release(rec._watch)
             rec.state = "failed"
             rec.error = f"failed to start follow-up: {exc}"
             rec.finished_at = datetime.now(UTC).isoformat()
@@ -771,109 +762,30 @@ class DelegationManager:
 
     # ----------------------------------------------- broadcast → injection
 
-    def _has_running_children(self, session_id: str) -> bool:
-        """Does `session_id` have a delegation of its own still in flight?
+    def _watch(self, rec: DelegationRunState) -> None:
+        """Wait for this round's answer, and hand it to the parent."""
+        assert self.session_mgr is not None
 
-        One level is enough: a grandchild keeps ITS parent running by the same
-        rule, so the wait propagates up the chain naturally.
-        """
-        return any(
-            rec.parent_session_id == session_id and rec.state == "running"
-            for rec in self._records.values()
-        )
-
-    async def _on_broadcast(self, msg: dict[str, Any]) -> None:
-        """Filter the session-manager broadcast bus to delegation
-        children we're tracking. Same filter quiet mode used:
-        capture assistant_text, finalise on result, route error through
-        the failure injection path, and route `question_request` up to
-        the parent so the parent's model gets a turn to answer it
-        (agent-collaboration.md §5.4 — the caller chain rule)."""
-        sid = msg.get("session_id")
-        if not sid:
-            return
-        rec = self._records.get(sid)
-        if rec is None or rec.state != "running":
-            return
-
-        kind = msg.get("type")
-        if kind == "assistant_text":
-            text = msg.get("content")
-            if isinstance(text, str) and text:
-                rec.captured_text.append(text)
-            return
-        if kind == "question_request":
-            if self._asks_for_an_answer_turn(sid, msg.get("question_id")):
-                rec._awaiting_answer_turn = True
-            await self._inject_question(rec, msg)
-            return
-        if kind == "result":
-            if not msg.get("is_error") and rec._awaiting_answer_turn:
-                # The child asked with `octox ask` and ended its turn, as it is
-                # told to (octo-cli.md §8.3). The question is in the parent's
-                # hands as `[agent-question:…]` — perhaps answered already, the
-                # answer's turn queued behind this one. That turn's result is
-                # the reply, and what this turn said while asking is not.
-                rec._awaiting_answer_turn = False
-                rec.captured_text = []
-                logger.debug(
-                    "delegation %s ended the turn that asked a question; "
-                    "deferring terminal injection to the answer's turn",
-                    rec.delegation_id,
-                )
-                return
-            if not msg.get("is_error") and (
-                self._has_running_children(sid) or rec._awaiting_sub_relay
-            ):
-                # This child kicked off a delegation of its own and ended its
-                # turn immediately — that's the asynchronous delegation contract, not
-                # an answer. Octo → Vera → Pete: Vera's turn 1 ends the moment
-                # she's asked Pete, and her real reply only exists after Pete's
-                # `[agent-reply:Pete …]` wakes her for turn 2. Finalising here
-                # would relay "awaiting Pete's response" as Vera's answer AND
-                # auto-archive her session while Pete is still working, so the
-                # relay could never arrive (agent-collaboration.md §5 —
-                # "Pete replies, Vera relays, Octo summarises"; the archive
-                # note calls this out as load-bearing for nested chains).
-                # Stay running; the next result finalises — that next turn
-                # is the relay, so consume the flag here. If the relay turn
-                # asks someone else again, `start_delegation` re-arms it.
-                rec._awaiting_sub_relay = False
-                logger.debug(
-                    "delegation %s ended a turn that asked a sub-delegation "
-                    "(%d still running); deferring terminal injection",
-                    rec.delegation_id,
-                    sum(
-                        1
-                        for r in self._records.values()
-                        if r.parent_session_id == sid and r.state == "running"
-                    ),
-                )
-                return
-            if msg.get("is_error"):
+        async def on_end(ending: Ending) -> None:
+            if ending.failed:
                 rec.state = "failed"
-                rec.error = "child session reported an error result"
+                rec.error = ending.error or "child session reported an error result"
             else:
                 rec.state = "completed"
             rec.finished_at = datetime.now(UTC).isoformat()
             await self._inject_terminal(rec)
-            return
-        if kind == "error":
-            rec.state = "failed"
-            rec.error = str(msg.get("message") or "child session error")
-            rec.finished_at = datetime.now(UTC).isoformat()
-            await self._inject_terminal(rec)
-            return
 
-    def _asks_for_an_answer_turn(self, session_id: str, question_id: Any) -> bool:
-        """Whether this question's answer arrives as a new turn (`octox ask`)
-        rather than inside a call still running (a connector action's
-        confirmation). Read as the question is asked, when it is certainly
-        still pending."""
-        assert self.session_mgr is not None
-        child = self.session_mgr.get_session(session_id, user_id=UNSCOPED)  # unscoped: a tracked child, off the bus
-        pending = child._pending_questions.get(question_id) if child and question_id else None
-        return bool(pending and pending.answer_as_turn)
+        rec._watch = self.session_mgr.turn_watch.watch(rec.delegation_id, on_end)
+
+    async def _on_broadcast(self, msg: dict[str, Any]) -> None:
+        """Route a tracked child's `question_request` up to the parent, so the
+        parent's model gets a turn to answer it (agent-collaboration.md §5.4 —
+        the caller chain rule). Its answer is `turn_watch.py`'s to notice."""
+        if msg.get("type") != "question_request":
+            return
+        rec = self._records.get(msg.get("session_id") or "")
+        if rec is not None and rec.state == "running":
+            await self._inject_question(rec, msg)
 
     async def _inject_question(
         self, rec: DelegationRunState, msg: dict[str, Any]
@@ -1068,6 +980,9 @@ class DelegationManager:
                 "Failed to inject delegation %s terminal into parent %s",
                 rec.delegation_id,
                 rec.parent_session_id,
+            )
+            await self.session_mgr.turn_watch.undeliverable(
+                rec.parent_session_id, rec.delegation_id
             )
         # Regardless of whether the parent notification above
         # succeeded (it may not, if the parent itself was deleted

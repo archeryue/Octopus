@@ -29,16 +29,16 @@ something. Each was built on its own:
 
 | Asker | Code | Starts a turn | Decides the answer is final | Delivers it |
 |---|---|---|---|---|
-| Another Agent | `delegations.py` | `start_message` | its own bus listener, which waits for sub-delegations and for the turn that acts on an `octox ask` answer | injects a turn |
-| An Application | `app_agent.py` | `start_message` | a second bus listener: the first `result` | holds a request or streams |
+| Another Agent | `delegations.py` | `start_message` | (before step 1) its own bus listener, which waits for sub-delegations and for the turn that acts on an `octox ask` answer | injects a turn |
+| An Application | `app_agent.py` | `start_message` | (before step 1) a second bus listener: the first `result` | holds a request or streams |
 | A schedule | `scheduler.py` | `start_message` | not at all | nobody is waiting |
 
-The middle difference is a defect, not a style. An Application that
-asks an Agent which then delegates, or asks the person a question, gets "I've
-asked Pete" as its answer, because `AppAgentManager._on_broadcast` ends at the
+The middle difference was a defect, not a style. An Application that
+asked an Agent which then delegated, or asked the person a question, got "I've
+asked Pete" as its answer, because `AppAgentManager._on_broadcast` ended at the
 first `result`. Delegation had the same bug twice and fixed it twice
-(`agent-collaboration.md` §5.5). This is from reading the code; step 1 starts
-with the failing test. A Telegram bot, a Slack app and an MCP server written
+(`agent-collaboration.md` §5.5). Step 1 reproduced it and removed both
+listeners. A Telegram bot, a Slack app and an MCP server written
 the same way would be three more listeners, each with that bug to find.
 
 The Telegram bridge removed in September was one such island: its own table,
@@ -81,12 +81,15 @@ an answer gets *back* differs, and that is a single trait:
   answer is what the call returns, or the next call if the Agent needs longer,
   read from the same rows.
 
-**`TurnWatch`.** One component decides when an asked-for answer is final:
-the turn ended, it is not waiting for another Agent's reply, and it is not
-waiting for the turn that acts on an answer. It is today's delegation logic
-(`_awaiting_sub_relay`, `_awaiting_answer_turn`) lifted out of
-`delegations.py`. Delegation, Applications and Channels all use it, and no
-other code listens for "is it done".
+**`TurnWatch`** (`server/turn_watch.py`). One component decides when an
+asked-for answer is final: the turn ended and the Agent is owed no reply, from
+another Agent or from its person. Each reply is remembered by id from the moment
+the Agent asks until the turn carrying it *begins*. The two flags this replaced
+in `delegations.py` noted only that a reply was due, so with two Agents asked,
+or a background task reporting in between, the wrong turn could pass for the
+answer. A session that closes ends the wait, which nothing did before.
+Delegation and Applications use it, Channels will, and no other code listens for
+"is it done".
 
 An adapter is what is left, and it is small: open a connection, turn the
 tool's event into an `Inbound`, turn a `ChannelMessage` into the tool's
@@ -472,7 +475,7 @@ channel sit under their Agent like any others.
 
 ## 12. Order of work
 
-1. **`TurnWatch`.** The failing test for Applications, the extraction, and
+1. **`TurnWatch`** (done 2026-12-10). The failing test for Applications, the extraction, and
    delegation and `app_agent` moved onto it. No new feature; every existing
    delegation test keeps its assertions.
 2. **The core**: contract, tables, inbox, outbox, the conformance suite, and

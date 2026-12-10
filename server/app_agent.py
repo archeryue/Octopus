@@ -13,9 +13,10 @@ it so turn 5 remembers turn 1, tools work, the broadcast bus already carries
 deltas and results, and you can open the thread in the normal chat view and
 read exactly what your app has been saying (§3).
 
-This manager owns the turn: it registers a record on the broadcast bus
-*before* the turn starts (so no event can be missed), converts the session
-events into the small vocabulary an app cares about — ``delta``, ``message``,
+This manager owns the exchange: it registers a record *before* the turn starts
+(so no event can be missed), learns from `turn_watch.py` when the answer is
+final — an agent that asks another agent or its person takes more than one
+turn over it — converts the session events into the small vocabulary an app cares about — ``delta``, ``message``,
 ``tool``, ``question``, ``done``, ``error`` — and enforces the caps that keep
 a looping app from turning into a fork bomb of CLI processes (§6).
 """
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from .applications import app_data_dir
 from .instance import TurnsRefused, instance
 from .runtime import get_runtime
+from .turn_watch import Ending, Watch
 
 if TYPE_CHECKING:
     from .applications import ApplicationManager
@@ -66,6 +68,9 @@ _IDLE_POLL_SECONDS = 0.02
 # long read); a hung one shouldn't pin a connection forever. The turn itself
 # keeps running — the app can read the answer from the transcript later.
 ASK_TIMEOUT_SECONDS = 300.0
+STILL_WORKING = (
+    "The agent is still working — read the conversation later for the answer"
+)
 
 # Bus key, mirroring DelegationManager's single keyed subscription.
 _BUS_KEY = "app_agent"
@@ -88,12 +93,10 @@ class _Turn:
     app_id: str
     queue: asyncio.Queue[dict[str, Any]] = field(default_factory=asyncio.Queue)
     done: asyncio.Event = field(default_factory=asyncio.Event)
-    text: list[str] = field(default_factory=list)
+    watch: Watch | None = None
+    reply: str = ""
     error: str | None = None
     cost: float | None = None
-
-    def reply(self) -> str:
-        return "\n\n".join(t for t in self.text if t).strip()
 
 
 class AppAgentManager:
@@ -177,7 +180,6 @@ class AppAgentManager:
     ) -> None:
         self._require_conversation(app_id, conversation_id, owner=owner)
         mgr = self._require_session_mgr()
-        self._turns.pop(conversation_id, None)
         await mgr.delete_session(conversation_id)
 
     async def delete_conversations_for_app(self, app_id: str, owner: str | None) -> int:
@@ -192,7 +194,6 @@ class AppAgentManager:
             if s.origin == ORIGIN_APP and s.app_id == app_id
         ]
         for sid in victims:
-            self._turns.pop(sid, None)
             try:
                 await mgr.delete_session(sid)
             except Exception:
@@ -208,17 +209,16 @@ class AppAgentManager:
             await asyncio.wait_for(turn.done.wait(), timeout=ASK_TIMEOUT_SECONDS)
         except TimeoutError:
             raise AppAgentError(
-                "The agent is still working — read the conversation later for "
-                "the answer",
+                STILL_WORKING,
                 status_code=504,
             )
         finally:
-            self._turns.pop(turn.session_id, None)
+            self._forget(turn)
         if turn.error:
             raise AppAgentError(turn.error, status_code=502)
         return {
             "conversation_id": turn.session_id,
-            "reply": turn.reply(),
+            "reply": turn.reply,
             "cost": turn.cost,
         }
 
@@ -245,14 +245,14 @@ class AppAgentManager:
                 except TimeoutError:
                     yield {
                         "type": "error",
-                        "message": "the agent stopped responding",
+                        "message": STILL_WORKING,
                     }
                     return
                 yield event
                 if event["type"] in ("done", "error"):
                     return
         finally:
-            self._turns.pop(turn.session_id, None)
+            self._forget(turn)
 
     async def begin_turn(
         self,
@@ -331,19 +331,45 @@ class AppAgentManager:
 
         turn = _Turn(session_id=session.id, app_id=app_id)
         self._turns[session.id] = turn
+        self._watch(turn)
         body = self._compose_turn(
             app_row, message=message, context=context, first_turn=first_turn
         )
         try:
             await mgr.start_message(session.id, body)
         except Exception as exc:
-            self._turns.pop(session.id, None)
+            self._forget(turn)
             raise AppAgentError(
                 f"could not start the turn: {exc}", status_code=500
             )
         return turn
 
     # -------------------------------------------------------------- internals
+
+    def _watch(self, turn: _Turn) -> None:
+        """Exactly one `done` or `error`, when the answer is final."""
+
+        async def on_end(ending: Ending) -> None:
+            if ending.failed:
+                turn.error = ending.error or "the agent's turn ended with an error"
+                turn.queue.put_nowait({"type": "error", "message": turn.error})
+            else:
+                turn.reply = "\n\n".join(ending.text).strip()
+                turn.cost = ending.cost
+                turn.queue.put_nowait(
+                    {"type": "done", "reply": turn.reply, "cost": turn.cost}
+                )
+            turn.done.set()
+
+        turn.watch = self._require_session_mgr().turn_watch.watch(
+            turn.session_id, on_end
+        )
+
+    def _forget(self, turn: _Turn) -> None:
+        """Nobody is waiting for this turn any more."""
+        self._require_session_mgr().turn_watch.release(turn.watch)
+        if self._turns.get(turn.session_id) is turn:
+            del self._turns[turn.session_id]
 
     async def _await_idle(self, session: Any) -> bool:
         """Wait out a turn that is still unwinding. True once the session is
@@ -522,7 +548,6 @@ class AppAgentManager:
         if kind == "assistant_text":
             content = msg.get("content")
             if content:
-                turn.text.append(content)
                 turn.queue.put_nowait({"type": "message", "text": content})
             return
         if kind == "tool_use":
@@ -539,26 +564,6 @@ class AppAgentManager:
                     "questions": msg.get("questions") or [],
                 }
             )
-            return
-        if kind == "result":
-            if msg.get("is_error"):
-                turn.error = "the agent's turn ended with an error"
-                turn.queue.put_nowait({"type": "error", "message": turn.error})
-            else:
-                turn.cost = msg.get("cost")
-                turn.queue.put_nowait(
-                    {
-                        "type": "done",
-                        "reply": turn.reply(),
-                        "cost": turn.cost,
-                    }
-                )
-            turn.done.set()
-            return
-        if kind == "error":
-            turn.error = str(msg.get("message") or "session error")
-            turn.queue.put_nowait({"type": "error", "message": turn.error})
-            turn.done.set()
             return
 
 

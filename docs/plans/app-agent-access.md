@@ -48,6 +48,12 @@ page reaches it at `agent/…` relative to itself, with no base URL to configure
 and no CORS. `ask` and `chat` are the same operation with two deliveries —
 a backend script wants one JSON blob, a chat UI wants tokens as they land.
 
+**An answer can take more than one turn.** When the agent asks another agent, or
+its person (`octox ask`), its turn ends and the reply comes as a later one. `ask`
+and `chat` wait for it: `done` is sent once, when nothing is owed any more
+(`server/turn_watch.py`). Until 2026-12-10 the first turn's end was taken for the
+answer, and an app was told "I've asked Pete".
+
 ## 3. A conversation is a session
 
 An app conversation is a real Octopus session (`origin='app'`, new nullable

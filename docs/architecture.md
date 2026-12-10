@@ -132,6 +132,7 @@ One install serves several people, each fully isolated (design:
 | `harness/` | The single boundary for all model/runtime interaction (see below). Also normalizes **native sub-agents** ([`plans/native-subagents.md`](plans/native-subagents.md)): Claude Code's `system/task_*` events and Codex's `collab_tool_call` items collapse onto one `SubagentUpdate`, keyed on the spawning tool call's id, and `agents.subagents` renders to `--agents` so an Octopus agent can bring its own helpers. |
 | `agent_manager.py` | Agent CRUD (the durable assistant definitions). |
 | `agent_memory.py` | Per-agent native memory provisioning (`<agents_dir>/<id>/memory/`). |
+| `turn_watch.py` | When an asked-for answer is final ([`plans/channels.md`](plans/channels.md) §2). An agent that asks another agent or its person is *owed* a reply, remembered by id until the turn carrying it begins; the answer is the end of the first turn that leaves nothing owed. One instance, on the `SessionManager`, used by `delegations.py` and `app_agent.py`. |
 | `delegations.py` | Agent-to-agent delegation manager ([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) — `octox agents ask` (`/api/v1/delegations`) lets one agent spawn a child session under another agent, and `octox delegations follow-up` continues a prior delegation in the same child session. A child that ends its turn waiting on its own `octox ask` stays open until that answer's turn ends. Subscribes to the session-manager broadcast bus; on the child's terminal event (`result` / `error` / `question_request`) injects an `[agent-reply:…]` / `[agent-error:…]` / `[agent-question:…]` turn back into the parent. Owns cycle + depth-3 guards (with DB fallback for archived ancestors), single-inject idempotency, same-session follow-up reset, cascade-cancel of descendants, and child auto-archive after terminal delivery. |
 | `scheduler.py` | `ScheduleRunner` — APScheduler runner for recurring prompts, **interval and cron**, fired per agent into fresh auto-archiving sessions. |
 | `schedule_ai.py` | Natural-language `/schedule` parsing — turns "every weekday at 9am" into a cron/interval spec via the agent's own harness (backend-agnostic). |
@@ -660,7 +661,7 @@ octox login --base URL | whoami | agents | sessions | schedule | bg | ledger | m
 
 ```bash
 .venv/bin/pytest -m "not real"    # 2,417 backend, hermetic (no CLI, no network)
-.venv/bin/pytest -m real          # 64 that drive a live model (needs a signed-in claude / codex / agy)
+.venv/bin/pytest -m real          # 65 that drive a live model (needs a signed-in claude / codex / agy)
 cd web && bun run test            # 525 frontend unit (vitest)
 cd web && bun run typecheck       # TypeScript check (tsc -b)
 cd web && bun run test:e2e        # 143 Playwright e2e (98 fast UI-only + 45 real-CLI @llm)

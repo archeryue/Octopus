@@ -458,6 +458,116 @@ async def test_ask_that_outlives_its_wait_says_where_the_answer_went(
     # The record is released, so the conversation isn't wedged forever.
     assert aam._turns == {}
 
+# ------------------------------------------------- an answer that takes turns
+
+
+async def _delegating_app(aam, am, db, mgr, monkeypatch):
+    """An app whose agent asks Pete before it answers, with the real
+    DelegationManager and a harness that only records the turns it is given."""
+    from server.delegations import DelegationManager
+
+    row = await _make_app(am, db)
+    await AgentManager(db).create_agent(name="Pete", user_id=None)
+    dm = DelegationManager()
+    dm.bind(session_mgr=mgr, db=db)
+    started: list[tuple[str, str]] = []
+
+    async def start_message(sid, prompt, attachment_ids=None, **kw):
+        started.append((sid, prompt))
+
+    monkeypatch.setattr(mgr, "start_message", start_message)
+    return row, dm, started
+
+
+async def _turn(mgr, sid, prompt, text):
+    """One whole turn, as the session manager broadcasts it."""
+    await mgr._broadcast({"type": "user_message", "session_id": sid, "content": prompt})
+    await mgr._broadcast({"type": "assistant_text", "session_id": sid, "content": text})
+    await mgr._broadcast({"type": "result", "session_id": sid, "is_error": False})
+
+
+@pytest.mark.asyncio
+async def test_an_app_gets_the_answer_not_the_turn_that_asked_another_agent(
+    aam, am, db, mgr, monkeypatch
+):
+    row, dm, started = await _delegating_app(aam, am, db, mgr, monkeypatch)
+    try:
+        asked = asyncio.create_task(aam.ask(row, message="what does Pete think?"))
+        while not started:
+            await asyncio.sleep(0)
+        sid = started[0][0]
+        pete = await dm.start_delegation(
+            parent_session_id=sid, agent_name="pete", request="HOP?", user_id=None
+        )
+        await mgr._broadcast(
+            {"type": "assistant_text", "session_id": sid, "content": "I've asked Pete."}
+        )
+        await mgr._broadcast({"type": "result", "session_id": sid, "is_error": False})
+        await asyncio.sleep(0)
+        assert not asked.done(), "the app was answered with 'I've asked Pete.'"
+
+        await _turn(mgr, pete.delegation_id, "HOP?", "HOP-7")
+        relay_sid, relay = started[-1]
+        assert relay_sid == sid and relay.startswith("[agent-reply:Pete ")
+        await _turn(mgr, sid, relay, "Pete says HOP-7.")
+        reply = (await asyncio.wait_for(asked, 1))["reply"]
+        assert reply.endswith("Pete says HOP-7.")
+    finally:
+        dm.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answered_first", [False, True])
+async def test_an_app_gets_the_answer_not_the_turn_that_asked_a_person(
+    aam, am, db, mgr, monkeypatch, answered_first
+):
+    """`octox ask` ends its turn; the turn its answer starts holds the reply,
+    however the answer and the end of the asking turn fall."""
+    row, dm, started = await _delegating_app(aam, am, db, mgr, monkeypatch)
+    try:
+        turn = await aam.begin_turn(row, message="pick a database")
+        sid = turn.session_id
+        qid = await mgr.create_pending_question(
+            sid, [{"question": "Which?", "options": []}], answer_as_turn=True
+        )
+        end = {"type": "result", "session_id": sid, "is_error": False}
+        answers = [{"selected": [], "text": "Postgres"}]
+        await mgr._broadcast(
+            {"type": "assistant_text", "session_id": sid, "content": "I've asked you."}
+        )
+        if answered_first:
+            await mgr.answer_question(sid, qid, answers)
+            await mgr._broadcast(end)
+        else:
+            await mgr._broadcast(end)
+            await mgr.answer_question(sid, qid, answers)
+        assert not turn.done.is_set(), "the app was answered with 'I've asked you.'"
+
+        assert started[-1][1].startswith(f"[user-answer question={qid}]")
+        await _turn(mgr, sid, started[-1][1], "Postgres it is.")
+        events = [e async for e in aam.stream_turn(turn)]
+        assert [e["type"] for e in events].count("done") == 1
+        assert events[-1]["type"] == "done"
+        assert events[-1]["reply"] == "Postgres it is."
+    finally:
+        dm.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_deleted_while_it_answers_ends_the_wait(
+    aam, am, db, turns
+):
+    row = await _make_app(am, db)
+    turns.emit = False
+    asked = asyncio.create_task(aam.ask(row, message="hi"))
+    while not aam._turns:
+        await asyncio.sleep(0)
+    [sid] = aam._turns
+    await aam.delete_conversation(row["id"], sid, owner=None)
+    with pytest.raises(AppAgentError) as e:
+        await asyncio.wait_for(asked, 1)
+    assert e.value.status_code == 502
+
 
 # ---------------------------------------------------------------- the stream
 

@@ -516,4 +516,5 @@ class LifecycleMixin(SessionManagerBase):
         # row is still gone, which is the user-visible expectation.
         await delete_session_attachments(session.user_id, session_id)
         await delete_session_large_prompts(session.user_id, session_id)
+        await self.turn_watch.closed(session_id)
         return True

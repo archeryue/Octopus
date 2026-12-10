@@ -22,6 +22,7 @@ from ..models import (
 )
 from ..oauth_errors import RefreshErrorCode
 from ..scoping import UNSCOPED
+from ..turn_watch import TurnWatch
 
 logger = logging.getLogger(__name__)
 
@@ -580,6 +581,10 @@ class SessionManagerBase:
         self.turn_gate = TurnGate()
         # key -> (callback, subscriber user_id or None for internal)
         self._broadcast_callbacks: dict[str, tuple[Callable, str | None]] = {}
+        # When an answer somebody outside a session asked for is final
+        # (channels.md §2): delegations, Applications.
+        self.turn_watch = TurnWatch()
+        self.on_broadcast("turn_watch", self.turn_watch.on_broadcast)
         self.db: Database | None = None
         # Background task that drops idle held CLI processes.
         self._reaper_task: asyncio.Task[None] | None = None
