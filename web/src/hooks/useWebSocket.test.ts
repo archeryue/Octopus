@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleWsMessage, shouldApplyWsEvent } from "./useWebSocket";
 import { useSessionStore } from "../stores/sessionStore";
@@ -403,5 +403,33 @@ describe("question_withdrawn", () => {
     }
     handleWsMessage({ type: "question_withdrawn", session_id: "s1", question_id: "q1", reason: "x" });
     expect(useSessionStore.getState().pendingQuestions.s1.map((q) => q.question_id)).toEqual(["q2"]);
+  });
+});
+
+describe("channels_changed and session_created", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the Channels again", async () => {
+    useSessionStore.setState({ token: "tok", channels: [], channelKinds: [] });
+    const row = { id: "c1", name: "Personal", agents: [], connections: [], created_at: "" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ channels: [row], kinds: [] })))
+    );
+    handleWsMessage({ type: "channels_changed" });
+    await vi.waitFor(() => expect(useSessionStore.getState().channels).toEqual([row]));
+  });
+
+  it("lists a session somebody else started, once", async () => {
+    useSessionStore.setState({ token: "tok", sessions: [], archivedSessions: [] });
+    const fetched = vi.fn(
+      async () => new Response(JSON.stringify({ id: "new1", name: "From a Channel", messages: [] }))
+    );
+    vi.stubGlobal("fetch", fetched);
+    handleWsMessage({ type: "session_created", session_id: "new1" });
+    handleWsMessage({ type: "session_created", session_id: "new1" });
+    await vi.waitFor(() => expect(useSessionStore.getState().sessions).toHaveLength(1));
+    await Promise.all(fetched.mock.results.map((r) => r.value));
+    expect(useSessionStore.getState().sessions.map((s) => s.name)).toEqual(["From a Channel"]);
   });
 });

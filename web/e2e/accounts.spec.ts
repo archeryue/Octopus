@@ -1,9 +1,10 @@
-import { test, expect, type Page } from "@playwright/test";
+import { devices, test, expect, type Page } from "@playwright/test";
 
 import {
   E2E_ACCOUNTS_PORT,
   E2E_ACCOUNTS_WEB_PORT,
 } from "../playwright.config";
+import { OutsideApp } from "./outsideApp";
 
 /**
  * Accounts, end to end (multi-tenancy.md §3, §5, §9).
@@ -224,5 +225,137 @@ test.describe("Accounts", () => {
       })).status()
     ).toBe(401);
     await expect(page.locator(".account-page")).toBeVisible();
+  });
+});
+
+/**
+ * An outside app, let in to a Channel (channels.md §5, §7, §10). Here because
+ * a connection belongs to an account. The app is a stand-in for Claude or
+ * Gemini that signs in and calls the tools as they do; no Agent is asked
+ * anything, which is accounts-llm.spec.ts's half.
+ */
+test.describe("Channels", () => {
+  const app = new OutsideApp("Claude");
+
+  async function openChannels(page: Page) {
+    await page.locator(".btn-manage-channels").click();
+    await expect(page.locator(".channels-page")).toBeVisible();
+  }
+
+  test("an app signs in through the person, to a Channel made on the spot", async ({ page }) => {
+    await app.register();
+    const back = app.catchAnswer(page);
+    await page.goto(app.authorizeUrl());
+
+    // Nobody is signed in to this browser, so that comes first, and the
+    // request is still there afterwards.
+    await page.locator("#username").fill(OWNER.username);
+    await page.locator("#password").fill(OWNER.password);
+    await page.locator("button.btn-login").click();
+    await expect(page.getByRole("heading")).toHaveText("Let Claude reach your Agents?");
+    await expect(page.locator(".allow-returns-to")).toHaveText("localhost");
+    await expect(page.locator(".allow-identity")).toContainText(OWNER.username);
+
+    const allow = page.getByRole("button", { name: "Allow" });
+    await expect(allow).toBeDisabled();
+    await page.locator("#allow-channel-name").fill("Personal");
+    await page.locator(".channel-agent-picker label", { hasText: "Octo" }).click();
+    await allow.click();
+    await app.exchange(await back);
+
+    expect(await app.call("list_agents")).toContain("- Octo:");
+  });
+
+  test("the Channels page shows it connected, and gives the address", async ({ page }) => {
+    await signIn(page, OWNER);
+    await openChannels(page);
+    const card = page.getByRole("region", { name: "Personal" });
+    await expect(card.locator(".channel-agents")).toContainText("Octo");
+    const row = card.locator(".channel-connection");
+    await expect(row).toContainText("Claude");
+    await expect(row).toContainText("connected");
+
+    await card.locator('.btn-channel-connect[data-kind="mcp"]').click();
+    await expect(page.locator(".copy-field")).toHaveText(
+      `http://localhost:${E2E_ACCOUNTS_WEB_PORT}/channels/mcp`
+    );
+  });
+
+  test("a refusal is sent back to the app, which gets nothing", async ({ page }) => {
+    await signIn(page, OWNER);
+    const back = app.catchAnswer(page);
+    await page.goto(app.authorizeUrl());
+    await page.getByRole("button", { name: "Deny" }).click();
+    expect((await back).searchParams.get("error")).toBe("access_denied");
+    expect((await back).searchParams.get("code")).toBeNull();
+  });
+
+  test("the page that adds files works on a phone, signed in to nothing", async ({ browser }) => {
+    const said = await app.call("ask_agent", {
+      agent: "Octo",
+      message: "What is in this photo?",
+      attach: true,
+    });
+    const link = /https?:\S+/.exec(said)?.[0] ?? "";
+    expect(link).toContain("/channels/drop?token=");
+    const phone = await browser.newContext(devices["iPhone 13"]);
+    const page = await phone.newPage();
+    await page.goto(link);
+    await expect(page.getByRole("heading")).toHaveText("Add files for your Agent");
+    const send = page.getByRole("button", { name: "Send" });
+    await expect(send).toBeDisabled();
+
+    await page.locator("#files").setInputFiles([
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") },
+      { name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) },
+    ]);
+    await expect(page.locator("#say")).toHaveText("empty.txt is empty.");
+    await expect(send).toBeDisabled();
+    const remove = page.getByRole("button", { name: "Remove empty.txt" });
+    const box = await remove.boundingBox();
+    expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    await remove.tap();
+    await expect(send).toBeEnabled();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true);
+    await phone.close();
+  });
+
+  test("both pages fit a phone", async ({ browser }) => {
+    const phone = await browser.newContext({
+      ...devices["iPhone 13"],
+      baseURL: `http://localhost:${E2E_ACCOUNTS_WEB_PORT}`,
+    });
+    const page = await phone.newPage();
+    const fits = () =>
+      page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    await page.goto(app.authorizeUrl());
+    await page.locator("#username").fill(OWNER.username);
+    await page.locator("#password").fill(OWNER.password);
+    await page.locator("button.btn-login").click();
+    await page.getByRole("radio", { name: /A new Channel/ }).check();
+    const allow = page.getByRole("button", { name: "Allow" });
+    await allow.scrollIntoViewIfNeeded();
+    await expect(allow).toBeInViewport();
+    expect(await fits()).toBe(true);
+
+    await page.goto("/");
+    await page.locator(".btn-menu:visible").first().click();
+    await openChannels(page);
+    await expect(page.locator(".channel-connection")).toBeVisible();
+    expect(await fits()).toBe(true);
+    const disconnect = page.getByRole("button", { name: "Disconnect Claude" });
+    await expect(disconnect).toBeInViewport();
+    await phone.close();
+  });
+
+  test("Disconnect ends the app's access at once", async ({ page }) => {
+    await signIn(page, OWNER);
+    await openChannels(page);
+    await page.getByRole("button", { name: "Disconnect Claude" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+    await expect(page.locator(".channel-connection")).toHaveCount(0);
+    expect(await app.status()).toBe(401);
   });
 });

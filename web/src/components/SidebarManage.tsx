@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
-import { IconActivity, IconBolt, IconClock, IconSettings } from "@tabler/icons-react";
+import { IconActivity, IconBolt, IconClock, IconPlugConnected, IconSettings } from "@tabler/icons-react";
 import { useSessionStore, type CredentialInfo, type Schedule } from "../stores/sessionStore";
+import { refreshChannels } from "../lib/refreshChannels";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 
 const API = window.location.origin;
@@ -23,7 +24,7 @@ function nextRunLabel(schedules: Schedule[]): string | null {
 
 /** The MANAGE group — the system half of the sidebar.
  *
- * Three summary rows, each a link to a full page in the main area (the
+ * Summary rows, each a link to a full page in the main area (the
  * console design moved these out of dialogs). The right-hand summary is the
  * point: it carries the count plus a health dot, so a lapsed credential or a
  * broken connector is visible from anywhere in the app without opening
@@ -38,6 +39,7 @@ export function SidebarManage() {
   const credentials = useSessionStore((s) => s.credentials);
   const setCredentials = useSessionStore((s) => s.setCredentials);
   const installations = useSessionStore((s) => s.connectorInstallations);
+  const channels = useSessionStore((s) => s.channels);
   const identity = useSessionStore((s) => s.identity);
 
   const load = useCallback(async () => {
@@ -55,13 +57,16 @@ export function SidebarManage() {
   }, [token, setSchedules, setCredentials]);
 
   useEffect(() => {
-    if (token) load();
+    if (!token) return;
+    void load();
+    void refreshChannels();
   }, [token, load]);
 
   const connectorError = installations.some((i) => i.needs_reconnect);
   const credentialError = credentials.some(
     (c) => c.needs_reconnect
   );
+  const channelError = channels.some((c) => c.connections.some((x) => x.state === "error"));
   const next = nextRunLabel(schedules);
 
   return (
@@ -102,6 +107,23 @@ export function SidebarManage() {
                 }`}
               />
             </>
+          }
+        />
+        <ManageRow
+          icon={<IconPlugConnected size={14} />}
+          label="Channels"
+          className="btn-manage-channels"
+          active={mainView === "channels"}
+          onClick={() => openManage("channels")}
+          summary={
+            channelError ? (
+              <>
+                <span className="text-warn-foreground">not working</span>
+                <span className="inline-block size-1.5 rounded-full bg-warn" />
+              </>
+            ) : (
+              channels.length
+            )
           }
         />
         <ManageRow

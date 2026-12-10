@@ -5,6 +5,9 @@ import type {
   AttachmentMetadata as ApiAttachmentMetadata,
   BackendKind as ApiBackendKind,
   ConnectorCatalogEntry as ApiConnectorCatalogEntry,
+  ChannelInfo,
+  ChannelKindInfo,
+  ChannelsResponse,
   ConnectorInstallationInfo as ApiConnectorInstallationInfo,
   CredentialInfo as ApiCredentialInfo,
   ScheduleInfo,
@@ -156,6 +159,7 @@ export type MainView =
   | "agent-form"
   | "schedules"
   | "connectors"
+  | "channels"
   | "harness"
   | "monitor"
   | "account";
@@ -227,7 +231,7 @@ interface SessionStore {
   unseenFailedApplications: string[];
   noteApplicationFailed: (id: string) => void;
   openManage: (
-    view: "schedules" | "connectors" | "harness" | "monitor" | "account"
+    view: "schedules" | "connectors" | "channels" | "harness" | "monitor" | "account"
   ) => void;
   showChat: () => void;
 
@@ -312,6 +316,10 @@ interface SessionStore {
   // call) is keyed by agentId → installation ids.
   connectorCatalog: ConnectorCatalogEntry[];
   setConnectorCatalog: (c: ConnectorCatalogEntry[]) => void;
+  channels: ChannelInfo[];
+  channelKinds: ChannelKindInfo[];
+  setChannels: (r: ChannelsResponse) => void;
+
   connectorInstallations: ConnectorInstallationInfo[];
   setConnectorInstallations: (c: ConnectorInstallationInfo[]) => void;
   upsertConnectorInstallation: (c: ConnectorInstallationInfo) => void;
@@ -743,6 +751,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   connectorCatalog: [],
   setConnectorCatalog: (connectorCatalog) => set({ connectorCatalog }),
+  channels: [],
+  channelKinds: [],
+  setChannels: ({ channels, kinds }) => set({ channels, channelKinds: kinds }),
+
   connectorInstallations: [],
   setConnectorInstallations: (connectorInstallations) =>
     set({ connectorInstallations }),

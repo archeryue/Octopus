@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { IconArrowRight, IconClock, IconTrash } from "@tabler/icons-react";
 import { useSessionStore, type Agent, type Schedule } from "../stores/sessionStore";
+import { formatWhen } from "../lib/formatWhen";
 import { refreshSchedules } from "../lib/refreshSchedules";
 import { selectSession } from "../lib/selectSession";
 import { PageHeader } from "./PageHeader";
@@ -20,24 +21,6 @@ function formatNext(iso: string | null | undefined): string | null {
   return d.toDateString() === new Date().toDateString()
     ? time
     : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
-}
-
-function formatWhen(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  const time = d.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  if (sameDay) return `Today ${time}`;
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
 /** The Schedules manage page — one card per schedule in the main area.

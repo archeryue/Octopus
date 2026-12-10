@@ -199,7 +199,7 @@ async def test_a_person_has_every_scope_but_monitor_is_an_admins(world):
 
 _READS = {
     "agents:read", "sessions:read", "schedules:read", "bg:read", "ledger:read",
-    "delegations:read", "artifacts:read", "apps:read",
+    "delegations:read", "artifacts:read", "apps:read", "channels:read",
 }
 
 

@@ -14,6 +14,14 @@
 import type { components } from "./contracts";
 
 export type AgentRead = components["schemas"]["AgentRead"];
+// Channels (channels.md): what an outside tool reaches Agents through.
+export type ChannelInfo = components["schemas"]["ChannelInfo"];
+export type ChannelConnectionInfo = components["schemas"]["ChannelConnectionInfo"];
+export type ChannelKindInfo = components["schemas"]["ChannelKindInfo"];
+export type ChannelPairing = components["schemas"]["ChannelPairing"];
+export type ChannelsResponse = components["schemas"]["ChannelsResponse"];
+export type SignInRequest = components["schemas"]["SignInRequest"];
+export type SignInDecided = components["schemas"]["SignInDecided"];
 export type CliUpdateStarted = components["schemas"]["CliUpdateStarted"];
 export type ApplicationRead = components["schemas"]["ApplicationRead"];
 export type ApplicationCreate = components["schemas"]["ApplicationCreate"];

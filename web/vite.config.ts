@@ -96,6 +96,10 @@ export default defineConfig({
       '/apps': apiTarget,
       '/ws': { target: apiTarget, ws: true },
       '/health': apiTarget,
+      // Where an outside app signs in and then calls (channels.md §5, §7).
+      '/.well-known': apiTarget,
+      '/oauth': apiTarget,
+      '/channels': apiTarget,
     },
   },
   test: {

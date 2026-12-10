@@ -7,8 +7,11 @@ imports nothing else of Octopus.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
+
+from starlette.types import ASGIApp
 
 Markup = Literal["markdown", "html", "mrkdwn", "plain"]
 MessageKind = Literal["reply", "question", "problem", "notice"]
@@ -38,6 +41,8 @@ class ChannelKind:
     # How a person proves whose connection this is (§5).
     sign_in: Literal["oauth", "pairing"]
     fields: tuple[Field, ...] = ()
+    # What the person does in the tool itself, in order.
+    steps: tuple[str, ...] = ()
     # Characters in one message; None is no limit.
     text_limit: int | None = None
     markup: Markup = "markdown"
@@ -45,6 +50,9 @@ class ChannelKind:
     audience: Literal["owner", "room"] = "owner"
     # Whether it can show a question's options as buttons.
     choices: bool = False
+    # Whether an assistant in the tool writes the messages and reads the
+    # answers, for the person it works for.
+    relayed: bool = False
 
 
 # ------------------------------------------------------------------- inwards
@@ -76,6 +84,9 @@ class Inbound:
     agent: str | None = None
     # An existing conversation of the Channel's this thread should continue.
     conversation: str | None = None
+    # What to call the conversation this begins, for a tool that had to name it
+    # before it began. Its own random id, never the person's words.
+    begin_as: str | None = None
     # The question this answers, when the tool says so (a button, an argument).
     answers: str | None = None
     files: tuple[InboundFile, ...] = ()
@@ -90,14 +101,6 @@ class Receipt:
 
     state: Literal["accepted", "refused", "duplicate", "stranger", "paired"]
     conversation: str | None = None
-
-
-class Inbox(Protocol):
-    async def receive(self, message: Inbound) -> Receipt:
-        """Take a message in. Returning is the permission to acknowledge it to
-        the tool. Raises `TryAgain` when it was *not* taken (a release is
-        waiting), and then it must not be acknowledged."""
-        ...
 
 
 class TryAgain(Exception):
@@ -122,6 +125,10 @@ class OutboundFile:
     mime_type: str
     size: int
     read: Callable[[], Awaitable[bytes]]
+    # The artifact it is, and an address that opens it without signing in, for
+    # a day. None for a file made of a reply too long to send.
+    id: str | None = None
+    link: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +151,119 @@ class Rendered:
     text: str
     question: Question | None = None
     file: OutboundFile | None = None
+
+
+# ------------------------------------------------------------------- the desk
+
+
+class NotThere(Exception):
+    """No such thing on this Channel, or none it may read: the same words for
+    both."""
+
+
+@dataclass(frozen=True)
+class AgentCard:
+    name: str
+    description: str
+    # Whether its other work may be read from here.
+    readable: bool
+
+
+ConversationState = Literal["waiting_for_files", "working", "asking", "done"]
+
+
+@dataclass(frozen=True)
+class ConversationCard:
+    id: str
+    agent: str
+    title: str
+    state: ConversationState
+    last_active: str
+
+
+@dataclass(frozen=True)
+class WorkCard:
+    """One piece of an Agent's work, as the Ledger has it."""
+
+    # What `transcript` takes; a conversation's own id when it is one here.
+    id: str
+    agent: str
+    title: str
+    summary: str
+    state: str
+    last_active: str
+    # Whether it is one of this Channel's, which can be continued.
+    ours: bool
+
+
+@dataclass(frozen=True)
+class Said:
+    who: Literal["person", "agent"]
+    text: str
+    at: str | None
+
+
+@dataclass(frozen=True)
+class Transcript:
+    """What was said, oldest first. `earlier` is what to pass to read on
+    towards the beginning; None when this is the beginning."""
+
+    title: str
+    agent: str
+    said: tuple[Said, ...]
+    files: tuple[OutboundFile, ...]
+    earlier: int | None = None
+
+
+class Desk(Protocol):
+    """What an adapter is handed: Octopus, for one connection. It is the only
+    way an adapter reaches anything, so what a tool can do is this list."""
+
+    # The person this connection is signed in as, for a tool that signs in;
+    # a tool that pairs names its sender itself.
+    person: str | None
+
+    async def receive(self, message: Inbound) -> Receipt:
+        """Take a message in. Returning is the permission to acknowledge it to
+        the tool. Raises `TryAgain` when it was *not* taken (a release is
+        waiting), and then it must not be acknowledged."""
+        ...
+
+    async def read(self, thread_key: str, *, wait: float = 0.0) -> list[ChannelMessage]:
+        """For `fetched` tools: the rows nobody has read, waiting up to `wait`
+        seconds for one."""
+        ...
+
+    async def latest(self, thread_key: str) -> ChannelMessage | None:
+        """The newest row, read or not."""
+        ...
+
+    async def agents(self) -> list[AgentCard]: ...
+    async def conversations(self) -> list[ConversationCard]:
+        """The Channel's, the latest first."""
+        ...
+
+    async def state(self, conversation: str) -> ConversationState:
+        """`NotThere` when there is no such conversation."""
+        ...
+
+    async def stop(self, conversation: str) -> bool:
+        """Whether there was anything to stop."""
+        ...
+
+    async def link_for_files(self, message: Inbound) -> str:
+        """Hold `message` until its person has added files to it: a one-time
+        address where they do. `NotThere` when nothing could come of it."""
+        ...
+
+    async def find_work(
+        self, query: str | None = None, *, agent: str | None = None, since: str | None = None
+    ) -> list[WorkCard]:
+        """The work of the Agents that allow reading, the latest first."""
+        ...
+
+    async def transcript(self, work: str, *, before: int | None = None) -> Transcript: ...
+    async def file(self, artifact: str) -> OutboundFile: ...
 
 
 @dataclass(frozen=True)
@@ -180,11 +300,16 @@ class ChannelAdapter(Protocol):
         for the person when it is no good."""
         ...
 
-    async def run(self, connection: Connection, inbox: Inbox) -> None:
-        """Receive until cancelled. A `fetched` tool has nothing to run: its
-        requests arrive over HTTP."""
+    async def run(self, connection: Connection, desk: Desk) -> None:
+        """Receive until cancelled. `pushed` tools only."""
         ...
 
     async def deliver(self, connection: Connection, thread_key: str, part: Rendered) -> None:
         """Send one message. `pushed` tools only."""
+        ...
+
+    def serve(self) -> AbstractAsyncContextManager[ASGIApp]:
+        """What answers at `/channels/<kind>`, for as long as the context is
+        open. `fetched` tools only. Every request it is given has been signed
+        in: the connection's `Desk` is `scope["desk"]`."""
         ...

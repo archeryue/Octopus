@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { test, expect } from "@playwright/test";
+import { devices, test, expect } from "@playwright/test";
 
 import {
   E2E_ACCOUNTS_PORT,
@@ -9,6 +9,7 @@ import {
   E2E_ACCOUNTS_WEB_PORT,
 } from "../playwright.config";
 import { startedBgChip } from "./bgChip";
+import { OutsideApp } from "./outsideApp";
 
 /**
  * A real turn, in an install that has accounts (multi-tenancy.md §5–§7).
@@ -213,5 +214,95 @@ test.describe("A real turn under an account @llm", () => {
     await expect(
       page.locator(".msg-assistant .msg-content").last()
     ).toContainText("NANCY-OK", { timeout: 90_000 });
+  });
+
+  test("an outside app's question, with a file from a phone, is answered by the Agent", async ({
+    page,
+    browser,
+    request,
+  }) => {
+    test.setTimeout(300_000);
+    // channels.md §7, whole: the app asks, its person adds a file on the page
+    // the app was given a link to, the Agent reads that file and answers, and
+    // the conversation goes on from either side.
+    const login = await request.post(`${API}/auth/login`, { data: OWNER });
+    const headers = { Authorization: `Bearer ${(await login.json()).token}` };
+    const agents = await (await request.get(`${API}/agents`, { headers })).json();
+    const octo = agents.find((a: { name: string }) => a.name === "Octo");
+    const made = await request.post(`${API}/channels`, {
+      headers,
+      data: { name: "Personal", agents: [octo.id] },
+    });
+    expect(made.ok(), await made.text()).toBeTruthy();
+
+    const app = new OutsideApp("Claude");
+    await app.register();
+    const back = app.catchAnswer(page);
+    await page.goto(app.authorizeUrl());
+    await page.locator("#username").fill(OWNER.username);
+    await page.locator("#password").fill(OWNER.password);
+    await page.locator("button.btn-login").click();
+    await page.getByRole("button", { name: "Allow" }).click();
+    await app.exchange(await back);
+
+    const asked = await app.call("ask_agent", {
+      message:
+        "The attached file holds one code word. Read it and reply with that word alone.",
+      attach: true,
+    });
+    const conversation = /conversation: (\S+)/.exec(asked)?.[1] ?? "";
+    expect(conversation).not.toBe("");
+    const link = /https?:\S+/.exec(asked)?.[0] ?? "";
+
+    const phone = await browser.newContext(devices["iPhone 13"]);
+    const drop = await phone.newPage();
+    await drop.goto(link);
+    await drop.locator("#files").setInputFiles({
+      name: "word.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("The code word is HERON-58213.\n"),
+    });
+    await drop.getByRole("button", { name: "Send" }).tap();
+    await expect(drop.getByRole("heading", { name: "Sent" })).toBeVisible();
+    await drop.reload();
+    await expect(drop.getByRole("heading")).toHaveText("This link is finished");
+    await phone.close();
+
+    /** As an assistant does it: ask again until there is an answer. */
+    const answer = async (said: string) => {
+      for (let n = 0; n < 4 && /state: working/.test(said); n += 1) {
+        said = await app.call("check", { conversation });
+      }
+      return said;
+    };
+    const first = await answer(await app.call("check", { conversation }));
+    expect(first).toContain("HERON-58213");
+    expect(first).toContain("state: done");
+
+    // It remembers: the same conversation, not a new one.
+    const second = await answer(
+      await app.call("ask_agent", {
+        conversation,
+        message: "Reply with only the five digits of that code word.",
+      })
+    );
+    expect(second).toContain("58213");
+    expect(second).not.toContain("HERON");
+
+    // And it is an ordinary conversation in Octopus, opened by a link. It is
+    // finished, so it has been put away; the link opens it all the same.
+    let session: { id: string } | undefined;
+    await expect
+      .poll(async () => {
+        const all = await (
+          await request.get(`${API}/sessions?include_archived=true`, { headers })
+        ).json();
+        session = all.find((s: { origin: string }) => s.origin === "channel");
+        return session !== undefined;
+      })
+      .toBe(true);
+    await page.goto(`/?session=${session?.id}`);
+    await expect(page.locator(".msg-assistant .msg-content").last()).toContainText("58213");
+    await expect(page).toHaveURL(/\/$/);
   });
 });

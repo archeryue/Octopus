@@ -16,6 +16,7 @@ from . import (
     apps,
     artifacts,
     bg,
+    channels,
     delegations,
     ledger,
     monitor,
@@ -50,6 +51,7 @@ for _module in (
     artifacts,
     apps,
     ledger,
+    channels,
     monitor,
 ):
     router.include_router(_module.router)

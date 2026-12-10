@@ -88,7 +88,7 @@ the Agent asks until the turn carrying it *begins*. The two flags this replaced
 in `delegations.py` noted only that a reply was due, so with two Agents asked,
 or a background task reporting in between, the wrong turn could pass for the
 answer. A session that closes ends the wait, which nothing did before.
-Delegation and Applications use it, Channels will, and no other code listens for
+Delegation, Applications and Channels use it, and no other code listens for
 "is it done".
 
 An adapter is what is left, and it is small: open a connection, turn the
@@ -112,6 +112,8 @@ class ChannelKind:                 # a value, like RuntimeProfile
     markup: Literal["markdown", "html", "mrkdwn", "plain"]
     audience: Literal["owner", "room"]        # who can read a reply (§6)
     choices: bool                             # can it show buttons
+    relayed: bool                             # an assistant writes and reads for the person
+    steps: tuple[str, ...]                    # what the person does in the tool itself
 
 @dataclass(frozen=True)
 class Inbound:
@@ -121,6 +123,7 @@ class Inbound:
     text: str
     agent: str | None = None       # named in the tool's own way, if it has one
     conversation: str | None = None  # one of the Channel's to continue on this thread
+    begin_as: str | None = None    # the id a new conversation gets, if the tool chose it
     answers: str | None = None     # the question this answers, if the tool says so
     files: tuple[InboundFile, ...] = ()
     context: str | None = None     # earlier messages by anyone: data, never instructions
@@ -136,8 +139,9 @@ class ChannelMessage:              # an outbox row
 class ChannelAdapter(Protocol):
     kind: ChannelKind
     async def verify(self, fields) -> ConnectionIdentity: ...
-    async def run(self, connection, inbox: Inbox) -> None: ...
-    async def deliver(self, connection, thread_key, part: Rendered) -> None: ...
+    async def run(self, connection, desk: Desk) -> None: ...                       # pushed
+    async def deliver(self, connection, thread_key, part: Rendered) -> None: ...   # pushed
+    def serve(self) -> AsyncContextManager[ASGIApp]: ...                           # fetched
 ```
 
 `deliver` sends **one** of the tool's own messages. The core remembers how many
@@ -146,9 +150,15 @@ keeps no such count. An adapter says only two things about failure: `Rejected`
 (a revoked token, a chat that is gone; never tried again) or anything else
 (tried again, up to every five minutes).
 
-A `fetched` adapter implements no `deliver`. Its `run` is empty too, since
-its requests arrive over HTTP and call the same `inbox.receive` and
-`outbox.read`.
+A `fetched` adapter implements neither `run` nor `deliver`. It gives the ASGI
+app that answers at `/channels/<kind>`, and every request that reaches it has
+already been signed in.
+
+**`Desk`** is the one thing an adapter is handed: Octopus, for one connection.
+`receive` and `read`; `agents`, `conversations`, `state` and `stop`;
+`link_for_files`; and `find_work`, `transcript` and `file` for past work. What a
+tool can do is that list. A refusal is `NotThere` or `TryAgain`, with words for
+the person.
 
 Four rules keep it one system. Each is a test, not a convention:
 
@@ -257,18 +267,31 @@ ships:
 
 - Discovery: `/.well-known/oauth-protected-resource/channels/mcp` and
   `/.well-known/oauth-authorization-server`, served before the SPA's catch-all.
-- Dynamic client registration and PKCE S256. Both clients can use DCR. Claude
-  prefers a client-id metadata document and falls back to DCR; Google's pages
-  disagree about whether Gemini reads one. Registration is open, so it is
-  rate-limited, and a client nobody approved is dropped after a day.
-- The consent page is Octopus's own, behind the normal sign-in: which app is
-  asking, which Channel it joins, which Agents that reaches, and which of them
-  let their past work be read. Allow makes the connection.
-- Access tokens last an hour and are bound to this resource. Refresh tokens
+- Dynamic client registration and PKCE S256, and no client-id metadata
+  documents. Claude prefers one and falls back to registration; Google's pages
+  disagree about whether Gemini reads one; and reading one means Octopus
+  fetching whatever address a stranger names. Registration is open, so it is
+  limited to 20 an hour from one address and 1,000 kept, and a client nobody
+  approved is dropped after 7 days.
+- The handlers are the SDK's for registering and authorizing. The token and
+  revoke endpoints are ours, because the SDK compares client secrets in the
+  clear and ours are digests.
+- The consent page is Octopus's own (`/?allow=<request>`), behind the normal
+  sign-in: which app is asking, where the answer is sent, which Channel it
+  joins, which Agents that reaches, and which of them let their past work be
+  read. With several Channels none is chosen for the person, and one can be
+  made there. The page refuses to be framed. A request waits 15 minutes and a
+  code 2, both in memory: a restart in between means starting again.
+- A redirect must be https, or http on localhost.
+- Access tokens last an hour and are bound to this resource; refresh tokens
+  last 90 days from their last use. There is one scope, `agents`. Refresh tokens
   rotate for a public client and do not for a confidential one: Google asks
-  servers not to rotate, OAuth 2.1 requires it only for public clients. All
-  are digests at rest, like `auth_tokens`. Disconnect, a disabled account or a
-  changed password ends them at once.
+  servers not to rotate, OAuth 2.1 requires it only for public clients. A
+  rotated one still works for a minute, for an answer lost on the way; used later
+  it ends the sign-in, since two people hold it. All are digests at rest, like
+  `auth_tokens`. Disconnect, a disabled account or a
+  changed password ends them at once. The app signing in again finds the same
+  connection.
 - It needs an account, so an install before `bootstrap` has no MCP channel.
 
 **`pairing` (Telegram, Slack).** Setup takes the bot's tokens, checks them
@@ -318,17 +341,25 @@ namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
 |---|---|---|
 | `list_agents` | The Channel's Agents | read-only |
 | `list_conversations` | The Channel's conversations and their state | read-only |
-| `ask_agent(agent, message, conversation?, documents?, attach?)` | Without `conversation`, a new one; with it, a follow-up in the same one. Files below | write, open-world |
+| `ask_agent(message, agent?, conversation?, documents?, attach?)` | Without `conversation`, a new one; with it, a follow-up in the same one. `agent` is needed only for a new one when there are several. Files below | write, open-world |
 | `check(conversation, wait?)` | The rows after the last ones seen | read-only |
 | `answer(conversation, question, answer)` | Answers an Agent's question | write |
 | `stop(conversation)` | Interrupts it | write |
 | `find_work(query?, agent?, since?)` | The Ledger, for Agents that allow reading (§6) | read-only |
-| `read_conversation(conversation)` | A transcript, paged, under the same rule | read-only |
+| `read_conversation(conversation, before?)` | A transcript, paged, under the same rule | read-only |
 | `read_artifact(artifact)` | A published file's text, under the same rule | read-only |
 
 Nine, because Google flags servers with "dozens of tools". The hints matter:
 Gemini treats a tool without `readOnlyHint` as destructive, and asks the
 person before it runs a write.
+
+**One id.** The conversation's id is the thread's key and the handle the app is
+given. The adapter makes it up before the conversation exists (`begin_as`), so a
+drop link can name one that starts only when its files arrive.
+
+**Every request stands alone**: no MCP session, JSON answers, its own token. A
+release in the middle of a chat does not end the chat, and a waiting call is let
+go when the process stops.
 
 **Waiting.** `ask_agent` and `check` hold up to 45 seconds, then answer "still
 working" with the conversation's id and what to call next. Claude ends a call
@@ -368,12 +399,15 @@ which to use:
 The link needs no sign-in, because an app's built-in browser has none. It is
 random, works once, lasts fifteen minutes, can only add files to that one
 message, and shows nothing of the conversation. The limits are the composer's:
-ten files, 25 MB each, stored by `attachments.py` like any upload.
+ten files, 25 MB each, and 90 MB together, which is under what a tunnel in front
+may refuse. They are stored by `attachments.py` like any upload.
 
 **Files and images, out.** Text comes back as text. An image the Agent
 published comes back as MCP image content when it is small enough; Claude's docs
 say a tool may return one, not whether the person is shown it, so a link goes
-with it. Any other file is a link that expires.
+with it. Any other file is a link, signed, good for a day, and dead as soon as the
+connection it was given to is disconnected. What it serves is decided by the
+file's name, as in Octopus, so nothing an Agent wrote runs on this origin.
 
 | | Claude | Gemini |
 |---|---|---|
@@ -382,8 +416,8 @@ with it. Any other file is a link that expires.
 | Reaches us from | Anthropic's cloud, port 443 | Google's cloud |
 
 Both call from their own servers, so the address must be public and whatever
-stands in front of it must not challenge them as bots. Step 3 checks that on
-staging before anything is built on it.
+stands in front of it must not challenge them as bots. Only a deploy can show
+that, so it is checked on staging with both apps, before production.
 
 ## 8. Telegram and Slack
 
@@ -457,9 +491,8 @@ channel_events      (connection_id, event_id, received_at, handled)   -- kept 7 
 channel_exchanges   (id, conversation_id, connection_id, thread_key, state, started_at, ended_at)
 channel_messages    (connection_id, thread_key, seq, exchange_id, kind, body, question, files,
                      delivered_at, refused, parts_sent, attempts, next_attempt_at)
--- with their step (§12):
-channel_drops       (token_hash, exchange_id, expires_at, used_at)
-oauth_clients, oauth_codes, oauth_tokens
+channel_drops       a drop link's message, held until its files arrive
+oauth_clients, oauth_tokens                    -- requests and codes are in memory (§5)
 ```
 
 ```
@@ -470,8 +503,14 @@ server/channels/outbox.py       ordering, delivery, retries, the cursor of a fet
 server/channels/render.py       Markdown in each markup, cut between blocks
 server/channels/registry.py     the kinds
 server/channels/conformance.py  §9
+server/channels/desk.py         the Desk an adapter is handed (§3)
+server/channels/web.py          /channels/<kind>, the drop page, a file's link
+server/channels/links.py        the addresses that open one thing unsigned-in
+server/channels/describe.py     a Channel as the page and `octox` show it
 server/channels/adapters/       mcp.py, telegram.py, slack.py
 server/oauth_server.py          §5
+server/routers/channels.py      /api/channels, the person's only
+web/src/components/ChannelsPage.tsx, AllowPage.tsx
 ```
 
 **Channels** is a row in the sidebar's Manage group and one page: each
@@ -510,8 +549,9 @@ channel sit under their Agent like any others.
 2. **The core** (done 2026-12-10): contract, tables, inbox, outbox, the conformance suite, and
    two fake adapters, one pushed and one fetched. Both pass before a real tool
    exists, so the contract is proven on the two opposite cases first.
-3. **MCP**: reachability from both clouds on staging, the OAuth server, the
-   adapter, the Channels page. *Done when* a task given to an Agent from the
+3. **MCP** (built 2026-12-10; the two apps are still to be tried on staging): the
+   OAuth server, the adapter, the Channels page, reachability from both clouds.
+   *Done when* a task given to an Agent from the
    Claude app and from the Gemini app comes back there with its result, and a photo
    from a phone reaches the Agent from each.
 4. **Telegram.** *Done when* it passes the suite with no change to the core.

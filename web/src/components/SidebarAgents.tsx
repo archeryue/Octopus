@@ -11,6 +11,7 @@ import {
 import { reorderAgentPins, setAgentPinned } from "../api/agents";
 import { fetchInstallations } from "../api/connectors";
 import { backendLabel } from "../lib/backends";
+import { addSessionInfo } from "../lib/hydrateSession";
 import { selectSession } from "../lib/selectSession";
 import { sidebarAgents, withPinOrder } from "../lib/sidebarPins";
 import { useSessionStore, type Agent, type SessionInfo } from "../stores/sessionStore";
@@ -193,7 +194,7 @@ export function SidebarAgents() {
       });
       if (!res.ok) return;
       const session: SessionInfo = await res.json();
-      setSessions([...useSessionStore.getState().sessions, session]);
+      addSessionInfo(session);
       closeCreateRow();
       selectSession(session.id, agentId);
     } catch {

@@ -55,7 +55,8 @@ const DialogHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn("flex flex-col space-y-2 text-left", className)}
+    /* The right edge is the close button's. */
+    className={cn("flex flex-col space-y-2 pr-8 text-left", className)}
     {...props}
   />
 );

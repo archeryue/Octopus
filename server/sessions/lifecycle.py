@@ -137,6 +137,11 @@ class LifecycleMixin(SessionManagerBase):
                 app_id=session.app_id,
                 user_id=session.user_id,
             )
+        # A schedule, a Channel or another agent may have started it: every
+        # open tab lists it now, not when it next reloads.
+        await self._broadcast(
+            {"type": "session_created", "session_id": session.id}, user_id=session.user_id
+        )
         return session
 
     async def import_session(

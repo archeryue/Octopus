@@ -66,6 +66,19 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
         "rotates the install token, which exists only before accounts do "
         "(token-rotation.md)"
     ),
+    # An app signing in has no account until a person gives it one, on a page
+    # that does name theirs (`/api/oauth/requests/…`). channels.md §5.
+    ("GET", "/.well-known/oauth-authorization-server"): "where an app signs in; says nothing of anybody",
+    ("GET", "/.well-known/oauth-protected-resource/channels/{kind}"): "the same, for one address",
+    ("POST", "/oauth/register"): "an app introducing itself; nothing is granted",
+    ("GET", "/oauth/authorize"): "sends the browser to the page where its person decides",
+    ("POST", "/oauth/token"): "authenticated by the code or token itself, which names the account",
+    ("POST", "/oauth/revoke"): "the same",
+    # Opened in an app's built-in browser, which is signed in to nothing. Each
+    # carries a secret of its own naming one message or one file (§7).
+    ("GET", "/channels/drop"): "one message waiting for its files, by a one-time link",
+    ("POST", "/channels/drop"): "the same",
+    ("GET", "/channels/file"): "one file an agent sent, by a signed link that runs out",
     ("GET", "/api/connectors/catalog"): (
         "what this install can connect to: the kinds and whether each has an "
         "OAuth client registered. Install-level and the same for everybody"

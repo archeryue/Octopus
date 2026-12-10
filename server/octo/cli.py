@@ -592,6 +592,7 @@ def cmd_bg_cancel(args: argparse.Namespace, c: Client, out: Out) -> int:
 DELEGATION_COLS = ("delegation_id", "target_agent_name", "state", "created_at", "finished_at", "request")
 ARTIFACT_COLS = ("id", "title", "kind", "path", "version", "exists", "updated_at")
 APP_COLS = ("id", "name", "status", "description")
+CHANNEL_COLS = ("id", "name", "agents", "connections", "created_at")
 APP_TOOL_COLS = ("name", "qualified", "description")
 
 
@@ -603,6 +604,24 @@ def cmd_agents_ask(args: argparse.Namespace, c: Client, out: Out) -> int:
         "session": args.session,
     }
     out.emit(c.call("POST", "/api/v1/delegations", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_channels_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {"limit": args.limit, "cursor": args.cursor}
+
+    def named(page: dict[str, Any]) -> str:
+        rows = [
+            {
+                **ch,
+                "agents": ", ".join(a["name"] for a in ch["agents"]),
+                "connections": ", ".join(f"{x['label']} ({x['state']})" for x in ch["connections"]),
+            }
+            for ch in page["items"]
+        ]
+        return paged(CHANNEL_COLS)({**page, "items": rows})
+
+    out.emit(c.pages("/api/v1/channels", params, args.all), named)
     return EXIT_OK
 
 
@@ -978,6 +997,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--multi", action=_Question, nargs=0, help="More than one option may be chosen")
     p.add_argument("--question", action=_Question, help="Another question; up to 4 in all")
     p.add_argument("--session", help="Whose person (inside a session: its own, the default)")
+
+    v = noun("channels", "What outside apps reach the user's agents (the user decides, in Octopus)")
+    p = leaf(v, "list", cmd_channels_list, "Channels, with their agents and connections")
+    _paging(p)
 
     v = noun("artifacts", "Files published for the user to look at, kept in their Artifacts app")
     p = leaf(

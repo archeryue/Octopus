@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Add files · Octopus</title>
+<style nonce="$nonce">
+  :root { color-scheme: light; --ink: #17202b; --soft: #5c6877; --line: #d9dfe6; --blue: #2563b8; --red: #b3261e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; background: #f6f8fa; color: var(--ink);
+    font: 16px/1.5 "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: max(28px, env(safe-area-inset-top)) 20px max(28px, env(safe-area-inset-bottom)); }
+  main { max-width: 460px; margin: 0 auto; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -.01em; }
+  p { margin: 0 0 20px; color: var(--soft); }
+  .pick { display: flex; gap: 12px; margin-bottom: 16px; }
+  .pick label { flex: 1; min-height: 56px; display: grid; place-items: center; text-align: center;
+    background: #fff; border: 1px solid var(--line); border-radius: 10px; font-weight: 600; cursor: pointer; }
+  .pick label:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  ul { list-style: none; margin: 0 0 16px; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  ul:empty { display: none; }
+  li { display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 12px; }
+  li + li { border-top: 1px solid var(--line); }
+  li img, li i { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: #e8edf3; flex: none; }
+  li i { display: grid; place-items: center; font: 600 11px/1 ui-monospace, monospace; color: var(--soft); }
+  li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  li small { display: block; color: var(--soft); }
+  li button { width: 44px; height: 44px; border: 0; background: none; color: var(--soft); font-size: 22px; cursor: pointer; }
+  #send { width: 100%; min-height: 52px; border: 0; border-radius: 10px; background: var(--blue); color: #fff;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  #send:disabled { opacity: .45; cursor: default; }
+  #say { margin: 14px 0 0; min-height: 1.5em; }
+  #say.wrong { color: var(--red); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body data-state="$state">
+<main id="over" hidden>
+  <h1>This link is finished</h1>
+  <p>$words</p>
+</main>
+<main id="open" hidden>
+  <h1>Add files for your Agent</h1>
+  <p>They go to it with the message you just wrote. Up to $most_files files, 25 MB each.</p>
+  <div class="pick">
+    <!-- Naming the formats is what makes an iPhone send a JPEG and not HEIC. -->
+    <label>Photos<input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif"></label>
+    <label>Files<input id="files" type="file" multiple></label>
+  </div>
+  <ul id="list" aria-label="Chosen files"></ul>
+  <button id="send" disabled>Send</button>
+  <p id="say" role="status"></p>
+</main>
+<main id="sent" hidden>
+  <h1>Sent</h1>
+  <p>Your Agent has started. Go back to the app to follow it.</p>
+</main>
+<script nonce="$nonce">
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function show(state) {
+    ["over", "open", "sent"].forEach(function (s) { el(s).hidden = s !== state; });
+  }
+  show(document.body.dataset.state);
+  var PICTURES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+  var chosen = [], sending = false;
+  function size(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+  function say(words, wrong) { el("say").textContent = words; el("say").className = wrong ? "wrong" : ""; }
+  function problem() {
+    if (chosen.length > $most_files) return "Up to $most_files files. Remove some.";
+    var big = chosen.find(function (f) { return f.size > $most_each; });
+    if (big) return big.name + " is over 25 MB.";
+    var empty = chosen.find(function (f) { return f.size === 0; });
+    if (empty) return empty.name + " is empty.";
+    var all = chosen.reduce(function (n, f) { return n + f.size; }, 0);
+    return all > $most_together ? "Together these are over 90 MB. Remove some." : "";
+  }
+  function draw() {
+    var list = el("list");
+    list.textContent = "";
+    chosen.forEach(function (f, i) {
+      var row = document.createElement("li"), name = document.createElement("span"), note = document.createElement("small");
+      var picture = document.createElement(PICTURES.indexOf(f.type) >= 0 ? "img" : "i");
+      if (picture.tagName === "IMG") {
+        picture.alt = "";
+        picture.src = URL.createObjectURL(f);
+        picture.onload = function () { URL.revokeObjectURL(picture.src); };
+      }
+      else {
+        var dot = f.name.lastIndexOf(".");
+        picture.textContent = dot > 0 ? f.name.slice(dot + 1, dot + 5).toUpperCase() : "FILE";
+        picture.setAttribute("aria-hidden", "true");
+      }
+      name.textContent = f.name;
+      note.textContent = size(f.size);
+      name.appendChild(note);
+      var drop = document.createElement("button");
+      drop.textContent = "×";
+      drop.setAttribute("aria-label", "Remove " + f.name);
+      drop.disabled = sending;
+      drop.onclick = function () { chosen.splice(i, 1); draw(); };
+      row.append(picture, name, drop);
+      list.appendChild(row);
+    });
+    var wrong = problem();
+    el("send").disabled = sending || !chosen.length || !!wrong;
+    el("photos").disabled = el("files").disabled = sending;
+    if (!sending) say(wrong, true);
+  }
+  ["photos", "files"].forEach(function (id) {
+    el(id).onchange = function () { chosen = chosen.concat(Array.from(this.files)); this.value = ""; draw(); };
+  });
+  el("send").onclick = function () {
+    var body = new FormData(), req = new XMLHttpRequest();
+    chosen.forEach(function (f) { body.append("files", f, f.name); });
+    sending = true;
+    draw();
+    say("Sending…");
+    function failed(words) { sending = false; draw(); say(words, true); }
+    req.upload.onprogress = function (e) {
+      if (e.lengthComputable) say("Sending… " + Math.round((e.loaded / e.total) * 100) + "%");
+    };
+    req.onload = function () {
+      if (req.status === 200) return show("sent");
+      var words = "";
+      try { words = JSON.parse(req.responseText).detail; } catch (e) { words = ""; }
+      failed(typeof words === "string" && words ? words
+        : req.status === 413 ? "Together these are too large. Send fewer." : "That did not work. Try again.");
+    };
+    req.onerror = function () { failed("No connection. Try again."); };
+    req.open("POST", location.pathname + "?token=$token");
+    req.send(body);
+  };
+})();
+</script>
+</body>
+</html>

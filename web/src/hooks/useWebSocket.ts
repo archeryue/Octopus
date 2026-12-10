@@ -6,6 +6,7 @@ import {
   sessionPutAway,
   sessionInfoFromDetail,
 } from "../lib/hydrateSession";
+import { refreshChannels } from "../lib/refreshChannels";
 import { refreshSchedules } from "../lib/refreshSchedules";
 import { applyTranscript } from "../lib/transcript";
 import type { AppCardRecord } from "../lib/appCard";
@@ -125,6 +126,17 @@ export function handleWsMessage(data: Record<string, unknown>) {
     // The payload says only that the list moved; we refetch it.
     case "schedules_changed":
       void refreshSchedules();
+      break;
+
+    // A Channel or one of its connections changed: an app signed in, a tool
+    // was paired, a connection failed (channels.md §10).
+    case "channels_changed":
+      void refreshChannels();
+      break;
+
+    // Started by a Channel, a schedule, another agent or another tab.
+    case "session_created":
+      void hydrateSession(sessionId);
       break;
 
     // Sent on connect and whenever it changes: a passive copy, or a drain for
@@ -556,6 +568,8 @@ export function useWebSocket() {
             .then((r) => (r.ok ? r.json() : null))
             .then((sessions) => sessions && getState().setSessions(sessions))
             .catch(() => {});
+
+          void refreshChannels();
 
           // Applications: a build that finished while we were disconnected
           // would otherwise leave the sidebar showing "building" forever.

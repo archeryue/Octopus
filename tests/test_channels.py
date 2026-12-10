@@ -16,6 +16,7 @@ import pytest
 import server.channels
 from server import bootstrap, crypto, deps, token_rotation
 from server.agent_manager import AgentManager
+from server.channels.adapters.mcp import McpAdapter
 from server.channels.conformance import CASES
 from server.channels.contract import Inbound, InboundFile, Question, Rejected
 from server.channels.core import ChannelError, _as_answer, _mentioned
@@ -27,6 +28,7 @@ from server.database import Database
 from server.instance import instance
 from server.users import UserManager
 from tests.channel_bench import OWNER, Bench, FakeChat, FakeFetcher, until
+from tests.channel_mcp import McpBench
 
 
 @pytest.fixture
@@ -48,10 +50,15 @@ async def accounts(tmp_path, monkeypatch):
     await db.close()
 
 
-@pytest.fixture(params=[FakeChat, FakeFetcher], ids=lambda a: a.kind.kind)
-async def bench(request, accounts):
+@pytest.fixture(params=[FakeChat, FakeFetcher, McpAdapter], ids=lambda a: a.kind.kind)
+async def bench(request, accounts, monkeypatch):
     db, me, other = accounts
-    b = Bench(db, me, other, request.param())
+    if request.param is McpAdapter:
+        # A call answers at once here; `check` does the waiting.
+        monkeypatch.setattr("server.channels.adapters.mcp.WAIT_SECONDS", 0)
+        b: Bench = McpBench(db, me, other)
+    else:
+        b = Bench(db, me, other, request.param())
     await b.open()
     yield b
     await b.close()

@@ -82,6 +82,10 @@ async def board(world, monkeypatch):  # noqa: F811
         json={"path": "bare-report.md", "session": vera["bare_session"].id},
     )
     assert published.status_code == 201, published.text
+    await db.create_channel(
+        channel_id="bare-channel", user_id=vera["user"]["id"], name="Outside",
+        agents=[vera["bare"]["id"]], now="2026-12-10T00:00:00+00:00",
+    )
     await ledger.drain()
     world["ledger"] = ledger
     world["bare_schedule"] = made.json()["id"]

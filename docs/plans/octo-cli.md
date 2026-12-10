@@ -119,6 +119,7 @@ octox sessions list [--agent A] [--status S] | show <session> | read <session> [
 octox ledger   list [--agent A] [--status S] [--origin O] | show <item> | note <item> <text>
 octox board    [--agent A]                       # the Ledger's current view
 octox schedule list | show | create | update | delete
+octox channels list                              # what reaches the Agents from outside (channels.md)
 octox bg       run <command> [--description D] | list | show <task>
 octox ask      <agent> <request> [--files …]     # agent-to-agent, as mcp__ask_agent__ask
 octox ontology search <query> | get <entity> | put <entity> …

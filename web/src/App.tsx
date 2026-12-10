@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { AccountPage } from "./components/AccountPage";
+import { AllowPage } from "./components/AllowPage";
 import { AgentFormPage } from "./components/AgentFormPage";
 import { ApplicationFormPage } from "./components/ApplicationFormPage";
 import { ApplicationView } from "./components/ApplicationView";
 import { ConversationSplit } from "./components/AppPanel";
 import { ArchivedSessionsDialog } from "./components/ArchivedSessionsDialog";
 import { ChatView } from "./components/ChatView";
+import { ChannelsPage } from "./components/ChannelsPage";
 import { ConnectorsPage } from "./components/ConnectorsPage";
 import { FileViewerDialog } from "./components/FileViewerDialog";
 import { HarnessPage } from "./components/HarnessPage";
@@ -23,7 +25,9 @@ import { SidebarManage } from "./components/SidebarManage";
 import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
+import { clearPageLink, pageLink } from "./lib/pageLink";
 import { reportTimezone } from "./lib/reportTimezone";
+import { openSessionFromApp } from "./lib/selectSession";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useSessionStore } from "./stores/sessionStore";
 
@@ -40,6 +44,11 @@ function App() {
       </>
     );
 
+  // An outside app asking to be let in is a page of its own, behind the same
+  // sign-in (channels.md §5).
+  const asking = pageLink("allow");
+  if (asking) return <AllowPage requestId={asking} />;
+
   return <AuthenticatedApp />;
 }
 
@@ -52,6 +61,13 @@ function AuthenticatedApp() {
     void loadIdentity();
     void reportTimezone();
   }, [token]);
+  // A link an answer carried: the conversation it came from.
+  useEffect(() => {
+    const linked = pageLink("session");
+    if (!linked) return;
+    clearPageLink("session");
+    void openSessionFromApp(linked);
+  }, []);
   // And whenever the tab comes back to the foreground. A phone that was asleep
   // during a server restart returns to a page whose token may have lapsed;
   // re-checking here turns that into a clean trip to sign-in (loadIdentity
@@ -191,6 +207,9 @@ function AuthenticatedApp() {
         )}
         {mainView === "connectors" && (
           <ConnectorsPage onToggleSidebar={toggleSidebar} />
+        )}
+        {mainView === "channels" && (
+          <ChannelsPage onToggleSidebar={toggleSidebar} />
         )}
         {mainView === "harness" && (
           <HarnessPage onToggleSidebar={toggleSidebar} />

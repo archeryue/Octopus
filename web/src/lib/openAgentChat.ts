@@ -1,4 +1,5 @@
 import { useSessionStore, type SessionInfo } from "../stores/sessionStore";
+import { addSessionInfo } from "./hydrateSession";
 import { selectSession } from "./selectSession";
 
 const API = window.location.origin;
@@ -40,7 +41,6 @@ export async function startAgentChat(agentId: string): Promise<void> {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const session = (await res.json()) as SessionInfo;
-  const store = useSessionStore.getState();
-  store.setSessions([...store.sessions, session]);
+  addSessionInfo(session);
   await selectSession(session.id, agentId);
 }

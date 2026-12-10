@@ -963,6 +963,19 @@ class DatabaseBase:
                 """
             )
 
+    async def _all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        """Run and read in one step. A write's `RETURNING` rows have to be: until
+        they are read the write is still in progress, and another coroutine's
+        commit in between is refused."""
+        await self._ensure_connected()
+        return list(await self.conn.execute_fetchall(sql, params))
+
+    async def _write(self, sql: str, params: tuple[Any, ...] = ()) -> int:
+        await self._ensure_connected()
+        cursor = await self.conn.execute(sql, params)
+        await self.conn.commit()
+        return cursor.rowcount
+
     async def _ensure_connected(self) -> None:
         # A closed Database is dead — never silently re-open. The
         # previous "reconnect" path was load-bearing for nothing in

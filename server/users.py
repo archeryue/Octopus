@@ -322,6 +322,8 @@ class UserManager:
             raise UserError("No such user", status_code=404)
         validate_password(password, username=user["username"])
         await self.db.update_user_field(user_id, password_hash=hash_password(password))
+        # And every app signed in to one of its Channels (channels.md §5).
+        await self.db.end_account_sign_ins(user_id)
         return await self.db.revoke_all_tokens(
             user_id, at=_now(), keep=keep_token_hash
         )
@@ -345,6 +347,7 @@ class UserManager:
         )
         if disabled:
             # Disabling has to take effect now, not when the token expires.
+            await self.db.end_account_sign_ins(user_id)
             await self.db.revoke_all_tokens(user_id, at=_now())
 
     # -- bearers ------------------------------------------------------------

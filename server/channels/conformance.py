@@ -119,6 +119,10 @@ class Bench(Protocol):
         """How many connections a passive copy of this install opens."""
         ...
 
+    # Whether the tool may hand over the same message twice. One whose person's
+    # every call is its own has no such thing as a redelivery.
+    redelivers: bool
+
     async def tool_refuses(self, times: int) -> bool:
         """Make the tool fail the next deliveries. False if it never delivers
         (a `fetched` tool), and then there is nothing to fail."""
@@ -188,6 +192,8 @@ async def the_agent_is_told_where_the_message_came_from(b: Bench) -> None:
 
 @case
 async def the_same_event_twice_makes_one_turn(b: Bench) -> None:
+    if not b.redelivers:
+        return
     await b.send("Vera: once", event_id="e-1")
     await b.send("Vera: once", event_id="e-1")
     agent = await b.agent()

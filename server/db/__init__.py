@@ -30,6 +30,7 @@ from .connectors import ConnectorsMixin
 from .credentials import CredentialsMixin
 from .ledger import LedgerMixin
 from .notifiers import NotifiersMixin
+from .oauth import OAuthMixin
 from .preferences import PreferencesMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
@@ -47,6 +48,7 @@ class Database(
     AppCardsMixin,
     ArtifactsMixin,
     ChannelsMixin,
+    OAuthMixin,
     LedgerMixin,
     NotifiersMixin,
     PreferencesMixin,

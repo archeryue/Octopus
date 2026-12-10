@@ -50,17 +50,6 @@ def _owned(user_id: str | None) -> tuple[str, tuple[Any, ...]]:
 
 
 class ChannelsMixin(DatabaseBase):
-    async def _all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
-        await self._ensure_connected()
-        cursor = await self.conn.execute(sql, params)
-        return list(await cursor.fetchall())
-
-    async def _write(self, sql: str, params: tuple[Any, ...] = ()) -> int:
-        await self._ensure_connected()
-        cursor = await self.conn.execute(sql, params)
-        await self.conn.commit()
-        return cursor.rowcount
-
     # -------------------------------------------------------------- channels
 
     async def create_channel(
@@ -269,6 +258,37 @@ class ChannelsMixin(DatabaseBase):
     async def list_channel_conversations(self, channel_id: str) -> list[dict[str, Any]]:
         return await self._conversations("channel_id = ?", (channel_id,))
 
+    async def latest_channel_conversations(
+        self, channel_id: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """With each one's title and when it was last used."""
+        cols = "id, session_id, agent_id, title, last_active"
+        return [
+            _dict(cols, r)
+            for r in await self._all(
+                "SELECT c.id, c.session_id, c.agent_id, s.name, COALESCE((SELECT "
+                "MAX(COALESCE(e.ended_at, e.started_at)) FROM channel_exchanges e "
+                "WHERE e.conversation_id = c.id), c.created_at) AS last_active "
+                "FROM channel_conversations c JOIN sessions s ON s.id = c.session_id "
+                "WHERE c.channel_id = ? ORDER BY last_active DESC, c.id LIMIT ?",
+                (channel_id, limit),
+            )
+        ]
+
+    async def channel_conversations_of(
+        self, channel_id: str, session_ids: list[str]
+    ) -> dict[str, str]:
+        """Which of these sessions are this Channel's, and as what."""
+        marks = ", ".join("?" for _ in session_ids)
+        return {
+            r[0]: r[1]
+            for r in await self._all(
+                "SELECT session_id, id FROM channel_conversations "
+                f"WHERE channel_id = ? AND session_id IN ({marks})",
+                (channel_id, *session_ids),
+            )
+        }
+
     # ------------------------------------------------------------- addresses
 
     async def get_channel_address(
@@ -397,8 +417,7 @@ class ChannelsMixin(DatabaseBase):
     ) -> int:
         """Append a row. Its number is taken inside the INSERT, so two writers
         cannot take the same one."""
-        await self._ensure_connected()
-        cursor = await self.conn.execute(
+        rows = await self._all(
             "INSERT INTO channel_messages "
             "(connection_id, thread_key, seq, exchange_id, kind, body, question, files, created_at) "
             "SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ? FROM channel_messages "
@@ -416,10 +435,8 @@ class ChannelsMixin(DatabaseBase):
                 thread_key,
             ),
         )
-        row = await cursor.fetchone()
         await self.conn.commit()
-        assert row is not None
-        return int(row[0])
+        return int(rows[0][0])
 
     async def channel_messages_after(
         self, connection_id: str, thread_key: str, seq: int
@@ -432,6 +449,16 @@ class ChannelsMixin(DatabaseBase):
                 (connection_id, thread_key, seq),
             )
         ]
+
+    async def latest_channel_message(
+        self, connection_id: str, thread_key: str
+    ) -> dict[str, Any] | None:
+        rows = await self._all(
+            f"SELECT {_MESSAGE} FROM channel_messages "
+            "WHERE connection_id = ? AND thread_key = ? ORDER BY seq DESC LIMIT 1",
+            (connection_id, thread_key),
+        )
+        return _message(rows[0]) if rows else None
 
     async def next_channel_messages(self, connection_id: str) -> list[dict[str, Any]]:
         """The oldest undelivered row of each thread: a thread's rows leave in
@@ -464,3 +491,61 @@ class ChannelsMixin(DatabaseBase):
 
     async def channel_message_retry(self, row: dict[str, Any], at: str) -> None:
         await self._mark_message(row, "attempts = attempts + 1, next_attempt_at = ?", (at,))
+
+    # ------------------------------------------------- files still to come
+
+    async def create_channel_drop(
+        self,
+        *,
+        token_hash: str,
+        connection_id: str,
+        thread_key: str,
+        message: dict[str, Any],
+        expires_at: str,
+    ) -> None:
+        await self._write(
+            "INSERT INTO channel_drops (token_hash, connection_id, thread_key, message, expires_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (token_hash, connection_id, thread_key, json.dumps(message, ensure_ascii=False), expires_at),
+        )
+
+    async def _drops(self, where: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        cols = "token_hash, connection_id, thread_key, message, expires_at, used_at"
+        return [
+            {**(d := _dict(cols, r)), "message": json.loads(d["message"])}
+            for r in await self._all(
+                f"SELECT {cols} FROM channel_drops WHERE {where} ORDER BY expires_at DESC", params
+            )
+        ]
+
+    async def get_channel_drop(self, token_hash: str) -> dict[str, Any] | None:
+        rows = await self._drops("token_hash = ?", (token_hash,))
+        return rows[0] if rows else None
+
+    async def latest_channel_drop(
+        self, connection_id: str, thread_key: str
+    ) -> dict[str, Any] | None:
+        rows = await self._drops(
+            "connection_id = ? AND thread_key = ?", (connection_id, thread_key)
+        )
+        return rows[0] if rows else None
+
+    async def claim_channel_drop(self, token_hash: str, now: str) -> bool:
+        """Whether the caller is the one who uses it. Once: the test is inside
+        the UPDATE."""
+        return bool(
+            await self._write(
+                "UPDATE channel_drops SET used_at = ? "
+                "WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+                (now, token_hash, now),
+            )
+        )
+
+    async def release_channel_drop(self, token_hash: str) -> None:
+        """It was claimed and nothing came of it."""
+        await self._write(
+            "UPDATE channel_drops SET used_at = NULL WHERE token_hash = ?", (token_hash,)
+        )
+
+    async def prune_channel_drops(self, before: str) -> None:
+        await self._write("DELETE FROM channel_drops WHERE expires_at < ?", (before,))

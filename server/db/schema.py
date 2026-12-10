@@ -724,4 +724,43 @@ CREATE TABLE IF NOT EXISTS channel_messages (
 CREATE INDEX IF NOT EXISTS idx_channel_messages_exchange ON channel_messages(exchange_id);
 CREATE INDEX IF NOT EXISTS idx_channel_messages_pending
   ON channel_messages(connection_id, created_at) WHERE delivered_at IS NULL;
+
+-- A request whose files are still to come: its person was given a one-time
+-- link to add them (channels.md §7).
+CREATE TABLE IF NOT EXISTS channel_drops (
+    token_hash TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    thread_key TEXT NOT NULL,
+    message TEXT NOT NULL,                 -- JSON: the request as it was sent
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_channel_drops_thread ON channel_drops(connection_id, thread_key);
+
+-- ---------------------------------------------------------------------------
+-- Signing an outside app in to a Channel (channels.md §5, server/oauth_server.py).
+-- Digests only: no secret here can be read back.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    id TEXT PRIMARY KEY,
+    metadata TEXT NOT NULL,                -- JSON, RFC 7591, as the app registered it
+    secret_hash TEXT,                      -- NULL: a public client
+    created_at TEXT NOT NULL,
+    approved_at TEXT                       -- the first time a person allowed it
+);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,                    -- 'access' | 'refresh'
+    client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    resource TEXT NOT NULL,                -- the one address it opens (RFC 8707)
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    replaced_at TEXT                       -- a refresh token that has been rotated
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_connection ON oauth_tokens(connection_id);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_user ON oauth_tokens(user_id);
 """

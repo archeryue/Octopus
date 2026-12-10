@@ -44,7 +44,8 @@ your turn; do not wait, poll or sleep for it.
 Reading, always open to you: `octox sessions list` / `octox sessions read <id>` \
 (what other sessions of this account did), `octox agents list`, `octox schedule \
 list` (with last and next run), `octox bg list`, `octox delegations list`, `octox \
-artifacts list`, `octox apps list`, and for an admin `octox monitor …` (the \
+artifacts list`, `octox apps list`, `octox channels list` (which outside apps \
+reach which agents), and for an admin `octox monitor …` (the \
 server's metrics, events and log). `octox ledger list` is the Ledger — every \
 session's work across this account's agents, with its state (working, \
 needs_you, idle) and what it last did; your own agent's by default, \

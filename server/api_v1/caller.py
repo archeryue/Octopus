@@ -20,6 +20,10 @@ Three bearers open this surface:
   on top of its expiry and the disabled-account check every scope bearer
   gets — the revocation §4 asked for, with no state to keep.
 
+One caller has no bearer here: a Channel (`channel_caller`, channels.md §6), an
+outside app reading the work of the agents it may, which `channels/desk.py`
+makes after its own sign-in and passes to the same route functions.
+
 Anything else — a connector installation's bearer (made for one connector's
 tools), an application's token (step 3) — is a 401 here.
 
@@ -41,7 +45,7 @@ from ..capabilities import CAPABILITY_SCOPES
 from ..config import settings
 from ..deps import SessionMgr
 
-CallerKind = Literal["person", "operator", "session"]
+CallerKind = Literal["person", "operator", "session", "channel"]
 
 # Every scope (octo-cli.md §2.3, §7.1, §8.2; `ledger:read` from
 # ledger-and-agentboard.md §4.1).
@@ -60,6 +64,7 @@ SCOPES: tuple[str, ...] = (
     "artifacts:write",
     "apps:read",
     "apps:write",
+    "channels:read",
     "monitor:read",
 )
 
@@ -74,6 +79,7 @@ _SESSION_READS = frozenset(
         "delegations:read",
         "artifacts:read",
         "apps:read",
+        "channels:read",
     }
 )
 
@@ -193,6 +199,18 @@ async def _session_caller(
         scopes=frozenset(scopes),
         readable_agents=readable,
         sees_others=sees_others,
+    )
+
+
+def channel_caller(user_id: str | None, agent_ids: set[str]) -> Caller:
+    """A Channel reading past work: the agents it is told, which are the ones it
+    reaches whose `channels_may_read` is on, and nothing else of the account."""
+    return Caller(
+        kind="channel",
+        user_id=user_id,
+        scopes=frozenset({"ledger:read", "sessions:read", "artifacts:read"}),
+        readable_agents=frozenset(agent_ids),
+        sees_others=False,
     )
 
 

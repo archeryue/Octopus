@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from ..instance import instance
 from .contract import (
     ChannelAdapter,
     ChannelKind,
@@ -24,6 +25,7 @@ from .contract import (
     Rejected,
     Rendered,
 )
+from .links import file_link
 from .render import pieces
 
 if TYPE_CHECKING:
@@ -121,26 +123,34 @@ class Outbox:
             left = deadline - asyncio.get_running_loop().time()
             if rows or left <= 0:
                 break
-            try:
-                await asyncio.wait_for(changed.wait(), left)
-            except TimeoutError:
+            if instance.stopping or not await _woken(changed, left):
                 break
-        messages = [
-            ChannelMessage(
-                seq=r["seq"],
-                kind=r["kind"],
-                text=spelled_out(kind, r["body"], question_in(r)),
-                question=question_in(r),
-                files=await self._files(connection, r["files"]),
-            )
-            for r in rows
-        ]
+        messages = [await self._message(connection, kind, r) for r in rows]
         if rows:
             stamp = now()
             for r in rows:
                 await self._db.channel_message_delivered(r, stamp)
             await self._db.advance_channel_cursor(cid, thread_key, rows[-1]["seq"])
         return messages
+
+    async def latest(
+        self, connection: dict[str, Any], kind: ChannelKind, thread_key: str
+    ) -> ChannelMessage | None:
+        """The newest row, read or not: an answer may have been read by a
+        request nobody was listening to any more."""
+        row = await self._db.latest_channel_message(connection["id"], thread_key)
+        return await self._message(connection, kind, row) if row else None
+
+    async def _message(
+        self, connection: dict[str, Any], kind: ChannelKind, r: dict[str, Any]
+    ) -> ChannelMessage:
+        return ChannelMessage(
+            seq=r["seq"],
+            kind=r["kind"],
+            text=spelled_out(kind, r["body"], question_in(r)),
+            question=question_in(r),
+            files=await self._files(connection, r["files"]),
+        )
 
     async def _files(
         self, connection: dict[str, Any], artifact_ids: list[str]
@@ -163,7 +173,8 @@ class Outbox:
 
             out.append(
                 OutboundFile(
-                    name=said["name"], mime_type=said["mime_type"], size=said["size"], read=read
+                    name=said["name"], mime_type=said["mime_type"], size=said["size"], read=read,
+                    id=artifact_id, link=file_link(artifact_id, connection["id"]),
                 )
             )
         return tuple(out)
@@ -231,6 +242,21 @@ class Outbox:
             )
             return
         await self._db.channel_message_delivered(message, now())
+
+
+async def _woken(changed: asyncio.Event, seconds: float) -> bool:
+    """Whether something changed in time. Not when the process is stopping: a
+    parked request must not hold the exit (instance.py)."""
+    waits = [
+        asyncio.create_task(changed.wait()),
+        asyncio.create_task(instance.until_stopping()),
+    ]
+    try:
+        await asyncio.wait(waits, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+        return changed.is_set()
+    finally:
+        for task in waits:
+            task.cancel()
 
 
 def parts_of(

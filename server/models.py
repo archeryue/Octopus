@@ -922,6 +922,85 @@ class ToggleAgentConnectorRequest(BaseModel):
 # Notifiers
 
 
+# --------------------------------------------------------------- Channels
+# (docs/plans/channels.md §10)
+
+
+class ChannelField(BaseModel):
+    """One value a tool's setup asks for."""
+
+    name: str
+    label: str
+    secret: bool = False
+    help: str | None = None
+
+
+class ChannelKindInfo(BaseModel):
+    """A kind of tool that can be connected, as the page draws it."""
+
+    kind: str
+    display: str
+    # oauth: the app is given `address` and signs in from its own side.
+    # pairing: setup takes `fields`, then the person sends a one-time code.
+    sign_in: Literal["oauth", "pairing"]
+    fields: list[ChannelField] = []
+    steps: list[str] = []
+    address: str | None = None
+
+
+class ChannelAgent(BaseModel):
+    id: str
+    name: str
+    # Whether the Channel may read this agent's other work, which is set on the
+    # agent's own page.
+    may_read: bool
+
+
+class ChannelConnectionInfo(BaseModel):
+    id: str
+    kind: str
+    label: str
+    # unpaired: nobody has sent its code yet. signed_out: the app has to sign
+    # in again.
+    state: Literal["active", "unpaired", "signed_out", "error"]
+    error: str | None = None
+    # Messages from people it does not know, which got no answer.
+    strangers: int = 0
+    created_at: str
+    last_message_at: str | None = None
+
+
+class ChannelInfo(BaseModel):
+    id: str
+    name: str
+    agents: list[ChannelAgent]
+    connections: list[ChannelConnectionInfo]
+    created_at: str
+
+
+class ChannelsResponse(BaseModel):
+    channels: list[ChannelInfo]
+    kinds: list[ChannelKindInfo]
+
+
+class ChannelWriteRequest(BaseModel):
+    name: str
+    agents: list[str]
+
+
+class ChannelConnectRequest(BaseModel):
+    kind: str
+    fields: dict[str, str] = {}
+
+
+class ChannelPairing(BaseModel):
+    connection_id: str
+    code: str
+    # Opens the tool with the code in place, where the tool can do that.
+    link: str | None = None
+    expires_at: str
+
+
 class NotifierType(str, Enum):
     webhook = "webhook"
 

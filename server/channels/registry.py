@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from .adapters.mcp import McpAdapter
 from .contract import ChannelAdapter
 
-_ADAPTERS: dict[str, ChannelAdapter] = {}
+_ADAPTERS: dict[str, ChannelAdapter] = {a.kind.kind: a for a in (McpAdapter(),)}
 
 
 def register(adapter: ChannelAdapter) -> None:

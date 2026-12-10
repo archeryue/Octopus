@@ -220,6 +220,9 @@ export default defineConfig({
         PATH: `${process.env.HOME ?? ""}/.local/bin:${process.env.PATH ?? ""}`,
         OCTOPUS_AUTH_TOKEN: "changeme",
         OCTOPUS_PORT: `${E2E_ACCOUNTS_PORT}`,
+        // Where an outside app finds it (channels.spec half of accounts.spec):
+        // the dev server, which has the sign-in page and proxies the rest.
+        OCTOPUS_PUBLIC_BASE_URL: `http://localhost:${E2E_ACCOUNTS_WEB_PORT}`,
         OCTOPUS_DB_PATH: ":memory:",
         OCTOPUS_METRICS_DB_PATH: path.join(
           E2E_ACCOUNTS_STATE_DIR,

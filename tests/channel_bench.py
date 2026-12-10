@@ -33,19 +33,20 @@ from server.channels.contract import (
     ChannelKind,
     Connection,
     ConnectionIdentity,
+    Desk,
     Field,
     Inbound,
     InboundFile,
-    Inbox,
     Rejected,
     Rendered,
     TryAgain,
 )
-from server.channels.core import ChannelManager, ConnectionInbox
+from server.channels.core import ChannelManager
 from server.config import settings
 from server.database import Database
 from server.delegations import DelegationManager
 from server.instance import instance
+from server.models import MessageContent, MessageRole
 from server.session_manager import SessionManager
 
 OWNER = "the-owner"
@@ -100,14 +101,14 @@ class FakeChat:
             label=f"@{fields['name']}", pairing_link="https://fake.chat/bot?start={code}"
         )
 
-    async def run(self, connection: Connection, inbox: Inbox) -> None:
+    async def run(self, connection: Connection, desk: Desk) -> None:
         assert connection.secrets["token"].startswith("token-"), connection.config
         self.polling += 1
         try:
             while True:
                 update, done = await self.updates[connection.secrets["token"]].get()
                 with contextlib.suppress(TryAgain):
-                    await inbox.receive(update)
+                    await desk.receive(update)
                 done.set()
         finally:
             self.polling -= 1
@@ -149,15 +150,6 @@ class FakeFetcher:
         sign_in="oauth",
         audience="room",
     )
-
-    async def verify(self, fields: Mapping[str, str]) -> ConnectionIdentity:
-        return ConnectionIdentity(label="Fakefetch")
-
-    async def run(self, connection: Connection, inbox: Inbox) -> None:
-        raise AssertionError("a fetched tool has nothing to run")
-
-    async def deliver(self, connection: Connection, thread_key: str, part: Rendered) -> None:
-        raise AssertionError("a fetched tool is sent nothing")
 
 
 # ----------------------------------------------------------------- the Agent
@@ -247,6 +239,8 @@ class Script:
 class Bench:
     """Octopus with one Channel and one connection of `kind`."""
 
+    redelivers = True
+
     def __init__(self, db: Database, me: str | None, other: str | None, adapter: Any) -> None:
         self.db, self.me, self.other, self.adapter = db, me, other, adapter
         self.kind: ChannelKind = adapter.kind
@@ -290,24 +284,32 @@ class Bench:
             event = await script.actions.get()
             if event is None:
                 return
+            if event["type"] == "assistant_text":
+                await self.mgr._persist_message(
+                    session,
+                    MessageContent(role=MessageRole.assistant, type="text", content=event["content"]),
+                )
             yield event
             if event["type"] == "result":
                 return
 
     async def _connect(self, channel_id: str, user_id: str | None) -> None:
         token = f"token-{len(self.connections)}"
-        row = await self.channels.connect(
-            channel_id, self.kind.kind, {"name": "bot", "token": token}, user_id=user_id
-        )
-        # A fetched tool signs in by OAuth; here its person is simply known.
-        self.connections.append((row["id"], token))
-        if self.kind.sign_in == "pairing":
+        if self.kind.sign_in == "oauth":
+            row = await self.channels.signed_in(
+                channel_id, self.kind.kind, app=self.kind.display, client_id=token, user_id=user_id
+            )
+            await self.db.set_channel_owner(row["id"], OWNER, user_id=user_id, name=None)
+            self.connections.append((row["id"], token))
+        else:
+            row = await self.channels.connect(
+                channel_id, self.kind.kind, {"name": "bot", "token": token}, user_id=user_id
+            )
+            self.connections.append((row["id"], token))
             n = len(self.connections) - 1
             code = await self.channels.pairing_code(row["id"], user_id=user_id)
             await self.send(f"/start {code['code']}", thread="pairing", connection=n)
             await self.sees(thread="pairing", connection=n)
-        else:
-            await self.db.set_channel_owner(row["id"], OWNER, user_id=user_id, name=None)
 
     async def close(self) -> None:
         registry.unregister(self.kind.kind)
@@ -322,6 +324,10 @@ class Bench:
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await task
+
+    def thread_key(self, thread: str, connection: int) -> str:
+        """What the tool calls this thread."""
+        return thread
 
     # ------------------------------------------------------------- the person
 
@@ -359,7 +365,7 @@ class Bench:
         cid, token = self.connections[connection]
         if self.kind.delivery == "fetched":
             with contextlib.suppress(TryAgain):
-                await ConnectionInbox(self.channels, cid).receive(message)
+                await self.channels.desk(cid).receive(message)
             return
         done = asyncio.Event()
         await self.adapter.updates[token].put((message, done))
@@ -401,7 +407,7 @@ class Bench:
 
     async def _at(self, thread: str, connection: int) -> dict[str, Any] | None:
         cid, _ = self.connections[connection]
-        address = await self.db.get_channel_address(cid, thread)
+        address = await self.db.get_channel_address(cid, self.thread_key(thread, connection))
         if not address or not address["conversation_id"]:
             return None
         row = await self.db.get_channel_connection(cid, user_id=None)

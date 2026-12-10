@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { SidebarManage } from "./SidebarManage";
 import {
@@ -63,6 +63,8 @@ beforeEach(() => {
     schedules: [],
     credentials: [],
     connectorInstallations: [],
+    channels: [],
+    channelKinds: [],
   });
   vi.stubGlobal(
     "fetch",
@@ -83,8 +85,37 @@ describe("SidebarManage", () => {
     expect(useSessionStore.getState().mainView).toBe("schedules");
     fireEvent.click(screen.getByText("Connectors"));
     expect(useSessionStore.getState().mainView).toBe("connectors");
+    fireEvent.click(screen.getByText("Channels"));
+    expect(useSessionStore.getState().mainView).toBe("channels");
     fireEvent.click(screen.getByText("Harness"));
     expect(useSessionStore.getState().mainView).toBe("harness");
+  });
+
+  it("says from anywhere that a Channel's connection stopped working", async () => {
+    const of = (state: string) => ({
+      channels: [
+        { id: "c1", name: "Personal", agents: [], created_at: "", connections: [{ id: "x", state }] },
+      ],
+      kinds: [],
+    });
+    let now = of("active");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) =>
+        new Response(JSON.stringify(String(url).endsWith("/api/channels") ? now : []))
+      )
+    );
+    const { container, unmount } = render(<SidebarManage />);
+    const summary = () => container.querySelector(".btn-manage-channels .manage-summary");
+    await waitFor(() => expect(summary()?.textContent).toBe("1"));
+    unmount();
+    now = of("error");
+    const again = render(<SidebarManage />);
+    await waitFor(() =>
+      expect(
+        again.container.querySelector(".btn-manage-channels .manage-summary")?.textContent
+      ).toBe("not working")
+    );
   });
 
   it("shows the next fire time next to the schedule count", () => {

@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import parse_qs
 
 # Clear this so the `claude` CLI subprocess doesn't think it's nested
 # inside another Claude Code session (which would change its behavior).
@@ -16,6 +17,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from . import api_v1, bundled_apps, deps, log_redaction
 from . import monitor as monitor_pkg
@@ -26,6 +28,7 @@ from .app_tools import app_tool_manager
 from .applications import application_manager
 from .auth import verify_token
 from .bg_tasks import bg_task_manager
+from .channels import web as channel_web
 from .channels.core import channel_manager
 from .config import settings
 from .connector_actions import ConnectorActions
@@ -44,11 +47,14 @@ from .monitor import MetricsStore, logbuffer
 from .monitor import record as _mon_record
 from .monitor import sampler as metrics_sampler
 from .notifiers import notifier_manager
+from .oauth_server import oauth_server
+from .oauth_server import router as oauth_router
 from .routers import admin as admin_router
 from .routers import (
     agents,
     artifacts,
     attachments,
+    channels,
     connectors,
     credentials,
     files,
@@ -188,6 +194,7 @@ async def lifespan(app: FastAPI):
     # Channels (channels.md): what connects to this install's Agents from
     # outside. Bound here; its connections open once everything else is up.
     channel_manager.bind(session_manager, db)
+    oauth_server.bind(db)
 
     # An install that gained accounts before uploads, prompt spills and Codex
     # homes were per-account still has its accounts' in the shared
@@ -299,7 +306,7 @@ async def lifespan(app: FastAPI):
     if settings.harness_health_interval_seconds > 0:
         cli_health.start(settings.harness_health_interval_seconds)
 
-    async with mcp_lifespan(app):
+    async with mcp_lifespan(app), channel_web.endpoints.serving():
         logger.info("MCP namespaces served in-process: %s", ", ".join(_mcp_mounts))
         # /health answers 200 from here until shutdown begins: the database is
         # open and migrated, and every manager is bound.
@@ -507,11 +514,16 @@ app.include_router(credentials.router)
 app.include_router(auth_router.router)
 app.include_router(connectors.router)
 app.include_router(connectors.agent_router)
+app.include_router(channels.router)
 app.include_router(notifiers.router)
 app.include_router(preferences.router)
 app.include_router(ws.router)
 app.include_router(admin_router.router)
 app.include_router(api_v1.router)
+# Signing an outside app in, and where it then calls (channels.md §5, §7).
+app.include_router(oauth_router)
+app.include_router(channel_web.router)
+channel_web.mount(app)
 
 
 @app.get("/api/backends")
@@ -667,11 +679,25 @@ async def health(request: Request) -> JSONResponse:
     return JSONResponse(content=body)
 
 
+class SpaFiles(StaticFiles):
+    """The built frontend. The page that lets an outside app in (`/?allow=`,
+    channels.md §5) is never shown inside another page, where its Allow button
+    could be dressed up as something else."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if "allow" in parse_qs(scope.get("query_string", b"").decode("latin-1"), True):
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+
 # Serve built frontend as static files (SPA catch-all).
 # Mounted after API routes so /api/*, /ws, /health take priority.
 _dist_dir = Path(__file__).resolve().parent.parent / "web" / "dist"
 if _dist_dir.is_dir():
-    app.mount("/", StaticFiles(directory=str(_dist_dir), html=True), name="spa")
+    app.mount("/", SpaFiles(directory=str(_dist_dir), html=True), name="spa")
 
 
 def run():
