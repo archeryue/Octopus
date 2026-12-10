@@ -18,7 +18,7 @@ messages to the Agents, and all of them get the answers.
  Claude ──┐  MCP
  Gemini ──┤
  Telegram ┼──▶  CHANNEL  ◀──▶  Agents
- Slack ───┤     which Agents, what may be read,
+ Slack ───┤     which Agents,
  any bot ─┘     the conversations
 ```
 
@@ -57,8 +57,8 @@ its own mapping, its own formatting.
 Three ideas carry the design.
 
 **A Channel is an object, and connections attach to it.** The Channel holds
-what matters: its name, which Agents it reaches, whether past work may be read,
-and its conversations. A connection holds only how one tool gets in. An
+what matters: its name, which Agents it reaches, and its conversations. Whether
+an Agent's past work may be read is the Agent's own setting (§6). A connection holds only how one tool gets in. An
 account starts with one Channel, and most people will never need a second;
 somebody who wants Slack to reach fewer Agents than Claude does makes one.
 Because conversations belong to the Channel, one begun in Claude can be
@@ -161,11 +161,15 @@ In this order, for every channel:
 2. **Who.** The sender must be a person paired with this connection (§5).
    Anyone else gets nothing, not even a refusal, and the connection's card
    counts them.
-3. **Which conversation.** `(connection, thread_key)` points at one of the
-   Channel's threads, which is one session (`origin='channel'`). A new key
-   makes one, or picks up an existing one when the person chose it. It is an ordinary conversation:
-   it resumes, the Ledger records it, it opens in Octopus with a badge naming
-   its channel, and it is archived like any other.
+3. **Which conversation.** The rule is the one Agents already have between
+   themselves (`agent-collaboration.md`): **a fresh ask is a new session, a
+   follow-up goes to the same one.** `(connection, thread_key)` points at one of
+   the Channel's threads, which is one session (`origin='channel'`). An MCP
+   client's key is the conversation id `ask_agent` gave it, and asking without
+   one is a fresh ask. A chat tool's key is its topic or thread. A new key makes
+   a thread, or picks up an existing one when the person chose it. It is an
+   ordinary conversation: it resumes, the Ledger records it, and it opens in
+   Octopus with a badge naming its Channel.
 4. **Which Agent.** The thread's, once it has one; it does not change
    afterwards. For a new thread: the Agent the tool named, else `@Weber` or
    `Weber:` at the start of the text, else the Channel's only Agent. If
@@ -174,11 +178,18 @@ In this order, for every channel:
 5. **Start, or join.** An idle thread starts a turn and an **exchange** (one
    request and its final answer). A busy one takes the message as a steer or
    queues it, exactly as the web composer does, inside the same exchange.
+   This is the one difference from a delegation, which refuses a follow-up
+   while the Agent works: a person in a chat types when they like.
 6. **Watch.** `TurnWatch` closes the exchange with a `reply`, or a `problem`
    in words (`harness-errors.md`).
 7. **Deliver.** Rows leave the outbox in order, rendered from Markdown once
    per `markup`, split at paragraph ends under `text_limit`. A reply longer
    than four parts goes as its first part, the whole as a file, and a link.
+
+8. **Put it away.** Once the exchange is answered and nothing runs under the
+   session, background tasks included, it is archived, as a delegation's is, so
+   the sidebar does not fill with other apps' chats. A follow-up brings the same
+   session back. A question still open keeps it open.
 
 Three consequences worth stating:
 
@@ -222,8 +233,8 @@ ships:
   disagree about whether Gemini reads one. Registration is open, so it is
   rate-limited, and a client nobody approved is dropped after a day.
 - The consent page is Octopus's own, behind the normal sign-in: which app is
-  asking, which Channel it joins, and so which Agents it reaches and what it
-  may read. Allow makes the connection.
+  asking, which Channel it joins, which Agents that reaches, and which of them
+  let their past work be read. Allow makes the connection.
 - Access tokens last an hour and are bound to this resource. Refresh tokens
   rotate for a public client and do not for a confidential one: Google asks
   servers not to rotate, OAuth 2.1 requires it only for public clients. All
@@ -247,9 +258,15 @@ channel puts that behind somebody else's app. So:
   restricted Agent, not a new table. That is a separate plan (§11).
 - **The Channel's Agents, and no others.** The person picks them; none is
   preselected, except when the account has one.
-- **Reading past work is the Channel's second setting**, off by default, and
-  covers only those Agents' work. It runs as a `Caller` of kind `channel`, so `/api/v1`'s one
-  rule, `may_read_agent`, applies to it like to everyone.
+- **Reading past work is each Agent's setting**, on the Agent's page beside its
+  two Ledger ones: "Channels may read this Agent's work", on by default
+  (`agents.channels_may_read`). The migration starts it off for an Agent whose
+  Ledger is already not shared, because its owner has said once that its work is
+  private. A Channel reads the work of an Agent it reaches and whose setting is
+  on; for any other Agent the answer is "not found". It runs as a `Caller` of
+  kind `channel`, so `/api/v1`'s one rule, `may_read_agent`, decides. The
+  setting covers the Agent's *other* work. A Channel can always read the
+  conversations it began itself.
 - **The Agent is told.** The first turn of a thread says which channel it came
   from, how long a reply may be, and who can read it. In a Slack channel that
   is everyone in it, and the guide says so.
@@ -272,13 +289,13 @@ namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
 |---|---|---|
 | `list_agents` | The Channel's Agents | read-only |
 | `list_conversations` | The Channel's conversations and their state | read-only |
-| `ask_agent(agent, message, conversation?, documents?, attach?)` | Starts or continues a thread, with files (below) | write, open-world |
+| `ask_agent(agent, message, conversation?, documents?, attach?)` | Without `conversation`, a new one; with it, a follow-up in the same one. Files below | write, open-world |
 | `check(conversation, wait?)` | The rows after the last ones seen | read-only |
 | `answer(conversation, question, answer)` | Answers an Agent's question | write |
 | `stop(conversation)` | Interrupts it | write |
-| `find_work(query?, agent?, since?)` | The Ledger *(if reading is on)* | read-only |
-| `read_conversation(conversation)` | A transcript, paged *(if reading is on)* | read-only |
-| `read_artifact(artifact)` | A published file's text *(if reading is on)* | read-only |
+| `find_work(query?, agent?, since?)` | The Ledger, for Agents that allow reading (§6) | read-only |
+| `read_conversation(conversation)` | A transcript, paged, under the same rule | read-only |
+| `read_artifact(artifact)` | A published file's text, under the same rule | read-only |
 
 Nine, because Google flags servers with "dozens of tools". The hints matter:
 Gemini treats a tool without `readOnlyHint` as destructive, and asks the
@@ -366,7 +383,9 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 1. A message gets its answer, on its thread, once.
 2. The same event twice makes one turn.
 3. A stranger gets silence, and no session exists afterwards.
-4. A second message on a thread reaches the same session; a new thread does not.
+4. A fresh ask makes a new session and a follow-up reaches the same one, also
+   after it was put away. It is not put away while a question or a background
+   task is open.
 5. An unnamed Agent among several is asked for, and the choice is kept.
 6. An Agent not allowed is refused by name, without saying whether it exists.
 7. The answer is the final one when the Agent delegates first.
@@ -387,6 +406,8 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 19. One account's connection never reaches another's Agent.
 20. A conversation begun on one connection continues from another on the same
     Channel, and each answer goes to the one that asked.
+21. An Agent that does not allow reading is absent from every read, and its
+    conversations with this Channel are not.
 
 Besides it: the OAuth server's own tests (PKCE, redirect matching, a reused
 code, a rotated token, a wrong audience); `@llm` e2e with a real MCP client
@@ -396,7 +417,8 @@ apps, since no test can sign in to them.
 ## 10. Data, code and pages
 
 ```
-channels            (id, user_id, name, agents, reads)
+channels            (id, user_id, name, agents)
+agents              + channels_may_read (default 1)
 channel_connections (id, channel_id, kind, label, config, status, …)
 channel_secrets     (connection_id, secret_encrypted)
 channel_people      (connection_id, external_id, user_id, role)
@@ -421,9 +443,11 @@ server/oauth_server.py          §5
 ```
 
 **Channels** is a row in the sidebar's Manage group and one page: each
-Channel with its Agents and its reading setting, and under it its connections,
-each with its state, its person, its last message, and Disconnect. Agents see
-them with `octox channels list` and change none. Conversations from a channel sit under their Agent like any others.
+Channel with its Agents, and under it its connections, each with its state, its
+person, its last message, and Disconnect. Whether an Agent's work may be read is
+on the Agent's page, and the Channels page says which of its Agents allow it.
+Agents see them with `octox channels list` and change none. Conversations from a
+channel sit under their Agent like any others.
 
 ## 11. What this defers
 
