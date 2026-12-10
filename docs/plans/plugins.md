@@ -1,303 +1,229 @@
-# Plugins: one way to give an Agent something to use
+# Plugins: what enriches the Octopus session interface
 
-> **Status:** in-progress — Connectors, Applications, remote MCP servers and skills become sources of one Plugin: one contract, one installation record, one path for every tool call, one permission rule and one way to show a result.
+> **Status:** in-progress — An Application's card and an MCP App become two forms of one Plugin: one record, one frame, one set of actions and one way to stay current, inside the session.
 
-Asked for by Archer on 2026-12-09, with the same demand as
-[`channels.md`](channels.md): **no plugin kind may be its own implementation.**
-A Channel is how a person reaches an Agent; a Plugin is what the Agent can use.
+**A Plugin is what enriches the Octopus session interface. A Channel is what
+connects something outside to Octopus Agents** ([`channels.md`](channels.md)).
+That is the whole of the two ideas, in Archer's words (2026-12-09). Today's
+Plugins are an Application's card and an MCP App, and the demand is the same as
+for Channels: **no form may be its own implementation.**
 
-## 1. What exists, and what is wrong with it
+## 1. What a Plugin is, and is not
 
-| | Built-in connector | Custom connector | EndlexAPI-style connector | Application |
-|---|---|---|---|---|
-| Tools come from | a Python MCP module per kind | one generic `request` | host actions | `octopus.json` + its backend |
-| The Agent calls | its own MCP namespace | its own | a third | `octox apps call` |
-| Given to an Agent | per installation | per installation | per installation | all of them, with the `apps` capability |
-| "Ask me first" | a sentence in the prompt | nothing | enforced by the host | nothing |
-| Shows | text | text | text | a card |
-| Arguments checked | by the SDK | by the SDK | by the host | by the host |
-| Turned on for an app | — | — | `app_connectors` | — |
+A Plugin is something interactive an Agent's work puts *into the session*,
+beside the words: a list of notes you can click, a build that
+fills its bar, a third party's picker or chart.
 
-Four answers to each question, and the next two kinds (a remote MCP server, a
-skill) would each have added a fifth. One row is already a safety matter:
-Gmail's `send_draft` *sends mail*, and all that stands before it is a line in
-the prompt asking the model to check first. The host enforces a Confirm for
-EndlexAPI's `switch`, with machinery the other kinds cannot reach.
-
-Outside, the formats have settled, which is what makes this the moment:
-
-- **MCP** for tools, with **MCP Apps** (`io.modelcontextprotocol/ui`, stable)
-  for a tool's own interface. Claude hosts both; Google is adding the second.
-- **Agent Skills** (`SKILL.md`) for instructions.
-- **Agent Plugins 1.0** (August 2026; maintainers from Amazon, Cursor, Google
-  DeepMind, Microsoft, OpenAI and Vercel) for shipping the two together: a
-  folder with `plugin.json`, `skills/` and `mcp.json`. Anthropic is not among
-  them and Claude Code keeps its own layout. The skills inside are the same.
-
-So Octopus invents no format. It reads these.
-
-## 2. What a Plugin is
-
-**Something an account installs that gives its Agents abilities.** It
-contributes any of three things:
-
-- **Tools** the Agent calls.
-- **Skills** the Agent reads when a task needs them.
-- **Views**: what a result looks like to the person, a card or an MCP App.
-
-It comes from one **source**:
-
-| Source | Is | Contributes |
+| | Is | Is it a Plugin? |
 |---|---|---|
-| `builtin` | GitHub, Gmail, EndlexAPI: Python in this repo | tools |
-| `http` | today's custom connector: an OAuth API and `request` | one tool |
-| `app` | an Octopus Application with a backend | tools, cards, later views |
-| `remote` | somebody's MCP server, by URL | tools, views |
-| `package` | an Agent Plugins folder, from a git URL or a zip | skills, and the `remote` servers it names |
+| **Application** | A program with pages that you open | No. It *provides* Plugins |
+| **Connector** | An account an Agent can act on: Gmail, GitHub, an MCP server | No. An MCP server *provides* Plugins |
+| **Application card** | What Sapphire shows in the chat | **Yes** |
+| **MCP App** | What an MCP server shows in the chat | **Yes** |
+| **Channel** | How a conversation is reached from elsewhere | No |
 
-An Application stays what it is: a thing with pages, a build session and a
-place in the sidebar. Being a Plugin is a side of it, the side Agents use. An
-app with no tools is not a Plugin.
+So nothing about connectors or Applications changes here: not how they are
+installed, signed in to, given to an Agent or called. A connector gives an
+Agent *tools*. A Plugin is what the person *sees and touches* because a tool
+was called.
 
-## 3. The contract
+There are two **forms**, and the difference between them is who draws:
 
-`server/plugins/contract.py`:
+- **Card.** The provider sends data in a closed vocabulary, Octopus draws it
+  ([`app-tools-and-cards.md`](app-tools-and-cards.md), shipped). Light, native,
+  safe by construction.
+- **View.** The provider sends a web page, and Octopus shows it in a sandbox on
+  another origin ([`mcp-apps-host.md`](mcp-apps-host.md), an open standard).
+  It can be anything, and is a stranger's code.
+
+## 2. What exists, and what would go wrong
+
+Cards ship today and are built around Applications: `app_cards` has an
+`app_id`, `DataCard` takes an app, updates arrive as `app_card_updated`, the
+panel holds an app. The MCP Apps plan, written before this one, would add its
+own record of each call, its own frame with its own heights, its own messages
+and its own consent. Beside them, `AppLinkCard` and `ArtifactCard` each carry
+a frame of their own already.
+
+Five questions, then, with a separate answer per form: how tall am I, am I
+current, what may a click do, what is left when my provider is gone, and how
+do I open larger. They should have one answer each.
+
+## 3. The shape
+
+```
+ a tool call ─▶ provider ─▶ text ────────────▶ the model
+               (an Application,  └─ a Plugin ─▶ the person
+                an MCP server)         │
+                          ┌────────────┴──────── one copy ───────────────┐
+                          │ record · frame · height · updates · actions  │
+                          │ · consent · panel · what is left without it  │
+                          └──────┬────────────────────────────┬──────────┘
+                              Card body                   View body
+                           Octopus draws data        sandboxed page (MCP Apps)
+```
+
+The **provider** decides the form; either provider may use either. An
+Application shows a card by default and can name a view when a card cannot
+express it. An MCP server that names a `ui://` resource shows a view.
+
+### The record
+
+`plugins` replaces `app_cards`, one row per thing shown:
+
+```
+plugins (id, session_id, user_id, tool_use_id,
+         provider_kind 'app'|'connector', provider_id, tool,
+         form 'card'|'view',
+         state 'pending'|'ready'|'error', version,
+         height,          -- fixed by the first version (card) or last reported (view)
+         data,            -- card: its JSON. view: the resource, the call's input and result
+         model_context,   -- what it last told the model, if anything
+         created_at, updated_at)
+```
+
+It is the only truth about what is on screen. A reload, a second browser or a
+row scrolled back into view draws from it. The migration copies `app_cards`
+across and keeps its ids, so an Application's backend goes on updating
+`$OCTOPUS_CARDS_API/<card_id>` without a change.
+
+### The contract
+
+On the server a form is a value:
 
 ```python
 @dataclass(frozen=True)
-class ToolSpec:
-    name: str
-    description: str
-    input_schema: dict
-    effect: Literal["read", "write", "confirm"]      # §5
-    confirm_text: ConfirmText | None = None
-    view: str | None = None                          # a ui:// resource (§6)
-    model_visible: bool = True
-
-@dataclass(frozen=True)
-class Contribution:
-    tools: tuple[ToolSpec, ...] = ()
-    skills: tuple[SkillRef, ...] = ()
-    intro: str = ""                                  # one line for the prompt
-
-@dataclass(frozen=True)
-class ToolResult:
-    text: str                                        # what the model reads
-    structured: dict | None = None
-    card: AppCard | None = None                      # Octopus draws it
-    meta: dict | None = None                         # for the view, never the model
-    is_error: bool = False
-
-class PluginSource(Protocol):
-    kind: SourceKind               # a value: display, sign_in, fields, traits
-    async def describe(self, plugin, auth) -> Contribution: ...
-    async def call(self, plugin, auth, tool, args, ctx) -> ToolResult: ...
-    async def read_resource(self, plugin, auth, uri) -> Resource: ...
+class PluginForm:
+    form: Literal["card", "view"]
+    validate: Callable[[dict], dict]          # what may be stored
+    fits: Callable[[Plugin, dict], bool]      # may this version replace that one
+    as_text: Callable[[Plugin], str]          # for a place that cannot draw it (§6)
 ```
 
-A source answers two questions, what do you offer and please run this. It
-never sees a session, a CLI, a permission or a pixel. The same four rules as
-Channels, each a test: a source imports only the contract and its client;
-nothing outside a source compares a kind; every source passes one conformance
-suite; the UI draws every plugin from data.
+On the client it is a body: a component given `{plugin, act, size}`, where
+`act` is the only way out (§4). A body never fetches, never opens a window,
+never posts a message and never sets its own height.
 
-## 4. One path for a tool call
+As for Channels, each rule is a test: a body imports only the contract;
+nothing outside a form compares a form; both forms pass one conformance suite.
 
-```
- CLI ──MCP──▶ /mcp/plugin            ┐
- CLI ──────▶ octox plugins call      ├─▶ ToolHost ─▶ source.call ─▶ ToolResult
- a Channel's client, an app's page ──┘      │
-                  on? · arguments · effect · credentials · timeout · record
-```
+## 4. Actions: one way out
 
-`ToolHost` is the only caller of `source.call`. In order it checks that the
-plugin is on for this caller, validates the arguments against the schema,
-applies the effect (§5), fetches or refreshes the credential, calls, caps and
-records the result, and turns a dead credential into `needs_reconnect`. This is
-`ConnectorActions.run` and `app_tools.call` made one; both go.
+Everything a Plugin can cause goes through one function, `act`, with one
+policy. A card's button and a view's `postMessage` are two ways to write the
+same five things:
 
-**The door is delivery, not implementation.** Every plugin can be reached
-through both:
+| Action | Card | View (MCP Apps) | Octopus |
+|---|---|---|---|
+| `open` | `open`, `full`, an item's `target` | `ui/request-display-mode` | Beside the chat, in the panel |
+| `send` | `send` | `ui/message` | The text becomes the person's next message |
+| `call` | — | `tools/call` | The same provider's tool, never another's |
+| `link` | — | `ui/open-link` | A new tab, after naming the site |
+| `tell` | — | `ui/update-model-context` | Goes with the next turn, marked as the Plugin's words |
 
-- **Native:** the CLI lists its tools at the start of a turn and calls them as
-  its own, through one gateway. The config key and so each tool's name
-  (`mcp__gmail_e255c1__search`) stay as they are.
-- **On demand:** `octox plugins tools <name>` and `octox plugins call`. The
-  schemas cost nothing until they are wanted. `octox apps tools` and `call`
-  remain, as the same commands narrowed to apps.
+- **A card's click is the person's click**, on a button Octopus drew with
+  words they can read, so `open` and `send` run at once, as today.
+- **A view's message is a program's.** It needs a recent click inside the view
+  to `open`, and consent the first time each provider wants to `send`.
+- **`call` is a view's only.** A card holds no state and calls nothing. Its row
+  sends a message and the Agent does the work, which is how Sapphire's
+  checklist works, and it stays so.
+- A `call` whose tool needs the person's Confirm still asks for it. A Plugin
+  gets no right its provider does not have.
 
-The default is by source: `app` on demand, as decided on 2026-12-08, the
-others native. A plugin with more than 20 tools goes on demand, whatever its
-source, because its schemas would be in every turn. The person can switch it.
+## 5. The frame
 
-The gateway is one in-process MCP server that answers `tools/list` from
-`describe` and `tools/call` from `ToolHost`, per installation, from the
-bearer's scope. It replaces the four namespace modules under
-`mcp_servers/connectors/`. The GitHub and Gmail tool bodies become `builtin`
-sources and no longer call back into Octopus over HTTP for a token.
+One component, `PluginFrame`, is in the transcript for every Plugin:
 
-## 5. Permission
+- **Height is known before anything loads**, from the record. A card's is
+  computed from its first version and never changes. A view's is the last it
+  reported, 240 px the first time, at most 480. A view that grows while it is
+  above the reader waits until it is seen (`chat-scroll.md` §5).
+- **States are the same for both:** waiting for the call, shown, failed, and
+  *provider gone*: an archived app, a disconnected server. The last keeps its
+  place and says so.
+- **Provenance is always visible:** the provider's icon and name, drawn by
+  Octopus outside the body, so a view cannot pass for another.
+- **Larger is the side panel**, one panel for an Application's page, a card
+  opened and a view expanded. `panelStore`'s entry gains the Plugin kind beside
+  the app. On a phone it is the sheet it already is.
+- **Bodies are mounted when near.** For a card that costs nothing. For a view
+  it is what keeps a long transcript from holding forty iframes; a remount
+  replays from the record.
 
-**Effect** is a property of the tool, and the host enforces it:
+`DataCard` becomes the card body and keeps its four layouts. `AppLinkCard` and
+`ArtifactCard` move into the same frame, keeping their own bodies, as the cards
+Octopus's own apps show. A background task's chip, a delegation and a question
+form are not Plugins: they are the conversation's own machinery.
 
-- `read`: runs.
-- `write`: runs, and is recorded. Where the caller is a Channel it needs the
-  connection's write grant.
-- `confirm`: the host asks the person in the session, with words it composed
-  from the arguments, and runs only on yes. One yes is one call.
+**Updates.** A new version is written to the record and broadcast as
+`plugin_updated`; on load the client takes `GET /api/sessions/{sid}/plugins`.
+Both replace today's card-only pair. A version is the last plus one, or 409.
 
-Where it comes from: declared in code for `builtin`; a new `effect` field in
-`octopus.json` for `app` (absent means `write`); for `remote`, `readOnlyHint`
-gives `read`, `destructiveHint` gives `confirm`, and a tool that says nothing
-is `write`. A server's hints are claims by a stranger, so the plugin's page
-lists every tool with its effect and the person can change any of them.
+## 6. Where there is no Octopus page
 
-On day one `gmail.send_draft` becomes `confirm`, in the host.
+A conversation that arrives through a Channel may be read in Telegram. A
+Plugin still has to mean something there:
 
-**Which Agents.** One table, `agent_plugins`, and one setting on the plugin:
-on for *every Agent* or for *chosen ones*. Applications start as every Agent,
-which is today's behaviour; the rest start as chosen. `app_connectors` (an
-Application using a plugin) becomes the same table with an app as the user.
+- A **card** is data, so `as_text` writes it out: the title, its status, its
+  rows, and a link to it in Octopus. Where the Channel has buttons, its `send`
+  actions are buttons.
+- A **view** becomes its tool's text and the link.
 
-**Tools that change.** A `remote` server can alter a tool after it was
-approved. `describe` is cached with a digest per tool; a tool whose
-description, schema or hints changed is held back until the person has seen
-the difference. Official registries verify a name, not what a server does.
+In the other direction, Claude draws MCP Apps itself, so an Octopus card could
+appear inside a Claude chat. That is worth having and is not free (§9).
 
-## 6. What the person sees
+## 7. Trust
 
-One component, `PluginResult`, for every call:
+- A card cannot run code, load from outside its app or act without a click.
+- A view runs on another origin, under the CSP its server declared, with no
+  cookie or token of Octopus in reach. The person allows a provider's views
+  once or always, before the first one loads.
+- What a Plugin `tell`s the model is data from that provider, labelled so,
+  latest only, at most 4 KB.
+- A provider touches its own Plugins only. Another's is a 404.
 
-- a **card** when the result has one: data in Octopus's vocabulary, Octopus
-  draws it (`app-tools-and-cards.md`). Light, fixed height, always current;
-- a **view** when the tool names one: the server's HTML in a sandboxed origin,
-  as [`mcp-apps-host.md`](mcp-apps-host.md) §5–§7 designs it;
-- else the call's ordinary row.
+## 8. Conformance
 
-A card is an app's, a view is usually a remote server's, but neither belongs
-to a source: an app can name a view in its manifest when a card is not
-enough, with `ui://` resources from its own directory and the same sandbox.
-One thing to know when choosing: a tool with a view loses MCP Tasks in
-Claude's chats, so a slow tool should not have one.
+`web/src/plugins/conformance.tsx` runs every body, and
+`tests/test_plugins.py` every form, through the same cases:
 
-**The Plugins page** takes the place of Connectors. It lists every plugin with
-its source, its account, its tools and their effects, its Agents and its
-health. *Add* offers three things: one of the built-ins, a URL, a package. The
-Agent form has one Plugins list. The Applications page stays, for building and
-opening apps; an app's plugin side links across.
+1. The frame's height is the same before, during and after loading.
+2. An update changes what it says and moves nothing below it.
+3. A reload and a second browser show the same version.
+4. A failed call shows the failure, in place.
+5. A provider gone shows that, in place, and nothing can be clicked.
+6. The model's text is the same whether or not the Plugin ever draws.
+7. `open` puts it in the panel, and closing returns to the same spot.
+8. `send` makes exactly one message, and queues behind a running turn.
+9. An action the form does not have is refused, not ignored.
+10. A message from any frame but its own is dropped.
+11. One provider's Plugin is a 404 to another, and one account's to another.
+12. `as_text` gives something a person can use without the page.
 
-## 7. Skills
+Then e2e: a fixture app's card, and the reference MCP App from `ext-apps`,
+through the same spec file. Real tier: each CLI makes one of each.
 
-A skill is a folder with a `SKILL.md`. The three CLIs load them differently:
-Claude Code takes a directory per invocation (`--plugin-dir`), Codex documents
-only fixed places and no flag, and agy's way is not established. Three ways in
-would be three implementations, so Octopus uses none of them.
+## 9. What this defers
 
-Installed skills live in the account's storage, written through the runtime,
-and the turn's prompt carries each enabled skill's name, description and path,
-as it carries the memory directory for Codex. The Agent reads `SKILL.md` when
-a task calls for it, and its scripts and references from beside it. That is
-the format's own progressive loading, done the same on every harness. A test
-on each real CLI shows the Agent picking the right one of three.
+- **Octopus cards inside Claude**, as MCP Apps on the Channel's MCP server. A
+  tool with a view also loses MCP Tasks in Claude's chats, so it wants a
+  tool of its own, and Channels working first.
+- **`pip`** and tools a view offers the Agent: both optional in the standard.
+- **A gallery of Plugins.** One is seen when its provider is used; there is
+  nothing to install.
 
-A skill is instructions, and may carry scripts, from whoever wrote it. Adding
-one shows its whole text first. Updates are never automatic: a package
-remembers its source and revision, *Update* shows the difference.
+## 10. Order of work
 
-## 8. Sources, where each needs a word
-
-- **`remote`.** Streamable HTTP, and the sign-in of `mcp-apps-host.md` §3
-  (discovery, then a client-id document or DCR, PKCE). The token never leaves
-  Octopus; a CLI talks to the gateway. `stdio` servers are §11.
-- **`package`.** Reads Agent Plugins 1.0 strictly: `plugin.json` at the root,
-  `skills/*/SKILL.md`, `mcp.json`'s `streamable-http` entries. Each entry it
-  cannot use is listed with the reason, as the standard asks. The format has
-  no way to say "this needs a key" or to configure OAuth, so a server's
-  sign-in is found by asking the server, exactly as for `remote`. A package
-  is a bundle: its servers are `remote` plugins that came together.
-- **`http`.** Unchanged for the person. `GET` is `read`, anything else `write`.
-- **`app`.** Its manifest, backend and cards are untouched. `octopus.json`
-  gains `effect`, and later `view`.
-
-**Discovery** is a URL, plus a short list shipped with Octopus. The official
-MCP Registry is in preview and says host applications should not read it
-directly; a directory is §11.
-
-## 9. Data and moving what is there
-
-```
-plugins          (id, user_id, source, key, label, config, audience, delivery, needs_reconnect, …)
-plugin_secrets   (plugin_id, secret_encrypted)
-plugin_tools     (plugin_id, name, spec, digest, effect, effect_override, held)
-agent_plugins    (plugin_id, user_kind 'agent'|'app', user_id)
-plugin_calls     (session_id, tool_use_id, plugin_id, tool, result, at)
-```
-
-- A connector installation becomes a plugin **with the same id and key**, so
-  its tool names, its Agents and its stored sign-in all stay. Nobody signs in
-  again.
-- An Application with tools gets a plugin row under its own id.
-- `/api/connectors` answers from the new tables until the new page ships, then
-  goes. The old tables are kept, unread, for one release as the way back.
-- The migration is rehearsed on a copy of production before it is released.
-
-```
-server/plugins/contract.py  host.py  gateway.py  skills.py  conformance.py
-server/plugins/sources/     builtin/…  http.py  app.py  remote.py  package.py
-```
-
-`server/connectors/`, `connector_manager.py`, `connector_actions.py`,
-`app_tools.py` and `mcp_servers/connectors/` are emptied into it and deleted.
-
-## 10. Conformance
-
-`server/plugins/conformance.py`, run against every source with a fake of what
-is behind it:
-
-1. `describe` gives valid specs, with names within the CLIs' 64 characters.
-2. A call returns text, and the model never sees `meta`.
-3. Bad arguments come back as words and never reach the source.
-4. `read` runs, `confirm` waits, a no refuses, and one yes is one call.
-5. A changed argument needs a new yes.
-6. A plugin off for an Agent is not listed and cannot be called by name.
-7. A dead sign-in marks the plugin and says so; a new one clears it.
-8. A slow tool ends at its limit, in words.
-9. An oversized result is capped, and says it was.
-10. The same call through either door gives the same result and one record.
-11. A tool that changed is held until seen.
-12. No secret appears in a result, a log, a CLI's arguments or its environment.
-13. One account's plugin does not exist for another.
-
-A source without tools (`package`) runs 6, 12 and 13 and the skills cases.
-
-The real tier calls one tool of each source on all three CLIs, through both
-doors where that differs.
-
-## 11. What this defers
-
-- **`stdio` servers.** Many published servers are programs to run, not
-  addresses. Running one is running a stranger's code in the tenant's runtime.
-  `app_backends.py` already supervises processes there, so it fits, but it
-  wants the runtime's isolation first.
-- **A directory** to search, through a registry meant for hosts to read.
-- **Publishing.** An Octopus Application or skill exported as an Agent Plugins
-  folder. Easy once the format has been read in earnest.
-- **Hooks**, which the standard's 1.1 draft adds. Octopus has no place for a
-  stranger's code in a turn.
-- **Claude Code's own plugin layout**, beyond the skills inside it.
-
-## 12. Order of work
-
-1. **The contract, `ToolHost`, the gateway and the conformance suite**, with
-   the four connector sources moved onto them, then `app`. Nothing new for the
-   person except the Confirm before mail is sent. The migration is here.
-2. **The Plugins page** and the Agent form's one list; Connectors goes.
-3. **`remote`**: move the `mcp` SDK from 1.26 to 2.x first, since current
-   servers speak revision 2026-07-28 and 1.x stops at 2025-11-25. Then sign-in,
-   held tools. *Done when* a real published server works on all three CLIs.
-4. **Skills and `package`.**
-5. **Views**: `mcp-apps-host.md` §5 onwards, on `ToolHost`'s record of calls.
+1. **One Plugin for what exists.** The record, the frame, `act`, the suite;
+   cards, app links and artifact cards moved onto them. Nothing looks
+   different, which is how it is judged.
+2. **An MCP server as a connector** (`mcp-apps-host.md` §3, §4): add by URL, sign
+   in, the proxy that records each call. This is Connectors' work, and useful
+   with no view at all. It wants the `mcp` SDK moved from 1.26 to 2.x, since
+   1.x stops at revision 2025-11-25.
+3. **The sandbox origin** (`mcp-apps-host.md` §5).
+4. **The view form** (`mcp-apps-host.md` §6, §7), on the record and frame of
+   step 1. *Done when* it passes the suite with no change to either.
+5. An Application naming a view of its own.
 6. Every tier; docs; the A2A announcement to every Agent.
-
-Step 1 is the refactor, and it is most of the risk. It ships alone, so that if
-something about Gmail or GitHub changes, there is one place to look.

@@ -7,10 +7,10 @@ the plan that holds its design; this page is the list, not the design.
    Ledger and AgentBoard are built on; they are its step 2.
 2. Antigravity next. It sits behind the harness contract and depends on
    neither of the others.
-3. Channels next: people reach their Agents from the tools they already use.
-   MCP (Claude, Gemini) is the first adapter.
-4. Plugins last: connectors, Applications, remote MCP servers and skills on one
-   contract, with MCP Apps as what a plugin can show.
+3. Channels next: what can connect to Octopus Agents. MCP (Claude, Gemini) is
+   the first adapter.
+4. Plugins last: what enriches the session interface, an Application's card and
+   an MCP App, as two forms of one thing.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -101,13 +101,14 @@ states about `agy` was observed on real signed-in turns (agy 1.5.26,
 **Built and live** (2026-12-09; production `5895a19`): all five steps. Signing
 in with an API key or ADC is deferred (plan §10).
 
-## 3. Channels — reach an Agent from outside Octopus
+## 3. Channels — what can connect to Octopus Agents
 
 Plan: [`plans/channels.md`](plans/channels.md). Added by Archer on 2026-12-09.
 
-One Channel layer, and a small adapter per tool that only translates. MCP
-(Claude, Gemini) is the first, then Telegram, then Slack. The person names the
-Agent; there is no Router. Only the owner is answered.
+A Channel reaches some of your Agents and holds the conversations with them.
+Tools connect to it: Claude and Gemini over MCP first, then a Telegram bot, then
+Slack, then any other bot. The core is one, and an adapter only translates. The
+person names the Agent; there is no Router. Only the owner is answered.
 
 1. `TurnWatch`: one answer to "is the reply final", shared with delegation and
    Applications.
@@ -118,20 +119,19 @@ Agent; there is no Router. Only the owner is answered.
 4. Telegram, with no change to the core.
 5. Slack, held to the same.
 
-## 4. Plugins — one way to give an Agent something to use
+## 4. Plugins — what enriches the Octopus session interface
 
 Plan: [`plans/plugins.md`](plans/plugins.md). Added by Archer on 2026-12-09. It
-takes in MCP Apps hosting, the former item, whose design stays in
+takes in MCP Apps hosting, the former item, whose design is
 [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md).
 
-Connectors, Applications, remote MCP servers and skills become sources of one
-Plugin, with one contract, one path for every tool call, one permission rule
-and one way to show a result.
+A Plugin is what a tool call puts into the conversation: an Application's card,
+or an MCP App. Connectors and Applications are not Plugins; they provide them.
+Both forms share one record, one frame and one set of actions.
 
-1. The contract, the tool host and the conformance suite, with today's
-   connectors and app tools moved onto them.
-2. The Plugins page, in place of Connectors.
-3. Remote MCP servers by URL.
-4. Skills, and Agent Plugins packages.
-5. MCP Apps views: the sandbox origin, the host protocol, the side panel.
-6. Every tier, with a real published server end to end.
+1. One Plugin for the cards that exist. Nothing looks different.
+2. An MCP server as a connector, added by URL.
+3. The sandbox origin.
+4. MCP Apps as the second form, with no change to the record or the frame.
+5. An Application naming a view of its own.
+6. Every tier, with a real MCP App end to end.

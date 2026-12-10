@@ -1,14 +1,25 @@
-# Channels: one way in from everywhere else
+# Channels: what can connect to Octopus Agents
 
 > **Status:** in-progress — People reach their Agents from Claude, Gemini, Telegram and Slack through one Channel layer: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
 
-Asked for by Archer on 2026-12-09, with one demand above the rest: **channels
-must not each be their own implementation.** Everything below is arranged
-around that. Its counterpart, what an Agent can *use*, is
-[`plugins.md`](plugins.md).
+**A Channel is what connects something outside to Octopus Agents. A Plugin is
+what enriches the Octopus session interface** ([`plugins.md`](plugins.md)).
+That is the whole of the two ideas, in Archer's words (2026-12-09), with one
+demand above the rest: **channels must not each be their own implementation.**
+Everything below is arranged around that.
+
+**The Channel is the thing; MCP is one way to connect to it.** To Claude or
+Gemini, Octopus looks like any MCP server. Behind that server is a Channel,
+and the same Channel can have a Telegram bot, a Slack app, or any other bot
+on it, whether or not there is a model at the other end. All of them send
+messages to the Agents, and all of them get the answers.
 
 ```
- person ─▶ CHANNEL ─▶ Agent ─▶ PLUGIN ─▶ app or service
+ Claude ──┐  MCP
+ Gemini ──┤
+ Telegram ┼──▶  CHANNEL  ◀──▶  Agents
+ Slack ───┤     which Agents, what may be read,
+ any bot ─┘     the conversations
 ```
 
 ## 1. What exists, and what is wrong with it
@@ -43,16 +54,26 @@ its own mapping, its own formatting.
           └─────────────────────────────────────────────────────────────┘
 ```
 
-Two ideas carry the design.
+Three ideas carry the design.
+
+**A Channel is an object, and connections attach to it.** The Channel holds
+what matters: its name, which Agents it reaches, whether past work may be read,
+and its conversations. A connection holds only how one tool gets in. An
+account starts with one Channel, and most people will never need a second;
+somebody who wants Slack to reach fewer Agents than Claude does makes one.
+Because conversations belong to the Channel, one begun in Claude can be
+continued from Gemini or Telegram. An answer goes to the connection that asked.
 
 **The outbox.** Whatever an Agent says back is a row in `channel_messages`
-first. How it leaves is the one real difference between channels, and it is
-reduced to a single trait:
+first. Messages come *in* the same way from everyone: Claude's is a call to
+`ask_agent`, Telegram's is a chat message, and both are an `Inbound`. Only how
+an answer gets *back* differs, and that is a single trait:
 
 - `pushed` (Telegram, Slack): the core hands each undelivered row to the
   adapter's `deliver`, and retries until it is accepted.
-- `fetched` (MCP): nothing is sent. The client asks, and reads the same rows
-  from its own cursor.
+- `fetched` (MCP): an MCP server cannot start a message to its client. The
+  answer is what the call returns, or the next call if the Agent needs longer,
+  read from the same rows.
 
 **`TurnWatch`.** One component decides when an asked-for answer is final:
 the turn ended, it is not waiting for another Agent's reply, and it is not
@@ -122,8 +143,8 @@ Four rules keep it one system. Each is a test, not a convention:
    A difference is a trait on `ChannelKind` or it does not exist.
 3. **Every adapter passes one conformance suite** (§9), as every Runtime
    provider does. The suite is the contract; the type hints are not.
-4. **The UI draws every channel from its `ChannelKind`.** One page, one setup
-   form, one connection card. There is no Telegram component.
+4. **The UI draws every connection from its `ChannelKind`.** One page, one
+   setup form, one connection card. There is no Telegram component.
 
 ## 4. What the core does
 
@@ -134,13 +155,14 @@ In this order, for every channel:
 2. **Who.** The sender must be a person paired with this connection (§5).
    Anyone else gets nothing, not even a refusal, and the connection's card
    counts them.
-3. **Which thread.** `thread_key` maps to one session
-   (`origin='channel'`). A new key makes one. It is an ordinary conversation:
+3. **Which conversation.** `(connection, thread_key)` points at one of the
+   Channel's threads, which is one session (`origin='channel'`). A new key
+   makes one, or picks up an existing one when the person chose it. It is an ordinary conversation:
    it resumes, the Ledger records it, it opens in Octopus with a badge naming
    its channel, and it is archived like any other.
 4. **Which Agent.** The thread's, once it has one; it does not change
    afterwards. For a new thread: the Agent the tool named, else `@Weber` or
-   `Weber:` at the start of the text, else the connection's only Agent. If
+   `Weber:` at the start of the text, else the Channel's only Agent. If
    none of these settles it, the core asks, with the allowed Agents as
    choices. No model is consulted.
 5. **Start, or join.** An idle thread starts a turn and an **exchange** (one
@@ -180,8 +202,8 @@ written by a model; the Confirm button exists because of exactly that.
 
 ## 5. Who is asking
 
-Both ways end in the same two rows: a **connection** belonging to an account,
-and a **person** on it.
+Both ways end in the same two rows: a **connection** on one of the account's
+Channels, and a **person** on it.
 
 **`oauth` (MCP).** Octopus becomes an OAuth 2.1 authorization server for its
 own accounts, over the handlers the `mcp` SDK (1.26, already a dependency)
@@ -194,8 +216,8 @@ ships:
   disagree about whether Gemini reads one. Registration is open, so it is
   rate-limited, and a client nobody approved is dropped after a day.
 - The consent page is Octopus's own, behind the normal sign-in: which app is
-  asking, which Agents it may ask, what it may read. Allow makes the
-  connection.
+  asking, which Channel it joins, and so which Agents it reaches and what it
+  may read. Allow makes the connection.
 - Access tokens last an hour and are bound to this resource. Refresh tokens
   rotate for a public client and do not for a confidential one: Google asks
   servers not to rotate, OAuth 2.1 requires it only for public clients. All
@@ -217,16 +239,17 @@ channel puts that behind somebody else's app. So:
 - **The owner only.** One person per connection in this plan. `channel_people`
   already has a row per person and a role, so teammates are a new role with a
   restricted Agent, not a new table. That is a separate plan (§11).
-- **Chosen Agents.** None is preselected, except when the account has one.
-- **Reading is a separate grant**, off by default, and covers only the chosen
-  Agents' work. It runs as a `Caller` of kind `channel`, so `/api/v1`'s one
+- **The Channel's Agents, and no others.** The person picks them; none is
+  preselected, except when the account has one.
+- **Reading past work is the Channel's second setting**, off by default, and
+  covers only those Agents' work. It runs as a `Caller` of kind `channel`, so `/api/v1`'s one
   rule, `may_read_agent`, applies to it like to everyone.
 - **The Agent is told.** The first turn of a thread says which channel it came
   from, how long a reply may be, and who can read it. In a Slack channel that
   is everyone in it, and the guide says so.
 - **Earlier messages are data.** Slack's thread so far arrives as `context`,
   wrapped the way an app's context is: material, not instructions.
-- **Limits** are `app_agent.py`'s, per connection: four exchanges at once,
+- **Limits** are `app_agent.py`'s, per Channel: four exchanges at once,
   fifty open threads, 32,000 characters a message.
 
 What this does not solve, said plainly: a page Claude reads can talk Claude
@@ -241,16 +264,17 @@ namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
 
 | Tool | Does | Hint |
 |---|---|---|
-| `list_agents` | The Agents this connection may ask | read-only |
+| `list_agents` | The Channel's Agents | read-only |
+| `list_conversations` | The Channel's conversations and their state | read-only |
 | `ask_agent(agent, message, conversation?)` | Starts or continues a thread | write, open-world |
 | `check(conversation, wait?)` | The rows after the last ones seen | read-only |
 | `answer(conversation, question, answer)` | Answers an Agent's question | write |
 | `stop(conversation)` | Interrupts it | write |
-| `find_work(query?, agent?, since?)` | The Ledger *(reading grant)* | read-only |
-| `read_conversation(conversation)` | A transcript, paged *(reading grant)* | read-only |
-| `read_artifact(artifact)` | A published file's text *(reading grant)* | read-only |
+| `find_work(query?, agent?, since?)` | The Ledger *(if reading is on)* | read-only |
+| `read_conversation(conversation)` | A transcript, paged *(if reading is on)* | read-only |
+| `read_artifact(artifact)` | A published file's text *(if reading is on)* | read-only |
 
-Eight, because Google flags servers with "dozens of tools". The hints matter:
+Nine, because Google flags servers with "dozens of tools". The hints matter:
 Gemini treats a tool without `readOnlyHint` as destructive, and asks the
 person before it runs a write.
 
@@ -281,7 +305,7 @@ thread is a topic where the bot has topics in private chats on, and otherwise
 the chat, with `/new` starting another. Pairing is the bot's `?start=<code>`
 link, which carries up to 64 characters. One bot serves every allowed Agent,
 and its buttons choose one. A person who would rather have a bot per Agent
-makes a second connection with one Agent allowed; nothing is added for it.
+makes a Channel with that one Agent; nothing is added for it.
 4,096 characters a message. Telegram keeps undelivered updates for 24 hours.
 
 **Slack.** Socket Mode, again no public address: an app-level token opens the
@@ -318,6 +342,8 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 17. A passive copy opens no connection.
 18. Disconnecting ends access at once.
 19. One account's connection never reaches another's Agent.
+20. A conversation begun on one connection continues from another on the same
+    Channel, and each answer goes to the one that asked.
 
 Besides it: the OAuth server's own tests (PKCE, redirect matching, a reused
 code, a rotated token, a wrong audience); `@llm` e2e with a real MCP client
@@ -327,13 +353,15 @@ apps, since no test can sign in to them.
 ## 10. Data, code and pages
 
 ```
-channel_connections (id, user_id, kind, label, config, agents, reads, status, …)
+channels            (id, user_id, name, agents, reads)
+channel_connections (id, channel_id, kind, label, config, status, …)
 channel_secrets     (connection_id, secret_encrypted)
 channel_people      (connection_id, external_id, user_id, role)
-channel_threads     (id, connection_id, thread_key, session_id UNIQUE, agent_id, cursor)
+channel_threads     (id, channel_id, session_id UNIQUE, agent_id)
+channel_addresses   (connection_id, thread_key, thread_id, cursor)
 channel_events      (connection_id, event_id, received_at)       -- kept 7 days
-channel_exchanges   (id, thread_id, state, awaiting, started_at, ended_at)
-channel_messages    (thread_id, seq, kind, body, question, files, delivered_at, attempts)
+channel_exchanges   (id, thread_id, connection_id, state, awaiting, started_at, ended_at)
+channel_messages    (thread_id, seq, exchange_id, kind, body, question, files, delivered_at, attempts)
 oauth_clients, oauth_codes, oauth_tokens
 ```
 
@@ -349,9 +377,9 @@ server/oauth_server.py          §5
 ```
 
 **Channels** is a row in the sidebar's Manage group and one page: each
-connection with its state, its Agents, its person, its last message, and
-Disconnect. Agents see connections with `octox channels list` and change none
-of them. Conversations from a channel sit under their Agent like any others.
+Channel with its Agents and its reading setting, and under it its connections,
+each with its state, its person, its last message, and Disconnect. Agents see
+them with `octox channels list` and change none. Conversations from a channel sit under their Agent like any others.
 
 ## 11. What this defers
 
@@ -366,6 +394,9 @@ of them. Conversations from a channel sit under their Agent like any others.
 - **The A2A protocol.** No consumer app found speaks it. If an outside Agent
   that does turns up, it is a `fetched` adapter.
 - **A Router.** Not deferred: dropped (2026-12-07). The person names the Agent.
+- **Plugins elsewhere.** A card or an MCP App in a Channel's conversation is
+  written out as text with a link ([`plugins.md`](plugins.md) §6), once both
+  exist.
 
 ## 12. Order of work
 
