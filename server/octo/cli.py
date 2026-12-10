@@ -1023,7 +1023,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(v, "list", cmd_sessions_list, "List sessions, newest first")
     p.add_argument("--agent", help="An agent's id or exact name")
     p.add_argument("--status", choices=["idle", "running", "waiting_approval"])
-    p.add_argument("--origin", help="user, schedule, delegation, fork, application, app")
+    p.add_argument("--origin", help="user, schedule, delegation, fork, application, app, channel")
     p.add_argument("--archived", action="store_true", help="Include archived sessions")
     _paging(p)
     p = leaf(v, "show", cmd_sessions_show, "One session's details")
@@ -1058,7 +1058,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--origin", action="append",
-        choices=["user", "schedule", "delegation", "fork", "application", "app"],
+        choices=["user", "schedule", "delegation", "fork", "application", "app", "channel"],
         help="Repeatable",
     )
     p.add_argument("--window", help="Active within: 30m, 24h, 7d")

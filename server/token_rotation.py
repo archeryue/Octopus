@@ -44,6 +44,7 @@ _FORBIDDEN = re.compile(r"[\s;,\"'\\]")
 _SECRET_COLUMNS = (
     ("credential_secrets", "credential_id", "secret_encrypted"),
     ("connector_installation_secrets", "installation_id", "secret_encrypted"),
+    ("channel_secrets", "connection_id", "secret_encrypted"),
     ("connector_oauth_clients", "kind", "client_secret_encrypted"),
 )
 

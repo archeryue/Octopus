@@ -42,7 +42,7 @@
     idle: "Idle",
     archived: "Archived",
   };
-  var ORIGINS = ["user", "schedule", "delegation", "fork", "application", "app"];
+  var ORIGINS = ["user", "schedule", "delegation", "fork", "application", "app", "channel"];
   var ORIGIN_LABEL = {
     user: "",
     schedule: "Schedule",
@@ -50,6 +50,7 @@
     fork: "Fork",
     application: "App build",
     app: "From an app",
+    channel: "From a Channel",
   };
   var EVENT_LABEL = {
     turn_started: "Asked",

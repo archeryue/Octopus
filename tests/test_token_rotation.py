@@ -148,6 +148,7 @@ async def test_rotation_rekeys_every_secret_and_the_live_token(db, env_file):
         "credential_secrets": 1,
         "connector_installation_secrets": 1,
         "connector_oauth_clients": 1,
+        "channel_secrets": 0,
     }
 
 

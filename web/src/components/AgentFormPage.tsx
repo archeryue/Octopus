@@ -102,6 +102,8 @@ export function AgentFormPage({
   const [seesOthers, setSeesOthers] = useState(true);
   const [capabilities, setCapabilities] = useState<Capability[]>(ALL_CAPABILITIES);
   const [shared, setShared] = useState(true);
+  // Whether connected tools may read its past work (channels.md §6).
+  const [channelsMayRead, setChannelsMayRead] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,6 +127,7 @@ export function AgentFormPage({
     setSeesOthers(editing?.ledger_sees_others ?? true);
     setCapabilities(editing?.capabilities ?? ALL_CAPABILITIES);
     setShared(editing?.ledger_shared ?? true);
+    setChannelsMayRead(editing?.channels_may_read ?? true);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingAgentId]);
@@ -177,6 +180,7 @@ export function AgentFormPage({
       subagents: subagents.filter((sa) => sa.name.trim()),
       ledger_sees_others: seesOthers,
       ledger_shared: shared,
+      channels_may_read: channelsMayRead,
       // In the canonical order, whatever order they were switched in.
       capabilities: ALL_CAPABILITIES.filter((c) => capabilities.includes(c)),
     };
@@ -619,9 +623,9 @@ export function AgentFormPage({
 
               <div className="space-y-2">
                 <Label>
-                  Other Agents' work
+                  Who reads whose work
                   <span className="ml-2 font-normal text-gray-700">
-                    the Ledger, through octox
+                    the Ledger, transcripts and schedules
                   </span>
                 </Label>
                 <div className="agent-ledger card divide-y divide-gray-300">
@@ -657,6 +661,24 @@ export function AgentFormPage({
                         Other Agents' sessions can read its sessions,
                         transcripts, schedules and background tasks. Off makes
                         it private to you.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      className="agent-channels-read mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
+                      checked={channelsMayRead}
+                      onChange={(e) => setChannelsMayRead(e.target.checked)}
+                    />
+                    <span>
+                      <span className="block text-[13.5px] text-gray-900">
+                        Channels may read its work
+                      </span>
+                      <span className="block text-[12px] text-gray-700">
+                        Claude, Gemini and other tools you connect can read its
+                        past sessions. Off leaves them only the conversations
+                        they started.
                       </span>
                     </span>
                   </label>

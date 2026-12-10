@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 import {
   addSessionInfo,
   hydrateSession,
+  sessionBroughtBack,
+  sessionPutAway,
   sessionInfoFromDetail,
 } from "../lib/hydrateSession";
 import { refreshSchedules } from "../lib/refreshSchedules";
@@ -432,9 +434,12 @@ export function handleWsMessage(data: Record<string, unknown>) {
       const name = data.name as string;
       const store = getState();
       const prev = store.sessions.find((s) => s.id === oldId);
-      const next = store.sessions.filter((s) => s.id !== oldId);
-      if (newId && !next.some((s) => s.id === newId)) {
-        next.push({
+      // It stays resolvable (so e.g. a fork's now-archived parent renders its
+      // name in the fork banner instead of "(deleted session)", and its "open
+      // parent" link works).
+      sessionPutAway(oldId);
+      if (newId) {
+        addSessionInfo({
           id: newId,
           name,
           working_dir: prev?.working_dir ?? "",
@@ -454,24 +459,23 @@ export function handleWsMessage(data: Record<string, unknown>) {
           archived: false,
         });
       }
-      store.setSessions(next);
-      // Keep the archived session resolvable (so e.g. a fork's now-archived
-      // parent renders its name in the fork banner instead of "(deleted
-      // session)", and its "open parent" link works).
-      if (prev) {
-        const restArchived = store.archivedSessions.filter((s) => s.id !== oldId);
-        store.setArchivedSessions([{ ...prev, archived: true }, ...restArchived]);
-      }
-      if (store.activeSessionId === oldId) {
+      // With no replacement the session was put away because it finished (a
+      // schedule's, a delegation's, a Channel's). Somebody reading it goes on
+      // reading: the view turns read-only under them instead of vanishing.
+      // Archiving by hand closes it where the button is (SidebarAgents).
+      if (newId && store.activeSessionId === oldId) {
         store.setActiveSessionId(newId);
-        if (newId) {
-          store.setMessages(newId, []);
-          store.setPendingQueue(newId, []);
-          store.setPendingQuestions(newId, []);
-        }
+        store.setMessages(newId, []);
+        store.setPendingQueue(newId, []);
+        store.setPendingQuestions(newId, []);
       }
       break;
     }
+    case "session_unarchived":
+      // A follow-up from a Channel or another agent reached a session that had
+      // been put away, or it was restored from another tab.
+      void sessionBroughtBack(sessionId);
+      break;
     case "session_renamed": {
       // Renamed in another tab (or by anything else that PATCHes the name).
       const id = data.session_id as string;

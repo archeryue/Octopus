@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -58,8 +58,11 @@ _MAX_SUBAGENTS_PER_SESSION = 64
 _HELD_PROCESS_IDLE_SECONDS = 600.0
 _MAX_HELD_PROCESSES = 4
 _REAPER_INTERVAL_SECONDS = 30.0
-# How long to wait for one held process to die before giving up on it.
-_HELD_STOP_TIMEOUT = 2.0
+# How long to wait for one held process to die before giving up on it. Longer
+# than `HarnessRun.stop()` needs to get from closing stdin (2 s) through SIGTERM
+# (2 s) to SIGKILL: at 2 s the wait ran out just before the first signal, and a
+# CLI that ignores a closed stdin was left running.
+_HELD_STOP_TIMEOUT = 5.0
 # How many un-written steers a single turn will hold. It's a person typing;
 # beyond this the message queues for the next turn instead of being refused.
 _MAX_PENDING_STEERS = 8
@@ -253,9 +256,8 @@ class Session:
     # in-memory construction paths don't break mid-migration.
     agent_id: str | None = None
     # Who created this session: 'user' | 'schedule' | 'delegation' | 'fork' |
-    # 'application' | 'app'. Scheduler fires auto-archive on idle (§5.6); user
-    # sessions
-    # persist. 'delegation' sessions auto-archive on idle too — they're a
+    # 'application' | 'app' | 'channel'. Scheduler fires auto-archive on idle
+    # (§5.6); user sessions persist. 'delegation' sessions auto-archive on idle too — they're a
     # transient child spawned by an agent-to-agent delegation (`octox agents ask`)
     # (agent-collaboration.md §5.2).
     origin: str = "user"
@@ -342,6 +344,9 @@ class Session:
     _question_outcomes: dict[str, QuestionOutcome] = field(default_factory=dict, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _pending_queue: list[QueuedPrompt] = field(default_factory=list, repr=False)
+    # Set by `archive_when_idle`, asked each time the queue runs dry: whether
+    # the session can be put away now. Somebody typing here clears it.
+    _archive_check: Callable[[], Awaitable[bool]] | None = field(default=None, repr=False)
     # Steers: messages typed while THIS turn is running, to be handed to the
     # CLI mid-turn rather than queued behind the turn (inline-steering.md §8).
     # The turn's writer task drains this; `_steer_ready` is how it learns
@@ -539,6 +544,11 @@ class SessionManagerBase:
     async def auto_archive_scheduled_session(self, session_id: str) -> bool:
         raise NotImplementedError  # provided by a mixin
 
+    async def archive_when_idle(
+        self, session_id: str, still: Callable[[], Awaitable[bool]]
+    ) -> None:
+        raise NotImplementedError  # provided by a mixin
+
     async def resolve_credential_by_id(
         self,
         cred_id: str | None,
@@ -553,7 +563,7 @@ class SessionManagerBase:
 
     _DURABLE_FORK_META_KEYS = ("full_copy", "duplicated_from")
     _AUTO_ARCHIVE_ORIGINS = ("schedule",)
-    _AUTO_ARCHIVE_ELIGIBLE = ("schedule", "delegation")
+    _AUTO_ARCHIVE_ELIGIBLE = ("schedule", "delegation", "channel")
     _MAX_RECOVERY_ATTEMPTS = 1
     _MAX_TRANSIENT_RETRIES = 2
     _TRANSIENT_RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt
@@ -576,6 +586,10 @@ class SessionManagerBase:
         from .turn_gate import TurnGate
 
         self.sessions: dict[str, Session] = {}
+        # Sessions on their way into the archive: out of `sessions`, and not
+        # yet written down, or their CLI process not yet stopped. A read takes
+        # one as archived already; `unarchive_session` waits for it to arrive.
+        self._archiving: dict[str, asyncio.Event] = {}
         # Every turn takes a slot here before it runs (multi-tenancy-gaps.md
         # §7.5): the per-account cap and the global one.
         self.turn_gate = TurnGate()

@@ -22,6 +22,7 @@ from ..harness import BackendForkNotSupported, get_harness
 from ..models import MessageContent
 from ..runtime import RuntimeOffline, get_runtime
 from .base import (
+    _HELD_STOP_TIMEOUT,
     WITHDRAWN_SESSION_CLOSED,
     ForkError,
     Session,
@@ -704,7 +705,7 @@ class ForkingMixin(SessionManagerBase):
             parent._active_task.cancel()
         if parent._backend:
             await stopped_within(
-                parent._backend.stop(), f"session {parent.id} backend", timeout=2.0
+                parent._backend.stop(), f"session {parent.id} backend", timeout=_HELD_STOP_TIMEOUT
             )
             self._forget_backend(parent)
         parent._pending_queue.clear()

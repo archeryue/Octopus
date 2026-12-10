@@ -64,6 +64,7 @@ class AgentManager:
         subagents: list[dict[str, Any]] | None = None,
         ledger_sees_others: bool = True,
         ledger_shared: bool = True,
+        channels_may_read: bool = True,
     ) -> dict[str, Any]:
         name = (name or "").strip()
         if not name:
@@ -92,6 +93,7 @@ class AgentManager:
             user_id=user_id,
             ledger_sees_others=ledger_sees_others,
             ledger_shared=ledger_shared,
+            channels_may_read=channels_may_read,
         )
         agent = await self.db.get_agent(agent_id, user_id=user_id)
         assert agent is not None

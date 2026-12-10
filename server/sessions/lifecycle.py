@@ -8,8 +8,10 @@ so no call site moved.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +23,7 @@ from ..models import MESSAGE_WINDOW, MessageContent, SessionDetail, SessionStatu
 from ..runtime import get_runtime
 from ..scoping import UNSCOPED
 from .base import (
+    _HELD_STOP_TIMEOUT,
     WITHDRAWN_SESSION_CLOSED,
     Session,
     SessionManagerBase,
@@ -219,7 +222,7 @@ class LifecycleMixin(SessionManagerBase):
             old._active_task.cancel()
         if old._backend:
             await stopped_within(
-                old._backend.stop(), f"session {old.id} backend", timeout=2.0
+                old._backend.stop(), f"session {old.id} backend", timeout=_HELD_STOP_TIMEOUT
             )
             self._forget_backend(old)
         old._pending_queue.clear()
@@ -303,21 +306,59 @@ class LifecycleMixin(SessionManagerBase):
             or session.origin not in self._AUTO_ARCHIVE_ELIGIBLE
         ):
             return False
-        if session._active_task and not session._active_task.done():
+        working = session._active_task
+        if working and not working.done() and working is not asyncio.current_task():
             return False  # still working — don't yank it
-        if self.db:
-            await self.db.update_session_field(session_id, archived=True)
+        if session._pending_queue:
+            return False  # something arrived as it finished
+        # Out of the live map first: a message that arrives during the write
+        # below is then refused, not queued behind a turn that will never run.
         self.sessions.pop(session_id, None)
-        await self._broadcast(
-            {
-                "type": "session_archived",
-                "old_session_id": session_id,
-                "new_session_id": None,
-                "name": session.name,
-            },
-            user_id=session.user_id,
-        )
+        self._archiving[session_id] = gone = asyncio.Event()
+        try:
+            if self.db:
+                await self.db.update_session_field(session_id, archived=True)
+            await self._broadcast(
+                {
+                    "type": "session_archived",
+                    "old_session_id": session_id,
+                    "new_session_id": None,
+                    "name": session.name,
+                },
+                user_id=session.user_id,
+            )
+            # The CLI process held for a next turn. Out of the live map the
+            # reaper cannot see it, so nobody else would ever stop it.
+            backend = session._backend
+            self._forget_backend(session)
+            if backend is not None:
+                await stopped_within(
+                    backend.stop(), f"session {session_id} backend", timeout=_HELD_STOP_TIMEOUT
+                )
+        finally:
+            del self._archiving[session_id]
+            gone.set()
         return True
+
+    async def archive_when_idle(
+        self, session_id: str, still: Callable[[], Awaitable[bool]]
+    ) -> None:
+        """Put a finished session away: now, or as soon as it stops.
+
+        An answer is known to be final *inside* the turn that ends it, while
+        the session is still winding down, so archiving there and then always
+        found it busy and left it open. That is how finished delegations piled
+        up until the next restart. `still` is asked again each time its queue
+        runs dry, so one with a background task to come goes after that.
+        """
+        session = self.sessions.get(session_id)
+        if session is None:
+            return
+        session._archive_check = still
+        if session._active_task and not session._active_task.done():
+            return
+        if await still():
+            await self.auto_archive_scheduled_session(session_id)
 
     async def evict_agent_sessions(self, agent_id: str) -> list[str]:
         """Drop all live sessions owned by an agent from the in-memory map
@@ -337,7 +378,7 @@ class LifecycleMixin(SessionManagerBase):
                 await stopped_within(
                     session._backend.stop(),
                     f"session {session.id} backend",
-                    timeout=2.0,
+                    timeout=_HELD_STOP_TIMEOUT,
                 )
                 self._forget_backend(session)
             session._pending_queue.clear()
@@ -411,7 +452,12 @@ class LifecycleMixin(SessionManagerBase):
             return None
         rows = await self.db.load_sessions(include_archived=True, user_id=user_id)
         match = next(
-            (r for r in rows if r["id"] == session_id and r["archived"]), None
+            (
+                r
+                for r in rows
+                if r["id"] == session_id and (r["archived"] or session_id in self._archiving)
+            ),
+            None,
         )
         if match is None:
             return None
@@ -465,6 +511,9 @@ class LifecycleMixin(SessionManagerBase):
         """
         if self.db is None:
             raise ValueError("DB not initialized")
+        leaving = self._archiving.get(session_id)
+        if leaving is not None:
+            await leaving.wait()
         rows = await self.db.load_sessions(include_archived=True, user_id=user_id)
         match = next(
             (r for r in rows if r["id"] == session_id and r["archived"]), None

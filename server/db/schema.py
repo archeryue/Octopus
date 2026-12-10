@@ -67,7 +67,10 @@ CREATE TABLE IF NOT EXISTS agents (
     -- sessions may read other agents' work, and other agents' sessions may
     -- read this one's. Both on: one account, one picture.
     ledger_sees_others INTEGER NOT NULL DEFAULT 1,
-    ledger_shared INTEGER NOT NULL DEFAULT 1
+    ledger_shared INTEGER NOT NULL DEFAULT 1,
+    -- Whether a tool connected through a Channel may read this agent's past
+    -- work (channels.md §6).
+    channels_may_read INTEGER NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agents_name_unique ON agents(name) WHERE archived = 0;
 
@@ -84,7 +87,7 @@ CREATE TABLE IF NOT EXISTS sessions (
                                            -- name kept for back-compat — codex-backend.md §4.3)
     archived INTEGER NOT NULL DEFAULT 0,   -- hidden from default list; row kept for history
     agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,  -- owner; nullable in SQLite, required by API
-    origin TEXT NOT NULL DEFAULT 'user',   -- 'user' | 'schedule' | 'delegation' | 'fork' | 'application' | 'app'
+    origin TEXT NOT NULL DEFAULT 'user',   -- 'user' | 'schedule' | 'delegation' | 'fork' | 'application' | 'app' | 'channel'
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- 'claude-code' | 'codex' (codex-backend.md §4.1)
     model TEXT,                            -- per-session override (`/model`); NULL = use
                                            -- the agent's, whose NULL means backend default
@@ -610,4 +613,115 @@ CREATE TABLE IF NOT EXISTS preferences (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS preferences_owner_unique
   ON preferences(COALESCE(user_id, ''));
+
+-- ---------------------------------------------------------------------------
+-- Channels: what can connect to Octopus Agents (docs/plans/channels.md §10).
+-- A Channel holds what matters (its Agents, its conversations); a connection
+-- is one tool attached to it. Times are UTC ISO strings, as everywhere.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS channels (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    name TEXT NOT NULL,
+    agents TEXT NOT NULL,                  -- JSON list of agent ids, in the order chosen
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channel_connections (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    user_id TEXT,
+    kind TEXT NOT NULL,                    -- a registered adapter's (channels/registry.py)
+    label TEXT NOT NULL,                   -- what the tool calls it: '@weber_bot'
+    config TEXT NOT NULL,                  -- JSON, nothing secret
+    pairing_link TEXT,                     -- with `{code}` in it
+    status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'error'
+    error TEXT,
+    strangers INTEGER NOT NULL DEFAULT 0,  -- messages from people it does not know
+    created_at TEXT NOT NULL,
+    last_message_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS channel_secrets (
+    connection_id TEXT PRIMARY KEY REFERENCES channel_connections(id) ON DELETE CASCADE,
+    secret_encrypted TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channel_people (
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    external_id TEXT NOT NULL,             -- the tool's id for them
+    user_id TEXT,
+    role TEXT NOT NULL,                    -- 'owner'
+    name TEXT,
+    PRIMARY KEY (connection_id, external_id)
+);
+
+-- One conversation is one session, whichever connections it is held over.
+CREATE TABLE IF NOT EXISTS channel_conversations (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_channel_conversations_channel
+  ON channel_conversations(channel_id, created_at);
+
+-- Where a thread of the tool's leads.
+CREATE TABLE IF NOT EXISTS channel_addresses (
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    thread_key TEXT NOT NULL,              -- the tool's id for the thread
+    conversation_id TEXT REFERENCES channel_conversations(id) ON DELETE SET NULL,
+    choosing INTEGER NOT NULL DEFAULT 0,   -- its person was asked which Agent
+    cursor INTEGER NOT NULL DEFAULT 0,     -- the last row a fetched tool has read
+    PRIMARY KEY (connection_id, thread_key)
+);
+
+-- Every event seen, so a redelivery is not a second turn. Kept 7 days.
+CREATE TABLE IF NOT EXISTS channel_events (
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    handled INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_events_received ON channel_events(received_at);
+
+-- One request and its answer, for one thread that asked.
+CREATE TABLE IF NOT EXISTS channel_exchanges (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES channel_conversations(id) ON DELETE CASCADE,
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    thread_key TEXT NOT NULL,
+    state TEXT NOT NULL,                   -- 'running' | 'answered' | 'failed'
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_channel_exchanges_conversation
+  ON channel_exchanges(conversation_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_channel_exchanges_running
+  ON channel_exchanges(state) WHERE state = 'running';
+
+-- The outbox: whatever is said back is a row here before it is sent or read.
+CREATE TABLE IF NOT EXISTS channel_messages (
+    connection_id TEXT NOT NULL REFERENCES channel_connections(id) ON DELETE CASCADE,
+    thread_key TEXT NOT NULL,
+    seq INTEGER NOT NULL,                  -- per thread, increasing
+    exchange_id TEXT,
+    kind TEXT NOT NULL,                    -- 'reply' | 'question' | 'problem' | 'notice'
+    body TEXT NOT NULL,                    -- Markdown
+    question TEXT,                         -- JSON {id, text, options, multiple}
+    files TEXT NOT NULL,                   -- JSON list of artifact ids
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    refused TEXT,                          -- why the tool will never take it
+    parts_sent INTEGER NOT NULL DEFAULT 0, -- of its messages, how many the tool has
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT,
+    PRIMARY KEY (connection_id, thread_key, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_messages_exchange ON channel_messages(exchange_id);
+CREATE INDEX IF NOT EXISTS idx_channel_messages_pending
+  ON channel_messages(connection_id, created_at) WHERE delivered_at IS NULL;
 """

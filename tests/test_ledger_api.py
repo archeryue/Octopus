@@ -239,6 +239,8 @@ async def test_the_settings_are_on_by_default_and_persist(board):
     assert after["ledger_shared"] is False and after["ledger_sees_others"] is True
     again = (await c.get(f"/api/agents/{vera['bare']['id']}", headers=_as(vera["token"]))).json()
     assert again["ledger_shared"] is False
+    assert got["channels_may_read"] is True
+    assert (await _set(board, "bare", channels_may_read=False))["channels_may_read"] is False
     made = await c.post(
         "/api/agents", headers=_as(vera["token"]),
         json={"name": "private one", "ledger_shared": False, "ledger_sees_others": False},

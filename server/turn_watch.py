@@ -61,6 +61,14 @@ class Watch:
     _owed: set[str] = field(default_factory=set)
     _asked_person: bool = False
     _in_turn: bool = True
+    # Messages of the asker's own that have yet to reach the Agent, by their
+    # words. Each is a turn of its own or joins the one running, and either way
+    # the answer is not final before it has.
+    _unheard: list[str] = field(default_factory=list)
+    _waiting: list[Callable[[], bool]] = field(default_factory=list)
+    # Whether the first of them has: until then the session is doing something
+    # else, whose words and end are not this answer's.
+    _begun: bool = True
 
 
 class TurnWatch:
@@ -72,14 +80,37 @@ class TurnWatch:
     # ------------------------------------------------------- who is waiting
 
     def watch(
-        self, session_id: str, on_end: Callable[[Ending], Awaitable[None]]
+        self,
+        session_id: str,
+        on_end: Callable[[Ending], Awaitable[None]],
+        *,
+        prompt: str | None = None,
+        waiting: Callable[[], bool] | None = None,
     ) -> Watch:
         """Wait for this session's answer. Called *before* its turn starts: the
         first event can land while `start_message` is still awaiting. `on_end`
-        runs once, unless the watch is released first."""
+        runs once, unless the watch is released first.
+
+        A session that may be busy with something else is watched for `prompt`:
+        the answer begins where that message does. `waiting` says whether it is
+        still in the session's queue, which tells a failure before it begins
+        from the failure of what it is queued behind."""
         watch = Watch(session_id=session_id, on_end=on_end)
         self._watches[session_id] = watch
+        if prompt is not None:
+            watch._begun = watch._in_turn = False
+            self.expect_turn(session_id, prompt, waiting=waiting)
         return watch
+
+    def expect_turn(
+        self, session_id: str, prompt: str, *, waiting: Callable[[], bool] | None = None
+    ) -> None:
+        """The asker says more while the Agent works; the same answer covers it."""
+        watch = self._watches.get(session_id)
+        if watch is not None:
+            watch._unheard.append(prompt)
+            if waiting is not None:
+                watch._waiting.append(waiting)
 
     def release(self, watch: Watch | None) -> None:
         """Nobody is waiting any more; `on_end` will not run."""
@@ -102,7 +133,7 @@ class TurnWatch:
         if watch is None or reply_id not in watch._owed:
             return
         watch._owed.discard(reply_id)
-        if not watch._owed and not watch._in_turn:
+        if not watch._owed and not watch._unheard and not watch._in_turn:
             await self._end(watch, Ending(failed=True, error=UNDELIVERED))
 
     async def closed(self, session_id: str) -> None:
@@ -121,9 +152,25 @@ class TurnWatch:
         watch = self._watches.get(msg.get("session_id") or "")
         if watch is None:
             return
-        if kind == "user_message":
-            watch._in_turn = True
-            self._note_reply(watch, msg.get("content") or "")
+        if kind in ("user_message", "steered"):
+            prompt = msg.get("content") or ""
+            if prompt in watch._unheard:
+                watch._unheard.remove(prompt)
+                watch._begun = True
+            if watch._begun:
+                watch._in_turn = True
+                self._note_reply(watch, prompt)
+        elif kind == "error":
+            if any(still() for still in watch._waiting):
+                # An interrupt stops one turn, and what is queued behind it
+                # runs: the answer is that turn's.
+                watch._in_turn = False
+                return
+            await self._end(
+                watch, Ending(failed=True, error=str(msg.get("message") or "") or None)
+            )
+        elif not watch._begun:
+            return
         elif kind == "assistant_text":
             text = msg.get("content")
             if isinstance(text, str) and text:
@@ -133,10 +180,6 @@ class TurnWatch:
             watch._owed.discard(msg.get("question_id") or "")
         elif kind == "result":
             await self._turn_ended(watch, msg)
-        elif kind == "error":
-            await self._end(
-                watch, Ending(failed=True, error=str(msg.get("message") or "") or None)
-            )
 
     @staticmethod
     def _note_reply(watch: Watch, prompt: str) -> None:
@@ -148,17 +191,19 @@ class TurnWatch:
 
     async def _turn_ended(self, watch: Watch, msg: dict[str, Any]) -> None:
         watch._in_turn = False
-        if msg.get("is_error"):
+        queued = any(still() for still in watch._waiting)
+        if msg.get("is_error") and not queued:
             # At once, whatever is owed: a crashed Agent in the middle of a
             # chain would otherwise hang its caller.
             await self._end(watch, Ending(failed=True))
             return
-        if watch._owed:
+        if queued or watch._owed or watch._unheard:
             if watch._asked_person:
                 watch.text.clear()
                 watch._asked_person = False
             logger.debug(
-                "session %s ended a turn still owed %d replies", watch.session_id, len(watch._owed)
+                "session %s ended a turn still owed %d replies and %d turns",
+                watch.session_id, len(watch._owed), len(watch._unheard),
             )
             return
         await self._end(watch, Ending(text=tuple(watch.text), cost=msg.get("cost")))

@@ -3082,6 +3082,11 @@ export interface components {
              * @default true
              */
             ledger_shared: boolean;
+            /**
+             * Channels May Read
+             * @default true
+             */
+            channels_may_read: boolean;
         };
         /** AgentRead */
         AgentRead: {
@@ -3154,6 +3159,11 @@ export interface components {
              * @default true
              */
             ledger_shared: boolean;
+            /**
+             * Channels May Read
+             * @default true
+             */
+            channels_may_read: boolean;
             /** Created At */
             created_at: string;
             /** Updated At */
@@ -3236,6 +3246,8 @@ export interface components {
             ledger_sees_others?: boolean | null;
             /** Ledger Shared */
             ledger_shared?: boolean | null;
+            /** Channels May Read */
+            channels_may_read?: boolean | null;
         };
         /**
          * AnswerItem

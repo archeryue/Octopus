@@ -38,11 +38,12 @@ if TYPE_CHECKING:  # annotations only
 
 logger = logging.getLogger(__name__)
 
-# The same three tables `token_rotation` re-keys, for the same reason: they are
+# The same tables `token_rotation` re-keys, for the same reason: they are
 # every ciphertext the key protects.
 _SECRET_COLUMNS = (
     ("credential_secrets", "credential_id", "secret_encrypted"),
     ("connector_installation_secrets", "installation_id", "secret_encrypted"),
+    ("channel_secrets", "connection_id", "secret_encrypted"),
 )
 
 # And the install's own, which move to the **master key** instead: an OAuth

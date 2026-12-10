@@ -450,6 +450,9 @@ class TurnsMixin(SessionManagerBase):
             )
 
         await self._require_active_owner(session)
+        if interactive:
+            # Somebody is using it here now; it is theirs to put away.
+            session._archive_check = None
         instance.refuse_turn(new_work=interactive)
         if interactive and not (session._active_task and not session._active_task.done()):
             # A message that would *start* a turn: one queued behind a running
@@ -521,6 +524,42 @@ class TurnsMixin(SessionManagerBase):
 
         current: QueuedPrompt | None = initial
         while current is not None:
+            await self._run_queue(session, current)
+            # Queue is drained — fire the session-idle notifier (future-
+            # features #5), then put the session away if somebody is done
+            # with it.
+            await self._fire_session_idle_notification(session)
+            await self._archive_if_done(session)
+            # A message that arrived during those two found this task still
+            # running, so it queued; nobody else would ever run it.
+            current = await self._dequeue(session)
+
+    async def _archive_if_done(self, session: Session) -> None:
+        """A session somebody is done with (a schedule's, an answered
+        delegation's, a Channel's) hides itself once idle so heavy fan-out
+        doesn't pile up the active list (agent-refactor.md §5.6 +
+        agent-collaboration.md §5.2). The archived rows are still browsable."""
+        still = session._archive_check
+        if session.origin in self._AUTO_ARCHIVE_ORIGINS or (still and await still()):
+            await self.auto_archive_scheduled_session(session.id)
+
+    async def _dequeue(self, session: Session) -> QueuedPrompt | None:
+        if not session._pending_queue:
+            return None
+        following = session._pending_queue.pop(0)
+        await self._broadcast(
+            {
+                "type": "dequeued",
+                "session_id": session.id,
+                "queue_length": len(session._pending_queue),
+            }
+        )
+        return following
+
+    async def _run_queue(self, session: Session, first: QueuedPrompt) -> None:
+        session_id = session.id
+        current: QueuedPrompt | None = first
+        while current is not None:
             inner = asyncio.create_task(self._consume_message(session_id, current))
             session._inner_task = inner
             try:
@@ -534,29 +573,7 @@ class TurnsMixin(SessionManagerBase):
             finally:
                 session._inner_task = None
 
-            if session._pending_queue:
-                current = session._pending_queue.pop(0)
-                await self._broadcast(
-                    {
-                        "type": "dequeued",
-                        "session_id": session_id,
-                        "queue_length": len(session._pending_queue),
-                    }
-                )
-            else:
-                current = None
-
-        # Queue is drained — fire the session-idle notifier (future-
-        # features #5). Detached because notifier sends do network I/O.
-        await self._fire_session_idle_notification(session)
-
-        # Schedule-origin and delegation-origin sessions hide themselves
-        # once idle so heavy fan-out doesn't pile up the active list
-        # (agent-refactor.md §5.6 + agent-collaboration.md §5.2). The
-        # archived rows are still browsable via the account-menu manage
-        # page or the sidebar's "show delegations" toggle.
-        if session.origin in self._AUTO_ARCHIVE_ORIGINS:
-            await self.auto_archive_scheduled_session(session_id)
+            current = await self._dequeue(session)
 
     async def deliver_bg_result(self, rec) -> bool:  # type: ignore[no-untyped-def]
         """Inject a synthesized user message into a session when a bg

@@ -162,19 +162,19 @@ class ProcessesMixin(SessionManagerBase):
         session: nothing else closes their stdin, and they are waiting on it
         rather than on a parent that just died.
         """
-        stopped = 0
-        for session in list(self.sessions.values()):
+
+        async def stop(session: Session) -> bool:
             backend = session._backend
             self._forget_backend(session)
             if backend is None:
-                continue
+                return False
             try:
                 # Bounded: a CLI that won't die must not hold up shutdown.
-                # The process group gets SIGKILLed by stop()'s own escalation,
-                # and anything still alive after that is the OS's problem, not
-                # a reason to hang the server.
+                # stop() escalates to SIGKILL within the bound, and anything
+                # still alive after that is the OS's problem, not a reason to
+                # hang the server.
                 await asyncio.wait_for(backend.stop(), timeout=_HELD_STOP_TIMEOUT)
-                stopped += 1
+                return True
             except TimeoutError:
                 logger.warning(
                     "held process for session %s didn't stop in %.0fs; abandoning it",
@@ -186,7 +186,14 @@ class ProcessesMixin(SessionManagerBase):
                     "failed stopping held process for session %s at shutdown",
                     session.id,
                 )
-        return stopped
+            return False
+
+        # Together, so several stubborn ones take no longer than one. Sessions
+        # being archived are out of the map and stop their own.
+        stopped = await asyncio.gather(*(stop(s) for s in list(self.sessions.values())))
+        for leaving in list(self._archiving.values()):
+            await leaving.wait()
+        return sum(stopped)
 
     async def stop_account(self, user_id: str) -> int:
         """Stop everything running for one account: its turns, its queued

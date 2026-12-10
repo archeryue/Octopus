@@ -35,6 +35,9 @@ dependencies = [
     # Thumbnails of image artifacts (artifacts-gallery-and-versions.md §4): a
     # gallery of phone photos would otherwise download every original.
     "pillow>=11.0",
+    # Reads an Agent's Markdown so a Channel can write it in a tool's own
+    # markup, cut between blocks (channels.md §4, step 7).
+    "markdown-it-py>=3.0",
 ]
 
 [project.optional-dependencies]

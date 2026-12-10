@@ -26,6 +26,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 
+import { hydrateSession, knownSession } from "../lib/hydrateSession";
 import { useSessionStore, type Delegation } from "../stores/sessionStore";
 
 const STATUS_LABEL: Record<Delegation["state"], string> = {
@@ -65,7 +66,6 @@ export function AgentDelegationRequestCard({
   const setDelegations = useSessionStore((s) => s.setDelegations);
   const setActiveSessionId = useSessionStore((s) => s.setActiveSessionId);
   const setActiveAgentId = useSessionStore((s) => s.setActiveAgentId);
-  const sessions = useSessionStore((s) => s.sessions);
   const messages = useSessionStore((s) => s.messages[sessionId]);
   const wantName = (agentName || "").toLowerCase();
 
@@ -149,41 +149,10 @@ export function AgentDelegationRequestCard({
 
   const openChild = async () => {
     if (!match) return;
-    let child = sessions.find((s) => s.id === match.delegation_id);
-    if (!child) {
-      // After DelegationManager auto-archives the child on terminal
-      // delivery, the child is no longer in the live `sessions`
-      // list. Fetch it (the GET /sessions/{id} route returns
-      // archived rows too) and slot it into the right store map so
-      // the chat view can render either as live or read-only.
-      const url = `${window.location.origin}/api/sessions/${encodeURIComponent(
-        match.delegation_id
-      )}`;
-      try {
-        const r = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (r.ok) {
-          const detail = await r.json();
-          const store = useSessionStore.getState();
-          if (detail.archived) {
-            const existing = store.archivedSessions;
-            if (!existing.some((s) => s.id === detail.id)) {
-              store.setArchivedSessions([...existing, detail]);
-            }
-          } else {
-            const existing = store.sessions;
-            if (!existing.some((s) => s.id === detail.id)) {
-              store.setSessions([...existing, detail]);
-            }
-          }
-          child = detail;
-        }
-      } catch {
-        // Best-effort — fall through to the navigation, which will
-        // land on the chat-empty state if the session really is gone.
-      }
-    }
+    // Archived once its answer is in, so it may be in neither list here. Gone
+    // altogether, the chat view says so.
+    if (!knownSession(match.delegation_id)) await hydrateSession(match.delegation_id);
+    const child = knownSession(match.delegation_id);
     if (child?.agent_id) setActiveAgentId(child.agent_id);
     setActiveSessionId(match.delegation_id);
   };

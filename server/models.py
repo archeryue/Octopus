@@ -105,7 +105,7 @@ class SessionInfo(BaseModel):
     claude_session_id: str | None = None
     credential_id: str | None = None
     # Owning agent + who created the session ('user' | 'schedule' |
-    # 'delegation' | 'fork' | 'application' | 'app').
+    # 'delegation' | 'fork' | 'application' | 'app' | 'channel').
     agent_id: str | None = None
     origin: str = "user"
     # Which AI backend drives this session.
@@ -451,6 +451,9 @@ class AgentRead(BaseModel):
     # this one's. Both on by default — one account, one picture.
     ledger_sees_others: bool = True
     ledger_shared: bool = True
+    # Whether a tool connected through a Channel may read its past work
+    # (channels.md §6).
+    channels_may_read: bool = True
     created_at: str
     updated_at: str
     active_session_count: int = 0
@@ -497,6 +500,7 @@ class AgentCreate(BaseModel):
     subagents: list[SubagentDefinition] = []
     ledger_sees_others: bool = True
     ledger_shared: bool = True
+    channels_may_read: bool = True
 
 
 class AgentUpdate(BaseModel):
@@ -518,6 +522,7 @@ class AgentUpdate(BaseModel):
     subagents: list[SubagentDefinition] | None = None
     ledger_sees_others: bool | None = None
     ledger_shared: bool | None = None
+    channels_may_read: bool | None = None
 
 
 class IdentityResponse(BaseModel):

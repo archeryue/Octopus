@@ -26,7 +26,7 @@ router = APIRouter(prefix="/ledger", tags=["v1"])
 
 # How far `as_of` sits before the read (see `LedgerPage.as_of`).
 _AS_OF_MARGIN = timedelta(seconds=5)
-ORIGINS = ("user", "schedule", "delegation", "fork", "application", "app")
+ORIGINS = ("user", "schedule", "delegation", "fork", "application", "app", "channel")
 
 
 def _iso(epoch: float) -> str:

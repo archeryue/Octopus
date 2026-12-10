@@ -28,6 +28,8 @@ captured prompts are what matters.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -48,6 +50,7 @@ from server.routers import agents as agents_mod
 from server.routers import schedules as schedules_mod
 from server.scheduler import ScheduleRunner
 from server.session_manager import session_manager
+from tests.fake_run import FakeRunBase
 from tests.test_api_v1 import world  # noqa: F401  (fixture)
 
 TOKEN = "changeme"
@@ -270,6 +273,90 @@ async def test_delegation_session_archived_after_terminal_inject(
     })
     assert rec.state == "completed"
     assert mgr.get_session(rec.delegation_id, user_id=None) is None
+
+
+def _script(mgr, monkeypatch, says):
+    """Real turns, with `says(session, prompt)` where the CLI would be."""
+
+    async def run(session, prompt):
+        yield {"type": "assistant_text", "session_id": session.id,
+               "content": await says(session, prompt)}
+        yield {"type": "result", "session_id": session.id, "is_error": False}
+
+    monkeypatch.setattr(mgr, "_run_backend", run)
+
+
+async def _until(check):
+    async with asyncio.timeout(5):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.asyncio
+async def test_a_child_is_put_away_after_a_real_turn(dm, mgr, db, monkeypatch):
+    """The test above sets the child idle by hand. In a real turn the answer is
+    final while the child's own task is still winding down, and the archive
+    that ran there always found it busy: children stayed open until the next
+    restart. Its CLI process has to go with it, for nobody else would stop it
+    once the session is out of the live map."""
+    stopped = []
+
+    class Held(FakeRunBase):
+        async def stop(self):
+            stopped.append(1)
+
+    async def says(session, prompt):
+        if session.origin == "delegation":
+            session._backend = Held()
+            return "42"
+        return "relayed"
+
+    _script(mgr, monkeypatch, says)
+    octo = await db.get_system_agent(user_id=None)
+    await _make_agent(db, "Vera")
+    parent = await _make_session(mgr, octo["id"])
+    rec = await dm.start_delegation(
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
+    )
+    await _until(lambda: rec.delegation_id not in mgr.sessions)
+    await _until(lambda: rec.delegation_id not in mgr._archiving)
+    assert stopped == [1]
+    rows = await db.load_sessions(include_archived=True, user_id=None)
+    assert next(r for r in rows if r["id"] == rec.delegation_id)["archived"]
+    # A follow-up finds it and goes on in it.
+    await dm.follow_up_delegation(
+        parent_session_id=parent.id, delegation_id=rec.delegation_id,
+        request="and again?", user_id=None,
+    )
+    await _until(lambda: rec.state == "completed" and rec.delegation_id not in mgr.sessions)
+    await _until(lambda: parent._active_task is None or parent._active_task.done())
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_arrives_as_the_queue_runs_dry_is_run(mgr, db, monkeypatch):
+    """The turn's task is still alive while the idle notice goes out, so a
+    message then was queued behind a task that had stopped looking."""
+    heard = []
+
+    async def says(session, prompt):
+        heard.append(prompt)
+        return "ok"
+
+    _script(mgr, monkeypatch, says)
+    octo = await db.get_system_agent(user_id=None)
+    sess = await _make_session(mgr, octo["id"])
+    told = 0
+
+    async def notice(session):
+        nonlocal told
+        told += 1
+        if told == 1:
+            await mgr.start_message(session.id, "just then")
+
+    monkeypatch.setattr(mgr, "_fire_session_idle_notification", notice)
+    await mgr.start_message(sess.id, "first")
+    await sess._active_task
+    assert heard == ["first", "just then"]
 
 
 @pytest.mark.asyncio
@@ -2376,3 +2463,62 @@ async def test_octo_agents_ask_reaches_only_this_accounts_agents(octo_world, cap
     )
     assert code == 4, err
     assert "delegations:write" in err
+
+
+@pytest.mark.asyncio
+async def test_a_child_with_a_task_running_is_put_away_after_it(dm, mgr, db, monkeypatch):
+    """Archived at once, its task's result would have had no session to wake."""
+
+    async def says(session, prompt):
+        if session.origin == "delegation" and "[bg-task-result]" not in prompt:
+            await db.create_bg_task("b1", session.id, "pytest", "tests", "/tmp", "t")
+        return "ok"
+
+    _script(mgr, monkeypatch, says)
+    octo = await db.get_system_agent(user_id=None)
+    await _make_agent(db, "Vera")
+    parent = await _make_session(mgr, octo["id"])
+    rec = await dm.start_delegation(
+        parent_session_id=parent.id, agent_name="vera", request="r", user_id=None,
+    )
+    child = mgr.sessions[rec.delegation_id]
+    await _until(lambda: rec.state == "completed" and child._active_task.done())
+    assert rec.delegation_id in mgr.sessions
+    await db.update_bg_task("b1", status="completed", exit_code=0, completed_at="t")
+    await mgr.start_message(rec.delegation_id, "[bg-task-result] `b1` done")
+    await _until(lambda: rec.delegation_id not in mgr.sessions)
+    await _until(lambda: parent._active_task is None or parent._active_task.done())
+
+
+@pytest.mark.asyncio
+async def test_a_session_being_put_away_can_be_read_and_comes_back_after(mgr, db):
+    """Its CLI may take seconds to exit. Meanwhile it was in neither place: the
+    reply card asked for the child, got "not found", and drew no link to it."""
+    let_go = asyncio.Event()
+
+    class Slow(FakeRunBase):
+        async def stop(self):
+            await let_go.wait()
+
+    octo = await db.get_system_agent(user_id=None)
+    sess = await _make_session(mgr, octo["id"], origin="delegation")
+    sess._backend = Slow()
+    going = asyncio.create_task(mgr.auto_archive_scheduled_session(sess.id))
+    await _until(lambda: sess.id in mgr._archiving)
+    detail = await mgr.load_archived_session_detail(sess.id, user_id=None)
+    assert detail is not None and detail.archived
+    # Two processes on one conversation would each write its transcript.
+    back = asyncio.create_task(mgr.unarchive_session(sess.id, user_id=None))
+    await asyncio.sleep(0.02)
+    assert not back.done()
+    let_go.set()
+    assert await going is True
+    assert (await back).id == sess.id and sess.id in mgr.sessions
+
+
+def test_the_wait_for_a_process_outlasts_its_own_escalation():
+    """`HarnessRun.stop()` waits 2 s for a closed stdin and 2 s for SIGTERM
+    before SIGKILL. A shorter wait cancels it with the CLI still running."""
+    from server.sessions.base import _HELD_STOP_TIMEOUT
+
+    assert _HELD_STOP_TIMEOUT > 4.0

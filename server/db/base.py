@@ -170,7 +170,7 @@ class DatabaseBase:
         "capabilities, tool_allow, tool_deny, is_system, archived, "
         "created_at, updated_at, backend, subagents, pinned, pin_order, "
         # Appended, never inserted: `_row_to_agent` maps by position.
-        "user_id, ledger_sees_others, ledger_shared"
+        "user_id, ledger_sees_others, ledger_shared, channels_may_read"
     )
     # Subquery counting live (non-archived) sessions for an agent — shared
     # by load_agents and get_agent so the UI can show "3 sessions".
@@ -338,6 +338,8 @@ class DatabaseBase:
         "ledger_items",
         "ledger_events",
         "preferences",
+        "channels",
+        "channel_connections",
     )
 
     # Deliberately NOT owned: `connector_oauth_clients` and `custom_connectors`
@@ -496,6 +498,7 @@ class DatabaseBase:
 
         for table, column, ddl in self._LATE_COLUMN_MIGRATIONS:
             await self._add_column(table, column, ddl)
+        await self._migrate_channels_may_read()
 
         # After the columns, necessarily: these indexes name `user_id`, which
         # the loop above is what adds to a database that predates accounts.
@@ -624,6 +627,21 @@ class DatabaseBase:
                 (position, row_id),
             )
         await self.conn.commit()
+
+    async def _migrate_channels_may_read(self) -> None:
+        """Let Channels read every existing agent's work, except an agent its
+        person already made private (`ledger_shared` off): a setting they never
+        saw must not open what they closed (channels.md §6). In one commit, so
+        a boot cut short cannot leave the column there and the answer wrong."""
+        if not await self._has_column("agents", "channels_may_read"):
+            await self.conn.execute(
+                "ALTER TABLE agents ADD COLUMN channels_may_read INTEGER NOT NULL DEFAULT 1"
+            )
+            await self.conn.execute(
+                "UPDATE agents SET channels_may_read = 0 WHERE ledger_shared = 0"
+            )
+            logger.info("migration applied: agents.channels_may_read")
+        await self._stamp("column:agents.channels_may_read")
 
     async def _backfill_pin_order(self) -> None:
         """Give every agent and application without a sidebar position one.

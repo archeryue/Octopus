@@ -29,6 +29,7 @@ function agent(o: Partial<Agent> = {}): Agent {
     pin_order: 1,
     ledger_sees_others: true,
     ledger_shared: true,
+    channels_may_read: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     active_session_count: 0,
@@ -140,7 +141,7 @@ describe("AgentFormPage", () => {
     expect(useSessionStore.getState().editingAgentId).toBe("ag2");
   });
 
-  it("seeds the two Ledger settings and sends what they say", async () => {
+  it("seeds the three reading settings and sends what they say", async () => {
     const existing = agent({ id: "ag7", name: "Health", is_system: false, ledger_shared: false });
     fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
       init?.method === "PATCH"
@@ -158,7 +159,13 @@ describe("AgentFormPage", () => {
     expect(sees.checked).toBe(true);
     expect(shares.checked).toBe(false);
 
+    const channels = screen.getByRole("checkbox", {
+      name: /Channels may read its work/,
+    }) as HTMLInputElement;
+    expect(channels.checked).toBe(true);
+
     fireEvent.click(sees);
+    fireEvent.click(channels);
     fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(
@@ -166,7 +173,11 @@ describe("AgentFormPage", () => {
       );
       expect(call).toBeTruthy();
       const body = JSON.parse(String((call![1] as RequestInit).body));
-      expect(body).toMatchObject({ ledger_sees_others: false, ledger_shared: false });
+      expect(body).toMatchObject({
+        ledger_sees_others: false,
+        ledger_shared: false,
+        channels_may_read: false,
+      });
     });
   });
 

@@ -102,6 +102,7 @@ class AgentsMixin(DatabaseBase):
             "user_id": row[18],
             "ledger_sees_others": bool(row[19]),
             "ledger_shared": bool(row[20]),
+            "channels_may_read": bool(row[21]),
         }
         # The active-session count that `load_agents` / `get_agent` append
         # after the columns. Derived from the column list rather than written
@@ -134,6 +135,7 @@ class AgentsMixin(DatabaseBase):
         user_id: str | None,
         ledger_sees_others: bool = True,
         ledger_shared: bool = True,
+        channels_may_read: bool = True,
     ) -> None:
         await self._ensure_connected()
         capabilities_json = json.dumps(
@@ -146,8 +148,8 @@ class AgentsMixin(DatabaseBase):
             "(id, name, description, avatar, system_prompt, model, "
             " credential_id, backend, capabilities, tool_allow, tool_deny, "
             " is_system, archived, created_at, updated_at, subagents, user_id, "
-            " ledger_sees_others, ledger_shared, pinned, pin_order) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1, "
+            " ledger_sees_others, ledger_shared, channels_may_read, pinned, pin_order) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 1, "
             f" {self._NEXT_PIN_ORDER.format(table='agents')})",
             (
                 agent_id, name, description, avatar, system_prompt, model,
@@ -155,6 +157,7 @@ class AgentsMixin(DatabaseBase):
                 tool_allow, tool_deny, int(bool(is_system)),
                 created_at, updated_at, json.dumps(subagents or []), user_id,
                 int(bool(ledger_sees_others)), int(bool(ledger_shared)),
+                int(bool(channels_may_read)),
             ),
         )
         await self.conn.commit()
@@ -333,7 +336,7 @@ class AgentsMixin(DatabaseBase):
             "credential_id", "backend", "capabilities", "tool_allow", "tool_deny",
             "subagents",
             "archived",
-            "ledger_sees_others", "ledger_shared",
+            "ledger_sees_others", "ledger_shared", "channels_may_read",
         }
         # A field this cannot write is an error, not a no-op: skipping unknown
         # fields is how `/model` once went unsaved (update_session_field).
@@ -350,7 +353,9 @@ class AgentsMixin(DatabaseBase):
                 updates[k] = json.dumps(_normalize_capabilities(v or []))
             elif k == "subagents":
                 updates[k] = json.dumps(v if v is not None else [])
-            elif k in ("archived", "ledger_sees_others", "ledger_shared"):
+            elif k in (
+                "archived", "ledger_sees_others", "ledger_shared", "channels_may_read"
+            ):
                 updates[k] = int(bool(v))
             else:
                 updates[k] = v

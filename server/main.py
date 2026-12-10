@@ -26,6 +26,7 @@ from .app_tools import app_tool_manager
 from .applications import application_manager
 from .auth import verify_token
 from .bg_tasks import bg_task_manager
+from .channels.core import channel_manager
 from .config import settings
 from .connector_actions import ConnectorActions
 from .connector_actions import set_actions as set_connector_actions
@@ -184,6 +185,10 @@ async def lifespan(app: FastAPI):
         session_mgr=session_manager, db=db, app_mgr=application_manager
     )
 
+    # Channels (channels.md): what connects to this install's Agents from
+    # outside. Bound here; its connections open once everything else is up.
+    channel_manager.bind(session_manager, db)
+
     # An install that gained accounts before uploads, prompt spills and Codex
     # homes were per-account still has its accounts' in the shared
     # directories; move them to their owners' before anything looks (§12).
@@ -305,6 +310,7 @@ async def lifespan(app: FastAPI):
         instance.start_serving()
         unwatch_signals = instance.watch_exit_signals()
         try:
+            await channel_manager.start()
             yield
         finally:
             app.state.ready = False
@@ -312,6 +318,9 @@ async def lifespan(app: FastAPI):
             # (a test client) — anything still parked lets go now.
             instance.mark_stopping()
             unwatch_signals()
+            # First of the managers: no message is taken that nobody will
+            # answer. What is already written goes out after the next start.
+            await channel_manager.shutdown()
 
     await cli_health.stop()
     if sampler_task is not None:

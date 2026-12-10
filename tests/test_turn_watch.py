@@ -214,3 +214,71 @@ async def test_an_answer_that_cannot_start_its_turn_ends_the_wait(mgr, monkeypat
     await mgr._broadcast({"type": "result", "session_id": session.id, "is_error": False})
     await mgr.answer_question(session.id, qid, [{"selected": [], "text": "x"}])
     assert endings == [Ending(failed=True, error=UNDELIVERED)]
+
+
+# ------------------------------- an answer that begins behind something else
+
+
+class AskedWhileBusy(Asked):
+    """Watched for a message that is still in the session's queue."""
+
+    def __init__(self) -> None:
+        self.tw = TurnWatch()
+        self.endings = []
+        self.queued = {"mine"}
+        self.watch = self.tw.watch(
+            S, self._ended, prompt="mine", waiting=lambda: "mine" in self.queued
+        )
+
+    async def hears(self, prompt: str, kind: str = "user_message") -> None:
+        self.queued.discard(prompt)
+        await self.frame(kind, content=prompt)
+
+
+async def test_the_turn_in_front_is_not_the_answer():
+    asked = AskedWhileBusy()
+    await asked.frame("assistant_text", content="for somebody else")
+    await asked.frame("result", is_error=False)
+    await asked.hears("mine")
+    await asked.frame("assistant_text", content="for you")
+    await asked.frame("result", is_error=False)
+    assert asked.endings == [Ending(text=("for you",))]
+
+
+@pytest.mark.parametrize("how", [{"type": "error"}, {"type": "result", "is_error": True}])
+async def test_what_is_in_front_may_fail_without_failing_this(how):
+    """The person interrupts the turn in front, or it crashes; the one behind
+    it still runs."""
+    asked = AskedWhileBusy()
+    kind = {k: v for k, v in how.items() if k != "type"}
+    await asked.frame(how["type"], **kind)
+    assert asked.endings == []
+    await asked.hears("mine")
+    await asked.frame("result", is_error=False)
+    assert len(asked.endings) == 1 and not asked.endings[0].failed
+
+
+async def test_a_message_steered_into_the_turn_is_answered_by_it():
+    asked = AskedWhileBusy()
+    await asked.hears("mine", "steered")
+    await asked.frame("assistant_text", content="both done")
+    await asked.frame("result", is_error=False)
+    assert asked.endings == [Ending(text=("both done",))]
+
+
+async def test_saying_more_puts_the_end_off_until_it_is_heard(asked):
+    await asked.frame("user_message", content="go")
+    asked.queued = {"more"}
+    asked.tw.expect_turn(S, "more", waiting=lambda: "more" in asked.queued)
+    await asked.frame("assistant_text", content="one")
+    await asked.frame("result", is_error=False)
+    assert asked.endings == []
+    asked.queued.clear()
+    await asked.turn("more", "two")
+    assert asked.endings == [Ending(text=("one", "two"))]
+
+
+async def test_an_error_with_nothing_queued_ends_it(asked):
+    asked.tw.expect_turn(S, "more", waiting=lambda: False)
+    await asked.frame("error", message="the CLI is gone")
+    assert asked.endings == [Ending(failed=True, error="the CLI is gone")]

@@ -75,7 +75,7 @@ their Sessions and Schedules. A protected **Default Agent**
 
 - A **Session** is one conversation thread (an instance of talking to an agent).
   It carries the backend resume id, working dir, origin (`user` | `schedule` |
-  `delegation` | `fork` | `application` | `app`), an optional `parent_session_id` (set when the
+  `delegation` | `fork` | `application` | `app` | `channel`), an optional `parent_session_id` (set when the
   session was spawned by another agent via `octox agents ask` — see
   [`plans/agent-collaboration.md`](plans/agent-collaboration.md)), and an
   `archived` flag.
@@ -133,6 +133,7 @@ One install serves several people, each fully isolated (design:
 | `agent_manager.py` | Agent CRUD (the durable assistant definitions). |
 | `agent_memory.py` | Per-agent native memory provisioning (`<agents_dir>/<id>/memory/`). |
 | `turn_watch.py` | When an asked-for answer is final ([`plans/channels.md`](plans/channels.md) §2). An agent that asks another agent or its person is *owed* a reply, remembered by id until the turn carrying it begins; the answer is the end of the first turn that leaves nothing owed. One instance, on the `SessionManager`, used by `delegations.py` and `app_agent.py`. |
+| `channels/` | What connects to Agents from outside ([`plans/channels.md`](plans/channels.md)): one core (`core.py`, `outbox.py`, `render.py`) and one contract (`contract.py`) for every tool, an adapter per tool in `adapters/`, and the suite each must pass (`conformance.py`). A message becomes an exchange in an ordinary session (`origin='channel'`); the answer is an outbox row before it is sent or read. |
 | `delegations.py` | Agent-to-agent delegation manager ([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) — `octox agents ask` (`/api/v1/delegations`) lets one agent spawn a child session under another agent, and `octox delegations follow-up` continues a prior delegation in the same child session. A child that ends its turn waiting on its own `octox ask` stays open until that answer's turn ends. Subscribes to the session-manager broadcast bus; on the child's terminal event (`result` / `error` / `question_request`) injects an `[agent-reply:…]` / `[agent-error:…]` / `[agent-question:…]` turn back into the parent. Owns cycle + depth-3 guards (with DB fallback for archived ancestors), single-inject idempotency, same-session follow-up reset, cascade-cancel of descendants, and child auto-archive after terminal delivery. |
 | `scheduler.py` | `ScheduleRunner` — APScheduler runner for recurring prompts, **interval and cron**, fired per agent into fresh auto-archiving sessions. |
 | `schedule_ai.py` | Natural-language `/schedule` parsing — turns "every weekday at 9am" into a cron/interval spec via the agent's own harness (backend-agnostic). |
@@ -475,7 +476,7 @@ migrations (never re-create or duplicate the schema in docs).
   capabilities replaced, is kept frozen so the previous release can still start.)
 - **`sessions`** — one thread: `working_dir`, `claude_session_id` (backend
   resume id, name kept for back-compat), `agent_id`, `origin`
-  (`user`|`schedule`|`delegation`|`fork`|`application`|`app`), `backend`, `credential_id`,
+  (`user`|`schedule`|`delegation`|`fork`|`application`|`app`|`channel`), `backend`, `credential_id`,
   `archived`. Delegation rows additionally carry `parent_session_id`
   (the caller session, `ON DELETE SET NULL` — orphaning beats
   mass-delete) and `delegation_request` (the verbatim original prompt

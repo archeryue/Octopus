@@ -224,28 +224,24 @@ test.describe("Agent-to-agent delegation @llm", () => {
     await banner.getByRole("button", { name: /open parent/i }).click();
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Delegation E2E");
 
-    // 6. Sidebar: the new delegation session is hidden by default.
-    //    Under the target agent's row the "+1 delegations hidden"
-    //    pill surfaces. Click it to flip the global toggle, the
-    //    delegation session appears with its subtask marker.
+    // 6. Answered, the child is put away: not left under its agent, not even
+    //    as "+1 delegations hidden", and readable from Archived sessions.
     const targetAgentRow = page.locator(".agent-item", {
       hasText: "E2E DelegTarget",
     });
-    // Expand the agent so its session list is mounted.
     await targetAgentRow.click();
-    const hiddenPill = targetAgentRow
-      .locator("..")
-      .locator(".delegation-toggle", { hasText: /delegation/ });
-    await expect(hiddenPill).toBeVisible({ timeout: 10_000 });
-    await hiddenPill.click();
-    // After toggle, a session under E2E DelegTarget marked as a
-    // delegation appears. The delegation marker icon hangs off the
-    // session row.
-    const delegSessionRow = targetAgentRow
-      .locator("..")
-      .locator(".session-item")
-      .filter({ has: page.locator(".delegation-marker") })
-      .first();
-    await expect(delegSessionRow).toBeVisible({ timeout: 5_000 });
+    const rail = targetAgentRow.locator("..");
+    await expect(rail.locator(".delegation-toggle")).toHaveCount(0);
+    await expect(
+      rail.locator(".session-item").filter({ has: page.locator(".delegation-marker") })
+    ).toHaveCount(0);
+    const childId = await replyCard
+      .getByText(/delegation_id=/)
+      .textContent()
+      .then((t) => /delegation_id=(\w+)/.exec(t ?? "")?.[1]);
+    const child = await request.get(`${API}/sessions/${childId}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect((await child.json()).archived).toBe(true);
   });
 });

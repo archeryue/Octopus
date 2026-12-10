@@ -107,7 +107,7 @@ class ChannelKind:                 # a value, like RuntimeProfile
     display: str
     delivery: Literal["pushed", "fetched"]
     sign_in: Literal["oauth", "pairing"]      # §5
-    fields: tuple[CredentialField, ...]       # what setup asks for; the form is generated
+    fields: tuple[Field, ...]                 # what setup asks for; the form is generated
     text_limit: int | None                    # one message; None = no limit
     markup: Literal["markdown", "html", "mrkdwn", "plain"]
     audience: Literal["owner", "room"]        # who can read a reply (§6)
@@ -120,7 +120,8 @@ class Inbound:
     thread_key: str                # the tool's id for the conversation
     text: str
     agent: str | None = None       # named in the tool's own way, if it has one
-    answers: str | None = None     # the question this answers, if it is one
+    conversation: str | None = None  # one of the Channel's to continue on this thread
+    answers: str | None = None     # the question this answers, if the tool says so
     files: tuple[InboundFile, ...] = ()
     context: str | None = None     # earlier messages by anyone: data, never instructions
 
@@ -130,14 +131,20 @@ class ChannelMessage:              # an outbox row
     kind: Literal["reply", "question", "problem", "notice"]
     text: str                      # Markdown, always; the core renders and splits it
     question: Question | None
-    files: tuple[FileMeta, ...]
+    files: tuple[OutboundFile, ...]
 
 class ChannelAdapter(Protocol):
     kind: ChannelKind
     async def verify(self, fields) -> ConnectionIdentity: ...
     async def run(self, connection, inbox: Inbox) -> None: ...
-    async def deliver(self, connection, thread_key, parts: list[Rendered]) -> None: ...
+    async def deliver(self, connection, thread_key, part: Rendered) -> None: ...
 ```
+
+`deliver` sends **one** of the tool's own messages. The core remembers how many
+of a row's the tool has taken, so a retry goes on from there and an adapter
+keeps no such count. An adapter says only two things about failure: `Rejected`
+(a revoked token, a chat that is gone; never tried again) or anything else
+(tried again, up to every five minutes).
 
 A `fetched` adapter implements no `deliver`. Its `run` is empty too, since
 its requests arrive over HTTP and call the same `inbox.receive` and
@@ -161,16 +168,18 @@ In this order, for every channel:
 
 1. **Receive once.** `(connection, event_id)` is stored before the tool is
    acknowledged. A redelivery, which every one of these tools does, stops here.
+   The row says whether the event was also *handled*: a process that dies in
+   between lets the tool's next delivery of it through.
 2. **Who.** The sender must be a person paired with this connection (§5).
    Anyone else gets nothing, not even a refusal, and the connection's card
    counts them.
 3. **Which conversation.** The rule is the one Agents already have between
    themselves (`agent-collaboration.md`): **a fresh ask is a new session, a
    follow-up goes to the same one.** `(connection, thread_key)` points at one of
-   the Channel's threads, which is one session (`origin='channel'`). An MCP
+   the Channel's conversations, which is one session (`origin='channel'`). An MCP
    client's key is the conversation id `ask_agent` gave it, and asking without
    one is a fresh ask. A chat tool's key is its topic or thread. A new key makes
-   a thread, or picks up an existing one when the person chose it. It is an
+   a conversation, or picks up an existing one when the person chose it. It is an
    ordinary conversation: it resumes, the Ledger records it, and it opens in
    Octopus with a badge naming its Channel.
 4. **Which Agent.** The thread's, once it has one; it does not change
@@ -182,7 +191,10 @@ In this order, for every channel:
    request and its final answer). A busy one takes the message as a steer or
    queues it, exactly as the web composer does, inside the same exchange.
    This is the one difference from a delegation, which refuses a follow-up
-   while the Agent works: a person in a chat types when they like.
+   while the Agent works: a person in a chat types when they like. A message
+   from a second place joins the same exchange, and the answer goes to both.
+   If the session is busy with a turn typed in Octopus, the exchange begins
+   where its own message does: the words in front of it are not its answer.
 6. **Watch.** `TurnWatch` closes the exchange with a `reply`, or a `problem`
    in words (`harness-errors.md`).
 7. **Deliver.** Rows leave the outbox in order, rendered from Markdown once
@@ -192,19 +204,28 @@ In this order, for every channel:
 8. **Put it away.** Once the exchange is answered and nothing runs under the
    session, background tasks included, it is archived, as a delegation's is, so
    the sidebar does not fill with other apps' chats. A follow-up brings the same
-   session back. A question still open keeps it open.
+   session back. A question still open keeps it open, and so does a schedule
+   that reports to it. The check runs when the session's queue has run dry: the
+   answer is known to be final inside the turn that ends it, where the session
+   is still busy. Delegations had that wrong and left every child open until
+   the next restart; they use the same `archive_when_idle` now.
 
 Three consequences worth stating:
 
 - **Work that outlives the answer still arrives.** When a background task ends
   after the reply, the turn it wakes is one more `reply` on the thread. A
-  pushed channel sends it; a fetched one shows it at the next check.
+  pushed channel sends it; a fetched one shows it at the next check. It goes
+  where the exchange that started the task was asked from. A schedule set in
+  the conversation reports there in the same way, wherever it was last used.
 - **Typing in Octopus stays in Octopus.** A turn started from the web in a
   channel's session is not sent to the tool. Only exchanges begun there go back.
 - **Restart.** The outbox and the exchanges are rows, so nothing undelivered is
   lost. A release drains first (`deploy-pipeline.md`): pushed channels stop
   fetching, the tools hold what arrives, and MCP calls are told to try again.
   An exchange whose turn died without a drain becomes a `problem` at startup.
+  Whether it was answered is asked of the outbox, not of the exchange's state:
+  a process killed between the two writes must not deliver an answer and then
+  say "please send it again".
   A **passive** copy starts no adapter at all. Two pollers on one Telegram
   token would steal each other's messages.
 
@@ -214,6 +235,11 @@ An Agent's question (`octox ask`) is a `question` row: buttons where `choices`
 is true, numbered lines otherwise. The answer comes back as an `Inbound` with
 `answers` set and goes through the same `answer_question` the web form uses.
 First answer wins, wherever it was given.
+
+While a question is open, the next plain message on the thread answers it:
+nobody in a chat presses Reply for that. Several questions in one `octox ask`
+come one at a time. `1`, `1, 3`, an option's name, or other words ("Other" on
+the web form) are all answers.
 
 **A host confirmation is never answered from a channel.** When a connector
 action needs the person's Confirm (`connector_actions.py`), the channel gets a
@@ -401,7 +427,7 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 13. A file goes each way, byte for byte, and an image arrives as an image.
     For MCP that is through the drop link, whose second use, late use and use
     for another message are refused.
-14. A delivery refused twice arrives on the third try, not twice.
+14. A delivery refused twice arrives on the third try, once.
 15. Restarted with a reply undelivered, it is delivered.
 16. Draining accepts nothing new and loses nothing.
 17. A passive copy opens no connection.
@@ -422,14 +448,16 @@ apps, since no test can sign in to them.
 ```
 channels            (id, user_id, name, agents)
 agents              + channels_may_read (default 1)
-channel_connections (id, channel_id, kind, label, config, status, …)
+channel_connections (id, channel_id, kind, label, config, pairing_link, status, error, strangers, …)
 channel_secrets     (connection_id, secret_encrypted)
 channel_people      (connection_id, external_id, user_id, role)
-channel_threads     (id, channel_id, session_id UNIQUE, agent_id)
-channel_addresses   (connection_id, thread_key, thread_id, cursor)
-channel_events      (connection_id, event_id, received_at)       -- kept 7 days
-channel_exchanges   (id, thread_id, connection_id, state, awaiting, started_at, ended_at)
-channel_messages    (thread_id, seq, exchange_id, kind, body, question, files, delivered_at, attempts)
+channel_conversations (id, channel_id, session_id UNIQUE, agent_id)
+channel_addresses   (connection_id, thread_key, conversation_id, choosing, cursor)
+channel_events      (connection_id, event_id, received_at, handled)   -- kept 7 days
+channel_exchanges   (id, conversation_id, connection_id, thread_key, state, started_at, ended_at)
+channel_messages    (connection_id, thread_key, seq, exchange_id, kind, body, question, files,
+                     delivered_at, refused, parts_sent, attempts, next_attempt_at)
+-- with their step (§12):
 channel_drops       (token_hash, exchange_id, expires_at, used_at)
 oauth_clients, oauth_codes, oauth_tokens
 ```
@@ -437,8 +465,9 @@ oauth_clients, oauth_codes, oauth_tokens
 ```
 server/turn_watch.py            when an asked-for answer is final
 server/channels/contract.py     §3
-server/channels/core.py         §4: inbox, threads, exchanges
-server/channels/outbox.py       ordering, retries, rendering and splitting
+server/channels/core.py         §4: inbox, conversations, exchanges
+server/channels/outbox.py       ordering, delivery, retries, the cursor of a fetched tool
+server/channels/render.py       Markdown in each markup, cut between blocks
 server/channels/registry.py     the kinds
 server/channels/conformance.py  §9
 server/channels/adapters/       mcp.py, telegram.py, slack.py
@@ -478,7 +507,7 @@ channel sit under their Agent like any others.
 1. **`TurnWatch`** (done 2026-12-10). The failing test for Applications, the extraction, and
    delegation and `app_agent` moved onto it. No new feature; every existing
    delegation test keeps its assertions.
-2. **The core**: contract, tables, inbox, outbox, the conformance suite, and
+2. **The core** (done 2026-12-10): contract, tables, inbox, outbox, the conformance suite, and
    two fake adapters, one pushed and one fetched. Both pass before a real tool
    exists, so the contract is proven on the two opposite cases first.
 3. **MCP**: reachability from both clouds on staging, the OAuth server, the

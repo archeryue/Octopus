@@ -994,10 +994,18 @@ class DelegationManager:
         # "idle" while waiting for its own child's reply — archiving
         # on idle would break the nested chain (Vera would vanish
         # before Pete's reply could reach her).
-        try:
-            await self.session_mgr.auto_archive_scheduled_session(
-                rec.delegation_id
+
+        async def done() -> bool:
+            # Its own background task still has a turn to wake here, and a
+            # follow-up may have reopened it.
+            assert self.db is not None
+            return (
+                not await self.db.session_has_work(rec.delegation_id)
+                and rec.state != "running"
             )
+
+        try:
+            await self.session_mgr.archive_when_idle(rec.delegation_id, done)
         except Exception:
             logger.exception(
                 "Failed to auto-archive delegation child %s after "
