@@ -19,10 +19,11 @@ own implementation.**
 An Application can therefore show itself in three ways, from light to rich: a
 **card**, a **Plugin**, and its own **pages** beside the chat.
 
-A card is not a Plugin. It is how an Application speaks in the chat, it has no
-life apart from it, and it already works
-([`app-tools-and-cards.md`](app-tools-and-cards.md)). What the two share is
-underneath (§4).
+**Both stay.** App Cards are not replaced by Plugins and not turned into them:
+every card that works today goes on working, unchanged
+([`app-tools-and-cards.md`](app-tools-and-cards.md)). A card *shows* something;
+a Plugin is for *doing* something a card cannot hold. The Application chooses,
+and most will need only cards. What the two share is underneath (§4).
 
 **One standard for every Plugin: MCP Apps**
 ([`mcp-apps-host.md`](mcp-apps-host.md)), whoever wrote it. That is what
