@@ -272,7 +272,7 @@ namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
 |---|---|---|
 | `list_agents` | The Channel's Agents | read-only |
 | `list_conversations` | The Channel's conversations and their state | read-only |
-| `ask_agent(agent, message, conversation?)` | Starts or continues a thread | write, open-world |
+| `ask_agent(agent, message, conversation?, documents?, attach?)` | Starts or continues a thread, with files (below) | write, open-world |
 | `check(conversation, wait?)` | The rows after the last ones seen | read-only |
 | `answer(conversation, question, answer)` | Answers an Agent's question | write |
 | `stop(conversation)` | Interrupts it | write |
@@ -293,6 +293,41 @@ MCP has no better way yet that both clients share. Its Tasks extension would
 let Claude pick the answer up unprompted, but it needs revision 2026-07-28, is
 on only in some of Claude's chats, is not in the Python SDK, and Gemini stops
 at 2025-11-25. The outbox is already the store a task would poll (§11).
+
+**Files and images, in.** Every channel carries them: `Inbound.files` is part of
+the contract, and Telegram and Slack hand over what was attached. An MCP client
+does not, and that is the client's rule, not ours (read 2026-12-10):
+
+- **Claude** has file transfers in beta, for connectors from Anthropic's
+  directory. "Custom connectors and MCP servers you add yourself don't work
+  with file transfers", and a listing with an address per customer, which is
+  what a self-hosted Octopus would be, is excluded too.
+- **Gemini** documents no way for an attachment to reach a tool.
+- A tool's arguments are written by the model. It can write out a document's
+  text. It cannot write out a photograph.
+
+So `ask_agent` takes them in three ways, and its description tells the model
+which to use:
+
+1. **A public link** goes in the message, and the Agent opens it.
+2. **Text** goes in `documents: [{name, text}]` and is stored as a file. The
+   model copies it, so it suits a note or an article and not something that must
+   match to the byte.
+3. **Anything else**, an image, a PDF, the original: `attach: true`. The
+   answer is a one-time **drop link**, which Claude or Gemini shows. It opens a
+   small Octopus page, made for a phone first, to choose photos or files and
+   press Send. Only then does the Agent start, with the message and the files
+   together. `check` says "waiting for your files" until it does.
+
+The link needs no sign-in, because an app's built-in browser has none. It is
+random, works once, lasts fifteen minutes, can only add files to that one
+message, and shows nothing of the conversation. The limits are the composer's:
+ten files, 25 MB each, stored by `attachments.py` like any upload.
+
+**Files and images, out.** Text comes back as text. An image the Agent
+published comes back as MCP image content when it is small enough; Claude's docs
+say a tool may return one, not whether the person is shown it, so a link goes
+with it. Any other file is a link that expires.
 
 | | Claude | Gemini |
 |---|---|---|
@@ -341,7 +376,9 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 10. A host confirmation cannot be answered, only linked.
 11. A reply over the limit arrives whole and in order.
 12. Markdown (code, lists, links, tables) survives rendering as the kind's markup.
-13. A file goes each way.
+13. A file goes each way, byte for byte, and an image arrives as an image.
+    For MCP that is through the drop link, whose second use, late use and use
+    for another message are refused.
 14. A delivery refused twice arrives on the third try, not twice.
 15. Restarted with a reply undelivered, it is delivered.
 16. Draining accepts nothing new and loses nothing.
@@ -368,6 +405,7 @@ channel_addresses   (connection_id, thread_key, thread_id, cursor)
 channel_events      (connection_id, event_id, received_at)       -- kept 7 days
 channel_exchanges   (id, thread_id, connection_id, state, awaiting, started_at, ended_at)
 channel_messages    (thread_id, seq, exchange_id, kind, body, question, files, delivered_at, attempts)
+channel_drops       (token_hash, exchange_id, expires_at, used_at)
 oauth_clients, oauth_codes, oauth_tokens
 ```
 
@@ -392,6 +430,10 @@ them with `octox channels list` and change none. Conversations from a channel si
 - **Teammates.** An Agent somebody else may ask needs a runtime without the
   owner's shell, files and accounts. That is its own plan; the role column is
   what this one leaves for it.
+- **Choosing a file without leaving Claude.** The drop page could be an MCP App
+  ([`plugins.md`](plugins.md)), drawn in the chat. Whether a file input works
+  in Claude's frame, on a phone above all, is documented nowhere and has to be
+  tried. The link works everywhere, so it comes first.
 - **MCP Tasks**, until the Python SDK has them and a client we use offers them
   in ordinary chats.
 - **Notifiers as a channel.** "Tell me on Telegram when a session needs me" is
@@ -414,7 +456,8 @@ them with `octox channels list` and change none. Conversations from a channel si
    exists, so the contract is proven on the two opposite cases first.
 3. **MCP**: reachability from both clouds on staging, the OAuth server, the
    adapter, the Channels page. *Done when* a task given to an Agent from the
-   Claude app and from the Gemini app comes back there with its result.
+   Claude app and from the Gemini app comes back there with its result, and a photo
+   from a phone reaches the Agent from each.
 4. **Telegram.** *Done when* it passes the suite with no change to the core.
    If the core has to change, the contract was wrong and is fixed there.
 5. **Slack**, held to the same.
