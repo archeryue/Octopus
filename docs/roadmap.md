@@ -7,7 +7,9 @@ the plan that holds its design; this page is the list, not the design.
    Ledger and AgentBoard are built on; they are its step 2.
 2. Antigravity next. It sits behind the harness contract and depends on
    neither of the others.
-3. MCP Apps hosting last. It stands on the app tools and live cards, which
+3. Channels next: people reach their Agents from the tools they already use.
+   MCP (Claude, Gemini) is the first adapter.
+4. MCP Apps hosting last. It stands on the app tools and live cards, which
    have shipped.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
@@ -16,7 +18,9 @@ Archer's call on 2026-12-05. The plan stays as written.
 The Router architecture ([`plans/agent-router-and-channels.md`](plans/agent-router-and-channels.md):
 Router, Agent Chat, Channels, Router notes, Watchdog, Ontology) is off the list,
 by Archer's call on 2026-12-07. Its Ledger and Board survive as `octox` step 2,
-[`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md).
+[`plans/ledger-and-agentboard.md`](plans/ledger-and-agentboard.md). Channels came
+back on 2026-12-09 as item 3, without the Router: the person names the Agent, and
+no model decides where a message goes.
 
 ---
 
@@ -97,7 +101,45 @@ states about `agy` was observed on real signed-in turns (agy 1.5.26,
 **Built and live** (2026-12-09; production `5895a19`): all five steps. Signing
 in with an API key or ADC is deferred (plan §10).
 
-## 3. Octopus as an MCP Apps host
+## 3. Channels — reach an Agent from outside Octopus
+
+Added by Archer on 2026-12-09. No plan yet; writing it is the first step.
+
+A Channel lets a person talk to their Agents from a tool they already use. One
+layer holds what every Channel needs, and an adapter per tool carries messages
+in and replies out. It builds on what exists: delegation
+([`plans/agent-collaboration.md`](plans/agent-collaboration.md)) and the
+conversations an Application holds with an Agent
+([`plans/app-agent-access.md`](plans/app-agent-access.md)).
+
+- **An outside thread is an Octopus session**, so it resumes, and can be read
+  and continued in Octopus.
+- **The person names the Agent.** No Router.
+- **Two ways back.** Telegram and Slack take a reply when it is ready. An MCP
+  client cannot be woken: a call waits a short while, then returns a handle the
+  client checks (Claude ends a tool call after 240 seconds).
+- **The owner only, by default.** An Agent runs commands on its owner's
+  machine with its owner's accounts, so a Channel answers nobody else and
+  reaches only the Agents chosen for it. Teammates need a restricted mode,
+  which is a later decision; the layer keeps the sender's identity so that it
+  can be added.
+- **What arrives may be steered by others** (a page Claude read, a forwarded
+  message). Actions that need a Confirm still need it, inside Octopus.
+
+1. The plan: the layer, the MCP adapter, sign-in and the limits.
+2. The Channel layer: threads to sessions, who may use it and which Agents it
+   reaches, replies, questions, files, cancel.
+3. The MCP adapter: Octopus as a remote MCP server for Claude and Gemini, with
+   OAuth sign-in, a list of connected clients that can each be disconnected,
+   the tools to ask an Agent and follow its work, and beside them read-only
+   tools over `/api/v1` (Ledger, sessions, artifacts, an app's tools).
+   *Done when* a real task given to an Agent from the Claude app and from the
+   Gemini app comes back there with its result.
+4. Telegram: a bot, with replies pushed to the phone.
+5. Slack: tag an Agent in a thread, and it answers there.
+6. Every tier; docs.
+
+## 4. Octopus as an MCP Apps host
 
 Plan: [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §11. Last, by
 Archer's call on 2026-12-05. It builds on the app tools and live cards of
@@ -105,7 +147,7 @@ Archer's call on 2026-12-05. It builds on the app tools and live cards of
 shipped (`fa757d5`).
 
 1. Prove that a call through an Octopus proxy links to its tool-use id on
-   both CLIs.
+   every CLI.
 2. Remote MCP connectors: add by URL, MCP-spec OAuth (discovery, DCR, PKCE),
    tokens held by Octopus.
 3. The proxy: `/mcp/remote/<conn>`, app-only tools filtered, every call's

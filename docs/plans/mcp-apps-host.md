@@ -90,13 +90,13 @@ client to the remote server on the other.
   third-party credential is ever in a CLI's config, environment or process
   list. This is the same rule the runtime keeps for server variables
   (`runtime-providers.md`).
-- **Harness-neutral.** Both CLIs speak streamable-HTTP MCP, so neither
+- **Harness-neutral.** Every CLI speaks streamable-HTTP MCP, so no
   profile learns anything new. The tool-use id the CLI reports is how the
   transcript row finds its recorded result.
 - **Linking a call to its view.** The proxy sees the request but not the CLI's
   tool-use id. It records `(session, tool, arguments hash, sequence)`, and the
   transcript matches the `tool_use` event to it in order. The plan's first
-  step proves this on both CLIs before anything is built on it. If a CLI
+  step proves this on every CLI before anything is built on it. If a CLI
   passes its call id in `_meta` (Claude Code passes `progressToken`), that id
   is used instead.
 
@@ -165,7 +165,7 @@ Changes go out as `host-context-changed`.
 | `ui/message` | Posts a user message into the session, marked as from the connector, and starts a turn. The first time per connector it asks first. |
 | `ui/open-link` | Opens in a new tab after a confirmation naming the host. |
 | `ui/request-display-mode` | `inline` ↔ `fullscreen`. Needs a recent click or key press in the view. Answers with the mode actually set. |
-| `ui/update-model-context` | Keeps the latest per view, overwriting the previous one. It goes into the session's next turn as a context block naming the connector, delivered through assembly, so both harnesses get it the same way. |
+| `ui/update-model-context` | Keeps the latest per view, overwriting the previous one. It goes into the session's next turn as a context block naming the connector, delivered through assembly, so every harness gets it the same way. |
 | `ui/notifications/size-changed` | Resizes the inline frame within its cap (§7). |
 | `notifications/message` | The connector's log, on the Harness page. |
 
@@ -240,14 +240,14 @@ it is built by this plan beyond what §3–§7 need.
   - a remount replaying;
   - CSP blocking an undeclared fetch;
   - the sandbox origin unable to read Octopus's cookie.
-- **Real tier:** both CLIs call a tool through the proxy, and the record
+- **Real tier:** every CLI calls a tool through the proxy, and the record
   links to their tool-use ids.
 - **Real connector:** one public MCP Apps server, end to end. Which one is the
   user's choice (Higgsfield needs their account).
 
 ## 11. Order of work
 
-1. Prove call ↔ tool-use linking through a proxy on both CLIs (§4); write the
+1. Prove call ↔ tool-use linking through a proxy on every CLI (§4); write the
    result into this plan.
 2. Remote MCP connectors with discovery-based OAuth.
 3. The proxy.
