@@ -1,9 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { E2E_SERVER } from "../playwright.config";
+import { LampServer } from "./mcpServer";
 
 // Connectors UI against the real backend. No real third-party OAuth is needed:
-// configuring an OAuth client (or creating a custom connector) just flips a
-// connector to "available" — which is the browser-only setup flow we verify.
+// configuring an OAuth client just flips a connector to "available", which is
+// the browser-only setup flow we verify, and a custom Connector's server is one
+// of our own on this machine, with a sign-in page of its own (mcpServer.ts).
 
 const TOKEN = "changeme";
 const API = `${E2E_SERVER}/api`;
@@ -16,7 +18,7 @@ async function login(page: Page) {
 }
 
 // Keep the shared in-memory backend clean between tests (configuring a built-in
-// or adding a custom connector persists for the whole server run).
+// or adding a custom Connector persists for the whole server run).
 test.afterEach(async ({ request }) => {
   const headers = { Authorization: `Bearer ${TOKEN}` };
   for (const kind of ["github", "gmail"]) {
@@ -24,14 +26,10 @@ test.afterEach(async ({ request }) => {
       .delete(`${API}/connectors/${kind}/oauth-client`, { headers })
       .catch(() => {});
   }
-  const cat = await request.get(`${API}/connectors/catalog`, { headers });
-  if (cat.ok()) {
-    for (const c of (await cat.json()) as { kind: string; custom: boolean }[]) {
-      if (c.custom) {
-        await request
-          .delete(`${API}/connectors/custom/${c.kind}`, { headers })
-          .catch(() => {});
-      }
+  const rows = await request.get(`${API}/connectors`, { headers });
+  if (rows.ok()) {
+    for (const c of (await rows.json()) as { id: string; kind: string }[]) {
+      if (c.kind === "mcp") await request.delete(`${API}/connectors/${c.id}`, { headers });
     }
   }
 });
@@ -89,30 +87,65 @@ test.describe("Connectors", () => {
     ).toBeVisible();
   });
 
-  test("adding and removing a custom connector in-browser", async ({ page }) => {
+  test("a custom Connector: an address, its own sign-in, its tools and Agents", async ({
+    page,
+    context,
+  }) => {
+    const lamp = new LampServer();
+    await lamp.start();
+    try {
+      await page.locator(".btn-connector-add").click();
+      await page.locator(".btn-connector-add-custom").click();
+      await page.getByLabel("Address").fill(lamp.url);
+      const tab = context.waitForEvent("page");
+      await page.locator(".btn-custom-connect").click();
+
+      // The server's own page, in a tab of its own; it closes itself after.
+      const theirs = await tab;
+      await expect(theirs.getByRole("heading")).toHaveText("Lamp House");
+      await expect(theirs.locator("#who")).toHaveText("Octopus");
+      await Promise.all([theirs.waitForEvent("close"), theirs.getByRole("button", { name: "Allow" }).click()]);
+
+      // Back in Octopus: what it brings, and who has it.
+      const manage = page.locator(".manage-connector");
+      await expect(manage).toBeVisible();
+      await expect(manage.locator(".manage-tools label")).toHaveCount(2);
+      await manage.getByRole("checkbox", { name: /lamp_set/ }).uncheck();
+      await expect(manage).toContainText("1 of 2 on");
+      await manage.getByRole("checkbox", { name: /Octo/ }).check();
+      await manage.getByLabel("Name").fill("Bedroom lamp");
+      await manage.locator(".btn-manage-done").click();
+
+      const card = page.locator(".connector-item", { hasText: "Bedroom lamp" });
+      await expect(card.locator(".connector-kind")).toContainText("1 tool, 1 off");
+
+      // It is all kept, and a tool the server adds later is found by asking.
+      lamp.tools.push({ name: "lamp_blink", description: "Blink.", inputSchema: { type: "object" } });
+      await page.reload();
+      await page.locator(".btn-manage-connectors").click();
+      await card.locator(".btn-connector-manage").click();
+      await expect(manage.getByRole("checkbox", { name: /Octo/ })).toBeChecked();
+      await expect(manage.getByRole("checkbox", { name: /lamp_set/ })).not.toBeChecked();
+      await manage.locator(".btn-check-tools").click();
+      await expect(manage.getByRole("checkbox", { name: /lamp_blink/ })).toBeChecked();
+      await manage.locator(".btn-manage-done").click();
+
+      await card.hover();
+      await card.locator(".btn-connector-delete").click();
+      await expect(card).toHaveCount(0);
+      expect(lamp.revoked).toBe(1);
+    } finally {
+      await lamp.stop();
+    }
+  });
+
+  test("a custom Connector that cannot be reached says so and stays in the form", async ({ page }) => {
     await page.locator(".btn-connector-add").click();
     await page.locator(".btn-connector-add-custom").click();
-
-    await page.locator("#cc-kind").fill("linear");
-    await page.locator("#cc-name").fill("Linear");
-    await page.locator("#cc-auth").fill("https://linear.app/oauth/authorize");
-    await page.locator("#cc-token").fill("https://api.linear.app/oauth/token");
-    await page.locator("#cc-api").fill("https://api.linear.app");
-    await page.locator("#cc-cid").fill("cid");
-    await page.locator("#cc-csec").fill("csec");
-    await page.locator(".btn-connector-save-custom").click();
-
-    // Appears in the catalog as a custom (available, connectable) connector.
-    const linear = page.locator(".connector-catalog-item", { hasText: "Linear" });
-    await expect(linear).toBeVisible();
-    await expect(linear).toContainText("custom");
-    await expect(linear.locator(".btn-connector-connect")).toBeVisible();
-
-    // Remove it.
-    await linear.locator(".btn-connector-remove").click();
-    await expect(
-      page.locator(".connector-catalog-item", { hasText: "Linear" })
-    ).toHaveCount(0);
+    await page.getByLabel("Address").fill("http://127.0.0.1:9/mcp");
+    await page.locator(".btn-custom-connect").click();
+    await expect(page.locator(".custom-connector-error")).toContainText("could not be reached");
+    await expect(page.getByLabel("Address")).toHaveValue("http://127.0.0.1:9/mcp");
   });
 
   test("Agent settings shows the per-agent connectors section", async ({

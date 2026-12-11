@@ -14,6 +14,7 @@ set ties it to the browser that started it (multi-tenancy-gaps.md C3).
 
 from __future__ import annotations
 
+import html
 import logging
 import secrets
 
@@ -23,7 +24,12 @@ from fastapi.responses import HTMLResponse
 from ..auth import verify_token
 from ..connector_actions import ActionRefused, get_actions
 from ..connector_manager import ConnectorError, ConnectorManager, ConnectorUnavailable
+from ..connectors.discovery import CLIENT_DOCUMENT_PATH, client_document
 from ..connectors.oauth import ConnectorLoginError, ConnectorLoginManager
+from ..connectors.registry import get_connector
+from ..connectors.remote import KIND as REMOTE_KIND
+from ..connectors.remote import RemoteConnector
+from ..connectors.resolve import connector_of
 from ..deps import CallerScope, OperatorUser, ScopeUser, SessionMgr
 from ..models import (
     AgentConnectorsResponse,
@@ -44,13 +50,19 @@ from ..models import (
     ConnectorOAuthStartResponse,
     ConnectorOAuthStatusResponse,
     ConnectorTokenResponse,
-    CustomConnectorCreateRequest,
+    McpConnectorAddRequest,
+    McpConnectorAddResponse,
+    McpConnectorSignInRequest,
+    McpConnectorTools,
+    McpServerInfo,
+    McpToolsOffRequest,
     SetAgentConnectorsRequest,
     SetConnectorOAuthClientRequest,
     ToggleAgentConnectorRequest,
     UpdateConnectorRequest,
 )
 from ..public_url import public_origin
+from ..remote_connectors import RemoteConnectors, set_remote
 
 logger = logging.getLogger(__name__)
 
@@ -59,15 +71,28 @@ router = APIRouter(prefix="/api/connectors", tags=["connectors"])
 # routers on the same prefix; the deeper /connectors paths don't collide with
 # the agents router's /{agent_id}).
 agent_router = APIRouter(prefix="/api/agents", tags=["connectors"])
+public_router = APIRouter(tags=["connectors"])
 
 _manager: ConnectorManager | None = None
 # In-memory OAuth state — owned here, like credentials' oauth_login_manager.
 _login_mgr = ConnectorLoginManager()
+_remotes: RemoteConnectors | None = None
 
 
-def set_manager(mgr: ConnectorManager) -> None:
-    global _manager
+def set_manager(mgr: ConnectorManager) -> RemoteConnectors:
+    """Returns the custom Connectors over it: one set, for these routes and for
+    the turns that use them, closed by whoever called this."""
+    global _manager, _remotes
     _manager = mgr
+    _remotes = RemoteConnectors(mgr, _login_mgr)
+    set_remote(_remotes)
+    return _remotes
+
+
+def _remote() -> RemoteConnectors:
+    if _remotes is None:
+        raise HTTPException(status_code=503, detail="connectors not initialized")
+    return _remotes
 
 
 def _require_manager() -> ConnectorManager:
@@ -102,7 +127,32 @@ def _to_info(row: dict) -> ConnectorInstallationInfo:
     )
 
 
+async def _info_of(row: dict) -> ConnectorInstallationInfo:
+    """`_to_info`, with a custom Connector's server."""
+    info = _to_info(row)
+    if row["kind"] == REMOTE_KIND:
+        c = await connector_of(_require_manager().db, row)
+        if isinstance(c, RemoteConnector):
+            off = {t["name"] for t in c.server["tools"]} & set(c.server["off_tools"])
+            info.server = McpServerInfo(
+                url=c.url, auth=c.server["auth"], tools=len(c.tools), off=len(off)
+            )
+    return info
+
+
+def _bind_browser(response: Response, bind: str, redirect_uri: str) -> None:
+    """Bound to this browser (C3): the callback must come back with this cookie.
+    SameSite=Lax is exactly right — the provider's redirect back is a top-level
+    GET, which Lax sends, and nothing cross-site can read it."""
+    response.set_cookie(
+        _BIND_COOKIE, bind, max_age=15 * 60, httponly=True,
+        secure=redirect_uri.startswith("https://"), samesite="lax",
+        path="/api/connectors/oauth",
+    )
+
+
 def _callback_page(title: str, body: str) -> HTMLResponse:
+    title, body = html.escape(title), html.escape(body)
     return HTMLResponse(
         f"""<!doctype html><html><head><meta charset="utf-8">
 <title>{title}</title></head>
@@ -178,35 +228,123 @@ async def delete_oauth_client(kind: str, _operator: OperatorUser):
     await _require_manager().clear_client_creds(kind)
 
 
-# --- custom (user-defined) connectors -------------------------------------
+# --- custom Connectors: an MCP server, by its address (plugins.md §2) -------
 
 
-@router.post(
-    "/custom",
-    response_model=ConnectorCatalogEntry,
-    status_code=status.HTTP_201_CREATED,
-)
-async def create_custom_connector(
-    req: CustomConnectorCreateRequest, _operator: OperatorUser
+def _persons(caller) -> None:
+    if caller is not None:
+        raise HTTPException(status_code=403, detail="connecting a service is the user's to do")
+
+
+async def _connect_mcp(
+    request: Request, response: Response, user_id: str | None, **given
+) -> McpConnectorAddResponse:
+    origin = public_origin(request)
+    bind = secrets.token_urlsafe(32)
+    client_id = (given.pop("client_id") or "").strip()
+    client_secret = (given.pop("client_secret") or "").strip()
+    try:
+        added = await _remote().add(
+            origin=origin, user_id=user_id, bind_secret=bind,
+            client=(client_id, client_secret) if client_id else None, **given,
+        )
+    except ConnectorError as e:
+        raise _http_error(e)
+    if added.installation is not None:
+        return McpConnectorAddResponse(installation=await _info_of(added.installation))
+    if added.login is None:
+        return McpConnectorAddResponse(
+            needs=added.needs, redirect_uri=f"{origin}/api/connectors/oauth/callback"
+        )
+    _bind_browser(response, bind, added.login.redirect_uri)
+    return McpConnectorAddResponse(
+        login_id=added.login.login_id, authorize_url=added.login.authorize_url
+    )
+
+
+@router.post("/mcp", response_model=McpConnectorAddResponse)
+async def add_mcp_connector(
+    req: McpConnectorAddRequest,
+    request: Request,
+    response: Response,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
 ):
-    """The operator's, for the same reason as the OAuth client: a connector
-    *kind* is install-level configuration, keyed by the kind alone."""
-    mgr = _require_manager()
-    try:
-        await mgr.create_custom_connector(**req.model_dump())
-    except ConnectorError as e:
-        raise _http_error(e)
-    # Return the new catalog entry (available, since creds were just set).
-    entry = next(c for c in await mgr.catalog() if c["kind"] == req.kind.strip().lower())
-    return ConnectorCatalogEntry(**entry)
+    """Add a custom Connector by its server's address. A person's to do: an
+    agent's tool call cannot connect Octopus to anything."""
+    _persons(caller)
+    return await _connect_mcp(request, response, user_id, **req.model_dump())
 
 
-@router.delete("/custom/{kind}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_custom_connector(kind: str, _operator: OperatorUser):
+@router.post("/{installation_id}/mcp/sign-in", response_model=McpConnectorAddResponse)
+async def sign_in_mcp_connector(
+    installation_id: str,
+    req: McpConnectorSignInRequest,
+    request: Request,
+    response: Response,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Sign one in again. Its name, its Agents and what is switched off stay."""
+    _persons(caller)
+    return await _connect_mcp(
+        request, response, user_id, url="", installation_id=installation_id, **req.model_dump()
+    )
+
+
+@router.get("/{installation_id}/mcp/tools", response_model=McpConnectorTools)
+async def list_mcp_tools(
+    installation_id: str, user_id: ScopeUser = None, _: str = Depends(verify_token)
+):
     try:
-        await _require_manager().delete_custom_connector(kind)
+        return McpConnectorTools(**await _remote().tools(installation_id, user_id))
     except ConnectorError as e:
         raise _http_error(e)
+
+
+@router.put("/{installation_id}/mcp/tools", response_model=ConnectorInstallationInfo)
+async def set_mcp_tools_off(
+    installation_id: str,
+    req: McpToolsOffRequest,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Which of its tools no Agent gets. The person's: an agent may not give
+    itself a tool its person took away."""
+    _persons(caller)
+    try:
+        await _remote().set_off(installation_id, req.off, user_id)
+        return await _info_of(await _require_manager().get_installation(installation_id, user_id))
+    except ConnectorError as e:
+        raise _http_error(e)
+
+
+@router.post("/{installation_id}/mcp/check", response_model=McpConnectorTools)
+async def check_mcp_tools(
+    installation_id: str,
+    caller: CallerScope,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Ask the server for its tools now."""
+    _persons(caller)
+    try:
+        await _remote().check(installation_id, user_id)
+        return McpConnectorTools(**await _remote().tools(installation_id, user_id))
+    except ConnectorError as e:
+        raise _http_error(e)
+
+
+@public_router.get(CLIENT_DOCUMENT_PATH)
+async def client_metadata(request: Request) -> dict:
+    """Octopus's client-id metadata document (mcp-apps-host.md §3): this page's
+    own address is Octopus's client id at a service that takes one. Public, as
+    that service is who reads it, and the same for everybody."""
+    origin = public_origin(request)
+    return {"client_id": f"{origin}{CLIENT_DOCUMENT_PATH}", **client_document(origin)}
 
 
 @router.get("", response_model=list[ConnectorInstallationInfo])
@@ -214,7 +352,7 @@ async def list_installations(
     user_id: ScopeUser = None, _: str = Depends(verify_token)
 ):
     rows = await _require_manager().list_installations(user_id)
-    return [_to_info(r) for r in rows]
+    return [await _info_of(r) for r in rows]
 
 
 # --- OAuth install flow ----------------------------------------------------
@@ -233,7 +371,7 @@ async def oauth_start(
     _: str = Depends(verify_token),
 ):
     mgr = _require_manager()
-    connector = await mgr.get(req.kind)
+    connector = get_connector(req.kind)
     if connector is None:
         raise HTTPException(status_code=404, detail=f"unknown connector: {req.kind}")
     if connector.auth != "oauth":
@@ -253,9 +391,6 @@ async def oauth_start(
     redirect_uri = f"{public_origin(request)}/api/connectors/oauth/callback"
     # The account is remembered on the pending login here, where the request is
     # authenticated — the provider's redirect below carries no bearer of ours.
-    # Bound to this browser (C3): the callback must come back with this cookie.
-    # SameSite=Lax is exactly right — the provider's redirect back is a
-    # top-level GET, which Lax sends, and nothing cross-site can read it.
     bind = secrets.token_urlsafe(32)
     pl = _login_mgr.start(
         provider=connector.oauth,
@@ -265,11 +400,7 @@ async def oauth_start(
         user_id=user_id,
         bind_secret=bind,
     )
-    response.set_cookie(
-        _BIND_COOKIE, bind, max_age=15 * 60, httponly=True,
-        secure=redirect_uri.startswith("https://"), samesite="lax",
-        path="/api/connectors/oauth",
-    )
+    _bind_browser(response, bind, redirect_uri)
     return ConnectorOAuthStartResponse(login_id=pl.login_id, authorize_url=pl.authorize_url)
 
 
@@ -279,6 +410,7 @@ async def oauth_callback(
     code: str | None = Query(default=None),
     state: str = Query(default=""),
     error: str | None = Query(default=None),
+    iss: str | None = Query(default=None),
 ):
     """Third-party browser redirect lands here. No bearer — `state` and the
     bind cookie `oauth/start` set on this browser are the anchors. Returns a
@@ -295,7 +427,18 @@ async def oauth_callback(
         _login_mgr.mark_error(pl.login_id, "no authorization code")
         return _callback_page("Connection failed", "No authorization code returned.")
 
-    connector = await _require_manager().get(pl.kind)
+    if pl.remote is not None:
+        try:
+            inst = await _remote().finish(pl, code=code, iss=iss)
+        except Exception as e:
+            logger.warning("custom connector sign-in failed: %s", e)
+            why = str(e) if isinstance(e, ConnectorError) else "Could not complete sign-in."
+            _login_mgr.mark_error(pl.login_id, why)
+            return _callback_page("Connection failed", why)
+        _login_mgr.mark_success(pl.login_id, inst["id"])
+        return _callback_page("Connected", f"{inst['label']} is connected.")
+
+    connector = get_connector(pl.kind)
     if connector is None:
         _login_mgr.mark_error(pl.login_id, "connector kind disappeared")
         return _callback_page("Connection failed", "Connector no longer registered.")
@@ -383,7 +526,7 @@ async def install_fields(
         )
     except ConnectorError as e:
         raise _http_error(e)
-    return _to_info(row)
+    return await _info_of(row)
 
 
 @router.get("/{installation_id}/fields", response_model=ConnectorFieldsResponse)
@@ -402,7 +545,7 @@ async def get_fields(
         inst = await mgr.get_installation(installation_id, user_id)
         if inst is None:
             raise ConnectorError("connector installation not found")
-        connector = await mgr.get(inst["kind"])
+        connector = await connector_of(mgr.db, inst)
         if connector is None:
             raise ConnectorError(f"unknown connector kind: {inst['kind']}")
         values = await mgr.get_fields(installation_id, user_id)
@@ -426,7 +569,7 @@ async def update_fields(
         row = await _require_manager().update_fields(installation_id, req.fields, user_id)
     except ConnectorError as e:
         raise _http_error(e)
-    return _to_info(row)
+    return await _info_of(row)
 
 
 # --- host-executed actions (endlexapi-connector.md §2, §5) ------------------
@@ -467,7 +610,7 @@ async def list_actions(
     inst = await mgr.get_installation(installation_id, user_id)
     if inst is None:
         raise HTTPException(status_code=404, detail="connector installation not found")
-    connector = await mgr.get(inst["kind"])
+    connector = await connector_of(mgr.db, inst)
     return [action_spec(a) for a in (connector.actions if connector else ())]
 
 
@@ -550,7 +693,7 @@ async def update_installation(
         )
     except ConnectorError as e:
         raise _http_error(e)
-    return _to_info(row)
+    return await _info_of(row)
 
 
 @router.delete("/{installation_id}", response_model=ConnectorDisconnectResponse)
@@ -562,6 +705,7 @@ async def delete_installation(
     provider account; null means this kind has nothing to call."""
     try:
         revoked = await _require_manager().delete_installation(installation_id, user_id)
+        await _remote().connections.drop(installation_id)
     except ConnectorError as e:
         raise _http_error(e)
     return ConnectorDisconnectResponse(revoked=revoked)
@@ -579,8 +723,12 @@ async def get_token(
 ):
     # Called from inside a turn, so the bearer is the MCP scope and `user_id` is
     # the session's owner: an installation id is not enough to read somebody
-    # else's access token.
+    # else's access token. A custom Connector's is nobody's to read: only
+    # Octopus itself puts it on a request (mcp-apps-host.md §4).
     try:
+        inst = await _require_manager().get_installation(installation_id, user_id)
+        if inst is not None and inst["kind"] == REMOTE_KIND:
+            raise ConnectorError("a custom Connector's credential stays in Octopus")
         out = await _require_manager().get_access_token(
             installation_id, user_id, force_refresh=force_refresh
         )

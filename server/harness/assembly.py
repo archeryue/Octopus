@@ -87,9 +87,9 @@ def _installation_id(installation: Any) -> str | None:
 def _connector_namespace(connector: Any) -> str:
     """Which mount serves this connector — the kind says (`mcp_namespace`):
     a built-in's own module, the generic `actions` one for a kind with
-    host-executed actions, or the generic `request` one for every user-defined
-    kind (endlexapi-connector.md §4)."""
-    return getattr(connector, "mcp_namespace", None) or "custom"
+    host-executed actions (endlexapi-connector.md §4), or `remote` for a custom
+    Connector (plugins.md §2)."""
+    return connector.mcp_namespace
 
 
 def render_memory_blurb(memory_dir: str) -> str:

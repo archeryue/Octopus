@@ -225,7 +225,7 @@ spawned per session.
 | Server | Tool(s) | Purpose |
 |---|---|---|
 | `connectors/github.py`, `gmail.py` | typed API tools | Built-in connector tools (see Connectors). |
-| `connectors/custom.py` | generic `request(method, path, …)` | One tool for any user-defined OAuth2 API. |
+| `connectors/remote.py` | whatever the server lists | Every custom Connector: an MCP server added by its address. Lists and calls its tools through the host (`remote_connectors.py`), so the credential never reaches a CLI ([`plans/mcp-apps-host.md`](plans/mcp-apps-host.md) §4). |
 | `connectors/actions.py` | one tool per action of the installation's kind | Every kind with host-executed actions (EndlexAPI). Lists and runs them through the host route; for a `confirm` action, asks the user first ([`plans/endlexapi-connector.md`](plans/endlexapi-connector.md)). |
 | `connectors/_shared.py` | — | Token fetch+cache, 401→reconnect, 32 KB truncation. |
 
@@ -235,15 +235,18 @@ Connectors give an agent OAuth-authorized access to third-party APIs as MCP
 tools. Enablement is **agent-scoped**; setup is **browser-only** (paste the
 OAuth client id/secret in the UI — no env edit, no restart). The OAuth redirect
 URI is derived from the incoming request, so it's correct behind a tunnel.
-Built-ins: **GitHub**, **Gmail**. **Custom** kinds (authorize/token URLs, scopes,
-PKCE, API base) are defined entirely from the browser and backed by a generic
-OAuth provider + the generic `request` tool. See
+Built-ins: **GitHub**, **Gmail**, **EndlexAPI**. A **custom Connector** is an MCP
+server added by its address ([`plans/plugins.md`](plans/plugins.md) §2):
+`connectors/discovery.py` reads its sign-in from the server itself,
+`connectors/remote.py` holds the connections out, `connectors/egress.py` keeps
+anyone but an admin from naming an address inside, and `remote_connectors.py`
+joins them to the stored installation. See
 [`connectors-setup.md`](connectors-setup.md) and [`plans/connectors.md`](plans/connectors.md).
 
 Per-kind OAuth client creds live in `connector_oauth_clients`; installations in
 `connector_installations` (+ split-secret `connector_installation_secrets`);
-the agent↔installation join is `agent_connectors`; custom kinds in
-`custom_connectors`. The manager handles install upsert, DB→env client-config
+the agent↔installation join is `agent_connectors`; a custom Connector's server,
+its sign-in and its tools in `connector_mcp_servers`. The manager handles install upsert, DB→env client-config
 resolution, and server-side token refresh-on-near-expiry behind a per-install lock.
 
 A kind may instead take **typed credentials** (`auth = "fields"`, stored as
@@ -405,7 +408,11 @@ GET/POST/PATCH/DELETE  /api/credentials/...            # + OAuth (Claude, Antigr
 GET                /api/connectors/catalog
 PUT/DELETE         /api/connectors/{kind}/oauth-client
 POST/GET/PATCH/DELETE /api/connectors[/{id}]
-POST/DELETE        /api/connectors/custom[/{kind}]
+POST               /api/connectors/mcp                        # add one by its address
+POST               /api/connectors/{id}/mcp/sign-in
+GET/PUT            /api/connectors/{id}/mcp/tools             # PUT: which are off
+POST               /api/connectors/{id}/mcp/check             # ask the server now
+GET                /oauth/client.json                         # public: Octopus as a client
 GET/POST/PATCH/DELETE  /api/notifiers[/{id}]
 GET/PUT            /api/preferences                # the person's time zone, reported by the browser
 
@@ -512,7 +519,7 @@ migrations (never re-create or duplicate the schema in docs).
   its secret, stored split; the secret is Fernet-encrypted under the owning
   account's DEK (install-era rows under the access token); refresh/`needs_reconnect` lifecycle.
 - **`connector_installations`** + **`connector_installation_secrets`**,
-  **`agent_connectors`**, **`connector_oauth_clients`**, **`custom_connectors`** —
+  **`agent_connectors`**, **`connector_oauth_clients`**, **`connector_mcp_servers`** —
   the connector tables (see Connector system).
 - **`notifiers`** — notification destinations.
 - **`preferences`** — one row per person: the time zone their browser reports,

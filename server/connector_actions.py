@@ -36,6 +36,7 @@ from jsonschema.exceptions import best_match
 
 from .connector_manager import ConnectorError, ConnectorManager
 from .connectors.base import ActionError, ConnectorAction, ConnectorBase
+from .connectors.resolve import connector_of
 
 if TYPE_CHECKING:
     from .session_manager import SessionManager
@@ -102,7 +103,7 @@ class ConnectorActions:
         inst = await self.manager.get_installation(installation_id, user_id)
         if inst is None:
             raise ActionRefused("connector installation not found", status_code=404)
-        connector = await self.manager.get(inst["kind"])
+        connector = await connector_of(self.manager.db, inst)
         if connector is None:
             raise ActionRefused(f"unknown connector kind: {inst['kind']}", status_code=404)
         action = connector.action(name)

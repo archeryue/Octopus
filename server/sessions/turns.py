@@ -1672,12 +1672,12 @@ class TurnsMixin(SessionManagerBase):
         if self.db is None or agent is None:
             return []
         from ..connectors.base import ConnectorInstallation
-        from ..connectors.custom import resolve_connector
+        from ..connectors.resolve import connector_of
 
         rows = await self.db.get_enabled_connectors_for_agent(agent["id"])
         out: list[tuple[Any, Any]] = []
         for row in rows:
-            connector = await resolve_connector(self.db, row["kind"])
+            connector = await connector_of(self.db, row)
             if connector is not None:
                 out.append((connector, ConnectorInstallation.from_row(row)))
         return out

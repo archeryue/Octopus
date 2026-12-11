@@ -124,7 +124,7 @@ async def lifespan(app: FastAPI):
     schedules._runner = schedule_runner
     agents.set_manager(AgentManager(db))
     connector_manager = ConnectorManager(db)
-    connectors.set_manager(connector_manager)
+    remote_connectors = connectors.set_manager(connector_manager)
     # Host-executed connector actions (endlexapi-connector.md §2): the one
     # place their confirmation policy is enforced, for agents and apps alike.
     set_connector_actions(ConnectorActions(connector_manager, session_manager))
@@ -340,6 +340,7 @@ async def lifespan(app: FastAPI):
     await session_manager.stop_reaper()
     await session_manager.stop_all_held_processes()
     await backend_supervisor.shutdown()
+    await remote_connectors.close()
 
     if tunnel:
         await tunnel.stop()
@@ -513,6 +514,7 @@ app.include_router(schedules.router)
 app.include_router(credentials.router)
 app.include_router(auth_router.router)
 app.include_router(connectors.router)
+app.include_router(connectors.public_router)
 app.include_router(connectors.agent_router)
 app.include_router(channels.router)
 app.include_router(notifiers.router)

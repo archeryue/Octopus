@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 _CONNECTOR_MODULES: dict[str, str] = {
     "github": "server.mcp_servers.connectors.github",
     "gmail": "server.mcp_servers.connectors.gmail",
-    "custom": "server.mcp_servers.connectors.custom",
+    # Every custom Connector: an MCP server somebody added (plugins.md §2).
+    "remote": "server.mcp_servers.connectors.remote",
     # Every kind with host-executed actions (endlexapi-connector.md §4).
     "actions": "server.mcp_servers.connectors.actions",
 }

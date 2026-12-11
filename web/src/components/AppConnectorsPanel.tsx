@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconPlug } from "@tabler/icons-react";
+import { IconPlugConnected } from "@tabler/icons-react";
 
 import {
   fetchAppConnectors,
@@ -81,7 +81,7 @@ export function AppConnectorsPanel({ appId }: { appId: string }) {
           aria-expanded={open}
           title="Connectors this app may use"
         >
-          <IconPlug size={16} />
+          <IconPlugConnected size={16} />
           {enabled.length > 0 && (
             <span className="font-mono text-[11px]">{enabled.length}</span>
           )}

@@ -117,7 +117,7 @@ beside the other two; nothing outside `server/harness/` names it.
   the memory blurb Codex gets.
 - **Connectors** are `http` MCP servers with an `Authorization` header — the
   per-session bearer goes in the header, not the URL, since agy passes headers
-  (§1). The MCP SDK predates `server/discover` and, to it, any request before
+  (§1). (Until 2026-12-11: the SDK answers it itself since 2.x.) The MCP SDK predates `server/discover` and, to it, any request before
   `initialize` lacks a session: it answered 400 "Missing session ID".
   `server/mcp_http.py` answers a sessionless `server/discover` itself, as
   JSON-RPC says an unknown method is (`-32601`, status 200), and hands every

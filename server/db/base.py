@@ -162,10 +162,6 @@ class DatabaseBase:
         # stored token is encrypted with its owner's key.
         "user_id"
     )
-    _CUSTOM_COLS = (
-        "kind, display_name, authorize_url, token_url, scopes, pkce, "
-        "api_base, created_at, updated_at, revoke_url"
-    )
     _AGENT_COLS = (
         "id, name, description, avatar, system_prompt, model, credential_id, "
         "capabilities, tool_allow, tool_deny, is_system, archived, "

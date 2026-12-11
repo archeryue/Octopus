@@ -93,6 +93,10 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
         "`state` is the CSRF anchor and the account comes from the pending "
         "login the authenticated `oauth/start` created"
     ),
+    ("GET", "/oauth/client.json"): (
+        "Octopus's client-id metadata document: a public page a service reads "
+        "to know who is signing in, the same for everybody"
+    ),
     # The application surface authorises through `_viewer`, which returns the
     # account to scope the row lookup with — or the sentinel for an app's own
     # scoped token, which already names one application. A `ScopeUser` here

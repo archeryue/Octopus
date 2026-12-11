@@ -4,6 +4,7 @@ and identity via the profile endpoint. Client creds are passed explicitly."""
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -15,7 +16,7 @@ from server.connectors.registry import get_connector
 def _fake_client(body: dict, status: int = 200, capture: dict | None = None):
     class FakeResponse:
         status_code = status
-        content = b"x"
+        content = json.dumps(body).encode()
 
         def json(self):
             return body

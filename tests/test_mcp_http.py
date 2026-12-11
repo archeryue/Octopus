@@ -94,7 +94,7 @@ class TestMountedNamespaces:
         from server.main import _mcp_mounts
 
         assert sorted(_mcp_mounts) == sorted(
-            mcp_http.mount_path(n) for n in ("github", "gmail", "custom", "actions")
+            mcp_http.mount_path(n) for n in ("github", "gmail", "remote", "actions")
         )
         for retired in ("bg", "ask", "ask_agent", "schedule", "apps", "artifacts"):
             assert mcp_http.mount_path(retired) not in _mcp_mounts
@@ -255,10 +255,10 @@ class TestServedToolCalls:
         loop_thread = threading.get_ident()
         for name, server in mcp_http.build_servers(fresh=True).items():
             tools = server._tool_manager._tools
-            if name == "actions":
+            if name in ("actions", "remote"):
                 # Every tool is data, listed and dispatched per call by its
                 # own async `list_tools` / `call_tool` (endlexapi-connector.md
-                # §4) — nothing registered, so nothing to run on the loop.
+                # §4, mcp-apps-host.md §4) — nothing registered, so nothing to run on the loop.
                 assert not tools
                 assert type(server).call_tool is not type(server).__mro__[1].call_tool
                 continue

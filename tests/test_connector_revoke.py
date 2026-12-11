@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from server import deps
-from server.connector_manager import ConnectorManager, _serialize_token_set
+from server.connector_manager import ConnectorManager, serialize_secret
 from server.connectors.gmail import GmailOAuthProvider
 from server.connectors.oauth import ConnectorRevokeError
 from server.crypto import encrypt
@@ -27,7 +27,7 @@ async def gmail_install(monkeypatch):
     ts = OAuthTokenSet(access_token="at", refresh_token="rt-1", expires_at_epoch=time.time() + 3600)
     await db.save_connector_installation(
         installation_id="i1", kind="gmail", label="g", auth_type="oauth",
-        secret_encrypted=encrypt(_serialize_token_set(ts), await deps.data_key_for(None)),
+        secret_encrypted=encrypt(serialize_secret(ts), await deps.data_key_for(None)),
         created_at="t", user_id=None,
     )
     mgr = ConnectorManager(db)

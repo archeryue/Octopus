@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 
 from ..api_v1.caller import Caller, channel_caller
-from ..connectors.custom import resolve_connector
+from ..connectors.resolve import connector_of
 from ..scoping import UNSCOPED
 from ..users import token_digest
 from . import registry
@@ -96,13 +96,12 @@ class ChannelDesk:
         """The services, never the accounts on them: which address or login it
         is belongs in Octopus. One that has to be reconnected does nothing."""
         db = self._manager._db
-        kinds = dict.fromkeys(
-            c["kind"]
+        found = [
+            await connector_of(db, c)
             for c in await db.get_enabled_connectors_for_agent(agent_id)
             if not c["needs_reconnect"]
-        )
-        found = [await resolve_connector(db, kind) for kind in kinds]
-        return tuple(c.display_name for c in found if c is not None)
+        ]
+        return tuple(dict.fromkeys(c.display_name for c in found if c is not None))
 
     async def conversations(self) -> list[ConversationCard]:
         row = await self._row()

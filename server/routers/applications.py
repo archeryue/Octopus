@@ -324,14 +324,14 @@ async def set_application_connectors(
         row = await _get_manager().get_application(app_id, user_id)
     except ApplicationError as e:
         raise _http_error(e)
-    from ..connectors.custom import resolve_connector
+    from ..connectors.resolve import connector_of
 
     ids = sorted(set(req.installation_ids))
     for iid in ids:
         inst = await db.get_connector_installation(iid, row.get("user_id"))
         if inst is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"connector installation not found: {iid}")
-        connector = await resolve_connector(db, inst["kind"])
+        connector = await connector_of(db, inst)
         if connector is None or not connector.actions:
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
@@ -788,12 +788,12 @@ async def _connector_caller(request: Request, app_id: str) -> tuple[str, dict]:
 async def list_app_connectors(request: Request, app_id: str):
     """The installations this app may use, with what each can run."""
     _caller, row = await _connector_caller(request, app_id)
-    from ..connectors.custom import resolve_connector
+    from ..connectors.resolve import connector_of
 
     db = deps.get_session_manager().db
     out: list[AppConnectorInfo] = []
     for inst in await db.get_enabled_connectors_for_app(row["id"]):
-        connector = await resolve_connector(db, inst["kind"])
+        connector = await connector_of(db, inst)
         if connector is None:
             continue
         out.append(

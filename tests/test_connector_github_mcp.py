@@ -52,7 +52,7 @@ def test_context_fetches_the_token_on_every_call(monkeypatch):
     monkeypatch.setattr(_shared.httpx, "get", fake_get)
     ctx = _shared.ConnectorContext()
     assert ctx.access_token() == "AT"
-    assert ctx.grant() == _shared.Grant("AT", "https://api.x.test")
+    assert ctx.grant() == _shared.Grant("AT")
     assert calls["n"] == 2
     assert vars(ctx) == {}
 

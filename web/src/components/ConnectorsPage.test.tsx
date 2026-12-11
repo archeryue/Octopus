@@ -19,7 +19,6 @@ const endlexapi: ConnectorCatalogEntry = {
   allows_multiple: true,
   available: true,
   scopes: [],
-  custom: false,
   setup_url: null,
   setup_steps: ["Create a service token."],
   auth: "fields",

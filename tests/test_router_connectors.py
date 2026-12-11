@@ -167,49 +167,6 @@ async def test_oauth_client_set_get_delete(client):
     ).status_code == 404
 
 
-# --- custom connectors -----------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_create_and_delete_custom_connector(client):
-    r = await client.post(
-        "/api/connectors/custom",
-        json={
-            "kind": "linear",
-            "display_name": "Linear",
-            "authorize_url": "https://l/auth",
-            "token_url": "https://l/tok",
-            "scopes": ["read"],
-            "pkce": True,
-            "api_base": "https://api.linear.app",
-            "client_id": "cid",
-            "client_secret": "csec",
-        },
-        headers=HEADERS,
-    )
-    assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["kind"] == "linear" and body["custom"] is True
-    assert body["available"] is True  # creds set during create
-
-    cat = {
-        c["kind"]: c
-        for c in (await client.get("/api/connectors/catalog", headers=HEADERS)).json()
-    }
-    assert cat["linear"]["custom"] is True
-
-    assert (
-        await client.delete("/api/connectors/custom/linear", headers=HEADERS)
-    ).status_code == 204
-    cat = {
-        c["kind"]: c
-        for c in (await client.get("/api/connectors/catalog", headers=HEADERS)).json()
-    }
-    assert "linear" not in cat
-    assert (
-        await client.delete("/api/connectors/custom/ghost", headers=HEADERS)
-    ).status_code == 404
-
 
 # --- OAuth install flow ----------------------------------------------------
 

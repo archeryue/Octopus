@@ -1897,7 +1897,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/connectors/custom": {
+    "/api/connectors/mcp": {
         parameters: {
             query?: never;
             header?: never;
@@ -1907,18 +1907,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create Custom Connector
-         * @description The operator's, for the same reason as the OAuth client: a connector
-         *     *kind* is install-level configuration, keyed by the kind alone.
+         * Add Mcp Connector
+         * @description Add a custom Connector by its server's address. A person's to do: an
+         *     agent's tool call cannot connect Octopus to anything.
          */
-        post: operations["create_custom_connector_api_connectors_custom_post"];
+        post: operations["add_mcp_connector_api_connectors_mcp_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/connectors/custom/{kind}": {
+    "/api/connectors/{installation_id}/mcp/sign-in": {
         parameters: {
             query?: never;
             header?: never;
@@ -1927,9 +1927,54 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Sign In Mcp Connector
+         * @description Sign one in again. Its name, its Agents and what is switched off stay.
+         */
+        post: operations["sign_in_mcp_connector_api_connectors__installation_id__mcp_sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/mcp/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Mcp Tools */
+        get: operations["list_mcp_tools_api_connectors__installation_id__mcp_tools_get"];
+        /**
+         * Set Mcp Tools Off
+         * @description Which of its tools no Agent gets. The person's: an agent may not give
+         *     itself a tool its person took away.
+         */
+        put: operations["set_mcp_tools_off_api_connectors__installation_id__mcp_tools_put"];
         post?: never;
-        /** Delete Custom Connector */
-        delete: operations["delete_custom_connector_api_connectors_custom__kind__delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{installation_id}/mcp/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Mcp Tools
+         * @description Ask the server for its tools now.
+         */
+        post: operations["check_mcp_tools_api_connectors__installation_id__mcp_check_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2187,6 +2232,28 @@ export interface paths {
         put?: never;
         /** Mark Needs Reconnect */
         post: operations["mark_needs_reconnect_api_connectors__installation_id__mark_needs_reconnect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/client.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Client Metadata
+         * @description Octopus's client-id metadata document (mcp-apps-host.md §3): this page's
+         *     own address is Octopus's client id at a service that takes one. Public, as
+         *     that service is who reads it, and the same for everybody.
+         */
+        get: operations["client_metadata_oauth_client_json_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4641,11 +4708,6 @@ export interface components {
              * @default []
              */
             scopes: string[];
-            /**
-             * Custom
-             * @default false
-             */
-            custom: boolean;
             /** Setup Url */
             setup_url?: string | null;
             /**
@@ -4781,6 +4843,7 @@ export interface components {
             last_refresh_error_code?: string | null;
             /** Created At */
             created_at: string;
+            server?: components["schemas"]["McpServerInfo"] | null;
         };
         /** ConnectorOAuthCancelRequest */
         ConnectorOAuthCancelRequest: {
@@ -4829,16 +4892,13 @@ export interface components {
         /**
          * ConnectorTokenResponse
          * @description Internal — returned only to a connector MCP tool call, for its own
-         *     installation. `api_base` is the custom kind's API (non-secret); None for
-         *     the built-in kinds.
+         *     installation.
          */
         ConnectorTokenResponse: {
             /** Access Token */
             access_token: string;
             /** Expires At Epoch */
             expires_at_epoch: number;
-            /** Api Base */
-            api_base?: string | null;
         };
         /** CreateCredentialRequest */
         CreateCredentialRequest: {
@@ -4924,39 +4984,6 @@ export interface components {
          * @enum {string}
          */
         CredentialStatus: "active" | "needs_reconnect";
-        /**
-         * CustomConnectorCreateRequest
-         * @description Define a brand-new connector kind from the browser (connectors.md
-         *     custom-connectors). Client creds are stored alongside built-in config.
-         */
-        CustomConnectorCreateRequest: {
-            /** Kind */
-            kind: string;
-            /** Display Name */
-            display_name: string;
-            /** Authorize Url */
-            authorize_url: string;
-            /** Token Url */
-            token_url: string;
-            /**
-             * Scopes
-             * @default []
-             */
-            scopes: string[];
-            /**
-             * Pkce
-             * @default false
-             */
-            pkce: boolean;
-            /** Api Base */
-            api_base: string;
-            /** Revoke Url */
-            revoke_url?: string | null;
-            /** Client Id */
-            client_id: string;
-            /** Client Secret */
-            client_secret: string;
-        };
         /** Delegation */
         Delegation: {
             /** Delegation Id */
@@ -5455,6 +5482,99 @@ export interface components {
              * @default false
              */
             is_admin: boolean;
+        };
+        /**
+         * McpConnectorAddRequest
+         * @description Add a custom Connector: an MCP server, by its address (plugins.md §2).
+         */
+        McpConnectorAddRequest: {
+            /** Url */
+            url: string;
+            /** Label */
+            label?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Client Secret */
+            client_secret?: string | null;
+        };
+        /**
+         * McpConnectorAddResponse
+         * @description What came of giving an address. One of: it is connected; its person has
+         *     to sign in at `authorize_url`; or it `needs` something typed first, and for
+         *     a client made by hand, at `redirect_uri`.
+         */
+        McpConnectorAddResponse: {
+            installation?: components["schemas"]["ConnectorInstallationInfo"] | null;
+            /** Login Id */
+            login_id?: string | null;
+            /** Authorize Url */
+            authorize_url?: string | null;
+            /** Needs */
+            needs?: ("client" | "key") | null;
+            /** Redirect Uri */
+            redirect_uri?: string | null;
+        };
+        /**
+         * McpConnectorSignInRequest
+         * @description Sign an existing one in again.
+         */
+        McpConnectorSignInRequest: {
+            /** Key */
+            key?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Client Secret */
+            client_secret?: string | null;
+        };
+        /** McpConnectorTools */
+        McpConnectorTools: {
+            /** Url */
+            url: string;
+            /** Tools */
+            tools: components["schemas"]["McpToolInfo"][];
+        };
+        /** McpServerInfo */
+        McpServerInfo: {
+            /** Url */
+            url: string;
+            /**
+             * Auth
+             * @enum {string}
+             */
+            auth: "oauth" | "key" | "none";
+            /** Tools */
+            tools: number;
+            /** Off */
+            off: number;
+        };
+        /** McpToolInfo */
+        McpToolInfo: {
+            /** Name */
+            name: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Reads
+             * @default false
+             */
+            reads: boolean;
+            /**
+             * On
+             * @default true
+             */
+            on: boolean;
+        };
+        /** McpToolsOffRequest */
+        McpToolsOffRequest: {
+            /** Off */
+            off: string[];
         };
         /** MessageContent */
         MessageContent: {
@@ -10264,7 +10384,7 @@ export interface operations {
             };
         };
     };
-    create_custom_connector_api_connectors_custom_post: {
+    add_mcp_connector_api_connectors_mcp_post: {
         parameters: {
             query?: {
                 token?: string | null;
@@ -10275,17 +10395,17 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CustomConnectorCreateRequest"];
+                "application/json": components["schemas"]["McpConnectorAddRequest"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectorCatalogEntry"];
+                    "application/json": components["schemas"]["McpConnectorAddResponse"];
                 };
             };
             /** @description Validation Error */
@@ -10299,25 +10419,134 @@ export interface operations {
             };
         };
     };
-    delete_custom_connector_api_connectors_custom__kind__delete: {
+    sign_in_mcp_connector_api_connectors__installation_id__mcp_sign_in_post: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
             path: {
-                kind: string;
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpConnectorSignInRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectorAddResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_tools_api_connectors__installation_id__mcp_tools_get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["McpConnectorTools"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_mcp_tools_off_api_connectors__installation_id__mcp_tools_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpToolsOffRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorInstallationInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_mcp_tools_api_connectors__installation_id__mcp_check_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectorTools"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -10402,6 +10631,7 @@ export interface operations {
                 code?: string | null;
                 state?: string;
                 error?: string | null;
+                iss?: string | null;
             };
             header?: never;
             path?: never;
@@ -10841,6 +11071,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    client_metadata_oauth_client_json_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

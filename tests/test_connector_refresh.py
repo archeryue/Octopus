@@ -17,7 +17,7 @@ from server.connector_manager import (
     ConnectorError,
     ConnectorManager,
     ConnectorUnavailable,
-    _serialize_token_set,
+    serialize_secret,
 )
 from server.connectors import oauth
 from server.connectors.oauth import ConnectorRefreshError, post_refresh
@@ -80,7 +80,7 @@ async def installed(monkeypatch):
     ts = OAuthTokenSet(access_token="old", refresh_token="rt", expires_at_epoch=time.time() - 10)
     await db.save_connector_installation(
         installation_id="i1", kind="gmail", label="g", auth_type="oauth",
-        secret_encrypted=encrypt(_serialize_token_set(ts), await deps.data_key_for(None)),
+        secret_encrypted=encrypt(serialize_secret(ts), await deps.data_key_for(None)),
         created_at="t", user_id=None,
     )
     mgr = ConnectorManager(db)
@@ -197,10 +197,11 @@ def test_post_refresh_is_what_every_provider_uses():
     """No provider keeps its own copy of the old 'any failure is revocation'."""
     import inspect
 
-    from server.connectors import custom
+    from server.connectors import discovery
     from server.connectors import gmail as gmail_conn
 
-    for mod in (gmail_conn, custom):
-        assert "post_refresh" in inspect.getsource(mod)
+    assert "refresh_body" in inspect.getsource(oauth.post_refresh)
+    for mod, shared in ((gmail_conn, "post_refresh"), (discovery, "refresh_body")):
+        assert shared in inspect.getsource(mod)
         assert "err.code = " not in inspect.getsource(mod)
     assert oauth.REVOKED_CODES == {"invalid_grant", "invalid_client", "unauthorized_client"}

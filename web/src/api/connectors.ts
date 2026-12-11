@@ -10,7 +10,10 @@ import type {
   ConnectorOAuthClientInfo,
   ConnectorOAuthStartResponse,
   ConnectorOAuthStatusResponse,
-  CustomConnectorCreateRequest,
+  McpConnectorAddRequest,
+  McpConnectorAddResponse,
+  McpConnectorSignInRequest,
+  McpConnectorTools,
   UpdateConnectorRequest,
 } from ".";
 
@@ -201,12 +204,36 @@ export async function setOAuthClient(
   );
 }
 
-export async function createCustomConnector(
+/** Wait for the person to come back from a sign-in they were sent to. Resolves
+ * to the installation, or to null when `live` says nobody is waiting any more;
+ * rejects, in words for them, when it failed or took too long. */
+export async function awaitConnectorOAuth(
   token: string,
-  body: CustomConnectorCreateRequest
-): Promise<ConnectorCatalogEntry> {
+  loginId: string,
+  live: () => boolean
+): Promise<string | null> {
+  const deadline = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    if (!live()) return null;
+    const st = await pollConnectorOAuth(token, loginId).catch(() => null);
+    if (!live()) return null;
+    if (st?.status === "success") return st.installation_id ?? null;
+    if (st?.status === "error" || st?.status === "cancelled") {
+      throw new Error(st.message || "Sign-in failed.");
+    }
+  }
+  throw new Error("Timed out waiting for sign-in.");
+}
+
+/** Add a custom Connector: an MCP server, by its address. The answer says what
+ * happens next — connected, a sign-in to go to, or what it needs first. */
+export async function addMcpConnector(
+  token: string,
+  body: McpConnectorAddRequest
+): Promise<McpConnectorAddResponse> {
   return json(
-    await fetch(`${API}/api/connectors/custom`, {
+    await fetch(`${API}/api/connectors/mcp`, {
       method: "POST",
       headers: authHeaders(token),
       body: JSON.stringify(body),
@@ -214,15 +241,49 @@ export async function createCustomConnector(
   );
 }
 
-export async function deleteCustomConnector(
+/** Sign an existing custom Connector in again. */
+export async function signInMcpConnector(
   token: string,
-  kind: string
-): Promise<void> {
-  const res = await fetch(`${API}/api/connectors/custom/${kind}`, {
-    method: "DELETE",
-    headers: authHeaders(token),
-  });
-  if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+  id: string,
+  body: McpConnectorSignInRequest
+): Promise<McpConnectorAddResponse> {
+  return json(
+    await fetch(`${API}/api/connectors/${id}/mcp/sign-in`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(body),
+    })
+  );
+}
+
+export async function fetchMcpTools(token: string, id: string): Promise<McpConnectorTools> {
+  return json(
+    await fetch(`${API}/api/connectors/${id}/mcp/tools`, { headers: authHeaders(token) })
+  );
+}
+
+/** Ask the server for its tools now. */
+export async function checkMcpTools(token: string, id: string): Promise<McpConnectorTools> {
+  return json(
+    await fetch(`${API}/api/connectors/${id}/mcp/check`, {
+      method: "POST",
+      headers: authHeaders(token),
+    })
+  );
+}
+
+export async function setMcpToolsOff(
+  token: string,
+  id: string,
+  off: string[]
+): Promise<ConnectorInstallationInfo> {
+  return json(
+    await fetch(`${API}/api/connectors/${id}/mcp/tools`, {
+      method: "PUT",
+      headers: authHeaders(token),
+      body: JSON.stringify({ off }),
+    })
+  );
 }
 
 export async function fetchAgentConnectors(

@@ -92,7 +92,7 @@ export function SidebarManage() {
           }
         />
         <ManageRow
-          icon={<IconBolt size={14} />}
+          icon={<IconPlugConnected size={14} />}
           label="Connectors"
           className="btn-manage-connectors"
           active={mainView === "connectors"}
@@ -113,7 +113,7 @@ export function SidebarManage() {
           }
         />
         <ManageRow
-          icon={<IconPlugConnected size={14} />}
+          icon={<IconBolt size={14} />}
           label="Channels"
           className="btn-manage-channels"
           active={mainView === "channels"}

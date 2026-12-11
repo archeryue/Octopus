@@ -1,22 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowLeft, IconBolt, IconKey, IconPlus, IconX } from "@tabler/icons-react";
+import { IconAdjustments, IconArrowLeft, IconKey, IconPlugConnected, IconPlus, IconX } from "@tabler/icons-react";
 import {
+  awaitConnectorOAuth,
   cancelConnectorOAuth,
-  createCustomConnector,
-  deleteCustomConnector,
   deleteInstallation,
   fetchCatalog,
   fetchConnectorFields,
   fetchInstallations,
   getOAuthClient,
   installFieldsConnector,
-  pollConnectorOAuth,
   setOAuthClient,
   startConnectorOAuth,
   updateConnectorFields,
 } from "../api/connectors";
 import type { ConnectorInstallationInfo } from "../api";
 import { useSessionStore } from "../stores/sessionStore";
+import { AddCustomConnector, ManageConnector, RedirectAddress } from "./CustomConnector";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
 import {
@@ -35,7 +34,7 @@ type Flow =
   | { kind: "waiting"; loginId: string }
   | { kind: "error"; message: string };
 
-type View = "catalog" | "setup" | "custom" | "fields";
+type View = "catalog" | "setup" | "custom" | "manage" | "fields";
 
 const REDIRECT_PATH = "/api/connectors/oauth/callback";
 
@@ -44,8 +43,8 @@ const REDIRECT_PATH = "/api/connectors/oauth/callback";
  * One card per installed connector — kind, account, health dot and its scope
  * tags — with a dashed "add" card closing the grid. Everything stays
  * browser-only: install (OAuth popup), configure a built-in connector's OAuth
- * client, and define a brand-new custom connector, all through the dialog
- * kept below. The page is the design; the flows are the ones that already
+ * client, and add a custom Connector by its server's address
+ * (CustomConnector.tsx), all through the dialog kept below. The page is the design; the flows are the ones that already
  * work. */
 export function ConnectorsPage({
   onToggleSidebar,
@@ -83,20 +82,9 @@ export function ConnectorsPage({
   const [fieldsLabel, setFieldsLabel] = useState("");
   const fieldsEntry = catalog.find((c) => c.kind === fieldsKind);
 
-  // Add-custom-connector form.
-  const blankCustom = {
-    kind: "",
-    display_name: "",
-    authorize_url: "",
-    token_url: "",
-    scopes: "",
-    pkce: false,
-    api_base: "",
-    revoke_url: "",
-    client_id: "",
-    client_secret: "",
-  };
-  const [custom, setCustom] = useState({ ...blankCustom });
+  // The custom Connector the dialog is about: one being signed in again, or
+  // one whose tools and Agents are shown.
+  const [customFor, setCustomFor] = useState<ConnectorInstallationInfo | null>(null);
 
   // The redirect URI to register with a provider — what the browser is hitting.
   const browserRedirect = `${window.location.origin}${REDIRECT_PATH}`;
@@ -121,7 +109,7 @@ export function ConnectorsPage({
     setFormError(null);
     setClientId("");
     setClientSecret("");
-    setCustom({ ...blankCustom });
+    setCustomFor(null);
     setFieldsFor(null);
     setFieldValues({});
     setFieldsLabel("");
@@ -193,33 +181,12 @@ export function ConnectorsPage({
       window.open(authorize_url, "_blank", "noopener,noreferrer");
       setFlow({ kind: "waiting", loginId: login_id });
       polling.current = true;
-      const deadline = Date.now() + 5 * 60 * 1000;
-      while (polling.current && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 1500));
-        if (!polling.current) return;
-        let st;
-        try {
-          st = await pollConnectorOAuth(token, login_id);
-        } catch {
-          continue;
-        }
-        if (st.status === "success") {
-          setInstallations(await fetchInstallations(token));
-          polling.current = false;
-          setFlow({ kind: "idle" });
-          setOpen(false);
-          return;
-        }
-        if (st.status === "error" || st.status === "cancelled") {
-          polling.current = false;
-          setFlow({ kind: "error", message: st.message || "Sign-in failed." });
-          return;
-        }
-      }
-      if (polling.current) {
-        polling.current = false;
-        setFlow({ kind: "error", message: "Timed out waiting for sign-in." });
-      }
+      const done = await awaitConnectorOAuth(token, login_id, () => polling.current);
+      if (done === null) return;
+      polling.current = false;
+      setInstallations(await fetchInstallations(token));
+      setFlow({ kind: "idle" });
+      setOpen(false);
     } catch (e) {
       setFlow({ kind: "error", message: (e as Error).message });
     }
@@ -257,42 +224,6 @@ export function ConnectorsPage({
     }
   };
 
-  // --- add a custom connector ---------------------------------------------
-
-  const saveCustom = async () => {
-    setBusy(true);
-    setFormError(null);
-    try {
-      await createCustomConnector(token, {
-        kind: custom.kind.trim(),
-        display_name: custom.display_name.trim() || custom.kind.trim(),
-        authorize_url: custom.authorize_url.trim(),
-        token_url: custom.token_url.trim(),
-        scopes: custom.scopes.split(/[\s,]+/).filter(Boolean),
-        pkce: custom.pkce,
-        api_base: custom.api_base.trim(),
-        revoke_url: custom.revoke_url.trim() || null,
-        client_id: custom.client_id.trim(),
-        client_secret: custom.client_secret.trim(),
-      });
-      await refreshCatalog();
-      resetDialog();
-    } catch (e) {
-      setFormError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const removeCustom = async (kind: string) => {
-    try {
-      await deleteCustomConnector(token, kind);
-      await refreshCatalog();
-    } catch {
-      // ignore; a refetch reconciles
-    }
-  };
-
   const handleOpenChange = (v: boolean) => {
     if (!v && flow.kind === "waiting") cancelConnectorOAuth(token, flow.loginId);
     if (!v) resetDialog();
@@ -316,28 +247,22 @@ export function ConnectorsPage({
     }
   };
 
-  const cu = (k: keyof typeof custom, v: string | boolean) =>
-    setCustom((c) => ({ ...c, [k]: v }));
+  // --- custom Connectors ----------------------------------------------------
 
-  const redirectBox = (uri: string) => (
-    <div className="space-y-1">
-      <Label>Redirect URI (register this with the provider)</Label>
-      <div className="flex items-center gap-2">
-        <code className="flex-1 break-all rounded-md border-[0.7px] border-border bg-muted/40 px-2 py-1.5 text-xs font-mono text-foreground">
-          {uri}
-        </code>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className="btn-copy-redirect shrink-0"
-          onClick={() => navigator.clipboard?.writeText(uri).catch(() => {})}
-        >
-          Copy
-        </Button>
-      </div>
-    </div>
-  );
+  const openCustom = (view: "custom" | "manage", inst: ConnectorInstallationInfo) => {
+    resetDialog();
+    setCustomFor(inst);
+    setView(view);
+    setOpen(true);
+  };
+
+  const connected = async (id: string) => {
+    const now = await fetchInstallations(token);
+    setInstallations(now);
+    const inst = now.find((i) => i.id === id);
+    if (inst) openCustom("manage", inst);
+    else setOpen(false);
+  };
 
   const errorCount = installations.filter((i) => i.needs_reconnect).length;
 
@@ -385,7 +310,7 @@ export function ConnectorsPage({
             >
               <div className="flex items-center gap-2.5">
                 <span className="tile tile-lg tile-blue font-mono text-[10px] uppercase">
-                  {inst.kind.slice(0, 2)}
+                  {(inst.server ? inst.label : inst.kind).slice(0, 2)}
                 </span>
                 <span className="connector-label truncate text-[15px] font-semibold text-gray-950">
                   {inst.label}
@@ -399,8 +324,17 @@ export function ConnectorsPage({
               </div>
 
               <div className="connector-kind mt-3 font-mono text-[11.5px] text-gray-700">
-                <span className="text-primary-300">{inst.kind}</span>
-                {inst.external_account_id && ` · ${inst.external_account_id}`}
+                {inst.server ? (
+                  <>
+                    <span className="text-primary-300">{hostOf(inst.server.url)}</span>
+                    {` · ${toolCount(inst.server.tools, inst.server.off)}`}
+                  </>
+                ) : (
+                  <>
+                    <span className="text-primary-300">{inst.kind}</span>
+                    {inst.external_account_id && ` · ${inst.external_account_id}`}
+                  </>
+                )}
               </div>
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -414,6 +348,10 @@ export function ConnectorsPage({
                       onClick={() => {
                         if (inst.auth_type === "api_key") {
                           openReplace(inst);
+                          return;
+                        }
+                        if (inst.server) {
+                          openCustom("custom", inst);
                           return;
                         }
                         resetDialog();
@@ -430,6 +368,16 @@ export function ConnectorsPage({
                     connected
                   </span>
                 )}
+                {inst.server && (
+                  <button
+                    className="btn-connector-manage ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-950"
+                    onClick={() => openCustom("manage", inst)}
+                    title="Tools and Agents"
+                    aria-label={`The tools and Agents of ${inst.label}`}
+                  >
+                    <IconAdjustments size={15} />
+                  </button>
+                )}
                 {inst.auth_type === "api_key" && (
                   <button
                     className="btn-connector-credentials ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus:opacity-100"
@@ -441,7 +389,7 @@ export function ConnectorsPage({
                   </button>
                 )}
                 <button
-                  className={`btn-connector-delete ${inst.auth_type === "api_key" ? "" : "ml-auto "} inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100`}
+                  className={`btn-connector-delete ${inst.auth_type === "api_key" || inst.server ? "" : "ml-auto "} inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100`}
                   onClick={() => disconnect(inst.id)}
                   title="Disconnect"
                   aria-label={`Disconnect ${inst.label}`}
@@ -463,13 +411,13 @@ export function ConnectorsPage({
             <span className="inline-flex size-8 items-center justify-center rounded-lg bg-gray-100">
               <IconPlus size={16} />
             </span>
-            <span className="text-[13px]">Connect an external API</span>
+            <span className="text-[13px]">Connect a service</span>
           </button>
         </div>
 
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-primary-100 bg-primary-50/60 px-5 py-4">
           <span className="tile tile-lg bg-primary text-white">
-            <IconBolt size={15} />
+            <IconPlugConnected size={15} />
           </span>
           <p className="text-[13px] leading-relaxed text-gray-900">
             Credentials are held centrally and encrypted at rest (Fernet); an
@@ -512,11 +460,6 @@ export function ConnectorsPage({
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium text-foreground">
                         {c.display_name}
-                        {c.custom && (
-                          <span className="ml-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-                            custom
-                          </span>
-                        )}
                       </div>
                       {!c.available && (
                         <div className="text-xs text-muted-foreground">
@@ -524,15 +467,6 @@ export function ConnectorsPage({
                         </div>
                       )}
                     </div>
-                    {c.custom && (
-                      <button
-                        className="btn-connector-remove text-muted-foreground hover:text-destructive"
-                        title="Remove connector"
-                        onClick={() => removeCustom(c.kind)}
-                      >
-                        <IconX size={15} />
-                      </button>
-                    )}
                     {c.available ? (
                       <Button
                         size="sm"
@@ -558,18 +492,22 @@ export function ConnectorsPage({
                 ))}
               </div>
 
-              <Button
-                variant="ghost"
-                size="sm"
-                className="btn-connector-add-custom self-start"
+              <button
+                type="button"
+                className="btn-connector-add-custom flex items-center gap-3 rounded-lg border-[0.7px] border-dashed border-gray-400 px-3 py-2.5 text-left transition-colors hover:border-primary-200 hover:text-primary"
                 onClick={() => {
-                  setCustom({ ...blankCustom });
                   setFormError(null);
                   setView("custom");
                 }}
               >
-                <IconPlus size={14} /> Add custom connector
-              </Button>
+                <IconPlus size={16} className="shrink-0 text-gray-700" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">Add custom Connector</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Any MCP server, by its address
+                  </span>
+                </span>
+              </button>
             </>
           )}
 
@@ -600,7 +538,7 @@ export function ConnectorsPage({
                     Open {setupEntry.display_name} developer settings ↗
                   </a>
                 )}
-                {redirectBox(setupRedirect)}
+                <RedirectAddress uri={setupRedirect} />
                 <div className="space-y-1.5">
                   <Label htmlFor="setup-client-id">Client ID</Label>
                   <Input
@@ -715,138 +653,31 @@ export function ConnectorsPage({
           )}
 
           {view === "custom" && (
-            <>
-              <DialogHeader>
-                <DialogTitle>Add custom connector</DialogTitle>
-                <DialogDescription>
-                  Define any OAuth2 API. The agent gets one authenticated
-                  request tool scoped to the API base.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-3">
-                {redirectBox(browserRedirect)}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cc-kind">Slug</Label>
-                    <Input
-                      id="cc-kind"
-                      placeholder="linear"
-                      value={custom.kind}
-                      onChange={(e) => cu("kind", e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cc-name">Display name</Label>
-                    <Input
-                      id="cc-name"
-                      placeholder="Linear"
-                      value={custom.display_name}
-                      onChange={(e) => cu("display_name", e.target.value)}
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cc-auth">Authorize URL</Label>
-                  <Input
-                    id="cc-auth"
-                    placeholder="https://provider/oauth/authorize"
-                    value={custom.authorize_url}
-                    onChange={(e) => cu("authorize_url", e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cc-token">Token URL</Label>
-                  <Input
-                    id="cc-token"
-                    placeholder="https://provider/oauth/token"
-                    value={custom.token_url}
-                    onChange={(e) => cu("token_url", e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cc-api">API base URL</Label>
-                  <Input
-                    id="cc-api"
-                    placeholder="https://api.provider.com"
-                    value={custom.api_base}
-                    onChange={(e) => cu("api_base", e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cc-revoke">Revoke URL (optional)</Label>
-                  <Input
-                    id="cc-revoke"
-                    placeholder="https://provider.com/oauth/revoke"
-                    value={custom.revoke_url}
-                    onChange={(e) => cu("revoke_url", e.target.value)}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    RFC 7009 endpoint. With it, disconnecting also withdraws access at the provider.
-                  </p>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="cc-scopes">Scopes (space/comma separated)</Label>
-                  <Input
-                    id="cc-scopes"
-                    placeholder="read write"
-                    value={custom.scopes}
-                    onChange={(e) => cu("scopes", e.target.value)}
-                  />
-                </div>
-                <label className="flex items-center gap-2 text-sm text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={custom.pkce}
-                    onChange={(e) => cu("pkce", e.target.checked)}
-                  />
-                  Use PKCE
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cc-cid">Client ID</Label>
-                    <Input
-                      id="cc-cid"
-                      value={custom.client_id}
-                      onChange={(e) => cu("client_id", e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cc-csec">Client secret</Label>
-                    <Input
-                      id="cc-csec"
-                      type="password"
-                      value={custom.client_secret}
-                      onChange={(e) => cu("client_secret", e.target.value)}
-                    />
-                  </div>
-                </div>
-                {formError && <p className="text-sm text-destructive">{formError}</p>}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setView("catalog")}>
-                  <IconArrowLeft size={14} /> Back
-                </Button>
-                <Button
-                  size="sm"
-                  className="btn-connector-save-custom"
-                  disabled={
-                    busy ||
-                    !custom.kind.trim() ||
-                    !custom.authorize_url.trim() ||
-                    !custom.token_url.trim() ||
-                    !custom.api_base.trim() ||
-                    !custom.client_id.trim() ||
-                    !custom.client_secret.trim()
-                  }
-                  onClick={saveCustom}
-                >
-                  {busy ? "Creating…" : "Create"}
-                </Button>
-              </div>
-            </>
+            <AddCustomConnector
+              again={customFor}
+              onBack={customFor ? null : () => setView("catalog")}
+              onConnected={connected}
+            />
+          )}
+
+          {view === "manage" && customFor && (
+            <ManageConnector installation={customFor} onDone={() => handleOpenChange(false)} />
           )}
         </DialogContent>
       </Dialog>
     </div>
   );
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function toolCount(on: number, off: number): string {
+  const tools = `${on} ${on === 1 ? "tool" : "tools"}`;
+  return off > 0 ? `${tools}, ${off} off` : tools;
 }

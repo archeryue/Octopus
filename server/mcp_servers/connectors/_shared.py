@@ -43,12 +43,9 @@ _HTTP_TIMEOUT = 10.0
 
 @dataclass(frozen=True)
 class Grant:
-    """What one call may use: the installation's access token, and — for a
-    custom kind — the API base that token is for. `api_base` is None for the
-    built-in kinds, whose base is fixed in their module."""
+    """What one call may use: the installation's access token."""
 
     access_token: str
-    api_base: str | None = None
 
 
 class ConnectorURLError(ValueError):
@@ -152,10 +149,7 @@ class ConnectorContext:
                 return None, TEMPORARILY_UNAVAILABLE
             return None, "Error: connector unavailable — reconnect it in Octopus."
         body = r.json()
-        return Grant(
-            access_token=body["access_token"],
-            api_base=body.get("api_base") or None,
-        ), ""
+        return Grant(access_token=body["access_token"]), ""
 
     def grant(self, *, force_refresh: bool = False) -> Grant | None:
         return self.fetch_grant(force_refresh=force_refresh)[0]

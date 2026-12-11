@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..oauth_providers import OAuthTokenSet
 
@@ -128,18 +129,24 @@ async def post_refresh(
             resp = await client.post(token_url, data=data, headers=headers)
     except httpx.HTTPError as e:
         raise ConnectorRefreshError(f"refresh request failed: {e}", code="network_error", revoked=False) from e
-    if resp.status_code == 200:
-        return resp.json()
+    return refresh_body(resp.status_code, resp.content)
+
+
+def refresh_body(status: int, content: bytes) -> dict:
+    """A token endpoint's answer to a refresh: its body, or ConnectorRefreshError
+    saying whether the grant is gone."""
     try:
-        body = resp.json() if resp.content else {}
+        body = json.loads(content) if content else {}
     except ValueError:
         body = {}
+    if status == 200 and isinstance(body, dict) and body.get("access_token"):
+        return body
     error = body.get("error") if isinstance(body, dict) else None
-    code = error if isinstance(error, str) and error else f"http_{resp.status_code}"
+    code = error if isinstance(error, str) and error else f"http_{status}"
     # A 4xx naming a revocation code is the grant being gone. 429 and 5xx are
-    # the provider, and so is a 4xx that names nothing we recognise.
-    revoked = code in REVOKED_CODES
-    raise ConnectorRefreshError(f"refresh failed: {code}", code=code, revoked=revoked)
+    # the provider, and so is a 4xx that names nothing we recognise. (GitHub
+    # names its errors in a 200.)
+    raise ConnectorRefreshError(f"refresh failed: {code}", code=code, revoked=code in REVOKED_CODES)
 
 
 class ConnectorRevokeError(Exception):
@@ -183,6 +190,8 @@ class PendingLogin:
     # of ours, so the account is remembered here, by the authenticated `start`
     # call, and read back when the callback persists the installation.
     user_id: str | None = None
+    # A custom Connector's server, when this is its sign-in (remote_connectors.py).
+    remote: Any = None
     # SHA-256 of the random value set as the starting browser's bind cookie
     # (multi-tenancy-gaps.md C3). The callback must present the cookie.
     bind_hash: str = ""
@@ -223,6 +232,7 @@ class ConnectorLoginManager:
         requested_label: str | None = None,
         user_id: str | None,
         bind_secret: str = "",
+        remote: Any = None,
     ) -> PendingLogin:
         """`bind_secret` is the value the route sets as the starting browser's
         bind cookie; only its hash is kept."""
@@ -246,6 +256,7 @@ class ConnectorLoginManager:
             verifier=verifier,
             requested_label=requested_label,
             user_id=user_id,
+            remote=remote,
             created_at=self._now(),
             bind_hash=hashlib.sha256(bind_secret.encode()).hexdigest() if bind_secret else "",
         )

@@ -743,7 +743,6 @@ class ConnectorCatalogEntry(BaseModel):
     # or a `fields` kind, which needs nothing install-wide.
     available: bool
     scopes: list[str] = []  # OAuth scopes requested at sign-in
-    custom: bool = False  # user-defined (deletable) vs built-in
     setup_url: str | None = None  # provider's app-registration page
     setup_steps: list[str] = []  # in-app "how to register" guidance
     auth: Literal["oauth", "fields"] = "oauth"
@@ -821,22 +820,41 @@ class ConnectorConfirmationResponse(BaseModel):
     question_id: str
 
 
-class CustomConnectorCreateRequest(BaseModel):
-    """Define a brand-new connector kind from the browser (connectors.md
-    custom-connectors). Client creds are stored alongside built-in config."""
+class McpConnectorAddRequest(BaseModel):
+    """Add a custom Connector: an MCP server, by its address (plugins.md §2)."""
 
-    kind: str = Field(min_length=1)
-    display_name: str = Field(min_length=1)
-    authorize_url: str = Field(min_length=1)
-    token_url: str = Field(min_length=1)
-    scopes: list[str] = []
-    pkce: bool = False
-    api_base: str = Field(min_length=1)
-    # RFC 7009 revocation endpoint, so disconnecting withdraws the grant at
-    # the provider (C6). Optional: without it, disconnect only forgets locally.
-    revoke_url: str | None = None
-    client_id: str = Field(min_length=1)
-    client_secret: str = Field(min_length=1)
+    url: str = Field(min_length=1, max_length=2000)
+    label: str | None = Field(default=None, max_length=200)
+    # Instead of its sign-in: what it takes as a bearer.
+    key: str | None = Field(default=None, max_length=10_000)
+    # Only for a service that will not take Octopus on its own word.
+    client_id: str | None = Field(default=None, max_length=2000)
+    client_secret: str | None = Field(default=None, max_length=10_000)
+
+
+class McpConnectorSignInRequest(BaseModel):
+    """Sign an existing one in again."""
+
+    key: str | None = Field(default=None, max_length=10_000)
+    client_id: str | None = Field(default=None, max_length=2000)
+    client_secret: str | None = Field(default=None, max_length=10_000)
+
+
+class McpToolInfo(BaseModel):
+    name: str
+    title: str | None = None
+    description: str = ""
+    reads: bool = False  # the server says it changes nothing
+    on: bool = True
+
+
+class McpConnectorTools(BaseModel):
+    url: str
+    tools: list[McpToolInfo]
+
+
+class McpToolsOffRequest(BaseModel):
+    off: list[str] = Field(max_length=512)
 
 
 class ConnectorOAuthClientInfo(BaseModel):
@@ -854,6 +872,13 @@ class SetConnectorOAuthClientRequest(BaseModel):
     client_secret: str = Field(min_length=1)
 
 
+class McpServerInfo(BaseModel):
+    url: str
+    auth: Literal["oauth", "key", "none"]
+    tools: int  # that an Agent can use
+    off: int  # that its person switched off
+
+
 class ConnectorInstallationInfo(BaseModel):
     id: str
     kind: str
@@ -865,6 +890,20 @@ class ConnectorInstallationInfo(BaseModel):
     token_expires_at: str | None = None
     last_refresh_error_code: str | None = None
     created_at: str
+    # A custom Connector's server; null for a built-in kind.
+    server: McpServerInfo | None = None
+
+
+class McpConnectorAddResponse(BaseModel):
+    """What came of giving an address. One of: it is connected; its person has
+    to sign in at `authorize_url`; or it `needs` something typed first, and for
+    a client made by hand, at `redirect_uri`."""
+
+    installation: ConnectorInstallationInfo | None = None
+    login_id: str | None = None
+    authorize_url: str | None = None
+    needs: Literal["client", "key"] | None = None
+    redirect_uri: str | None = None
 
 
 class ConnectorOAuthStartRequest(BaseModel):
@@ -899,12 +938,10 @@ class ConnectorDisconnectResponse(BaseModel):
 
 class ConnectorTokenResponse(BaseModel):
     """Internal — returned only to a connector MCP tool call, for its own
-    installation. `api_base` is the custom kind's API (non-secret); None for
-    the built-in kinds."""
+    installation."""
 
     access_token: str
     expires_at_epoch: float
-    api_base: str | None = None
 
 
 class AgentConnectorsResponse(BaseModel):

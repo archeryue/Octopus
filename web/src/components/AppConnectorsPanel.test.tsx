@@ -13,7 +13,7 @@ import type { ConnectorCatalogEntry, ConnectorInstallationInfo } from "../api";
 function entry(kind: string, actions: ConnectorCatalogEntry["actions"]): ConnectorCatalogEntry {
   return {
     kind, display_name: kind, category: "x", allows_multiple: true, available: true,
-    scopes: [], custom: false, setup_url: null, setup_steps: [], auth: "oauth",
+    scopes: [], setup_url: null, setup_steps: [], auth: "oauth",
     credential_fields: [], actions,
   };
 }

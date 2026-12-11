@@ -326,6 +326,26 @@ CREATE TABLE IF NOT EXISTS custom_connectors (
     updated_at TEXT NOT NULL
 );
 
+-- A custom Connector's MCP server, one for each installation of kind 'mcp'
+-- (plugins.md §2). `sign_in` is where and as whom Octopus signs in to it, with
+-- nothing secret in it; `tools` is the server's own list as last read.
+-- (`custom_connectors` above is the kind this replaced. It is no longer read,
+-- and stays so that the release before still starts after a rollback.)
+CREATE TABLE IF NOT EXISTS connector_mcp_servers (
+    installation_id TEXT PRIMARY KEY
+        REFERENCES connector_installations(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL,                    -- what the server calls itself
+    slug TEXT NOT NULL,                    -- its tools' prefix, fixed when added
+    auth TEXT NOT NULL,                    -- 'oauth' | 'key' (typed) | 'none'. The
+                                           -- installation's own auth_type says 'oauth'
+                                           -- for all: the release before knows no other.
+    sign_in TEXT,                          -- JSON, when `auth` is 'oauth'
+    tools TEXT NOT NULL,                   -- JSON list, as the server gives them
+    tools_at TEXT NOT NULL,
+    off_tools TEXT NOT NULL DEFAULT '[]'   -- names the person switched off
+);
+
 -- Async notification targets. Each row is one
 -- destination Octopus can poke when a session transitions to idle
 -- (and, later, when an AskUserQuestion is pending / a schedule fails).

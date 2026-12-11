@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { IconPencil, IconPlugConnected } from "@tabler/icons-react";
+import { IconBolt, IconPencil } from "@tabler/icons-react";
 import type { ChannelInfo, ChannelKindInfo, ChannelPairing } from "../api";
 import { connectTool, disconnect, newPairing, saveChannel } from "../api/channels";
 import { formatWhen } from "../lib/formatWhen";
@@ -101,7 +101,7 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
         )}
         {channels.length === 0 ? (
           <div className="channels-empty card px-6 py-12 text-center">
-            <IconPlugConnected size={22} className="mx-auto mb-3 text-gray-600" />
+            <IconBolt size={22} className="mx-auto mb-3 text-gray-600" />
             <p className="text-sm text-gray-900">Nothing outside Octopus reaches your Agents yet.</p>
             <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
               Connect an app and it appears here, with the Agents you let it reach.

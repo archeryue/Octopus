@@ -139,9 +139,10 @@ client to the remote server on the other.
   result with both, shows the model `structuredContent` and drops `content`;
   Codex and agy show `content`. The extension says `structuredContent` is for the
   view and is not added to the model's context. So for a tool that has a view the
-  proxy records the whole result, and passes the CLI `content` alone, with
-  `outputSchema` left out of that tool's listing so nothing waits for the rest.
-  Every other tool passes through untouched.
+  proxy records the whole result, and passes the CLI `content` alone. Another
+  tool's `structuredContent` goes through, up to the size every Connector's
+  result is held to. `outputSchema` is left out of every listing, since a CLI
+  that has read one refuses a result without its `structuredContent`.
 
 ## 5. The sandbox origin
 
@@ -290,13 +291,17 @@ of `app-tools-and-cards.md` stays for what a card can say.
 1. Prove call ↔ tool-use linking through a proxy on every CLI (§4); write the
    result into this plan. **Done** (2026-12-10).
 2. Custom Connectors with discovery-based OAuth, in place of the old kind, and
-   the two icons exchanged (§3).
-3. The proxy.
-4. The sandbox origin and its outer frame.
-5. The host protocol, inline views, lazy mount and heights.
-6. Display modes through `AppPanel`; consent and permissions.
-7. `ui/update-model-context` into assembly.
-8. Every tier; docs.
+   the two icons exchanged (§3), with the proxy their tools go through (§4).
+   **Built** (2026-12-11). A connection out is held per session, so a server that
+   keeps state keeps it for one conversation, and let go after five idle minutes.
+   A turn starts on the list of tools kept from the last ten minutes, and a
+   server that is down does not take its tools away: the call says what is wrong.
+   What is left of §4, for step 4, is the record of each call's whole result.
+3. The sandbox origin and its outer frame.
+4. The host protocol, inline views, lazy mount and heights.
+5. Display modes through `AppPanel`; consent and permissions.
+6. `ui/update-model-context` into assembly.
+7. Every tier; docs.
 
 ## 12. What this defers
 

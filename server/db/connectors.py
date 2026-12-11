@@ -9,7 +9,6 @@ changed.
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import Any
 
 from .base import DatabaseBase
@@ -260,91 +259,75 @@ class ConnectorsMixin(DatabaseBase):
         await self.conn.commit()
         return cursor.rowcount > 0
 
-    async def delete_connector_installations_by_kind(self, kind: str) -> int:
-        """Delete every installation of a kind (cascades to secrets +
-        agent_connectors). Used when a custom connector is removed."""
-        await self._ensure_connected()
-        cursor = await self.conn.execute(
-            "DELETE FROM connector_installations WHERE kind = ?", (kind,)
-        )
-        await self.conn.commit()
-        return cursor.rowcount
-    # --- custom (user-defined) connector definitions ----------------------
+    # --- custom Connectors: the MCP server behind one installation ---------
+    # (plugins.md §2). Everything here is public; its credential is where every
+    # installation's is, in connector_installation_secrets.
 
-    @staticmethod
-    def _row_to_custom(row: sqlite3.Row) -> dict[str, Any]:
-        # Columns: kind, display_name, authorize_url, token_url, scopes, pkce,
-        # api_base, created_at, updated_at.
-        try:
-            scopes = json.loads(row[4]) if row[4] else []
-        except (json.JSONDecodeError, TypeError):
-            scopes = []
-        return {
-            "kind": row[0],
-            "display_name": row[1],
-            "authorize_url": row[2],
-            "token_url": row[3],
-            "scopes": scopes,
-            "pkce": bool(row[5]),
-            "api_base": row[6],
-            "created_at": row[7],
-            "updated_at": row[8],
-            "revoke_url": row[9],
-        }
-
-    async def save_custom_connector(
+    async def save_mcp_server(
         self,
+        installation_id: str,
         *,
-        kind: str,
-        display_name: str,
-        authorize_url: str,
-        token_url: str,
-        scopes: list[str],
-        pkce: bool,
-        api_base: str,
+        url: str,
+        name: str,
+        slug: str,
+        auth: str,
+        sign_in: dict[str, Any] | None,
+        tools: list[dict[str, Any]],
         now: str,
-        revoke_url: str | None = None,
     ) -> None:
+        """Add it, or replace what is known of it. What the person switched off
+        stays off."""
         await self._ensure_connected()
         await self.conn.execute(
-            "INSERT INTO custom_connectors "
-            "(kind, display_name, authorize_url, token_url, scopes, pkce, "
-            " api_base, created_at, updated_at, revoke_url) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(kind) DO UPDATE SET "
-            "display_name=excluded.display_name, "
-            "authorize_url=excluded.authorize_url, token_url=excluded.token_url, "
-            "scopes=excluded.scopes, pkce=excluded.pkce, "
-            "api_base=excluded.api_base, updated_at=excluded.updated_at, "
-            "revoke_url=excluded.revoke_url",
+            "INSERT INTO connector_mcp_servers "
+            "(installation_id, url, name, slug, auth, sign_in, tools, tools_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(installation_id) DO UPDATE SET url=excluded.url, "
+            "name=excluded.name, auth=excluded.auth, "
+            "sign_in=excluded.sign_in, tools=excluded.tools, tools_at=excluded.tools_at",
             (
-                kind, display_name, authorize_url, token_url,
-                json.dumps(scopes), int(bool(pkce)), api_base, now, now, revoke_url,
+                installation_id, url, name, slug, auth,
+                json.dumps(sign_in) if sign_in is not None else None,
+                json.dumps(tools), now,
             ),
         )
         await self.conn.commit()
 
-    async def get_custom_connector(self, kind: str) -> dict[str, Any] | None:
+    async def get_mcp_server(self, installation_id: str) -> dict[str, Any] | None:
         await self._ensure_connected()
         cursor = await self.conn.execute(
-            f"SELECT {self._CUSTOM_COLS} FROM custom_connectors WHERE kind = ?",
-            (kind,),
+            "SELECT url, name, slug, auth, sign_in, tools, tools_at, off_tools "
+            "FROM connector_mcp_servers WHERE installation_id = ?",
+            (installation_id,),
         )
         row = await cursor.fetchone()
-        return self._row_to_custom(row) if row else None
+        if row is None:
+            return None
+        return {
+            "url": row[0],
+            "name": row[1],
+            "slug": row[2],
+            "auth": row[3],
+            "sign_in": json.loads(row[4]) if row[4] else None,
+            "tools": json.loads(row[5]),
+            "tools_at": row[6],
+            "off_tools": json.loads(row[7]),
+        }
 
-    async def list_custom_connectors(self) -> list[dict[str, Any]]:
+    async def set_mcp_tools(
+        self, installation_id: str, tools: list[dict[str, Any]], now: str
+    ) -> None:
         await self._ensure_connected()
-        cursor = await self.conn.execute(
-            f"SELECT {self._CUSTOM_COLS} FROM custom_connectors ORDER BY created_at"
-        )
-        rows = await cursor.fetchall()
-        return [self._row_to_custom(row) for row in rows]
-
-    async def delete_custom_connector(self, kind: str) -> bool:
-        await self._ensure_connected()
-        cursor = await self.conn.execute(
-            "DELETE FROM custom_connectors WHERE kind = ?", (kind,)
+        await self.conn.execute(
+            "UPDATE connector_mcp_servers SET tools = ?, tools_at = ? WHERE installation_id = ?",
+            (json.dumps(tools), now, installation_id),
         )
         await self.conn.commit()
-        return cursor.rowcount > 0
+
+    async def set_mcp_off_tools(self, installation_id: str, off: list[str]) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE connector_mcp_servers SET off_tools = ? WHERE installation_id = ?",
+            (json.dumps(sorted(set(off))), installation_id),
+        )
+        await self.conn.commit()

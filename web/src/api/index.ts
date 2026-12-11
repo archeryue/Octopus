@@ -47,7 +47,11 @@ export type ConnectorInstallationInfo = components["schemas"]["ConnectorInstalla
 export type ConnectorOAuthStartResponse = components["schemas"]["ConnectorOAuthStartResponse"];
 export type ConnectorOAuthStatusResponse = components["schemas"]["ConnectorOAuthStatusResponse"];
 export type ConnectorOAuthClientInfo = components["schemas"]["ConnectorOAuthClientInfo"];
-export type CustomConnectorCreateRequest = components["schemas"]["CustomConnectorCreateRequest"];
+export type McpConnectorAddRequest = components["schemas"]["McpConnectorAddRequest"];
+export type McpConnectorAddResponse = components["schemas"]["McpConnectorAddResponse"];
+export type McpConnectorSignInRequest = components["schemas"]["McpConnectorSignInRequest"];
+export type McpConnectorTools = components["schemas"]["McpConnectorTools"];
+export type McpToolInfo = components["schemas"]["McpToolInfo"];
 export type UpdateConnectorRequest = components["schemas"]["UpdateConnectorRequest"];
 export type AgentConnectorsResponse = components["schemas"]["AgentConnectorsResponse"];
 // Typed credentials and host-executed actions (endlexapi-connector.md).

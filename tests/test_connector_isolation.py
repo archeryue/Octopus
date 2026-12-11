@@ -26,10 +26,10 @@ import pytest
 
 import server.mcp_servers as mcp_servers
 from server import deps
-from server.connector_manager import ConnectorManager, _serialize_token_set
+from server.connector_manager import ConnectorManager, serialize_secret
 from server.crypto import encrypt
 from server.mcp_identity import McpScope, reset_current_scope, set_current_scope
-from server.mcp_servers.connectors import _shared, custom, github, gmail
+from server.mcp_servers.connectors import _shared, github, gmail
 from server.mcp_servers.connectors._shared import ConnectorURLError, resolve_url
 from server.oauth_providers import OAuthTokenSet
 from server.routers import connectors as connectors_router
@@ -46,7 +46,7 @@ async def _install(db, *, kind: str, user_id: str, token: str) -> str:
     key = await deps.data_key_for(user_id)
     await db.save_connector_installation(
         installation_id=iid, kind=kind, label=f"{kind} {token}", auth_type="oauth",
-        secret_encrypted=encrypt(_serialize_token_set(ts), key),
+        secret_encrypted=encrypt(serialize_secret(ts), key),
         created_at="t", user_id=user_id,
     )
     return iid
@@ -135,36 +135,6 @@ async def test_two_installations_in_one_account_stay_apart(rig):
     assert [s["auth"] for s in rig["sent"]] == ["Bearer tok-work", "Bearer tok-home", "Bearer tok-work"]
 
 
-async def _custom_kind(manager, kind: str, api_base: str) -> None:
-    await manager.create_custom_connector(
-        kind=kind, display_name=kind, authorize_url="https://auth.test/a",
-        token_url="https://auth.test/t", scopes=[], pkce=False, api_base=api_base,
-        client_id="cid", client_secret="cs",
-    )
-
-
-@pytest.mark.asyncio
-async def test_two_custom_kinds_each_reach_only_their_own_api(rig):
-    """Two custom kinds share one module; each call must get its own kind's
-    token *and* its own kind's API."""
-    db, manager, archer = rig["db"], rig["manager"], rig["archer"]["user"]["id"]
-    await _custom_kind(manager, "acme", "https://api.acme.test/v1")
-    await _custom_kind(manager, "zeta", "https://zeta.test")
-    acme = await _install(db, kind="acme", user_id=archer, token="tok-acme")
-    zeta = await _install(db, kind="zeta", user_id=archer, token="tok-zeta")
-
-    def call():
-        return custom.request(method="get", path="/things")
-
-    await _as(rig, "archer", acme, call)
-    await _as(rig, "archer", zeta, call)
-
-    assert [(s["url"], s["auth"]) for s in rig["sent"]] == [
-        ("https://api.acme.test/v1/things", "Bearer tok-acme"),
-        ("https://zeta.test/things", "Bearer tok-zeta"),
-    ]
-
-
 @pytest.mark.asyncio
 async def test_a_scope_naming_another_accounts_installation_gets_nothing(rig):
     db = rig["db"]
@@ -198,25 +168,9 @@ async def test_concurrent_calls_from_two_accounts_never_cross(rig):
     assert all(expected == got for expected, got in seen)
 
 
-# --------------------------------------- C2: the custom API, and only it
+# --------------------------------------- C2: the service's API, and only it
 
 
-@pytest.mark.asyncio
-async def test_the_custom_api_base_comes_from_the_call_not_the_environment(rig, monkeypatch):
-    """In-process there is no per-installation environment; the base used to be
-    read from one and every custom call answered 'misconfigured'."""
-    monkeypatch.delenv("OCTOPUS_CONNECTOR_API_BASE", raising=False)
-    db, manager, archer = rig["db"], rig["manager"], rig["archer"]["user"]["id"]
-    await _custom_kind(manager, "acme", "https://api.acme.test/v1")
-    acme = await _install(db, kind="acme", user_id=archer, token="tok-acme")
-
-    out = await _as(rig, "archer", acme, lambda: custom.request(method="get", path="issues"))
-
-    assert '"ok": true' in out
-    assert rig["sent"][0]["url"] == "https://api.acme.test/v1/issues"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path",
     [
@@ -231,17 +185,11 @@ async def test_the_custom_api_base_comes_from_the_call_not_the_environment(rig, 
         "/x\nHost: evil.test",
     ],
 )
-async def test_a_custom_request_cannot_leave_its_api(rig, path):
+def test_a_path_cannot_leave_the_api(path):
     """The token is attached to whatever URL the tool builds, so a path from a
     prompt injection used to send it to any host."""
-    db, manager, archer = rig["db"], rig["manager"], rig["archer"]["user"]["id"]
-    await _custom_kind(manager, "acme", "https://api.acme.test/v1")
-    acme = await _install(db, kind="acme", user_id=archer, token="tok-acme")
-
-    out = await _as(rig, "archer", acme, lambda: custom.request(method="get", path=path))
-
-    assert out.startswith("Error:"), out
-    assert rig["sent"] == [], "the token left for a URL outside the connector's API"
+    with pytest.raises(ConnectorURLError):
+        resolve_url("https://api.acme.test/v1", path)
 
 
 @pytest.mark.parametrize(

@@ -21,7 +21,8 @@ in `docs/connectors-setup.md`.
 >    `ConnectorManager.resolve_client_creds` is DB-first then env fallback. A
 >    browser-only user never touches server env. Routes:
 >    `GET/PUT/DELETE /api/connectors/{kind}/oauth-client`.
-> 3. **Custom connectors** (NOT in the original plan): define a new kind from
+> 3. **Custom connectors** (NOT in the original plan; **replaced 2026-12-11** by
+>    an MCP server added by its address, [`plugins.md`](plugins.md) §2): define a new kind from
 >    the browser (`custom_connectors` table + `server/connectors/custom.py`
 >    `GenericOAuthProvider`/`CustomConnector`/`resolve_connector`); one generic
 >    `request` MCP server (`server/mcp_servers/connectors/custom.py`) gives the

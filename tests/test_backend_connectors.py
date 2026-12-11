@@ -62,7 +62,7 @@ def test_claude_merges_connector_mcp_entry():
     # installation. Key and URL are independent, which is what allows both.
     entry = cfg[key]
     assert entry["type"] == "http"
-    assert entry["url"].endswith("/mcp/custom/mcp"), "user-defined kinds share a mount"
+    assert entry["url"].endswith("/mcp/dummy/mcp"), "the kind's mount, not the installation's"
     assert "command" not in entry and "args" not in entry
 
     # Session AND installation now ride the credential, because one endpoint

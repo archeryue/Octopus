@@ -173,14 +173,14 @@ async def test_a_disabled_accounts_schedule_does_not_fire_and_resumes_when_enabl
 
 
 async def _installation(db, owner: str) -> str:
-    from server.connector_manager import _serialize_token_set
+    from server.connector_manager import serialize_secret
     from server.oauth_providers import OAuthTokenSet
 
     ts = OAuthTokenSet(access_token="tok", refresh_token=None,
                        expires_at_epoch=time.time() + 3600)
     await db.save_connector_installation(
         installation_id="inst-v", kind="gmail", label="v", auth_type="oauth",
-        secret_encrypted=encrypt(_serialize_token_set(ts), await deps.data_key_for(owner)),
+        secret_encrypted=encrypt(serialize_secret(ts), await deps.data_key_for(owner)),
         created_at="t", user_id=owner,
     )
     return "inst-v"

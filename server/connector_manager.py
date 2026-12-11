@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -25,9 +24,10 @@ from .connectors.base import (
     ConnectorInstallation,
     valid_credential_url,
 )
-from .connectors.custom import CustomConnector, resolve_connector
 from .connectors.oauth import ConnectorRefreshError
 from .connectors.registry import all_connectors, get_connector
+from .connectors.remote import KIND as REMOTE_KIND
+from .connectors.resolve import connector_of
 from .crypto import decrypt, encrypt, master_key
 from .database import Database
 from .monitor import Event as _MonEvent
@@ -35,10 +35,6 @@ from .monitor import record as _mon_record
 from .oauth_providers import OAuthTokenSet
 
 logger = logging.getLogger(__name__)
-
-# Slugs reserved by routes / built-ins; a custom kind can't take these.
-_KIND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
-_RESERVED_KINDS = {"oauth", "catalog", "custom", "install", "actions"}
 
 # Refresh when the access token expires within this window.
 _REFRESH_SKEW_SECONDS = 300
@@ -54,17 +50,20 @@ class ConnectorUnavailable(ConnectorError):
     should try again (multi-tenancy-gaps.md C7). Routes answer 503."""
 
 
-def _serialize_token_set(ts: OAuthTokenSet) -> str:
-    return json.dumps(
-        {
-            "access_token": ts.access_token,
-            "refresh_token": ts.refresh_token,
-            "expires_at_epoch": ts.expires_at_epoch,
-            "scopes": list(ts.scopes),
-            "token_type": ts.token_type,
-        },
-        separators=(",", ":"),
-    )
+def serialize_secret(ts: OAuthTokenSet, *, client_secret: str = "") -> str:
+    """What is stored for a signed-in installation. `client_secret` is a custom
+    Connector's own, when its service gave Octopus one: it has no install-wide
+    registration to keep it in, and the next refresh needs it."""
+    blob = {
+        "access_token": ts.access_token,
+        "refresh_token": ts.refresh_token,
+        "expires_at_epoch": ts.expires_at_epoch,
+        "scopes": list(ts.scopes),
+        "token_type": ts.token_type,
+    }
+    if client_secret:
+        blob["client_secret"] = client_secret
+    return json.dumps(blob, separators=(",", ":"))
 
 
 def _deserialize_token_set(blob: str) -> OAuthTokenSet:
@@ -97,62 +96,6 @@ class ConnectorManager:
         self.db = db
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def get(self, kind: str):
-        """A connector by kind — built-in (code) or custom (DB), else None."""
-        return await resolve_connector(self.db, kind)
-
-    # --- custom (user-defined) connector definitions ---------------------
-
-    async def create_custom_connector(
-        self,
-        *,
-        kind: str,
-        display_name: str,
-        authorize_url: str,
-        token_url: str,
-        scopes: list[str],
-        pkce: bool,
-        api_base: str,
-        client_id: str,
-        client_secret: str,
-        revoke_url: str | None = None,
-    ) -> dict[str, Any]:
-        kind = (kind or "").strip().lower()
-        if not _KIND_RE.match(kind) or kind in _RESERVED_KINDS:
-            raise ConnectorError(
-                "kind must be a slug (lowercase letters, digits, - or _) and "
-                "not a reserved word"
-            )
-        if get_connector(kind) is not None:
-            raise ConnectorError(f"{kind!r} is a built-in connector")
-        if await self.db.get_custom_connector(kind) is not None:
-            raise ConnectorError(f"a custom connector {kind!r} already exists")
-        now = datetime.now(UTC).isoformat()
-        await self.db.save_custom_connector(
-            kind=kind,
-            display_name=display_name.strip() or kind,
-            authorize_url=authorize_url.strip(),
-            token_url=token_url.strip(),
-            scopes=list(scopes),
-            pkce=bool(pkce),
-            api_base=api_base.strip(),
-            now=now,
-            revoke_url=(revoke_url or "").strip() or None,
-        )
-        # Client creds reuse the in-app config store (same as built-ins).
-        await self.set_client_creds(kind, client_id, client_secret)
-        row = await self.db.get_custom_connector(kind)
-        assert row is not None
-        return row
-
-    async def delete_custom_connector(self, kind: str) -> None:
-        if await self.db.get_custom_connector(kind) is None:
-            raise ConnectorError("custom connector not found")
-        # Tear down everything tied to the kind so nothing is orphaned.
-        await self.db.delete_connector_installations_by_kind(kind)
-        await self.db.delete_connector_oauth_client(kind)
-        await self.db.delete_custom_connector(kind)
-
     # --- OAuth client credentials (in-app config, DB-first then env) ------
 
     async def resolve_client_creds(self, kind: str) -> tuple[str, str] | None:
@@ -174,7 +117,7 @@ class ConnectorManager:
     async def set_client_creds(
         self, kind: str, client_id: str, client_secret: str
     ) -> None:
-        connector = await resolve_connector(self.db, kind)
+        connector = get_connector(kind)
         if connector is None:
             raise ConnectorError(f"unknown connector kind: {kind}")
         if connector.auth != "oauth":
@@ -192,7 +135,7 @@ class ConnectorManager:
         it's configured, the client_id, the source, and the redirect URI to
         register with the provider. `public_base` is derived from the caller's
         request so a browser-only user behind a tunnel gets the right URI."""
-        if await resolve_connector(self.db, kind) is None:
+        if get_connector(kind) is None:
             raise ConnectorError(f"unknown connector kind: {kind}")
         row = await self.db.get_connector_oauth_client(kind)
         client_id: str | None
@@ -213,11 +156,8 @@ class ConnectorManager:
     # --- catalog + installations -----------------------------------------
 
     async def catalog(self) -> list[dict[str, Any]]:
-        connectors = list(all_connectors()) + [
-            CustomConnector(row) for row in await self.db.list_custom_connectors()
-        ]
         out: list[dict[str, Any]] = []
-        for c in connectors:
+        for c in all_connectors():
             out.append(
                 {
                     "kind": c.kind,
@@ -245,7 +185,6 @@ class ConnectorManager:
                         for a in c.actions
                     ],
                     "scopes": list(getattr(getattr(c, "oauth", None), "default_scopes", [])),
-                    "custom": getattr(c, "is_custom", False),
                     "setup_url": getattr(c, "setup_url", "") or None,
                     "setup_steps": list(getattr(c, "setup_steps", [])),
                 }
@@ -282,7 +221,7 @@ class ConnectorManager:
         connecting the same GitHub account get one installation each, since the
         tokens are separately theirs.
         """
-        connector = await resolve_connector(self.db, kind)
+        connector = get_connector(kind)
         if connector is None:
             raise ConnectorError(f"unknown connector kind: {kind}")
         external_id, identity_label = await connector.fetch_external_identity(
@@ -292,7 +231,7 @@ class ConnectorManager:
         from . import deps
 
         secret_key = await deps.data_key_for(user_id)
-        blob = encrypt(_serialize_token_set(token_set), secret_key)
+        blob = encrypt(serialize_secret(token_set), secret_key)
         token_expires_at = _expires_iso(token_set.expires_at_epoch)
 
         existing = (
@@ -363,19 +302,22 @@ class ConnectorManager:
         return revoked
 
     async def _revoke(self, inst: dict[str, Any]) -> bool | None:
-        connector = await resolve_connector(self.db, inst["kind"])
+        connector = await connector_of(self.db, inst)
         provider = getattr(connector, "oauth", None)
         revoke = getattr(provider, "revoke", None)
         if revoke is None:
             return None
-        creds = await self.resolve_client_creds(inst["kind"])
         from . import deps
 
         try:
             blob = await self.db.get_connector_secret(inst["id"])
-            if blob is None or creds is None:
+            if blob is None:
                 return False
-            ts = _deserialize_token_set(decrypt(blob, await deps.data_key_for(inst.get("user_id"))))
+            secret = decrypt(blob, await deps.data_key_for(inst.get("user_id")))
+            creds = await self._client_of(inst, connector, secret)
+            if creds is None:
+                return False
+            ts = _deserialize_token_set(secret)
             await revoke(client_id=creds[0], client_secret=creds[1], token_set=ts)
         except NotImplementedError:
             return None
@@ -386,6 +328,16 @@ class ConnectorManager:
             return False
         _mon_record(_MonEvent(kind="connector_revoke", ok=True, detail={"installation_id": inst["id"]}))
         return True
+
+    async def _client_of(
+        self, inst: dict[str, Any], connector: ConnectorBase | None, secret: str
+    ) -> tuple[str, str] | None:
+        """The OAuth client an installation signed in as: its own, for a custom
+        Connector, kept with it; this install's registration for a built-in kind."""
+        if inst["kind"] != REMOTE_KIND:
+            return await self.resolve_client_creds(inst["kind"])
+        found = getattr(connector, "found", None)
+        return (found.client_id, json.loads(secret).get("client_secret") or "") if found else None
 
     async def mark_needs_reconnect(
         self,
@@ -413,7 +365,7 @@ class ConnectorManager:
     # process, ever sees them decrypted.
 
     async def _fields_connector(self, kind: str) -> ConnectorBase:
-        connector = await resolve_connector(self.db, kind)
+        connector = get_connector(kind)
         if connector is None:
             raise ConnectorError(f"unknown connector kind: {kind}")
         if connector.auth != "fields":
@@ -585,11 +537,8 @@ class ConnectorManager:
     async def get_access_token(
         self, installation_id: str, user_id: str | None, *, force_refresh: bool = False
     ) -> dict[str, Any]:
-        """Return {access_token, expires_at_epoch, api_base}, refreshing
-        server-side if near expiry. On refresh failure marks needs_reconnect
-        and raises. `api_base` is the custom kind's API, so the generic tool
-        learns where it may call from the call's own installation rather than
-        from a process environment (multi-tenancy-gaps.md C2).
+        """Return {access_token, expires_at_epoch}, refreshing server-side if
+        near expiry. On refresh failure marks needs_reconnect and raises.
 
         The secret is keyed to the installation's *owner*, read off the row —
         so a background caller decrypts the same blob a request does
@@ -611,12 +560,13 @@ class ConnectorManager:
             raise ConnectorError("connector installation not found")
 
         secret_key = await deps.data_key_for(inst.get("user_id"))
-        connector = await resolve_connector(self.db, inst["kind"])
+        connector = await connector_of(self.db, inst)
         async with self._lock(installation_id):
             blob = await self.db.get_connector_secret(installation_id)
             if blob is None:
                 raise ConnectorError("connector secret missing")
-            ts = _deserialize_token_set(decrypt(blob, secret_key))
+            secret = decrypt(blob, secret_key)
+            ts = _deserialize_token_set(secret)
 
             near_expiry = (
                 ts.expires_at_epoch
@@ -628,7 +578,7 @@ class ConnectorManager:
                 provider = getattr(connector, "oauth", None)
                 if provider is None:
                     raise ConnectorError(f"no provider for kind {inst['kind']!r}")
-                creds = await self.resolve_client_creds(inst["kind"])
+                creds = await self._client_of(inst, connector, secret)
                 if creds is None:
                     raise ConnectorError(
                         f"{inst['kind']} OAuth client is not configured"
@@ -673,7 +623,12 @@ class ConnectorManager:
                 ts = new_ts
                 await self.db.update_connector_installation(
                     installation_id,
-                    secret_encrypted=encrypt(_serialize_token_set(ts), secret_key),
+                    secret_encrypted=encrypt(
+                        serialize_secret(
+                            ts, client_secret=json.loads(secret).get("client_secret") or ""
+                        ),
+                        secret_key,
+                    ),
                     token_expires_at=_expires_iso(ts.expires_at_epoch),
                     needs_reconnect=False,
                     last_refresh_error_code=None,
@@ -682,7 +637,6 @@ class ConnectorManager:
             return {
                 "access_token": ts.access_token,
                 "expires_at_epoch": ts.expires_at_epoch,
-                "api_base": connector.api_base if connector is not None else None,
             }
 
     # --- agent-scoped enablement -----------------------------------------

@@ -41,8 +41,8 @@ Phone / Browser
 - **Two backends** — Run an agent on **Claude Code** or **Codex**, selectable
   per session. Same chat UX, schedules, and in-app tools either way.
 - **Connectors** — Give agents OAuth access to third-party APIs as tools, set
-  up entirely from the browser: built-in **GitHub** and **Gmail**, or define a
-  **custom** connector for any OAuth2 API. Enabled per agent; client config +
+  up entirely from the browser: built-in **GitHub** and **Gmail**, or a **custom**
+  Connector: any MCP server, by its address. Enabled per agent; client config +
   tokens encrypted at rest; the OAuth redirect URI is derived from your request
   so it works behind a tunnel. A connector can instead take typed credentials
   and run **actions on the host** — the **EndlexAPI** connector deploys,

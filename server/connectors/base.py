@@ -160,10 +160,6 @@ class ConnectorBase(abc.ABC):
     # app-registration page + ordered steps.
     setup_url: str = ""
     setup_steps: tuple[str, ...] = ()
-    # The API a custom kind's generic `request` tool may reach. None for the
-    # built-in kinds, whose base is fixed in their MCP module. Handed to the
-    # tool by `/token` with the call's own token (multi-tenancy-gaps.md C2).
-    api_base: str | None = None
     # How an installation authenticates: "oauth" (a sign-in popup) or "fields"
     # (values typed into a form — `credential_fields`; endlexapi-connector.md §3).
     auth: str = "oauth"
@@ -178,13 +174,8 @@ class ConnectorBase(abc.ABC):
     @property
     def mcp_namespace(self) -> str:
         """Which in-process MCP mount serves this kind: the generic `actions`
-        one for a kind with host-executed actions, the kind's own module when
-        one is mounted (github, gmail), else the generic `request` one."""
-        if self.actions:
-            return "actions"
-        from ..mcp_http import _CONNECTOR_MODULES
-
-        return self.kind if self.kind in _CONNECTOR_MODULES else "custom"
+        one for a kind with host-executed actions, else the kind's own."""
+        return "actions" if self.actions else self.kind
 
     async def verify_credentials(self, fields: dict[str, str]) -> tuple[str, str]:
         """A `fields` kind checks its values against the service before they

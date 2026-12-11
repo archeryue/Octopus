@@ -58,19 +58,25 @@ will periodically show **needs reconnect** — click reconnect to re-authorize.
 Removing that requires publishing the app and passing Google's verification
 review (heavy; only worth it beyond personal use).
 
-## Custom connectors (any OAuth2 API)
+## Custom Connectors (any MCP server)
 
-Catalog → **Add custom connector** to define a new kind without server code:
+Connectors → **New Connector** → **Add custom Connector**, and paste the
+server's address, such as `https://api.esphub.ai/mcp`. If it has a sign-in,
+Octopus opens it in a new tab and comes back by itself. Then choose which Agents
+have it, and switch off any tool you would rather they did not.
 
-- **Slug** (e.g. `linear`) and **display name**.
-- **Authorize URL**, **Token URL**, **API base URL**, **scopes**, **PKCE** on/off.
-- **Client ID + secret** from the OAuth app you register with that provider
-  (callback = the redirect URI shown in the form).
+What the server may ask for first:
 
-The agent gets one tool, `mcp__<kind>_<id>__request(method, path, query?,
-body?)`, that calls `{api_base}{path}` with the stored token attached. Remove a
-custom connector anytime with the **×** in the catalog (this also deletes its
-installations + stored creds).
+- **A key.** For one with no sign-in of its own. *Use a key instead of signing
+  in* gives one to a server that takes either.
+- **A client ID.** Only where the service neither reads Octopus's own page
+  (`<your address>/oauth/client.json`, which needs an `https` address) nor lets an
+  app register itself. Register an app there with the redirect URI shown.
+
+Octopus keeps the credential and puts it on each request itself. An Agent's CLI
+reaches the server only through Octopus and never holds it. An address on a
+private network, or one without `https`, can be added only by an admin. Servers
+that speak only the older SSE transport are not supported.
 
 ## EndlexAPI (a service token, not OAuth)
 

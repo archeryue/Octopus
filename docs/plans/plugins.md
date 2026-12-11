@@ -236,14 +236,16 @@ back there. Connectors takes the plug icon and Channels the bolt
 
 ## 10. Order of work
 
-1. **The `mcp` SDK from 1.26 to 2.x.** Nothing looks different: the built-in
+1. **The `mcp` SDK from 1.26 to 2.x** (done 2026-12-11). Nothing looks different: the built-in
    Connectors and the Channel's server answer every client as before. 1.x stops
    at revision 2025-11-25, and 2.x brings client-id metadata and the MCP Apps
    extension.
 2. **Custom Connectors** (§2; `mcp-apps-host.md` §3, §4), in place of the old
    kind, with the two icons exchanged. Useful with no page at all.
    *Done when* EspHub is added by its address alone, and an Agent on each of the
-   three engines uses a tool of it.
+   three engines uses a tool of it. Built 2026-12-11, and true of a test server
+   with a sign-in of its own; EspHub reads Octopus's public page to know it, so it
+   is tried once this is deployed.
 3. **The sandbox origin** (§4).
 4. **Take out what is shared**: `SessionFrame` and the action function, with
    the cards and the panel moved onto them. Nothing looks different, which is
