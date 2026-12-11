@@ -296,7 +296,7 @@ class ConnectorsMixin(DatabaseBase):
     async def get_mcp_server(self, installation_id: str) -> dict[str, Any] | None:
         await self._ensure_connected()
         cursor = await self.conn.execute(
-            "SELECT url, name, slug, auth, sign_in, tools, tools_at, off_tools "
+            "SELECT url, name, slug, auth, sign_in, tools, tools_at, off_tools, trust "
             "FROM connector_mcp_servers WHERE installation_id = ?",
             (installation_id,),
         )
@@ -312,6 +312,7 @@ class ConnectorsMixin(DatabaseBase):
             "tools": json.loads(row[5]),
             "tools_at": row[6],
             "off_tools": json.loads(row[7]),
+            "trust": json.loads(row[8]),
         }
 
     async def set_mcp_tools(
@@ -321,6 +322,14 @@ class ConnectorsMixin(DatabaseBase):
         await self.conn.execute(
             "UPDATE connector_mcp_servers SET tools = ?, tools_at = ? WHERE installation_id = ?",
             (json.dumps(tools), now, installation_id),
+        )
+        await self.conn.commit()
+
+    async def set_mcp_trust(self, installation_id: str, trust: dict[str, Any]) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE connector_mcp_servers SET trust = ? WHERE installation_id = ?",
+            (json.dumps(trust, sort_keys=True), installation_id),
         )
         await self.conn.commit()
 

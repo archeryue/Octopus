@@ -109,15 +109,15 @@ test.describe("Connectors", () => {
       // Back in Octopus: what it brings, and who has it.
       const manage = page.locator(".manage-connector");
       await expect(manage).toBeVisible();
-      await expect(manage.locator(".manage-tools label")).toHaveCount(2);
+      await expect(manage.locator(".manage-tools label")).toHaveCount(3);
       await manage.getByRole("checkbox", { name: /lamp_set/ }).uncheck();
-      await expect(manage).toContainText("1 of 2 on");
+      await expect(manage).toContainText("2 of 3 on");
       await manage.getByRole("checkbox", { name: /Octo/ }).check();
       await manage.getByLabel("Name").fill("Bedroom lamp");
       await manage.locator(".btn-manage-done").click();
 
       const card = page.locator(".connector-item", { hasText: "Bedroom lamp" });
-      await expect(card.locator(".connector-kind")).toContainText("1 tool, 1 off");
+      await expect(card.locator(".connector-kind")).toContainText("2 tools, 1 off");
 
       // It is all kept, and a tool the server adds later is found by asking.
       lamp.tools.push({ name: "lamp_blink", description: "Blink.", inputSchema: { type: "object" } });

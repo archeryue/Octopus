@@ -1,0 +1,122 @@
+/** A Plugin's page in a conversation (mcp-apps-host.md §6, §7): what the
+ * browser asks Octopus for on a page's behalf. */
+
+const API = window.location.origin;
+
+/** Where a page belongs: placed under the call it came with. */
+export interface PluginViewInfo {
+  id: string;
+  installation_id: string;
+  connector: string | null;
+  tool: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+  tool_use_id: string | null;
+  height: number | null;
+  created_at: string;
+}
+
+/** Everything a page needs to be drawn. */
+export interface OpenedView extends PluginViewInfo {
+  frame_url: string;
+  html: string;
+  permissions: string[];
+  prefers_border: boolean;
+  result: Record<string, unknown>;
+  tool_info: { name: string; title?: string | null; description?: string | null; inputSchema: unknown };
+  trust: { pages?: boolean; send?: boolean };
+}
+
+export class ViewRefused extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function headers(token: string): HeadersInit {
+  return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+}
+
+async function answer<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new ViewRefused(
+      body && typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`,
+      res.status
+    );
+  }
+  return (res.status === 204 || res.status === 202 ? undefined : res.json()) as Promise<T>;
+}
+
+export async function fetchViews(token: string, sessionId: string): Promise<PluginViewInfo[]> {
+  return answer(await fetch(`${API}/api/sessions/${sessionId}/views`, { headers: headers(token) }));
+}
+
+export async function openView(token: string, id: string): Promise<OpenedView> {
+  return answer(await fetch(`${API}/api/views/${id}`, { headers: headers(token) }));
+}
+
+export async function callViewTool(
+  token: string,
+  id: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<unknown> {
+  return answer(
+    await fetch(`${API}/api/views/${id}/tools`, {
+      method: "POST",
+      headers: headers(token),
+      body: JSON.stringify({ name, arguments: args }),
+    })
+  );
+}
+
+export async function readViewResource(token: string, id: string, uri: string): Promise<unknown> {
+  return answer(
+    await fetch(`${API}/api/views/${id}/resources`, {
+      method: "POST",
+      headers: headers(token),
+      body: JSON.stringify({ uri }),
+    })
+  );
+}
+
+export async function tellView(
+  token: string,
+  id: string,
+  said: { height?: number; model_context?: Record<string, unknown> }
+): Promise<void> {
+  return answer(
+    await fetch(`${API}/api/views/${id}`, {
+      method: "PUT",
+      headers: headers(token),
+      body: JSON.stringify(said),
+    })
+  );
+}
+
+export async function sendViewMessage(token: string, id: string, content: unknown[]): Promise<void> {
+  return answer(
+    await fetch(`${API}/api/views/${id}/message`, {
+      method: "POST",
+      headers: headers(token),
+      body: JSON.stringify({ content }),
+    })
+  );
+}
+
+export async function setConnectorTrust(
+  token: string,
+  installationId: string,
+  trust: { pages: boolean; send: boolean }
+): Promise<{ pages: boolean; send: boolean }> {
+  return answer(
+    await fetch(`${API}/api/connectors/${installationId}/mcp/trust`, {
+      method: "PUT",
+      headers: headers(token),
+      body: JSON.stringify(trust),
+    })
+  );
+}

@@ -1,4 +1,6 @@
 import { addSessionInfo, sessionInfoFromDetail } from "./hydrateSession";
+import { fetchViews } from "../api/views";
+import { useViewStore } from "../stores/viewStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { applyTranscript } from "./transcript";
 
@@ -51,6 +53,10 @@ export async function selectSession(
       const cards = await cardsRes.json();
       if (Array.isArray(cards)) useSessionStore.getState().setCards(cards);
     }
+    // Connectors' pages, placed under their calls (mcp-apps-host.md §7).
+    void fetchViews(token, sessionId)
+      .then((views) => useViewStore.getState().setViews(sessionId, views))
+      .catch(() => {});
   } catch {
     // A failed snapshot load leaves the session selected but empty; the WS
     // reconnect path refetches it.

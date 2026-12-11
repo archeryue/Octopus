@@ -50,6 +50,8 @@ from .notifiers import notifier_manager
 from .oauth_server import oauth_server
 from .oauth_server import router as oauth_router
 from .pages import PagesHost
+from .plugin_views import PluginViews
+from .plugin_views import set_views as set_plugin_views
 from .routers import admin as admin_router
 from .routers import (
     agents,
@@ -71,6 +73,7 @@ from .routers import auth as auth_router
 from .routers import bg_tasks as bg_tasks_router
 from .routers import delegations as delegations_router
 from .routers import monitor as monitor_router
+from .routers import plugin_views as plugin_views_routes
 from .runtime import RuntimeOffline
 from .scheduler import ScheduleRunner
 from .session_manager import session_manager
@@ -126,6 +129,8 @@ async def lifespan(app: FastAPI):
     agents.set_manager(AgentManager(db))
     connector_manager = ConnectorManager(db)
     remote_connectors = connectors.set_manager(connector_manager)
+    # A Plugin's page in a conversation (mcp-apps-host.md §6, §7).
+    set_plugin_views(PluginViews(remote_connectors, session_manager))
     # Host-executed connector actions (endlexapi-connector.md §2): the one
     # place their confirmation policy is enforced, for agents and apps alike.
     set_connector_actions(ConnectorActions(connector_manager, session_manager))
@@ -518,6 +523,7 @@ app.include_router(credentials.router)
 app.include_router(auth_router.router)
 app.include_router(connectors.router)
 app.include_router(connectors.public_router)
+app.include_router(plugin_views_routes.router)
 app.include_router(connectors.agent_router)
 app.include_router(channels.router)
 app.include_router(notifiers.router)

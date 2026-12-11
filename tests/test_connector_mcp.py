@@ -26,6 +26,8 @@ from server.connectors import remote as remote_mod
 from server.database import Database
 from server.main import app
 from server.mcp_identity import mint
+from server.plugin_views import PluginViews
+from server.plugin_views import set_views as set_plugin_views
 from server.routers import agents as agents_mod
 from server.routers import connectors as connectors_mod
 from server.session_manager import session_manager
@@ -98,8 +100,10 @@ async def bench():
     await session_manager.initialize(db)
     agents_mod.set_manager(AgentManager(db))
     remote = connectors_mod.set_manager(ConnectorManager(db))
+    set_plugin_views(PluginViews(remote, session_manager))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://octopus.test") as http:
         yield Bench(http, db)
+    set_plugin_views(None)
     await remote.close()
     await db.close()
 

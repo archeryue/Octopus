@@ -31,6 +31,7 @@ from .credentials import CredentialsMixin
 from .ledger import LedgerMixin
 from .notifiers import NotifiersMixin
 from .oauth import OAuthMixin
+from .plugin_views import PluginViewsMixin
 from .preferences import PreferencesMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
@@ -46,6 +47,7 @@ class Database(
     BgTasksMixin,
     ApplicationsMixin,
     AppCardsMixin,
+    PluginViewsMixin,
     ArtifactsMixin,
     ChannelsMixin,
     OAuthMixin,

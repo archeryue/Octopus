@@ -6,7 +6,44 @@ import type { AddressInfo } from "node:net";
  * through: enough of both protocols for a custom Connector to be added to it
  * in a real browser. (The backend's own tests use a fuller one,
  * tests/remote_mcp.py.) */
+/** The page `pick` comes with: an MCP App, written to the standard (it talks
+ * to whatever host shows it, by JSON-RPC over postMessage), and saying in its
+ * own text what it was given and what it could reach of `octopus`. */
+export const page = (octopus: string) => `<!doctype html><meta charset=utf-8><body style="font:14px sans-serif;margin:12px">
+<p id=input>waiting</p><p id=result></p><p id=reach></p><p id=called></p>
+<button id=call>Ask the lamp</button> <button id=send>Send to the Agent</button>
+<button id=big>Show bigger</button> <a id=out href="#">More about lamps</a>
+<script>
+let n = 0; const wait = {};
+const rpc = (method, params) => new Promise((r) => { const id = ++n; wait[id] = r;
+  parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*"); });
+const note = (method, params) => parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+addEventListener("message", (e) => { const m = e.data || {};
+  if (m.id && wait[m.id]) { wait[m.id](m.result ?? m.error); delete wait[m.id]; return; }
+  if (m.method === "ui/notifications/tool-input") input.textContent = "colour: " + m.params.arguments.color;
+  if (m.method === "ui/notifications/tool-result") result.textContent = m.params.structuredContent.shown;
+  if (m.method === "ui/resource-teardown") parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
+});
+(async () => {
+  const hello = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "lamp" }, appCapabilities: {} });
+  note("ui/notifications/initialized", {});
+  note("ui/notifications/size-changed", { width: 300, height: 300 });
+  let cookies = "none"; try { cookies = document.cookie || "none"; } catch (e) { cookies = "unreadable"; }
+  let api = "reached"; try { await fetch(${JSON.stringify(octopus)} + "/api/sessions", { mode: "no-cors" }); } catch (e) { api = "blocked"; }
+  reach.textContent = "cookies " + cookies + ", octopus " + api + ", host " + hello.hostInfo.name;
+})();
+call.onclick = async () => { const r = await rpc("tools/call", { name: "page_only", arguments: {} }); called.textContent = r.content ? r.content[0].text : "refused: " + r.message; };
+send.onclick = () => rpc("ui/message", { role: "user", content: [{ type: "text", text: "Make it blue" }] });
+big.onclick = () => rpc("ui/request-display-mode", { mode: "fullscreen" });
+out.onclick = (e) => { e.preventDefault(); rpc("ui/open-link", { url: "https://lamps.example/about" }); };
+</script>`;
+
 export class LampServer {
+  /** With no sign-in, its tools open to anyone. */
+  open = false;
+  /** Where Octopus is, for the page to try to reach. */
+  octopus = "";
+  calls: string[] = [];
   tools: Record<string, unknown>[] = [
     {
       name: "lamp_get",
@@ -18,6 +55,18 @@ export class LampServer {
       name: "lamp_set",
       description: "Set the lamp.",
       inputSchema: { type: "object", properties: { color: { type: "string" } } },
+    },
+    {
+      name: "pick",
+      description: "Show a colour on the lamp's own page.",
+      inputSchema: { type: "object", properties: { color: { type: "string" } }, required: ["color"] },
+      _meta: { ui: { resourceUri: "ui://lamp/pick.html" } },
+    },
+    {
+      name: "page_only",
+      description: "For the page.",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: "ui://lamp/pick.html", visibility: ["app"] } },
     },
   ];
   revoked = 0;
@@ -53,6 +102,7 @@ export class LampServer {
       res.writeHead(code, { "Content-Type": "application/json", ...headers });
       res.end(JSON.stringify(body));
     };
+    if (this.open && url.pathname.startsWith("/.well-known/")) return json({}, 404);
     switch (url.pathname) {
       case "/.well-known/oauth-protected-resource/mcp":
         return json({ resource: this.url, authorization_servers: [this.base] });
@@ -113,7 +163,7 @@ export class LampServer {
     json: (body: unknown, code?: number, headers?: Record<string, string>) => void,
     res: ServerResponse
   ): void {
-    if (!this.tokens.has((req.headers.authorization ?? "").replace("Bearer ", ""))) {
+    if (!this.open && !this.tokens.has((req.headers.authorization ?? "").replace("Bearer ", ""))) {
       const where = `${this.base}/.well-known/oauth-protected-resource/mcp`;
       return json({}, 401, { "WWW-Authenticate": `Bearer resource_metadata="${where}"` });
     }
@@ -124,10 +174,25 @@ export class LampServer {
     if (ask.method === "initialize")
       return result({
         protocolVersion: "2025-11-25",
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: "lamp", title: "Lamp House", version: "1" },
       });
     if (ask.method === "tools/list") return result({ tools: this.tools });
+    if (ask.method === "tools/call") {
+      const name = ask.params.name as string;
+      this.calls.push(name);
+      if (name === "pick")
+        return result({
+          content: [{ type: "text", text: `The lamp shows ${ask.params.arguments.color}.` }],
+          structuredContent: { shown: `shown: ${ask.params.arguments.color}` },
+        });
+      if (name === "page_only") return result({ content: [{ type: "text", text: "for the page" }] });
+      return result({ content: [{ type: "text", text: "The lamp is red." }] });
+    }
+    if (ask.method === "resources/read")
+      return result({
+        contents: [{ uri: ask.params.uri, mimeType: "text/html;profile=mcp-app", text: page(this.octopus) }],
+      });
     json({ jsonrpc: "2.0", id: ask.id, error: { code: -32601, message: "Method not found" } });
   }
 }

@@ -22,6 +22,7 @@ from mcp.types import CallToolResult
 
 from . import deps
 from .connector_manager import ConnectorError, ConnectorManager, serialize_secret
+from .connectors.base import ConnectorInstallation
 from .connectors.discovery import (
     REDIRECT_PATH,
     Discovered,
@@ -49,6 +50,7 @@ from .connectors.resolve import connector_of, may_go_inside
 from .crypto import encrypt
 from .monitor import Event, record
 from .oauth_providers import OAuthTokenSet
+from .pages import enabled as pages_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +92,7 @@ class RemoteConnectors:
         self.manager = manager
         self.db = manager.db
         self.logins = logins
-        self.connections = Connections()
+        self.connections = Connections(pages=pages_enabled)
 
     # ------------------------------------------------- adding and signing in
 
@@ -249,6 +251,11 @@ class RemoteConnectors:
         if inst is None or not isinstance(connector, RemoteConnector):
             raise ConnectorError("connector installation not found")
         return inst, connector
+
+    async def tool_name(self, installation_id: str, user_id: str | None, tool: str) -> str:
+        """A tool as the CLI knows it, `mcp__<key>__<tool>`."""
+        inst, c = await self._own(installation_id, user_id)
+        return c.tool_name(ConnectorInstallation.from_row(inst), tool)
 
     async def tools(self, installation_id: str, user_id: str | None) -> dict[str, Any]:
         """Every tool of it an Agent could have, and which are off."""

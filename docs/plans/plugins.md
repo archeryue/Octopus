@@ -246,12 +246,15 @@ back there. Connectors takes the plug icon and Channels the bolt
    three engines uses a tool of it. Built 2026-12-11, and true of a test server
    with a sign-in of its own; EspHub reads Octopus's public page to know it, so it
    is tried once this is deployed.
-3. **The sandbox origin** (§4).
+3. **The sandbox origin** (§4). Built 2026-12-11 (`server/pages.py`).
 4. **Take out what is shared**: `SessionFrame` and the action function, with
    the cards and the panel moved onto them. Nothing looks different, which is
    how it is judged.
 5. **The Plugin host**, with Connectors as its first provider.
    *Done when* a published MCP App works in a session after adding its address.
+   Built 2026-12-11 against a page written to the standard; Higgsfield's are
+   tried once `octo-pages.endlex.ai` is live. What cards and pages share (step 4)
+   is taken out with step 6, when the second provider makes both shapes real.
 6. **Applications as the second provider.** *Done when* it passes the suite with
    no change to the host, and Sapphire has a Plugin that earns its place.
 7. Every tier; docs; the A2A announcement to every Agent.

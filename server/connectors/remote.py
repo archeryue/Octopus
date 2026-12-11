@@ -26,9 +26,10 @@ from urllib.parse import urlsplit
 import httpx2
 from mcp import Client
 from mcp.client.auth.utils import extract_resource_metadata_from_www_auth
+from mcp.client.extension import advertise
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolResult, Implementation, Tool
+from mcp.types import CallToolResult, Implementation, ReadResourceResult, Tool
 
 from .base import ConnectorBase, ConnectorInstallation
 from .discovery import Discovered, DiscoveredOAuth
@@ -50,6 +51,11 @@ IDLE_SECONDS = 5 * 60.0
 # starts on the one kept.
 LIST_FRESH_SECONDS = 10 * 60.0
 MAX_TOOLS = 512
+
+# MCP Apps (mcp-apps-host.md §4): said to a server only when Octopus can show
+# its pages, since a server may answer differently to a host that can.
+APPS = "io.modelcontextprotocol/ui"
+APP_PAGE = "text/html;profile=mcp-app"
 
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
@@ -82,8 +88,25 @@ def slug_of(name: str) -> str:
 
 
 def _ui(tool: dict[str, Any]) -> dict[str, Any]:
-    ui = (tool.get("_meta") or {}).get("ui")
-    return ui if isinstance(ui, dict) else {}
+    meta = tool.get("_meta") or {}
+    ui = meta.get("ui")
+    ui = dict(ui) if isinstance(ui, dict) else {}
+    # The extension's first spelling, which servers still send beside the new.
+    if not ui.get("resourceUri") and isinstance(meta.get("ui/resourceUri"), str):
+        ui["resourceUri"] = meta["ui/resourceUri"]
+    return ui
+
+
+def page_of(tool: dict[str, Any]) -> str | None:
+    """The `ui://` page a tool comes with, if it has one."""
+    uri = _ui(tool).get("resourceUri")
+    return uri if isinstance(uri, str) and uri.startswith("ui://") else None
+
+
+def for_pages(tool: dict[str, Any]) -> bool:
+    """Whether a page may call it: one marked for its pages, or not marked."""
+    visibility = _ui(tool).get("visibility")
+    return not isinstance(visibility, list) or "app" in visibility
 
 
 def for_agents(tool: dict[str, Any]) -> bool:
@@ -206,8 +229,9 @@ class _Connection:
     entered it, and a connection outlives the call that opened it, so it lives
     in a task of its own."""
 
-    def __init__(self, url: str, inside: bool, bearer: Bearer | None) -> None:
+    def __init__(self, url: str, inside: bool, bearer: Bearer | None, pages: bool = False) -> None:
         self.url = url
+        self._pages = pages
         self.auth = _Auth(bearer)
         self.calls = 0
         self.used_at = time.monotonic()
@@ -230,6 +254,7 @@ class _Connection:
                     client_info=Implementation(name="Octopus", version="1"),
                     read_timeout_seconds=CALL_SECONDS,
                     cache=None,
+                    extensions=[advertise(APPS, {"mimeTypes": [APP_PAGE]})] if self._pages else None,
                 ) as mcp,
             ):
                 self._client = mcp
@@ -286,14 +311,16 @@ class Connections:
     """The open connections, one for each session's use of an installation: a
     server that keeps state keeps it for that conversation alone."""
 
-    def __init__(self) -> None:
+    def __init__(self, pages: Callable[[], bool] = lambda: False) -> None:
         self._open: dict[tuple[str, str], _Connection] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._reaper: asyncio.Task[None] | None = None
+        # Whether Octopus can show pages: asked at each new connection.
+        self._pages = pages
 
     async def look(self, url: str, *, inside: bool, bearer: Bearer | None) -> ServerInfo:
         """Connect once to see what is there. Raises SignInWanted or RemoteError."""
-        c = _Connection(url, inside, bearer)
+        c = _Connection(url, inside, bearer, self._pages())
         try:
             mcp = await c.opened()
             return ServerInfo(
@@ -331,7 +358,9 @@ class Connections:
             if c is None or not c.open or c.url != connector.url:
                 if c is not None:
                     await c.close()
-                c = self._open[key] = _Connection(connector.url, connector.inside, bearer)
+                c = self._open[key] = _Connection(
+                    connector.url, connector.inside, bearer, self._pages()
+                )
                 if self._reaper is None or self._reaper.done():
                     self._reaper = asyncio.create_task(self._reap(), name="remote-mcp-reaper")
             c.calls += 1
@@ -366,6 +395,17 @@ class Connections:
                         continue
                     raise c.failure(e) from e
         raise RemoteError("unreachable")  # pragma: no cover
+
+    async def read(
+        self, installation_id: str, session_id: str, connector: RemoteConnector,
+        bearer: Bearer | None, uri: str,
+    ) -> ReadResourceResult:
+        async with self._using((installation_id, session_id), connector, bearer) as (c, mcp):
+            try:
+                async with asyncio.timeout(LIST_SECONDS):
+                    return await mcp.read_resource(uri)
+            except Exception as e:
+                raise c.failure(e) from e
 
     async def drop(self, installation_id: str) -> None:
         """Its credential or its address changed, or it is gone."""

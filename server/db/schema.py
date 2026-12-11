@@ -343,7 +343,8 @@ CREATE TABLE IF NOT EXISTS connector_mcp_servers (
     sign_in TEXT,                          -- JSON, when `auth` is 'oauth'
     tools TEXT NOT NULL,                   -- JSON list, as the server gives them
     tools_at TEXT NOT NULL,
-    off_tools TEXT NOT NULL DEFAULT '[]'   -- names the person switched off
+    off_tools TEXT NOT NULL DEFAULT '[]',  -- names the person switched off
+    trust TEXT NOT NULL DEFAULT '{}'       -- JSON: what its pages may do unasked
 );
 
 -- Async notification targets. Each row is one
@@ -507,6 +508,29 @@ CREATE TABLE IF NOT EXISTS app_cards (
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_cards_session ON app_cards(session_id);
+
+-- A Plugin's page: one tool call that came with one (mcp-apps-host.md §4, §7).
+-- What the page is given and what it said, so it is drawn again the same way
+-- after a reload. `tool_use_id` is set when the CLI named its call; otherwise
+-- the call is matched to its transcript row in order (plugin_views.py).
+CREATE TABLE IF NOT EXISTS plugin_views (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    user_id TEXT,                          -- the session's owner
+    installation_id TEXT NOT NULL,         -- whose page: gone with it, kept as a place
+    tool_name TEXT NOT NULL,               -- as the CLI knows it: mcp__<key>__<tool>
+    tool TEXT NOT NULL,                    -- as the server does
+    resource_uri TEXT NOT NULL,
+    arguments TEXT NOT NULL,               -- JSON
+    result TEXT NOT NULL,                  -- JSON: the whole CallToolResult
+    tool_use_id TEXT,
+    height INTEGER,                        -- the last it asked for, in px
+    model_context TEXT,                    -- JSON, the last it gave the Agent
+    context_sent INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_plugin_views_session ON plugin_views(session_id, created_at);
 
 -- Created in its pre-accounts form here and rebuilt per account by
 -- `_apply_migrations` on the same boot. It cannot name `user_id` at this

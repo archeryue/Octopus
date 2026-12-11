@@ -13,6 +13,7 @@ a CLI that has read one refuses a result without the other.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -20,10 +21,14 @@ from mcp.types import CallToolResult, TextContent
 from mcp.types import Tool as MCPTool
 
 from server.connector_manager import ConnectorError
+from server.connectors.remote import page_of
 from server.mcp_identity import current_scope
 from server.mcp_servers import _host
 from server.mcp_servers.connectors._shared import MAX_RESULT_BYTES, truncate
+from server.plugin_views import get_views
 from server.remote_connectors import get_remote, text_of
+
+logger = logging.getLogger(__name__)
 
 
 def for_model(tool: dict[str, Any], result: CallToolResult) -> CallToolResult:
@@ -68,14 +73,48 @@ class _RemoteMCP(MCPServer):
         scope = current_scope()
         if scope is None or scope.installation_id is None:
             return _error(_host.NO_SCOPE)
+        remote = get_remote()
         try:
-            tool, result = await get_remote().call_tool(
+            tool, result = await remote.call_tool(
                 scope.installation_id, scope.user_id, scope.session_id, name, arguments or {},
                 context.report_progress if context is not None else None,
             )
         except ConnectorError as e:
             return _error(f"Error: {e}")
-        return for_model(tool, result)
+        view_id = await _keep_page(scope, tool, name, arguments or {}, result, context)
+        answer = for_model(tool, result)
+        if view_id is not None:
+            answer.meta = {**(answer.meta or {}), "octopus/call": view_id}
+        return answer
+
+
+async def _keep_page(
+    scope: Any, tool: dict[str, Any], name: str, arguments: dict[str, Any],
+    result: CallToolResult, context: Any,
+) -> str | None:
+    """Keep the call's page, if it has one. The call has been made and its
+    answer is the Agent's whatever happens here: a page that cannot be kept is
+    a page not shown, and nothing more."""
+    views = get_views()
+    if views is None or not page_of(tool):
+        return None
+    try:
+        return await views.record(
+            scope, await get_remote().tool_name(scope.installation_id, scope.user_id, name),
+            tool, arguments, result, _meta_of(context),
+        )
+    except Exception:
+        logger.exception("the page of %s could not be kept", name)
+        return None
+
+
+def _meta_of(context: Any) -> dict[str, Any] | None:
+    """The `_meta` the CLI sent with its call. Claude Code names its tool-use id
+    there, which ties the call to its row exactly (mcp-apps-host.md §4)."""
+    meta = getattr(getattr(context, "request_context", None), "meta", None) if context else None
+    if meta is None:
+        return None
+    return meta if isinstance(meta, dict) else meta.model_dump(by_alias=True, exclude_none=True)
 
 
 def _error(text: str) -> CallToolResult:

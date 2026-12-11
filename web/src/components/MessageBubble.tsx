@@ -32,6 +32,10 @@ import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
 import { AppToolCard } from "./DataCard";
+import { InlinePluginView } from "./PluginView";
+import { useViewStore } from "../stores/viewStore";
+import { viewsByCall } from "../lib/pluginViews";
+import type { PluginViewInfo } from "../api/views";
 import { cardedCall } from "../lib/octoCall";
 
 // Marker the backend prepends to the synthesized user message it
@@ -383,6 +387,17 @@ export function MessageBubble({
   }
 }
 
+const NO_VIEWS: PluginViewInfo[] = [];
+const NO_MESSAGES: Message[] = [];
+
+function PageForToolUse({ sessionId, message }: { sessionId: string; message: Message }) {
+  const views = useViewStore((s) => s.views[sessionId]) ?? NO_VIEWS;
+  const messages = useSessionStore((s) => s.messages[sessionId]) ?? NO_MESSAGES;
+  if (!views.length || !message.tool_use_id) return null;
+  const view = viewsByCall(messages, views).get(message.tool_use_id);
+  return view ? <InlinePluginView sessionId={sessionId} view={view} /> : null;
+}
+
 function ToolUseBlock({
   message,
   sessionId,
@@ -459,6 +474,9 @@ function ToolUseBlock({
         * so the card renders exactly when there is a run to show and nothing
         * otherwise — no name list to keep in step with two CLIs. */}
       <SubagentCard sessionId={sessionId} toolUseId={message.tool_use_id} />
+      {/* A Connector's page (mcp-apps-host.md §7): matched to this call by id
+        * where its CLI named it, else in order (lib/pluginViews.ts). */}
+      <PageForToolUse sessionId={sessionId} message={message} />
       {call?.kind === "delegate" && call.agent && call.request && (
         <AgentDelegationRequestCard
           sessionId={sessionId}

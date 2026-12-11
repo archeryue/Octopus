@@ -23,6 +23,8 @@ import { linkKey } from "../lib/appLink";
 export interface PanelEntry extends AppLink {
   target: string;
   seq: number;
+  /** A Connector's page shown beside the chat (PluginView.tsx), instead of an app. */
+  view?: string;
 }
 
 export const PANEL_MIN_PX = 360;
@@ -44,7 +46,7 @@ interface PanelStore {
   /** Session id → its panel's entries, oldest first; the last is shown. */
   panels: Record<string, PanelEntry[]>;
   width: number;
-  open: (sessionId: string, link: AppLink) => void;
+  open: (sessionId: string, link: AppLink & { view?: string }) => void;
   back: (sessionId: string) => void;
   close: (sessionId: string) => void;
   /** The app says it is now at `target` (and, if it said, titled `title`). */
@@ -63,7 +65,9 @@ export const usePanelStore = create<PanelStore>((set) => ({
       const entry: PanelEntry = { ...link, target: link.target ?? "", seq: nextSeq++ };
       // Opening what is already shown is "go there again", not a new page.
       const kept =
-        current && linkKey(current) === linkKey(entry) ? entries.slice(0, -1) : entries;
+        current && linkKey(current) === linkKey(entry) && current.view === entry.view
+          ? entries.slice(0, -1)
+          : entries;
       return { panels: { ...s.panels, [sessionId]: [...kept, entry] } };
     }),
 

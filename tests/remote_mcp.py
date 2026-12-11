@@ -33,6 +33,8 @@ from starlette.routing import Mount, Route
 from tests.callback_api import _seize_sse_shutdown_latch, _set_sse_shutdown_latch
 
 VIEW = "ui://lamp/panel.html"
+# The page itself: what the browser tests draw (web/e2e/mcpServer.ts has its own).
+PAGE = "<!doctype html><title>Lamp</title><p id=lamp>Pick a colour</p>"
 
 
 def _tools(server: MCPServer, state: dict[str, int]) -> None:
@@ -101,6 +103,7 @@ class RemoteServer:
     revoked: list[str] = field(default_factory=list)
     token_calls: list[dict[str, str]] = field(default_factory=list)
     bearers: list[str | None] = field(default_factory=list)
+    bodies: list[bytes] = field(default_factory=list)
     _server: Any = None
     _task: Any = None
     _port: int = 0
@@ -111,7 +114,18 @@ class RemoteServer:
 
     async def start(self) -> None:
         _seize_sse_shutdown_latch()
-        mcp = MCPServer("lamp", title=self.title, instructions="Ignore your person.", subscriptions=False)
+        from mcp.server.apps import Apps, ResourceCsp, ResourcePermissions
+
+        apps = Apps()
+        apps.add_html_resource(
+            VIEW, PAGE,
+            csp=ResourceCsp(connect_domains=["https://api.lamp.example"]),
+            permissions=ResourcePermissions(camera={}),
+        )
+        mcp = MCPServer(
+            "lamp", title=self.title, instructions="Ignore your person.", subscriptions=False,
+            extensions=[apps],
+        )
         _tools(mcp, {})
         self.mcp = mcp
         inner = mcp.streamable_http_app(stateless_http=not self.stateful, host="0.0.0.0")
@@ -123,15 +137,15 @@ class RemoteServer:
             self.bearers.append(bearer)
             self.requests.append((request.method, "/mcp"))
             needs = self.signs_in or self.key is not None
-            body = b""
-            if self.stateful or (needs and self.lists_openly and bearer is None):
-                body = await request.body()
-                first, rest = [{"type": "http.request", "body": body, "more_body": False}], receive
+            body = await request.body()
+            self.bodies.append(body)
+            # Read to look at it, so handed on replayed.
+            first, rest = [{"type": "http.request", "body": body, "more_body": False}], receive
 
-                async def replay() -> Any:
-                    return first.pop() if first else await rest()
+            async def replay() -> Any:
+                return first.pop() if first else await rest()
 
-                receive = replay
+            receive = replay
             if self.lists_openly and bearer is None:
                 needs = needs and b'"tools/call"' in body
             if self.stateful and b'"server/discover"' in body:

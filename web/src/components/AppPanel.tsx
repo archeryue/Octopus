@@ -32,7 +32,9 @@ import { openSessionFromApp } from "../lib/selectSession";
 import { cn } from "../lib/utils";
 import { PANEL_MIN_PX, usePanelStore, type PanelEntry } from "../stores/panelStore";
 import { useSessionStore, type Application } from "../stores/sessionStore";
+import { useViewStore } from "../stores/viewStore";
 import { AppIcon } from "./AppIcon";
+import { PluginView } from "./PluginView";
 
 // The chat keeps at least this much of the row, as the panel does.
 const CHAT_MIN_PX = 360;
@@ -157,18 +159,24 @@ function AppPanel({
             <div className="truncate text-[11px] text-muted-foreground">{app.name}</div>
           )}
         </div>
-        <PanelButton label={copied ? "Link copied" : "Copy link"} onClick={copy}>
-          {copied ? <IconCheck size={16} /> : <IconLink size={16} />}
-        </PanelButton>
-        <PanelButton label="Open full width" onClick={openFull} disabled={!app}>
-          <IconMaximize size={16} />
-        </PanelButton>
+        {!entry.view && (
+          <PanelButton label={copied ? "Link copied" : "Copy link"} onClick={copy}>
+            {copied ? <IconCheck size={16} /> : <IconLink size={16} />}
+          </PanelButton>
+        )}
+        {!entry.view && (
+          <PanelButton label="Open full width" onClick={openFull} disabled={!app}>
+            <IconMaximize size={16} />
+          </PanelButton>
+        )}
         <PanelButton label="Close the panel" onClick={() => close(sessionId)}>
           <IconX size={17} />
         </PanelButton>
       </header>
       <div className="relative min-h-0 flex-1 bg-background">
-        {!app || app.archived ? (
+        {entry.view ? (
+          <PanelView sessionId={sessionId} viewId={entry.view} />
+        ) : !app || app.archived ? (
           <PanelNote>This application is no longer available.</PanelNote>
         ) : app.status === "ready" ? (
           // Keyed by the app: another app is another document, and nothing of
@@ -183,6 +191,13 @@ function AppPanel({
       </div>
     </section>
   );
+}
+
+/** A Connector's page beside the chat: the same page, mounted afresh in full. */
+function PanelView({ sessionId, viewId }: { sessionId: string; viewId: string }) {
+  const view = useViewStore((s) => s.views[sessionId]?.find((v) => v.id === viewId));
+  if (!view) return <PanelNote>This page is no longer in the conversation.</PanelNote>;
+  return <PluginView key={view.id} sessionId={sessionId} view={view} mode="fullscreen" />;
 }
 
 function PanelButton({

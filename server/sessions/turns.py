@@ -751,6 +751,13 @@ class TurnsMixin(SessionManagerBase):
             augmented_prompt = _augment_prompt_with_attachments(
                 prompt, attachment_paths
             )
+            # What a page in this conversation gave the Agent since its last
+            # turn (mcp-apps-host.md §6, `ui/update-model-context`): in the
+            # prompt the CLI reads, never in the message its person sees.
+            if self.db is not None:
+                from ..plugin_views import page_context
+
+                augmented_prompt = (await page_context(self.db, session_id)) + augmented_prompt
 
             # Fork first-turn replay (HISTORY_REPLAY backends, e.g. Codex —
             # session-rewind.md §3.5/§5.3.2). DISPATCH-ONLY: the raw user

@@ -162,6 +162,9 @@ export default defineConfig({
         // can find the binary without the user having to configure shell.
         PATH: `${process.env.HOME ?? ""}/.local/bin:${process.env.PATH ?? ""}`,
         OCTOPUS_AUTH_TOKEN: "changeme",
+        // A Connector's pages run here (server/pages.py): this same server
+        // under another name. Not 127.0.0.1, which Octopus calls itself by.
+        OCTOPUS_PAGES_ORIGIN: `http://127.0.0.2:${E2E_API_PORT}`,
         // Tell pydantic-settings the actual uvicorn port (matches the
         // `port` above and `--port` in the command). The bg
         // MCP server reads settings.port to build OCTOPUS_API_BASE; the

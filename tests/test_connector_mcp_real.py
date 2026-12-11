@@ -85,6 +85,78 @@ async def _use(tmp_path, monkeypatch, backend: str) -> None:
         await db.close()
 
 
+async def _placed(tmp_path, monkeypatch, backend: str) -> None:
+    """A call that comes with a page is kept, and can be placed under the call
+    the CLI reports: by the id Claude Code names, else in order by the same
+    tool and arguments (web/src/lib/pluginViews.ts)."""
+    monkeypatch.setattr(settings, "agents_dir", str(tmp_path / "agents"))
+    monkeypatch.setattr(settings, "pages_origin", "https://pages.test")
+    db = Database(":memory:")
+    await db.initialize()
+    session_manager.sessions.clear()
+    await session_manager.initialize(db)
+    manager = ConnectorManager(db)
+    remote = connectors_routes.set_manager(manager)
+    from server.plugin_views import PluginViews, set_views
+
+    set_views(PluginViews(remote, session_manager))
+    api = await start_callback_api()
+    monkeypatch.setattr(settings, "port", api.port)
+    wd = str(tmp_path / "ws")
+    os.makedirs(wd, exist_ok=True)
+    try:
+        async with remote_server() as server:
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://octopus.test") as person:
+                added = await person.post(
+                    "/api/connectors/mcp", json={"url": server.url},
+                    headers={"Authorization": f"Bearer {settings.auth_token}"},
+                )
+                inst = added.json()["installation"]
+            if backend == "antigravity":
+                from tests.test_backend_antigravity_real import agy_agent
+
+                agent = await agy_agent(db, monkeypatch)
+            else:
+                agent = await AgentManager(db).create_agent(name="Picky", backend=backend, user_id=None)
+            await manager.set_agent_connector(agent["id"], inst["id"], True, None)
+            session = await session_manager.create_session(
+                agent_id=agent["id"], name="page", working_dir=wd, backend=backend
+            )
+            async for _event in session_manager.send_message(
+                session.id, "Call the lamp's pick tool once, with no arguments. Then reply: done."
+            ):
+                pass
+        [view] = await db.list_plugin_views(session.id)
+        calls = [
+            m for m in await db.load_messages(session.id)
+            if m.get("type") == "tool_use" and m.get("tool_name") == view["tool_name"]
+        ]
+        assert calls and (calls[0].get("tool_input") or {}) == view["arguments"], calls
+        if backend == "claude-code":
+            assert view["tool_use_id"] == calls[0]["tool_use_id"]
+    finally:
+        set_views(None)
+        await api.stop()
+        await session_manager.stop_all_held_processes()
+        await remote.close()
+        await db.close()
+
+
+@pytest.mark.real_claude
+async def test_real_claude_places_a_page_under_its_call(tmp_path, monkeypatch):
+    await _placed(tmp_path, monkeypatch, "claude-code")
+
+
+@pytest.mark.real_codex
+async def test_real_codex_places_a_page_under_its_call(tmp_path, monkeypatch):
+    await _placed(tmp_path, monkeypatch, "codex")
+
+
+@pytest.mark.real_agy
+async def test_real_agy_places_a_page_under_its_call(tmp_path, monkeypatch):
+    await _placed(tmp_path, monkeypatch, "antigravity")
+
+
 @pytest.mark.real_claude
 async def test_real_claude_uses_a_server_added_by_its_address(tmp_path, monkeypatch):
     await _use(tmp_path, monkeypatch, "claude-code")

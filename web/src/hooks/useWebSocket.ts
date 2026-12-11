@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
+import { fetchViews, type PluginViewInfo } from "../api/views";
+import { useViewStore } from "../stores/viewStore";
 import {
   addSessionInfo,
   hydrateSession,
@@ -427,6 +429,15 @@ export function handleWsMessage(data: Record<string, unknown>) {
       break;
     }
 
+    case "plugin_view": {
+      // A call that came with a page (mcp-apps-host.md §7).
+      const view = data.view as PluginViewInfo | undefined;
+      if (view && typeof view.id === "string" && typeof data.session_id === "string") {
+        useViewStore.getState().upsertView(data.session_id, view);
+      }
+      break;
+    }
+
     case "artifact_saved": {
       // An artifact made or written again (§7.1): its card redraws its
       // missing / edited state from this.
@@ -610,6 +621,10 @@ export function useWebSocket() {
               .then((tasks) => {
                 if (tasks) getState().setBgTasks(activeSessionId, tasks);
               })
+              .catch(() => {});
+            // Pages of calls made while we were away.
+            fetchViews(t, activeSessionId)
+              .then((views) => useViewStore.getState().setViews(activeSessionId, views))
               .catch(() => {});
             // App cards: a version written while we were away.
             fetch(

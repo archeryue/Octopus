@@ -217,7 +217,7 @@ Changes go out as `host-context-changed`.
 | `ui/message` | Posts a user message into the session, marked as from the connector, and starts a turn. The first time per connector it asks first. |
 | `ui/open-link` | Opens in a new tab after a confirmation naming the host. |
 | `ui/request-display-mode` | `inline` ↔ `fullscreen`. Needs a recent click or key press in the view. Answers with the mode actually set. |
-| `ui/update-model-context` | Keeps the latest per view, overwriting the previous one. It goes into the session's next turn as a context block naming the connector, delivered through assembly, so every harness gets it the same way. |
+| `ui/update-model-context` | Keeps the latest per view, overwriting the previous one. It goes into the session's next turn as a block at the head of the prompt the CLI reads, naming the connector and saying it is the page's; the message its person sees is unchanged, and every harness gets it the same way. |
 | `ui/notifications/size-changed` | Resizes the inline frame within its cap (§7). |
 | `notifications/message` | The connector's log, on the Harness page. |
 
@@ -305,11 +305,17 @@ of `app-tools-and-cards.md` stays for what a card can say.
    A turn starts on the list of tools kept from the last ten minutes, and a
    server that is down does not take its tools away: the call says what is wrong.
    What is left of §4, for step 4, is the record of each call's whole result.
-3. The sandbox origin and its outer frame.
-4. The host protocol, inline views, lazy mount and heights.
-5. Display modes through `AppPanel`; consent and permissions.
-6. `ui/update-model-context` into assembly.
-7. Every tier; docs.
+3. The sandbox origin and its outer frame. **Built** (2026-12-11, §5).
+4. The host protocol, inline views, lazy mount and heights. **Built**: each call
+   with a page is kept (`plugin_views`) and placed under its call in the
+   browser (Claude Code's id, else in order), which the real tier checks on
+   every CLI.
+5. Display modes through `AppPanel`; consent and permissions. **Built**.
+6. `ui/update-model-context`. **Built**: it rides in the next turn's prompt,
+   which every harness reads the same way, and never in the message its person
+   sees.
+7. Every tier; docs. **Built**; a real Agent's call and its page in a browser
+   is `web/e2e/plugin-pages.spec.ts`.
 
 ## 12. What this defers
 
