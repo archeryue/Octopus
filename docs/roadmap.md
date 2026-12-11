@@ -9,8 +9,9 @@ the plan that holds its design; this page is the list, not the design.
    neither of the others.
 3. Channels next: what can connect to Octopus Agents. MCP (Claude, Gemini) is
    the first adapter.
-4. Plugins next: what enriches the session interface. MCP Apps, from third
-   parties and from your own Applications.
+4. Plugins next: what enriches the session interface. A custom Connector
+   becomes an MCP server's address, and its interactive pages (MCP Apps) show in
+   the session, as an Application's can.
 5. Skills: a person sees and manages the skills of their Agents.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
@@ -127,14 +128,15 @@ takes in MCP Apps hosting, the former item, whose design is
 [`plans/mcp-apps-host.md`](plans/mcp-apps-host.md).
 
 A Plugin is an interactive page inside a session, written to the MCP Apps
-standard. A third party's MCP server can provide one, and so can an
-Application, beside its cards. Cards stay the Application's own; the two share
+standard. It is never added on its own: it comes with a Connector or an
+Application (Archer, 2026-12-10). A **custom Connector** is now an MCP server you
+add by its address, in place of the hand-filled OAuth form nobody used. Cards stay the Application's own; the two share
 the frame, the actions and the side panel.
 
 1. Take out what cards and Plugins share. Nothing looks different.
-2. An MCP server as a connector, added by URL.
+2. Custom Connectors: an MCP server, added by its address. EspHub is the first.
 3. The sandbox origin.
-4. The Plugin host, with MCP servers as the first provider.
+4. The Plugin host, with Connectors as the first provider.
 5. Applications as the second, with no change to the host.
 6. Every tier, with a real MCP App end to end.
 

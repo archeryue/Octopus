@@ -567,7 +567,7 @@ channel sit under their Agent like any others.
   that does turns up, it is a `fetched` adapter.
 - **A Router.** Not deferred: dropped (2026-12-07). The person names the Agent.
 - **Cards and Plugins elsewhere.** Either one in a Channel's conversation is
-  written out as text with a link ([`plugins.md`](plugins.md) §6), once both
+  written out as text with a link ([`plugins.md`](plugins.md) §7), once both
   exist.
 
 ## 12. Order of work

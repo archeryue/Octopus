@@ -1,6 +1,6 @@
 # Plugins: what enriches the Octopus session interface
 
-> **Status:** in-progress — A Plugin is an interactive interface inside a session, written to the MCP Apps standard; a third party's MCP server or one of your own Applications can provide one, and it shares its frame, actions and panel with App Cards.
+> **Status:** in-progress — A custom Connector is an MCP server you add by its address; when it or one of your Applications brings an interactive page (MCP Apps), the session shows it, in the same frame and with the same actions as App Cards.
 
 **A Plugin enriches the Octopus session interface. A Channel connects something
 outside to Octopus Agents** ([`channels.md`](channels.md)). Settled with Archer
@@ -9,32 +9,79 @@ own implementation.**
 
 ## 1. The words
 
-| | Is | Made by |
+**There is nothing called a Plugin to add.** You add a Connector. If it brings
+pages of its own, they appear in the session (Archer, 2026-12-10: "why not just
+make the MCP Apps as the custom Connectors?").
+
+| | Is | Comes from |
 |---|---|---|
-| **Plugin** | An interactive page inside a session: a picker, a chart, an editor | A third party, or one of your Applications |
-| **App Card** | A small fixed summary an Application shows in a session. Octopus draws it from data | An Application |
-| **Application** | A program with pages of its own, which you open | Your Agents |
-| **Connector** | An account an Agent can act on | Octopus, or an MCP server you add |
+| **Connector** | A service your Agents can use: its tools, and its pages if it has any | Built in (GitHub, Gmail, EndlexAPI), or **custom**: an MCP server's address |
+| **Application** | A program with pages of its own, which you open | Your Agents build it |
+| **App Card** | A small fixed summary in a session. Octopus draws it from data | An Application |
+| **Plugin** | An interactive page in a session: a picker, a chart, an editor | A Connector or an Application |
 
-An Application can therefore show itself in three ways, from light to rich: a
-**card**, a **Plugin**, and its own **pages** beside the chat.
+A Connector is a Channel seen from the other side. Through a **Channel** an
+outside app reaches your Agents; through a **Connector** your Agents reach an
+outside service. One app is one Channel, one server is one Connector, and each
+is connected by an address and a sign-in. Claude uses the same words: Octopus
+is a custom connector there.
 
-**Both stay.** App Cards are not replaced by Plugins and not turned into them:
-every card that works today goes on working, unchanged
+An earlier draft had an MCP server as a connector underneath and a Plugins page
+on top, with its own *Add*. That was one thing under two names, and a person
+would have had to know which of them a server was before adding it. Most servers
+have tools only, some have pages too, and one may gain them later. The Connector
+is the same either way.
+
+**Cards and Plugins both stay.** App Cards are not replaced by Plugins and not
+turned into them: every card that works today goes on working, unchanged
 ([`app-tools-and-cards.md`](app-tools-and-cards.md)). A card *shows* something;
 a Plugin is for *doing* something a card cannot hold. The Application chooses,
-and most will need only cards. What the two share is underneath (§4).
+and most will need only cards. What the two share is underneath (§5).
 
 **One standard for every Plugin: MCP Apps**
 ([`mcp-apps-host.md`](mcp-apps-host.md)), whoever wrote it. That is what
-connects Octopus to the ecosystem, and it works both ways. A Plugin built for
-Claude runs here unchanged, and a Plugin an Application brings is one other
-hosts could show.
+connects Octopus to the ecosystem, and it works both ways. A page built for
+Claude runs here unchanged, and a page an Application brings is one other hosts
+could show.
 
-## 2. Two providers, one path
+## 2. Custom Connectors
+
+Until now a custom connector was an OAuth client and an API base, filled in by
+hand: six or more values from a provider's developer console, for one `request`
+tool that leaves the Agent to know the API. Nobody has one (checked 2026-12-10:
+no definitions in production). **It is replaced, not kept beside the new one.**
+
+**Adding one** is an address and a sign-in. *Add custom Connector* on the
+Connectors page asks for the server's URL, opens its sign-in if it has one, and
+shows what it brings: its name, its tools, and whether it has pages. The name is
+the server's own and can be changed, as a Channel's can. Then it is turned on
+for the Agents that should have it, like any Connector.
+
+- **One kind, `mcp`,** beside `github`, `gmail` and `endlexapi`. Its address and
+  its registered client belong to the installation, so each person adds their own
+  and no admin defines a kind first. The same server can be added twice, for two
+  accounts on it. How the sign-in is discovered is `mcp-apps-host.md` §3.
+- **Its tools reach Agents through Octopus** (`mcp-apps-host.md` §4), on every
+  engine. Until now such a server had to be configured by hand inside one CLI,
+  and an Octopus turn did not see it: EspHub is one, and is the first to move.
+- **A tool can be switched off** on the Connector's card, for a server that
+  brings more than its person wants an Agent to have.
+- **Which addresses.** `https` and a public host. A private or loopback address
+  is for an admin only: the request is made by Octopus's own machine, so anyone
+  else could use it to look around inside. The check is on the address actually
+  connected to, at every connection, not only on the name typed.
+- **What the server says is data.** Its tool descriptions go where every tool's
+  do. Its `instructions` and its name do not go into the Agent's system prompt
+  as ours: the prompt says only that the Connector is there and lists its tools.
+- **What goes.** `CustomConnector`, `GenericOAuthProvider`, the generic
+  `request` namespace, the form, and `/api/connectors/custom`. The
+  `custom_connectors` table stays, empty and unread, so the previous release
+  still starts after a rollback.
+
+## 3. Two providers, one path
 
 ```
- an MCP server  ──┐   tools/call, ui:// resource
+ a Connector    ──┐   tools/call, ui:// resource
                   ├──▶  Plugin host  ──▶  sandboxed page in the session
  an Application ──┘   its backend, its own file
 ```
@@ -48,10 +95,9 @@ class PluginProvider(Protocol):
     async def call(self, tool: str, args: dict) -> ToolResult: ...
 ```
 
-**An MCP server** is added by URL, once, with one sign-in. If its tools name a
-`ui://` resource it appears under Plugins; its tools reach Agents as a
-connector's do, whether or not it has one. `mcp-apps-host.md` §3 and §4 are
-that connector and the proxy in front of it.
+**A Connector** is a provider when its server's tools name a `ui://` resource.
+Nothing is set for that: the host reads it from the server's own list. The
+built-in kinds could bring pages through the same path and need none today.
 
 **An Application** names a page on a tool it already declares in
 `octopus.json`:
@@ -72,15 +118,16 @@ that connector and the proxy in front of it.
 - Its `tools/call` reaches that app's declared tools and no others, through
   the route `octox apps call` uses.
 - The app has its Agents, its backend and its data already; nothing is
-  installed or signed in to. Archiving the app takes its Plugins with it.
+  installed or signed in to, so an Application is not turned into a Connector.
+  Archiving the app takes its Plugins with it.
 - The build brief teaches a building Agent when to choose which: a card to
   *show* something, a Plugin when the person has to *do* something a card
   cannot hold.
 
 A tool may have both. The Plugin is shown, and the card is what stands in its
-place wherever a Plugin cannot be drawn (§6).
+place wherever a Plugin cannot be drawn (§7).
 
-## 3. Where a Plugin runs
+## 4. Where a Plugin runs
 
 Always on the sandbox origin, under the CSP its resource declares, with no
 Octopus cookie or token in reach: `mcp-apps-host.md` §5, §6. An Application's
@@ -88,10 +135,10 @@ Plugin runs there too. One place to run means one thing to get right, and a
 page that behaves in the sandbox behaves in other hosts.
 
 What differs is trust, and it is a value on the provider, not a second path:
-a third party's Plugins ask the person before the first one loads (once or
+a Connector's pages ask the person before the first one loads (once or
 always), and your own Application's do not.
 
-## 4. What Plugins and App Cards share
+## 5. What Plugins and App Cards share
 
 Built once, used by both. Today most of it is inside `DataCard`, `AppLinkCard`,
 `ArtifactCard` and `AppPanel`; step 1 takes it out.
@@ -104,7 +151,7 @@ the words:
   the first time, at most 480. One that grows while it is above the reader waits
   until it is seen (`chat-scroll.md` §5).
 - **Four states:** waiting, shown, failed, and *provider gone* (an archived
-  app, a disconnected server), which keeps its place and says so.
+  app, a disconnected Connector), which keeps its place and says so.
 - **Who it is from** is drawn by Octopus, outside the content, so no Plugin
   can pass for another.
 - **Larger is the side panel**, the same one an Application's page opens in, and
@@ -134,7 +181,7 @@ resource, the call's input and result, its last height and what it last told
 the model, from which it is replayed after a reload. Neither table is a copy of
 the other.
 
-## 5. Rules, each a test
+## 6. Rules, each a test
 
 1. Nothing outside a provider asks which provider it is.
 2. Nothing outside `SessionFrame` sets a height or opens the panel for
@@ -160,40 +207,45 @@ Then e2e with the reference MCP App from `ext-apps`, served by a test MCP server
 and by a fixture Application; and on the real tier, each CLI calling one of
 each.
 
-## 6. Where there is no Octopus page
+## 7. Where there is no Octopus page
 
 A conversation that comes through a Channel may be read in Slack. There, a
 card is written out: title, status, rows, a link, and its `send` actions as
 buttons if the Channel has them. A Plugin becomes its card if the tool has
 one, else its tool's text, and the link.
 
-## 7. The Plugins page
+## 8. The Connectors page
 
-Lists every Plugin, grouped by provider: what it shows, which tools, whether it
-may load without asking, what it was allowed. *Add* takes an MCP server's URL.
-An Application's Plugins are listed with a link to the app and cannot be added
-or removed there, since they come and go with it. Connectors keeps its page.
+There is no page for Plugins. Connectors, built in and custom, are listed on the
+one page they have today. A card says what its Connector brings, *tools* or
+*tools and pages*, which tools are switched off, and what its pages were allowed:
+to load without asking, to send a message, to use the camera. Each can be taken
+back there. An Application's page says the same about the Plugins it brings.
 
-## 8. What this defers
+## 9. What this defers
 
 - **Your Plugins inside Claude.** The Channel's MCP server could offer an
   Application's tool with its page, and Claude would draw it. Written to the
   same standard, the page is ready for that; it waits for Channels. One cost is
   known: Claude's chats give no MCP Task to a tool that has a view.
 - **`pip`**, and tools a page offers the Agent: both optional in the standard.
-- **A directory of Plugins.** A URL is enough to start.
+- **A directory of Connectors.** An address is enough to start.
+- **An API that has no MCP server.** An Agent can call one itself, or build an
+  Application whose backend does. The old custom connector was meant for this.
 
-## 9. Order of work
+## 10. Order of work
 
 1. **Take out what is shared**: `SessionFrame` and the action function, with
    the cards and the panel moved onto them. Nothing looks different, which is
    how it is judged.
-2. **An MCP server as a connector**, by URL (`mcp-apps-host.md` §3, §4). Useful
-   with no Plugin at all. It wants the `mcp` SDK moved from 1.26 to 2.x, since
-   1.x stops at revision 2025-11-25.
-3. **The sandbox origin** (§3).
-4. **The Plugin host** and the MCP server as its first provider.
-   *Done when* a published MCP App works in a session.
+2. **Custom Connectors** (§2; `mcp-apps-host.md` §3, §4), in place of the old
+   kind. Useful with no page at all. It wants the `mcp` SDK moved from 1.26 to
+   2.x, since 1.x stops at revision 2025-11-25.
+   *Done when* EspHub is added by its address alone, and an Agent on each of the
+   three engines uses a tool of it.
+3. **The sandbox origin** (§4).
+4. **The Plugin host**, with Connectors as its first provider.
+   *Done when* a published MCP App works in a session after adding its address.
 5. **Applications as the second provider.** *Done when* it passes the suite with
    no change to the host, and Sapphire has a Plugin that earns its place.
 6. Every tier; docs; the A2A announcement to every Agent.

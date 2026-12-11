@@ -5,8 +5,9 @@
 Designed 2026-12-05. Since 2026-12-09 it is the second half of
 [`plugins.md`](plugins.md) (roadmap item 4). That plan owns what a view shares
 with an App Card (the frame, the heights, the actions and their consent) and how
-an Application provides one, which §8 here only pointed at. This one owns the
-remote MCP connector (§3), the proxy (§4), the sandbox (§5) and the protocol
+an Application provides one, which §8 here only pointed at. Since 2026-12-10 a
+remote MCP server is simply what a **custom Connector** is (`plugins.md` §2).
+This one owns its sign-in and tokens (§3), the proxy (§4), the sandbox (§5) and the protocol
 (§6). Follows
 [`app-tools-and-cards.md`](app-tools-and-cards.md), whose declarative cards are
 the light path this plan's views sit beside.
@@ -45,7 +46,7 @@ Spec read for this plan: `specification/2026-01-26/apps.mdx`
 
 Four pieces, built in this order:
 
-1. **Remote MCP connectors** (§3). A user adds a server by URL and signs in.
+1. **Custom Connectors** (§3). A user adds a server by URL and signs in.
    Octopus holds the credential.
 2. **The proxy** (§4). A CLI reaches the server only through Octopus, which is
    how Octopus sees each call and its result, and can answer for the view.
@@ -54,16 +55,20 @@ Four pieces, built in this order:
 4. **The view in the conversation** (§6, §7). This covers lifecycle, the
    protocol, display modes, and fitting into the virtualized transcript.
 
-## 3. Remote MCP connectors
+## 3. The custom Connector's connection
 
-Connectors today are Octopus's own MCP namespaces over OAuth APIs (GitHub,
-Gmail, custom kinds). A new connector kind, `mcp`, is a remote MCP server:
+Built-in Connectors are Octopus's own MCP namespaces over a service's API. A
+custom one is a remote MCP server, the kind `mcp`. What a person sees and which
+addresses are allowed is `plugins.md` §2; underneath:
 
 - **Adding one:** a URL (streamable HTTP; legacy SSE is not supported, as in
-  Claude), a name, and per-account installation like every connector.
+  Claude) and nothing else. The name comes from the server. Installed per account,
+  like every connector.
 - **Auth** follows the MCP authorization spec: protected-resource metadata, then
-  the authorization server's metadata, then dynamic client registration (or a
-  client id the user pastes), then PKCE. It is driven by the existing redirect
+  the authorization server's metadata, then dynamic client registration, then
+  PKCE. A server without registration gets a client-id metadata document when
+  Octopus has a public address, and otherwise asks for a client id in the same
+  form. It is driven by the existing redirect
   login manager (`connectors/oauth.py`), with a provider built from discovery
   instead of a fixed table. Tokens are stored as every connector secret is,
   encrypted under the account's key, and refreshed by the connector manager's
@@ -210,7 +215,7 @@ that the model saw.
 
 ## 8. Octopus Applications as MCP Apps
 
-Designed in [`plugins.md`](plugins.md) §2: a tool in `octopus.json` names a page
+Designed in [`plugins.md`](plugins.md) §3: a tool in `octopus.json` names a page
 of the app's own, which speaks this protocol and runs in this sandbox. The card
 of `app-tools-and-cards.md` stays for what a card can say.
 
@@ -251,7 +256,7 @@ of `app-tools-and-cards.md` stays for what a card can say.
 
 1. Prove call ↔ tool-use linking through a proxy on every CLI (§4); write the
    result into this plan.
-2. Remote MCP connectors with discovery-based OAuth.
+2. Custom Connectors with discovery-based OAuth, in place of the old kind.
 3. The proxy.
 4. The sandbox origin and its outer frame.
 5. The host protocol, inline views, lazy mount and heights.
