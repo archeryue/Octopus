@@ -197,7 +197,7 @@ export function PluginView({
               ),
               choices: [
                 { label: "Cancel", value: "no" },
-                { label: "Always", value: "always" },
+                { label: "Always send", value: "always" },
                 { label: "Send", value: "yes", primary: true },
               ],
             });
