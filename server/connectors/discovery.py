@@ -11,6 +11,8 @@ token refresh that every Connector uses need to know nothing new.
 from __future__ import annotations
 
 import base64
+import json
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -30,6 +32,8 @@ from pydantic import ValidationError
 from ..oauth_providers import OAuthTokenSet
 from .egress import AddressRefused, check_url, client
 from .oauth import ConnectorRefreshError, ConnectorRevokeError, refresh_body
+
+logger = logging.getLogger(__name__)
 
 # Octopus's client-id metadata document: this path at its own address *is* its
 # client id, for a server that takes one (mcp-apps-host.md §3).
@@ -87,7 +91,22 @@ def client_document(origin: str) -> dict[str, Any]:
     }
 
 
-async def _ask(http: httpx2.AsyncClient, method: str, url: str, **kw: Any) -> httpx2.Response:
+@dataclass(frozen=True)
+class Answer:
+    """An answer read whole, with its compression already undone."""
+
+    status_code: int
+    content: bytes
+
+    def object(self) -> dict[str, Any]:
+        try:
+            body = json.loads(self.content)
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+
+async def _ask(http: httpx2.AsyncClient, method: str, url: str, **kw: Any) -> Answer:
     """One request, its answer read whole and no larger than a document is."""
     async with http.stream(method, url, **kw) as r:
         body = bytearray()
@@ -95,19 +114,33 @@ async def _ask(http: httpx2.AsyncClient, method: str, url: str, **kw: Any) -> ht
             body += chunk
             if len(body) > MAX_ANSWER_BYTES:
                 raise DiscoveryError(f"{urlsplit(url).hostname} sent an answer too large to be one.")
-        return httpx2.Response(r.status_code, headers=r.headers, content=bytes(body), request=r.request)
+        return Answer(r.status_code, bytes(body))
 
 
 async def _first[T](
     http: httpx2.AsyncClient, urls: list[str], parse: Callable[[bytes], T]
 ) -> T | None:
+    """The first of `urls` that answers with one, or None when each answered and
+    none did. One that could not be asked is not a no: without it the server's
+    sign-in would be taken for absent, and the Connector added without one."""
+    unasked: httpx2.HTTPError | None = None
     for url in urls:
         try:
             r = await _ask(http, "GET", url, headers={"Accept": "application/json"})
-            if r.status_code == 200:
-                return parse(r.content)
-        except (httpx2.HTTPError, ValidationError):
+        except httpx2.HTTPError as e:
+            unasked = e
             continue
+        if r.status_code == 200:
+            try:
+                return parse(r.content)
+            except ValidationError:
+                continue
+        if r.status_code >= 500:
+            unasked = httpx2.HTTPError(f"HTTP {r.status_code}")
+    if unasked is not None:
+        host = urlsplit(urls[0]).hostname
+        logger.warning("sign-in discovery at %s: %s: %s", host, type(unasked).__name__, unasked)
+        raise DiscoveryError(f"{host} did not say whether it has a sign-in. Try again.") from unasked
     return None
 
 
@@ -232,7 +265,7 @@ async def introduce(
     if r.status_code in (401, 403):
         # It registers only those it already knows.
         return None
-    answer = _object(r)
+    answer = r.object()
     registered = answer.get("client_id")
     if r.status_code not in (200, 201) or not isinstance(registered, str) or not registered:
         raise DiscoveryError(f"Its sign-in service did not accept Octopus ({_reason(r, answer)}).")
@@ -249,15 +282,7 @@ def _with(found: Discovered, client_id: str, client_auth: str) -> Discovered:
     return Discovered(**{**asdict(found), "client_id": client_id, "client_auth": client_auth})
 
 
-def _object(r: httpx2.Response) -> dict[str, Any]:
-    try:
-        body = r.json()
-    except ValueError:
-        return {}
-    return body if isinstance(body, dict) else {}
-
-
-def _reason(r: httpx2.Response, body: dict[str, Any]) -> str:
+def _reason(r: Answer, body: dict[str, Any]) -> str:
     said = body.get("error_description") or body.get("error")
     return str(said)[:200] if said else f"HTTP {r.status_code}"
 
@@ -308,7 +333,7 @@ class DiscoveredOAuth:
 
     async def _post(
         self, url: str, data: dict[str, str], client_id: str, client_secret: str
-    ) -> httpx2.Response:
+    ) -> Answer:
         headers = {"Accept": "application/json"}
         if self.found.client_auth == "client_secret_basic" and client_secret:
             pair = f"{quote(client_id, safe='')}:{quote(client_secret, safe='')}"
@@ -335,7 +360,7 @@ class DiscoveredOAuth:
             },
             client_id, client_secret,
         )
-        body = _object(r)
+        body = r.object()
         if r.status_code != 200 or not body.get("access_token"):
             raise DiscoveryError(f"The sign-in was not completed ({_reason(r, body)}).")
         return self._tokens(body)

@@ -24,6 +24,8 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -84,6 +86,7 @@ class RemoteServer:
     expires_in: int | None = 3600
     names_issuer: bool = False
     refuses_tokens: bool = False
+    metadata_fails: bool = False
     # A server of the 2025 revisions, as most still are: it keeps a session, and
     # answers the newer opening with the 400 it gives any request without one.
     stateful: bool = False
@@ -158,6 +161,8 @@ class RemoteServer:
                 Mount("/", guarded),
             ],
             lifespan=lambda _app: mcp.session_manager.run(),
+            # As a server behind a CDN answers, to every client that takes it.
+            middleware=[Middleware(GZipMiddleware, minimum_size=1)],
         )
         config = uvicorn.Config(app, host="127.0.0.1", port=self._port, log_level="error", ws="none")
         self._server = uvicorn.Server(config)
@@ -181,6 +186,8 @@ class RemoteServer:
     # ------------------------------------------------------------ its sign-in
 
     async def _resource(self, _r: Request) -> Response:
+        if self.metadata_fails:
+            return Response(status_code=503)
         if not self.signs_in:
             return Response(status_code=404)
         return JSONResponse({

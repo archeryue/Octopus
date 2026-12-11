@@ -140,6 +140,33 @@ async def test_one_that_lists_its_tools_to_anyone_still_has_its_sign_in(bench):
         assert "authorize_url" in added and "installation" not in added
 
 
+async def test_one_whose_sign_in_cannot_be_read_is_not_taken_to_have_none(bench):
+    """It lists its tools to anyone, so it would look like a server with no
+    sign-in, and be added without one."""
+    async with remote_server(signs_in=True, lists_openly=True, metadata_fails=True) as server:
+        r = await bench.http.post("/api/connectors/mcp", json={"url": server.url}, headers=HEADERS)
+        assert r.status_code == 400 and "Try again" in r.json()["detail"]
+        assert not await bench.installed()
+
+
+async def test_one_added_before_it_had_a_sign_in_is_signed_in_to_later(bench):
+    """Its calls start to be refused, and Reconnect finds the sign-in."""
+    async with remote_server(lists_openly=True) as server:
+        inst = (await bench.add(server.url))["installation"]
+        assert inst["server"]["auth"] == "none"
+        server.signs_in = True
+        with pytest.raises(Exception, match="has to reconnect it"):
+            await bench.call(inst["id"], "lamp_get")
+        assert (await bench.installed())[0]["needs_reconnect"] is True
+        r = await bench.http.post(
+            f"/api/connectors/{inst['id']}/mcp/sign-in", json={}, headers=HEADERS
+        )
+        assert "is connected" in await bench.back(server.consent(r.json()["authorize_url"]))
+        [now] = await bench.installed()
+        assert (now["id"], now["server"]["auth"]) == (inst["id"], "oauth")
+        assert await bench.call(inst["id"], "lamp_get") == "The lamp is red."
+
+
 async def test_its_own_page_is_octopuss_client_id_where_that_is_taken(bench, monkeypatch):
     from server.config import settings
 
