@@ -46,7 +46,7 @@ class ChannelKind:
     display: str
     # How an answer gets back: the core sends it, or the tool comes for it.
     delivery: Literal["pushed", "fetched"]
-    # How a person proves whose connection this is (§5).
+    # How a person proves whose Channel this is (§5).
     sign_in: Literal["oauth", "pairing"]
     fields: tuple[Field, ...] = ()
     # What the person does in the tool itself, in order. When one kind is
@@ -72,7 +72,7 @@ class ChannelKind:
 @dataclass(frozen=True)
 class InboundFile:
     """A file the person attached. Fetched only once the sender is known to be
-    the connection's person, so a stranger cannot make Octopus download."""
+    the Channel's person, so a stranger cannot make Octopus download."""
 
     name: str
     fetch: Callable[[], Awaitable[bytes]]
@@ -229,10 +229,10 @@ class Transcript:
 
 
 class Desk(Protocol):
-    """What an adapter is handed: Octopus, for one connection. It is the only
+    """What an adapter is handed: Octopus, for one Channel. It is the only
     way an adapter reaches anything, so what a tool can do is this list."""
 
-    # The person this connection is signed in as, for a tool that signs in;
+    # The person this Channel is signed in as, for a tool that signs in;
     # a tool that pairs names its sender itself.
     person: str | None
 
@@ -281,7 +281,8 @@ class Desk(Protocol):
 
 @dataclass(frozen=True)
 class Connection:
-    """One tool, attached to a Channel."""
+    """A Channel as its adapter sees it: what the tool is, and nothing of who it
+    reaches."""
 
     id: str
     label: str
@@ -324,5 +325,5 @@ class ChannelAdapter(Protocol):
     def serve(self) -> AbstractAsyncContextManager[ASGIApp]:
         """What answers at `/channels/<kind>`, for as long as the context is
         open. `fetched` tools only. Every request it is given has been signed
-        in: the connection's `Desk` is `scope["desk"]`."""
+        in: the Channel's `Desk` is `scope["desk"]`."""
         ...

@@ -56,17 +56,20 @@ async def list_channels(
     )
 
 
-@router.post("", response_model=ChannelInfo, status_code=status.HTTP_201_CREATED)
-async def create_channel(
-    session_manager: SessionMgr, req: ChannelWriteRequest, user_id: ScopeUser = None
-) -> ChannelInfo:
+@router.post("", response_model=ChannelPairing, status_code=status.HTTP_201_CREATED)
+async def connect(
+    request: Request, req: ChannelConnectRequest, user_id: ScopeUser = None
+) -> ChannelPairing:
+    """A Channel for a tool that is paired, and how its person now pairs with
+    it. An app that signs in from its own side makes its own (§5)."""
     try:
-        row = await channel_manager.create_channel(
-            name=req.name, agents=req.agents, user_id=user_id
+        row = await channel_manager.connect(
+            req.kind, req.fields, agents=req.agents, origin=public_origin(request), user_id=user_id
         )
+        pairing = await channel_manager.pairing_code(row["id"], user_id=user_id)
     except ChannelError as e:
         raise _refused(e) from None
-    return await _one(session_manager, row["id"], user_id)
+    return ChannelPairing(channel_id=row["id"], **pairing)
 
 
 @router.put("/{channel_id}", response_model=ChannelInfo)
@@ -85,44 +88,19 @@ async def update_channel(
     return await _one(session_manager, channel_id, user_id)
 
 
-@router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_channel(channel_id: str, user_id: ScopeUser = None) -> None:
-    try:
-        await channel_manager.delete_channel(channel_id, user_id=user_id)
-    except ChannelError as e:
-        raise _refused(e) from None
-
-
-@router.post(
-    "/{channel_id}/connections", response_model=ChannelPairing, status_code=status.HTTP_201_CREATED
-)
-async def connect(
-    request: Request, channel_id: str, req: ChannelConnectRequest, user_id: ScopeUser = None
-) -> ChannelPairing:
-    """Attach a tool, and how its person now pairs with it."""
-    try:
-        row = await channel_manager.connect(
-            channel_id, req.kind, req.fields, origin=public_origin(request), user_id=user_id
-        )
-        pairing = await channel_manager.pairing_code(row["id"], user_id=user_id)
-    except ChannelError as e:
-        raise _refused(e) from None
-    return ChannelPairing(connection_id=row["id"], **pairing)
-
-
-@router.post("/connections/{connection_id}/pairing", response_model=ChannelPairing)
-async def pair(connection_id: str, user_id: ScopeUser = None) -> ChannelPairing:
+@router.post("/{channel_id}/pairing", response_model=ChannelPairing)
+async def pair(channel_id: str, user_id: ScopeUser = None) -> ChannelPairing:
     """A new one-time code, in place of any before it."""
     try:
-        pairing = await channel_manager.pairing_code(connection_id, user_id=user_id)
+        pairing = await channel_manager.pairing_code(channel_id, user_id=user_id)
     except ChannelError as e:
         raise _refused(e) from None
-    return ChannelPairing(connection_id=connection_id, **pairing)
+    return ChannelPairing(channel_id=channel_id, **pairing)
 
 
-@router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def disconnect(connection_id: str, user_id: ScopeUser = None) -> None:
+@router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def disconnect(channel_id: str, user_id: ScopeUser = None) -> None:
     try:
-        await channel_manager.disconnect(connection_id, user_id=user_id)
+        await channel_manager.disconnect(channel_id, user_id=user_id)
     except ChannelError as e:
         raise _refused(e) from None

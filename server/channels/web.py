@@ -2,7 +2,7 @@
 (docs/plans/channels.md §7).
 
 `/channels/<kind>` is a `fetched` tool's own address: every request is signed in
-here, by `oauth_server`, and handed to the kind's adapter with its connection's
+here, by `oauth_server`, and handed to the kind's adapter with its Channel's
 desk. Two pages beside it need no sign-in, because an app's built-in browser has
 none: adding files to a message, and opening a file an Agent sent.
 """
@@ -95,7 +95,7 @@ class ChannelEndpoints:
             return
         # A call that waits for an Agent is not a slow request (main.py).
         scope.setdefault("state", {})["long_poll"] = True
-        scope["desk"] = channel_manager.desk(token["connection_id"], person=token["user_id"])
+        scope["desk"] = channel_manager.desk(token["channel_id"], person=token["user_id"])
         await app(scope, replayed, send)
 
 
@@ -183,7 +183,7 @@ async def drop_files(request: Request, token: str = "") -> dict[str, str]:
     documents = message.pop("documents")
     try:
         receipt = await channel_manager.receive(
-            drop["connection_id"],
+            drop["channel_id"],
             Inbound(
                 **message,
                 thread_key=drop["thread_key"],
@@ -217,17 +217,17 @@ def _document(d: dict[str, str]) -> InboundFile:
 @router.head(FILE_PATH)
 async def open_file(request: Request, token: str = "") -> Response:
     """A file an Agent sent, by the link that came with it. Good for a day, and
-    only while the connection it was given to stands."""
+    only while the Channel it was given to stands."""
     grant = file_grant(token)
     db = channel_manager._db
-    connection = (
-        await db.get_channel_connection(grant.connection_id, user_id=UNSCOPED)  # unscoped: the signed link names the connection, and that its account
+    channel = (
+        await db.get_channel(grant.channel_id, user_id=UNSCOPED)  # unscoped: the signed link names the Channel, and that its account
         if grant
         else None
     )
     row = None
-    if grant and connection and await account_active(connection["user_id"]):
-        row = await db.get_artifact(grant.artifact_id, user_id=connection["user_id"])
+    if grant and channel and await account_active(channel["user_id"]):
+        row = await db.get_artifact(grant.artifact_id, user_id=channel["user_id"])
     path = await locate(row) if row else None
     if row is None or path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This link has run out, or its file is gone.")

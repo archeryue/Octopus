@@ -227,14 +227,6 @@ test.describe("A real turn under an account @llm", () => {
     // the conversation goes on from either side.
     const login = await request.post(`${API}/auth/login`, { data: OWNER });
     const headers = { Authorization: `Bearer ${(await login.json()).token}` };
-    const agents = await (await request.get(`${API}/agents`, { headers })).json();
-    const octo = agents.find((a: { name: string }) => a.name === "Octo");
-    const made = await request.post(`${API}/channels`, {
-      headers,
-      data: { name: "Personal", agents: [octo.id] },
-    });
-    expect(made.ok(), await made.text()).toBeTruthy();
-
     const app = new OutsideApp("Claude");
     await app.register();
     const back = app.catchAnswer(page);
@@ -242,6 +234,7 @@ test.describe("A real turn under an account @llm", () => {
     await page.locator("#username").fill(OWNER.username);
     await page.locator("#password").fill(OWNER.password);
     await page.locator("button.btn-login").click();
+    await page.getByRole("checkbox", { name: /Octo/ }).check();
     await page.getByRole("button", { name: "Allow" }).click();
     await app.exchange(await back);
 

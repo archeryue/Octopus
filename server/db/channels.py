@@ -1,5 +1,5 @@
-"""Channels: the object, the connections on it, their conversations, and the
-outbox every answer goes through (docs/plans/channels.md §10).
+"""Channels, their conversations, and the outbox every answer goes through
+(docs/plans/channels.md §10).
 """
 
 from __future__ import annotations
@@ -9,10 +9,19 @@ from typing import Any
 
 from .base import DatabaseBase
 
-_CHANNEL = "id, user_id, name, agents, created_at"
-_CONNECTION = (
-    "id, channel_id, user_id, kind, label, config, pairing_link, origin, status, error, "
+# One Channel is one app and one object, kept as two rows with the same id:
+# `channels` has what its person decides, `channel_connections` what the app is.
+# They were two things until 2026-12-11, and are not merged because the release
+# before must still start on this database (deploy-pipeline.md §4). Nothing
+# outside this file knows; `connection_id` in the tables below is the Channel.
+_CHANNEL = (
+    "id, user_id, name, agents, kind, label, config, pairing_link, origin, status, error, "
     "strangers, created_at, last_message_at"
+)
+_CHANNELS = (
+    "(SELECT c.id, c.user_id, c.name, c.agents, k.kind, k.label, k.config, k.pairing_link, "
+    "k.origin, k.status, k.error, k.strangers, k.created_at, k.last_message_at "
+    "FROM channels c JOIN channel_connections k ON k.id = c.id)"
 )
 _ADDRESS = "connection_id, thread_key, conversation_id, choosing, cursor"
 _EXCHANGE = "id, conversation_id, connection_id, thread_key, state, started_at, ended_at"
@@ -23,17 +32,13 @@ _MESSAGE = (
 
 
 def _dict(cols: str, r: Any) -> dict[str, Any]:
-    return dict(zip((c.strip() for c in cols.split(",")), r, strict=True))
+    names = ("channel_id" if n == "connection_id" else n for n in cols.split(", "))
+    return dict(zip(names, r, strict=True))
 
 
 def _channel(r: Any) -> dict[str, Any]:
     d = _dict(_CHANNEL, r)
-    return {**d, "agents": json.loads(d["agents"])}
-
-
-def _connection(r: Any) -> dict[str, Any]:
-    d = _dict(_CONNECTION, r)
-    return {**d, "config": json.loads(d["config"])}
+    return {**d, "agents": json.loads(d["agents"]), "config": json.loads(d["config"])}
 
 
 def _message(r: Any) -> dict[str, Any]:
@@ -53,46 +58,12 @@ class ChannelsMixin(DatabaseBase):
     # -------------------------------------------------------------- channels
 
     async def create_channel(
-        self, *, channel_id: str, user_id: str | None, name: str, agents: list[str], now: str
-    ) -> None:
-        await self._write(
-            f"INSERT INTO channels ({_CHANNEL}) VALUES (?, ?, ?, ?, ?)",
-            (channel_id, user_id, name, json.dumps(agents), now),
-        )
-
-    async def list_channels(self, *, user_id: str | None) -> list[dict[str, Any]]:
-        where, params = _owned(user_id)
-        return [
-            _channel(r)
-            for r in await self._all(
-                f"SELECT {_CHANNEL} FROM channels WHERE {where} ORDER BY created_at, id", params
-            )
-        ]
-
-    async def get_channel(self, channel_id: str, *, user_id: str | None) -> dict[str, Any] | None:
-        where, params = _owned(user_id)
-        rows = await self._all(
-            f"SELECT {_CHANNEL} FROM channels WHERE id = ? AND {where}", (channel_id, *params)
-        )
-        return _channel(rows[0]) if rows else None
-
-    async def update_channel(self, channel_id: str, *, name: str, agents: list[str]) -> None:
-        await self._write(
-            "UPDATE channels SET name = ?, agents = ? WHERE id = ?",
-            (name, json.dumps(agents), channel_id),
-        )
-
-    async def delete_channel(self, channel_id: str) -> None:
-        await self._write("DELETE FROM channels WHERE id = ?", (channel_id,))
-
-    # ----------------------------------------------------------- connections
-
-    async def create_channel_connection(
         self,
         *,
-        connection_id: str,
         channel_id: str,
         user_id: str | None,
+        name: str,
+        agents: list[str],
         kind: str,
         label: str,
         config: dict[str, str],
@@ -103,129 +74,134 @@ class ChannelsMixin(DatabaseBase):
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
+            "INSERT INTO channels (id, user_id, name, agents, created_at) VALUES (?, ?, ?, ?, ?)",
+            (channel_id, user_id, name, json.dumps(agents), now),
+        )
+        await self.conn.execute(
             "INSERT INTO channel_connections "
             "(id, channel_id, user_id, kind, label, config, pairing_link, origin, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                connection_id, channel_id, user_id, kind, label, json.dumps(config), pairing_link,
+                channel_id, channel_id, user_id, kind, label, json.dumps(config), pairing_link,
                 origin, now,
             ),
         )
         if secret_encrypted is not None:
             await self.conn.execute(
                 "INSERT INTO channel_secrets (connection_id, secret_encrypted) VALUES (?, ?)",
-                (connection_id, secret_encrypted),
+                (channel_id, secret_encrypted),
             )
         await self.conn.commit()
 
-    async def list_channel_connections(
-        self, *, user_id: str | None, channel_id: str | None = None
-    ) -> list[dict[str, Any]]:
+    async def list_channels(self, *, user_id: str | None) -> list[dict[str, Any]]:
         where, params = _owned(user_id)
-        if channel_id is not None:
-            where, params = f"{where} AND channel_id = ?", (*params, channel_id)
         return [
-            _connection(r)
+            _channel(r)
             for r in await self._all(
-                f"SELECT {_CONNECTION} FROM channel_connections WHERE {where} "
-                "ORDER BY created_at, id",
-                params,
+                f"SELECT {_CHANNEL} FROM {_CHANNELS} WHERE {where} ORDER BY created_at, id", params
             )
         ]
 
-    async def get_channel_connection(
-        self, connection_id: str, *, user_id: str | None
-    ) -> dict[str, Any] | None:
+    async def get_channel(self, channel_id: str, *, user_id: str | None) -> dict[str, Any] | None:
         where, params = _owned(user_id)
         rows = await self._all(
-            f"SELECT {_CONNECTION} FROM channel_connections WHERE id = ? AND {where}",
-            (connection_id, *params),
+            f"SELECT {_CHANNEL} FROM {_CHANNELS} WHERE id = ? AND {where}", (channel_id, *params)
         )
-        return _connection(rows[0]) if rows else None
+        return _channel(rows[0]) if rows else None
 
-    async def channel_secret(self, connection_id: str) -> str | None:
+    async def update_channel(self, channel_id: str, *, name: str, agents: list[str]) -> None:
+        await self._write(
+            "UPDATE channels SET name = ?, agents = ? WHERE id = ?",
+            (name, json.dumps(agents), channel_id),
+        )
+
+    async def delete_channel(self, channel_id: str) -> None:
+        """Both rows, and everything that hangs from either."""
+        await self._write("DELETE FROM channels WHERE id = ?", (channel_id,))
+
+    async def channel_secret(self, channel_id: str) -> str | None:
         rows = await self._all(
-            "SELECT secret_encrypted FROM channel_secrets WHERE connection_id = ?", (connection_id,)
+            "SELECT secret_encrypted FROM channel_secrets WHERE connection_id = ?", (channel_id,)
         )
         return rows[0][0] if rows else None
 
-    async def set_channel_connection_status(
-        self, connection_id: str, status: str, error: str | None = None
+    async def set_channel_status(
+        self, channel_id: str, status: str, error: str | None = None
     ) -> bool:
         """Whether that was news."""
         return bool(
             await self._write(
                 "UPDATE channel_connections SET status = ?, error = ? "
                 "WHERE id = ? AND (status != ? OR error IS NOT ?)",
-                (status, error, connection_id, status, error),
+                (status, error, channel_id, status, error),
             )
         )
 
-    async def set_channel_connection_origin(self, connection_id: str, origin: str) -> None:
+    async def set_channel_sign_in(
+        self, channel_id: str, *, config: dict[str, str], origin: str
+    ) -> None:
         await self._write(
-            "UPDATE channel_connections SET origin = ? WHERE id = ?", (origin, connection_id)
+            "UPDATE channel_connections SET config = ?, origin = ? WHERE id = ?",
+            (json.dumps(config), origin, channel_id),
         )
 
-    async def count_channel_stranger(self, connection_id: str) -> None:
+    async def count_channel_stranger(self, channel_id: str) -> None:
         await self._write(
-            "UPDATE channel_connections SET strangers = strangers + 1 WHERE id = ?", (connection_id,)
+            "UPDATE channel_connections SET strangers = strangers + 1 WHERE id = ?", (channel_id,)
         )
-
-    async def delete_channel_connection(self, connection_id: str) -> None:
-        await self._write("DELETE FROM channel_connections WHERE id = ?", (connection_id,))
 
     # ---------------------------------------------------------------- people
 
     async def set_channel_owner(
-        self, connection_id: str, external_id: str, *, user_id: str | None, name: str | None
+        self, channel_id: str, external_id: str, *, user_id: str | None, name: str | None
     ) -> None:
-        """The one person of a connection, in place of whoever it was."""
+        """The one person of a Channel, in place of whoever it was."""
         await self._ensure_connected()
         await self.conn.execute(
             "DELETE FROM channel_people WHERE connection_id = ? AND role = 'owner'",
-            (connection_id,),
+            (channel_id,),
         )
         await self.conn.execute(
             "INSERT INTO channel_people (connection_id, external_id, user_id, role, name) "
             "VALUES (?, ?, ?, 'owner', ?)",
-            (connection_id, external_id, user_id, name),
+            (channel_id, external_id, user_id, name),
         )
         await self.conn.commit()
 
-    async def channel_people(self, connection_id: str) -> list[dict[str, Any]]:
+    async def channel_people(self, channel_id: str) -> list[dict[str, Any]]:
         return [
             {"external_id": r[0], "role": r[1], "name": r[2]}
             for r in await self._all(
                 "SELECT external_id, role, name FROM channel_people WHERE connection_id = ?",
-                (connection_id,),
+                (channel_id,),
             )
         ]
 
     # ---------------------------------------------------------------- events
 
-    async def channel_event_seen(self, connection_id: str, event_id: str, now: str) -> bool:
+    async def channel_event_seen(self, channel_id: str, event_id: str, now: str) -> bool:
         """Whether this event has been handled. A first sight is recorded, and
         stays unhandled until `channel_event_handled`: a process that dies in
         between must let the tool's redelivery through."""
         await self._write(
             "INSERT OR IGNORE INTO channel_events (connection_id, event_id, received_at) "
             "VALUES (?, ?, ?)",
-            (connection_id, event_id, now),
+            (channel_id, event_id, now),
         )
         rows = await self._all(
             "SELECT handled FROM channel_events WHERE connection_id = ? AND event_id = ?",
-            (connection_id, event_id),
+            (channel_id, event_id),
         )
         return bool(rows and rows[0][0])
 
-    async def channel_event_handled(self, connection_id: str, event_id: str, now: str) -> None:
+    async def channel_event_handled(self, channel_id: str, event_id: str, now: str) -> None:
         await self._ensure_connected()
         await self.conn.execute(
             "UPDATE channel_events SET handled = 1 WHERE connection_id = ? AND event_id = ?",
-            (connection_id, event_id),
+            (channel_id, event_id),
         )
         await self.conn.execute(
-            "UPDATE channel_connections SET last_message_at = ? WHERE id = ?", (now, connection_id)
+            "UPDATE channel_connections SET last_message_at = ? WHERE id = ?", (now, channel_id)
         )
         await self.conn.commit()
 
@@ -301,17 +277,17 @@ class ChannelsMixin(DatabaseBase):
     # ------------------------------------------------------------- addresses
 
     async def get_channel_address(
-        self, connection_id: str, thread_key: str
+        self, channel_id: str, thread_key: str
     ) -> dict[str, Any] | None:
         rows = await self._all(
             f"SELECT {_ADDRESS} FROM channel_addresses WHERE connection_id = ? AND thread_key = ?",
-            (connection_id, thread_key),
+            (channel_id, thread_key),
         )
         return _dict(_ADDRESS, rows[0]) if rows else None
 
     async def put_channel_address(
         self,
-        connection_id: str,
+        channel_id: str,
         thread_key: str,
         *,
         conversation_id: str | None,
@@ -323,7 +299,7 @@ class ChannelsMixin(DatabaseBase):
             "INSERT INTO channel_addresses (connection_id, thread_key, conversation_id, choosing) "
             "VALUES (?, ?, ?, ?) ON CONFLICT (connection_id, thread_key) "
             "DO UPDATE SET conversation_id = excluded.conversation_id, choosing = excluded.choosing",
-            (connection_id, thread_key, conversation_id, int(choosing)),
+            (channel_id, thread_key, conversation_id, int(choosing)),
         )
 
     async def channel_addresses_choosing(self) -> list[dict[str, Any]]:
@@ -332,11 +308,11 @@ class ChannelsMixin(DatabaseBase):
             for r in await self._all(f"SELECT {_ADDRESS} FROM channel_addresses WHERE choosing = 1")
         ]
 
-    async def advance_channel_cursor(self, connection_id: str, thread_key: str, seq: int) -> None:
+    async def advance_channel_cursor(self, channel_id: str, thread_key: str, seq: int) -> None:
         await self._write(
             "UPDATE channel_addresses SET cursor = ? "
             "WHERE connection_id = ? AND thread_key = ? AND cursor < ?",
-            (seq, connection_id, thread_key, seq),
+            (seq, channel_id, thread_key, seq),
         )
 
     # ------------------------------------------------------------- exchanges
@@ -346,7 +322,7 @@ class ChannelsMixin(DatabaseBase):
         *,
         exchange_id: str,
         conversation_id: str,
-        connection_id: str,
+        channel_id: str,
         thread_key: str,
         now: str,
     ) -> None:
@@ -354,7 +330,7 @@ class ChannelsMixin(DatabaseBase):
             "INSERT INTO channel_exchanges "
             "(id, conversation_id, connection_id, thread_key, state, started_at) "
             "VALUES (?, ?, ?, ?, 'running', ?)",
-            (exchange_id, conversation_id, connection_id, thread_key, now),
+            (exchange_id, conversation_id, channel_id, thread_key, now),
         )
 
     async def close_channel_exchange(self, exchange_id: str, state: str, now: str) -> None:
@@ -414,7 +390,7 @@ class ChannelsMixin(DatabaseBase):
 
     async def post_channel_message(
         self,
-        connection_id: str,
+        channel_id: str,
         thread_key: str,
         *,
         exchange_id: str | None,
@@ -432,7 +408,7 @@ class ChannelsMixin(DatabaseBase):
             "SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ? FROM channel_messages "
             "WHERE connection_id = ? AND thread_key = ? RETURNING seq",
             (
-                connection_id,
+                channel_id,
                 thread_key,
                 exchange_id,
                 kind,
@@ -440,7 +416,7 @@ class ChannelsMixin(DatabaseBase):
                 json.dumps(question, ensure_ascii=False) if question else None,
                 json.dumps(files),
                 now,
-                connection_id,
+                channel_id,
                 thread_key,
             ),
         )
@@ -448,28 +424,28 @@ class ChannelsMixin(DatabaseBase):
         return int(rows[0][0])
 
     async def channel_messages_after(
-        self, connection_id: str, thread_key: str, seq: int
+        self, channel_id: str, thread_key: str, seq: int
     ) -> list[dict[str, Any]]:
         return [
             _message(r)
             for r in await self._all(
                 f"SELECT {_MESSAGE} FROM channel_messages "
                 "WHERE connection_id = ? AND thread_key = ? AND seq > ? ORDER BY seq",
-                (connection_id, thread_key, seq),
+                (channel_id, thread_key, seq),
             )
         ]
 
     async def latest_channel_message(
-        self, connection_id: str, thread_key: str
+        self, channel_id: str, thread_key: str
     ) -> dict[str, Any] | None:
         rows = await self._all(
             f"SELECT {_MESSAGE} FROM channel_messages "
             "WHERE connection_id = ? AND thread_key = ? ORDER BY seq DESC LIMIT 1",
-            (connection_id, thread_key),
+            (channel_id, thread_key),
         )
         return _message(rows[0]) if rows else None
 
-    async def next_channel_messages(self, connection_id: str) -> list[dict[str, Any]]:
+    async def next_channel_messages(self, channel_id: str) -> list[dict[str, Any]]:
         """The oldest undelivered row of each thread: a thread's rows leave in
         order, and one thread that cannot be reached does not hold another."""
         return [
@@ -479,7 +455,7 @@ class ChannelsMixin(DatabaseBase):
                 "AND delivered_at IS NULL AND seq = (SELECT MIN(seq) FROM channel_messages n "
                 "WHERE n.connection_id = m.connection_id AND n.thread_key = m.thread_key "
                 "AND n.delivered_at IS NULL) ORDER BY created_at",
-                (connection_id,),
+                (channel_id,),
             )
         ]
 
@@ -487,7 +463,7 @@ class ChannelsMixin(DatabaseBase):
         await self._write(
             f"UPDATE channel_messages SET {sets} "
             "WHERE connection_id = ? AND thread_key = ? AND seq = ?",
-            (*params, row["connection_id"], row["thread_key"], row["seq"]),
+            (*params, row["channel_id"], row["thread_key"], row["seq"]),
         )
 
     async def channel_part_sent(self, row: dict[str, Any], parts: int) -> None:
@@ -507,7 +483,7 @@ class ChannelsMixin(DatabaseBase):
         self,
         *,
         token_hash: str,
-        connection_id: str,
+        channel_id: str,
         thread_key: str,
         message: dict[str, Any],
         expires_at: str,
@@ -515,7 +491,7 @@ class ChannelsMixin(DatabaseBase):
         await self._write(
             "INSERT INTO channel_drops (token_hash, connection_id, thread_key, message, expires_at) "
             "VALUES (?, ?, ?, ?, ?)",
-            (token_hash, connection_id, thread_key, json.dumps(message, ensure_ascii=False), expires_at),
+            (token_hash, channel_id, thread_key, json.dumps(message, ensure_ascii=False), expires_at),
         )
 
     async def _drops(self, where: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -532,10 +508,10 @@ class ChannelsMixin(DatabaseBase):
         return rows[0] if rows else None
 
     async def latest_channel_drop(
-        self, connection_id: str, thread_key: str
+        self, channel_id: str, thread_key: str
     ) -> dict[str, Any] | None:
         rows = await self._drops(
-            "connection_id = ? AND thread_key = ?", (connection_id, thread_key)
+            "connection_id = ? AND thread_key = ?", (channel_id, thread_key)
         )
         return rows[0] if rows else None
 

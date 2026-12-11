@@ -1,4 +1,4 @@
-"""Signing an outside app in to one of an account's Channels
+"""Signing an outside app in to an account, which makes its Channel
 (docs/plans/channels.md §5).
 
 Octopus is the OAuth 2.1 authorization server here, for its own accounts: the
@@ -109,9 +109,9 @@ class _Asking:
 class _Code:
     asking: _Asking
     user_id: str
-    channel_id: str
+    agents: list[str]
     until: float
-    # Once exchanged: the connection it made. A code presented twice was
+    # Once exchanged: the Channel it opened. A code presented twice was
     # stolen by somebody, so what it gave is taken back.
     spent: str | None = None
 
@@ -218,16 +218,18 @@ class OAuthServer:
             )
         return found
 
-    async def allow(self, rid: str, channel_id: str, user_id: str) -> str:
+    async def allow(self, rid: str, agents: list[str], user_id: str) -> str:
         asking = self.asking(rid)
-        if await self._db.get_channel(channel_id, user_id=user_id) is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Channel not found")
+        try:
+            agents = await channel_manager.checked_agents(agents, user_id)
+        except ChannelError as e:
+            raise HTTPException(e.status_code, str(e)) from None
         del self._asking[rid]
         now = time.monotonic()
         # A spent code is kept a while, to know it if it comes again.
         self._codes = {k: c for k, c in self._codes.items() if c.until + REQUEST_SECONDS > now}
         code = new_token()
-        self._codes[token_digest(code)] = _Code(asking, user_id, channel_id, now + CODE_SECONDS)
+        self._codes[token_digest(code)] = _Code(asking, user_id, agents, now + CODE_SECONDS)
         return construct_redirect_uri(
             str(asking.params.redirect_uri), code=code, state=asking.params.state
         )
@@ -287,7 +289,7 @@ class OAuthServer:
         if code is None or code.asking.client.client_id != client.client_id:
             raise bad
         if code.spent is not None:
-            await self._db.end_connection_sign_in(code.spent)
+            await self._db.end_channel_sign_in(code.spent, row["id"])
             raise bad
         # Spent by this attempt, whatever is wrong with it.
         code.spent = ""
@@ -307,15 +309,16 @@ class OAuthServer:
         if kind is None:
             raise bad
         try:
-            connection = await channel_manager.signed_in(
-                code.channel_id, kind, app=app_name(client), client_id=row["id"],
-                origin=code.asking.origin, user_id=code.user_id,
+            channel = await channel_manager.signed_in(
+                kind, app=app_name(client), host=returns_to(client, params.redirect_uri),
+                client_id=row["id"], agents=code.agents, origin=code.asking.origin,
+                user_id=code.user_id,
             )
         except ChannelError:
-            raise bad from None  # its Channel was deleted a moment ago
-        code.spent = connection["id"]
+            raise bad from None  # an Agent chosen was archived a moment ago
+        code.spent = channel["id"]
         await self._db.approve_oauth_client(row["id"], _now())
-        tokens = await self._issue(row["id"], connection["id"], code.user_id, code.asking.resource)
+        tokens = await self._issue(row["id"], channel["id"], code.user_id, code.asking.resource)
         await channel_manager.changed(code.user_id)
         return tokens
 
@@ -329,7 +332,7 @@ class OAuthServer:
             raise bad
         if resource not in (None, token["resource"]) or not await account_active(token["user_id"]):
             raise bad
-        about = (row["id"], token["connection_id"], token["user_id"], token["resource"])
+        about = (row["id"], token["channel_id"], token["user_id"], token["resource"])
         if row["secret_hash"]:
             # Only this client can use it, so it stays (Google asks for that).
             await self._db.extend_oauth_token(presented, _now(timedelta(days=REFRESH_DAYS)))
@@ -338,18 +341,18 @@ class OAuthServer:
             -timedelta(seconds=ROTATION_GRACE_SECONDS)
         ):
             # Two holders of one token: end it for both.
-            await self._db.end_connection_sign_in(token["connection_id"])
+            await self._db.end_channel_sign_in(token["channel_id"], row["id"])
             raise bad
         await self._db.replace_oauth_token(presented, _now())
         return await self._issue(*about)
 
     async def _issue(
-        self, client_id: str, connection_id: str, user_id: str, resource: str,
+        self, client_id: str, channel_id: str, user_id: str, resource: str,
         *, refresh: str | None = None,
     ) -> dict[str, Any]:
         access = new_token()
         about = {
-            "client_id": client_id, "connection_id": connection_id, "user_id": user_id,
+            "client_id": client_id, "channel_id": channel_id, "user_id": user_id,
             "resource": resource, "created_at": _now(),
         }
         await self._db.store_oauth_token(
@@ -369,7 +372,7 @@ class OAuthServer:
 
     async def signed_in(self, bearer: str, kind: str, origin: str) -> dict[str, Any] | None:
         """The access token this is, if it opens `kind`'s address at `origin`: whose, and on
-        which connection. None for every reason it is no good."""
+        which Channel. None for every reason it is no good."""
         token = await self._db.get_oauth_token(token_digest(bearer), "access") if bearer else None
         if token is None or token["expires_at"] <= _now():
             return None
@@ -386,7 +389,7 @@ class OAuthServer:
         for kind in ("refresh", "access"):
             token = await self._db.get_oauth_token(digest, kind)
             if token is not None and token["client_id"] == row["id"]:
-                await self._db.end_connection_sign_in(token["connection_id"])
+                await self._db.end_channel_sign_in(token["channel_id"], row["id"])
                 await channel_manager.changed(token["user_id"])
 
 
@@ -415,7 +418,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 async def _has_accounts() -> None:
-    """A connection belongs to an account, so before the first one there is
+    """A Channel of an app's belongs to an account, so before the first one there is
     nothing here to sign in to."""
     if not await accounts_exist():
         raise HTTPException(
@@ -539,7 +542,7 @@ async def revoke(request: Request) -> Response:
 
 
 class AllowRequest(BaseModel):
-    channel_id: str
+    agents: list[str]
 
 
 class SignInRequest(BaseModel):
@@ -550,6 +553,10 @@ class SignInRequest(BaseModel):
     returns_to: str
     kind: str
     display: str
+    # The Channel it has already, by the name its person gave it, and the
+    # Agents that reaches: signing in again opens the same one.
+    channel: str | None
+    agents: list[str]
 
 
 class SignInDecided(BaseModel):
@@ -558,21 +565,27 @@ class SignInDecided(BaseModel):
 
 
 @router.get("/api/oauth/requests/{request_id}", response_model=SignInRequest)
-async def sign_in_request(request_id: str, _user: CurrentUser) -> SignInRequest:
+async def sign_in_request(request_id: str, user: CurrentUser) -> SignInRequest:
     asking = oauth_server.asking(request_id)
     kind = resources(asking.origin)[asking.resource]
+    app, host = app_name(asking.client), returns_to(asking.client, asking.params.redirect_uri)
+    had = await channel_manager.channel_of_app(
+        kind, app=app, host=host, client_id=asking.client.client_id or "", user_id=user["id"]
+    )
     return SignInRequest(
-        app=app_name(asking.client),
-        returns_to=returns_to(asking.client, asking.params.redirect_uri),
+        app=app,
+        returns_to=host,
         kind=kind,
         display=registry.adapter_for(kind).kind.display,
+        channel=had["name"] if had else None,
+        agents=had["agents"] if had else [],
     )
 
 
 @router.post("/api/oauth/requests/{request_id}/allow", response_model=SignInDecided)
 async def allow_sign_in(request_id: str, req: AllowRequest, user: CurrentUser) -> SignInDecided:
     return SignInDecided(
-        redirect=await oauth_server.allow(request_id, req.channel_id, user["id"])
+        redirect=await oauth_server.allow(request_id, req.agents, user["id"])
     )
 
 

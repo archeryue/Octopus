@@ -236,12 +236,12 @@ async def _exchange(b: Bench, text: str, reply: str, thread: str = "t1"):
 
 
 async def _status(b: Bench) -> dict:
-    row = await b.db.get_channel_connection(b.connections[0][0], user_id=b.me)
+    row = await b.db.get_channel(b.connections[0][0], user_id=b.me)
     assert row is not None
     return row
 
 
-async def test_a_token_is_stored_encrypted_and_never_in_the_connection(chat):
+async def test_a_token_is_stored_encrypted_and_never_in_the_channel(chat):
     row = await _status(chat)
     assert row["config"] == {"name": "bot"} and "token-0" not in json.dumps(row)
     blob = await chat.db.channel_secret(row["id"])
@@ -249,31 +249,38 @@ async def test_a_token_is_stored_encrypted_and_never_in_the_connection(chat):
     assert json.loads(decrypt(blob, await deps.data_key_for(chat.me))) == {"token": "token-0"}
 
 
-async def test_a_bad_token_makes_no_connection(chat):
+async def test_a_bad_token_makes_no_channel(chat):
     with pytest.raises(ChannelError, match="does not know this token"):
         await chat.channels.connect(
-            chat.channel["id"], "fakechat", {"name": "b", "token": "bad"},
+            "fakechat", {"name": "b", "token": "bad"}, agents=chat.reached,
             origin=HERE, user_id=chat.me,
         )
     with pytest.raises(ChannelError, match="Bot token is required"):
         await chat.channels.connect(
-            chat.channel["id"], "fakechat", {"name": "b", "token": " "},
+            "fakechat", {"name": "b", "token": " "}, agents=chat.reached,
             origin=HERE, user_id=chat.me,
         )
     with pytest.raises(ChannelError):
-        await chat.channels.connect(chat.channel["id"], "nothing", {}, origin=HERE, user_id=chat.me)
-    assert len(await chat.db.list_channel_connections(user_id=chat.me)) == 1
+        await chat.channels.connect(
+            "nothing", {}, agents=chat.reached, origin=HERE, user_id=chat.me
+        )
+    with pytest.raises(ChannelError, match="at least one Agent"):
+        await chat.channels.connect(
+            "fakechat", {"name": "b", "token": "t"}, agents=[], origin=HERE, user_id=chat.me
+        )
+    assert len(await chat.db.list_channels(user_id=chat.me)) == 1
 
 
 async def test_another_accounts_channel_is_not_found(chat):
     cid = chat.connections[0][0]
     for attempt in (
         chat.channels.update_channel(chat.channel["id"], name="x", agents=[], user_id=chat.other),
-        chat.channels.delete_channel(chat.channel["id"], user_id=chat.other),
-        chat.channels.connect(chat.channel["id"], "fakechat", {}, origin=HERE, user_id=chat.other),
         chat.channels.disconnect(cid, user_id=chat.other),
         chat.channels.pairing_code(cid, user_id=chat.other),
-        chat.channels.create_channel(name="x", agents=[chat.agents["Vera"]], user_id=chat.other),
+        chat.channels.connect(
+            "fakechat", {"name": "b", "token": "t"}, agents=chat.reached, origin=HERE,
+            user_id=chat.other,
+        ),
     ):
         with pytest.raises(ChannelError) as refused:
             await attempt
@@ -303,7 +310,7 @@ async def test_an_expired_pairing_code_is_nothing(chat, monkeypatch):
     await chat.sees_nothing(thread="p2")
 
 
-async def test_a_disabled_accounts_connection_answers_nobody(chat):
+async def test_a_disabled_accounts_channel_answers_nobody(chat):
     await deps.get_user_manager().set_disabled(chat.me, True)
     await chat.send("Vera: hello")
     await chat.sees_nothing()
@@ -513,21 +520,20 @@ async def test_a_message_arriving_as_it_is_put_away_is_answered(chat, monkeypatc
     assert seen.text == "Sure."
 
 
-async def test_deleting_a_channel_keeps_its_conversations_in_octopus(chat):
+async def test_disconnecting_keeps_its_conversations_in_octopus(chat):
     agent = await _exchange(chat, "Vera: hi", "Hello.")
-    await chat.channels.delete_channel(chat.channel["id"], user_id=chat.me)
-    assert await chat.db.list_channel_connections(user_id=chat.me) == []
+    await chat.disconnect()
+    assert await chat.db.list_channels(user_id=chat.me) == []
     assert await chat.db.channel_secret(chat.connections[0][0]) is None
     assert await chat.db.count_messages(agent.session_id) > 0
 
 
-async def test_a_token_rotation_rekeys_a_connections_secret(tmp_path, monkeypatch):
+async def test_a_token_rotation_rekeys_a_channels_secret(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "auth_token", "old-token-0123456789")
     db = Database(":memory:")
     await db.initialize()
-    await db.create_channel(channel_id="c", user_id=None, name="c", agents=[], now=now())
-    await db.create_channel_connection(
-        connection_id="k", channel_id="c", user_id=None, kind="x", label="x", config={},
+    await db.create_channel(
+        channel_id="k", user_id=None, name="c", agents=[], kind="x", label="x", config={},
         pairing_link=None, origin=HERE, secret_encrypted=encrypt('{"token": "t"}', "old-token-0123456789"),
         now=now(),
     )
@@ -557,4 +563,75 @@ async def test_an_agent_already_private_stays_unread_by_channels(tmp_path):
         await db.initialize()
         got = [(await db.get_agent(i, user_id=None))["channels_may_read"] for i in ids]
         assert got == [True, False]
+        await db.close()
+
+
+async def test_the_apps_that_shared_a_channel_get_one_each(tmp_path):
+    """The upgrade from 2026-12-10, when a Channel held any number of apps.
+    What an app holds is by its own id, so it stays signed in."""
+    path = str(tmp_path / "old.db")
+    db = Database(path)
+    await db.initialize()
+    agents = AgentManager(db)
+    agent = (await agents.create_agent(name="Vera", user_id=None))["id"]
+    for sql, rows in (
+        (
+            "INSERT INTO channels (id, name, agents, created_at) VALUES (?, ?, ?, ?)",
+            [("old", "Personal", json.dumps([agent]), "1"), ("empty", "Test", "[]", "2")],
+        ),
+        (
+            "INSERT INTO oauth_clients (id, metadata, created_at) VALUES (?, ?, '1')",
+            [
+                ("c-g", json.dumps({"redirect_uris": ["https://google.example/cb"]})),
+                ("c-c", json.dumps({"redirect_uris": ["https://claude.example/cb"]})),
+            ],
+        ),
+        (
+            "INSERT INTO channel_connections (id, channel_id, kind, label, config, origin, created_at) "
+            "VALUES (?, 'old', 'mcp', ?, ?, ?, '3')",
+            [
+                ("g", "Google", '{"client_id": "c-g"}', HERE),
+                ("c", "Claude", '{"client_id": "c-c"}', HERE),
+            ],
+        ),
+        (
+            "INSERT INTO oauth_tokens (token_hash, kind, client_id, connection_id, user_id, resource, "
+            "created_at, expires_at) VALUES (?, 'refresh', ?, ?, 'u', 'r', '1', '9')",
+            [("h-g", "c-g", "g"), ("h-c", "c-c", "c")],
+        ),
+        (
+            "INSERT INTO sessions (id, name, working_dir, created_at) VALUES (?, 's', '/', '1')",
+            [("s1",), ("s2",)],
+        ),
+        (
+            "INSERT INTO channel_conversations (id, channel_id, session_id, agent_id, created_at) "
+            f"VALUES (?, 'old', ?, '{agent}', '4')",
+            [("begun-by-g", "s1"), ("begun-by-c", "s2")],
+        ),
+        (
+            "INSERT INTO channel_exchanges (id, conversation_id, connection_id, thread_key, state, "
+            "started_at) VALUES (?, ?, ?, 't', 'answered', ?)",
+            [("e2", "begun-by-g", "c", "6"), ("e1", "begun-by-g", "g", "5")],
+        ),
+        (
+            "INSERT INTO channel_addresses (connection_id, thread_key, conversation_id) VALUES (?, ?, ?)",
+            [("c", "begun-by-c", "begun-by-c")],
+        ),
+    ):
+        await db.conn.executemany(sql, rows)
+    await db.conn.commit()
+    await db.close()
+    for _ in range(2):  # and a second boot changes nothing
+        db = Database(path)
+        await db.initialize()
+        got = {r["id"]: r for r in await db.list_channels(user_id=None)}
+        assert {i: (r["name"], r["agents"], r["config"]["host"]) for i, r in got.items()} == {
+            "g": ("Google", [agent], "google.example"),
+            "c": ("Claude", [agent], "claude.example"),
+        }
+        assert await db.signed_in_channels("2") == {"g", "c"}
+        for channel in ("g", "c"):
+            [mine] = await db.list_channel_conversations(channel)
+            assert mine["id"] == f"begun-by-{channel}"
+        assert [tuple(r) for r in await db._all("SELECT COUNT(*) FROM channels")] == [(2,)]
         await db.close()

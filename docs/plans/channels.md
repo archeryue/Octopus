@@ -1,6 +1,6 @@
 # Channels: what can connect to Octopus Agents
 
-> **Status:** in-progress — People reach their Agents from Claude, Gemini and Slack through one Channel layer: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
+> **Status:** in-progress — People reach their Agents from Claude, Gemini and Slack one Channel per app and one layer under them: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
 
 **A Channel is what connects something outside to Octopus Agents. A Plugin is
 what enriches the Octopus session interface** ([`plugins.md`](plugins.md)).
@@ -9,17 +9,14 @@ demand above the rest: **channels must not each be their own implementation.**
 Everything below is arranged around that.
 
 **The Channel is the thing; MCP is one way to connect to it.** To Claude or
-Gemini, Octopus looks like any MCP server. Behind that server is a Channel,
-and the same Channel can have a Slack app or any other bot
-on it, whether or not there is a model at the other end. All of them send
-messages to the Agents, and all of them get the answers.
+Gemini, Octopus looks like any MCP server; Slack sees a bot. Behind each is a
+Channel, and what a Channel does is the same whether or not there is a model at
+the other end: the app sends messages to the Agents and gets the answers.
 
 ```
- Claude ──┐  MCP
- Gemini ──┤
- Slack ───┼──▶  CHANNEL  ◀──▶  Agents
- any bot ─┘     which Agents,
-                the conversations
+ Claude  ──MCP──▶  Channel "Claude"  ──┐
+ Gemini  ──MCP──▶  Channel "Google"  ──┼──▶  the Agents chosen
+ Slack   ──bot──▶  Channel "Slack"   ──┘     for that Channel
 ```
 
 ## 1. What exists, and what is wrong with it
@@ -56,19 +53,33 @@ its own mapping, its own formatting.
 
 Three ideas carry the design.
 
-**A Channel is an object, and connections attach to it.** The Channel holds
-what matters: its name, which Agents it reaches, and its conversations. Whether
-an Agent's past work may be read is the Agent's own setting (§6). A connection holds only how one tool gets in. An
-account starts with one Channel, and most people will never need a second;
-somebody who wants Slack to reach fewer Agents than Claude does makes one.
-Because conversations belong to the Channel, one begun in Claude can be
-continued from Gemini or Slack. An answer goes to the connection that asked.
+**One Channel is one outside app.** It holds everything about that app: how it
+gets in, which Agents it reaches, its conversations, whether it works. Nothing
+has to be made or named first. Connecting the app makes the Channel, under the
+app's own name, and its person can rename it. Whether an Agent's past work may
+be read is the Agent's own setting (§6).
 
-Three words, kept apart: the **Channel** is the object, a **connection** is one
-tool attached to it, an **adapter** is the code for one kind of tool and never
-appears on screen. The page says "Connect Slack", and Slack's own channels are
-always written "Slack channel". It is not called a bridge: a bridge joins two
-things, and one per tool is the design this replaces.
+Two apps are two Channels, so each can reach different Agents, and
+disconnecting one is removing one. The price is that a conversation begun in
+Claude is not continued in Gemini. Gemini can still find it and read it, where
+the Agent allows that (§6).
+
+(Until 2026-12-11 a Channel was a named object that any number of apps attached
+to. It bought that one continuation, and cost everybody a name to invent, a
+choice to make at sign-in and two things to tell apart. Archer, on using it:
+"do we really need these 2 layers of abstraction?")
+
+**The same app again is the same Channel.** An app removed and added back, or
+added on a second machine, registers as a new OAuth client. It is recognised by
+its name *and* the host its answer is sent to, so it finds its Channel with its
+name, its Agents and its conversations. A name alone is not enough, because an
+app chooses its own. Each machine's sign-in is its own and ends on its own.
+
+Two words, kept apart: the **Channel** is the object, and an **adapter** is the
+code for one kind of tool, which never appears on screen. The page says
+"Connect Slack", and Slack's own channels are always written "Slack channel". It
+is not called a bridge: a bridge joins two things, and one per tool is the
+design this replaces.
 
 **The outbox.** Whatever an Agent says back is a row in `channel_messages`
 first. Messages come *in* the same way from everyone: Claude's is a call to
@@ -91,7 +102,7 @@ answer. A session that closes ends the wait, which nothing did before.
 Delegation, Applications and Channels use it, and no other code listens for
 "is it done".
 
-An adapter is what is left, and it is small: open a connection, turn the
+An adapter is what is left, and it is small: connect to the tool, turn the
 tool's event into an `Inbound`, turn a `ChannelMessage` into the tool's
 format.
 
@@ -155,7 +166,7 @@ A `fetched` adapter implements neither `run` nor `deliver`. It gives the ASGI
 app that answers at `/channels/<kind>`, and every request that reaches it has
 already been signed in.
 
-**`Desk`** is the one thing an adapter is handed: Octopus, for one connection.
+**`Desk`** is the one thing an adapter is handed: Octopus, for one Channel.
 `receive` and `read`; `agents`, `conversations`, `state` and `stop`;
 `link_for_files`; and `find_work`, `transcript` and `file` for past work. What a
 tool can do is that list. A refusal is `NotThere` or `TryAgain`, with words for
@@ -170,23 +181,23 @@ Four rules keep it one system. Each is a test, not a convention:
    A difference is a trait on `ChannelKind` or it does not exist.
 3. **Every adapter passes one conformance suite** (§9), as every Runtime
    provider does. The suite is the contract; the type hints are not.
-4. **The UI draws every connection from its `ChannelKind`.** One page, one
-   setup form, one connection card. There is no Slack component.
+4. **The UI draws every Channel from its `ChannelKind`.** One page, one
+   setup form, one card. There is no Slack component.
 
 ## 4. What the core does
 
 In this order, for every channel:
 
-1. **Receive once.** `(connection, event_id)` is stored before the tool is
+1. **Receive once.** `(channel, event_id)` is stored before the tool is
    acknowledged. A redelivery, which every one of these tools does, stops here.
    The row says whether the event was also *handled*: a process that dies in
    between lets the tool's next delivery of it through.
-2. **Who.** The sender must be a person paired with this connection (§5).
-   Anyone else gets nothing, not even a refusal, and the connection's card
+2. **Who.** The sender must be a person paired with this Channel (§5).
+   Anyone else gets nothing, not even a refusal, and the Channel's card
    counts them.
 3. **Which conversation.** The rule is the one Agents already have between
    themselves (`agent-collaboration.md`): **a fresh ask is a new session, a
-   follow-up goes to the same one.** `(connection, thread_key)` points at one of
+   follow-up goes to the same one.** `(channel, thread_key)` points at one of
    the Channel's conversations, which is one session (`origin='channel'`). An MCP
    client's key is the conversation id `ask_agent` gave it, and asking without
    one is a fresh ask. A chat tool's key is its topic or thread. A new key makes
@@ -259,8 +270,7 @@ written by a model; the Confirm button exists because of exactly that.
 
 ## 5. Who is asking
 
-Both ways end in the same two rows: a **connection** on one of the account's
-Channels, and a **person** on it.
+Both ways end the same: a **Channel** of the account's, and a **person** on it.
 
 **`oauth` (MCP).** Octopus becomes an OAuth 2.1 authorization server for its
 own accounts, over the handlers the `mcp` SDK (1.26, already a dependency)
@@ -278,10 +288,11 @@ ships:
   revoke endpoints are ours, because the SDK compares client secrets in the
   clear and ours are digests.
 - The consent page is Octopus's own (`/?allow=<request>`), behind the normal
-  sign-in: which app is asking, where the answer is sent, which Channel it
-  joins, which Agents that reaches, and which of them let their past work be
-  read. With several Channels none is chosen for the person, and one can be
-  made there. The page refuses to be framed. A request waits 15 minutes and a
+  sign-in: which app is asking, where the answer is sent, and the
+  account's Agents to tick, each saying what it is for and whether its past work
+  can be read. None is ticked for the person, unless the app was here before:
+  then the ones it had are. The ticked Agents travel with the code, and the
+  Channel is made, or found again, when the app exchanges it. The page refuses to be framed. A request waits 15 minutes and a
   code 2, both in memory: a restart in between means starting again.
 - A redirect must be https, or http on localhost.
 - Access tokens last an hour and are bound to this resource; refresh tokens
@@ -291,18 +302,18 @@ ships:
   rotated one still works for a minute, for an answer lost on the way; used later
   it ends the sign-in, since two people hold it. All are digests at rest, like
   `auth_tokens`. Disconnect, a disabled account or a
-  changed password ends them at once. The app signing in again finds the same
-  connection.
+  changed password ends them at once. The app signing in again finds its
+  Channel (§2).
 - Octopus's own address is `OCTOPUS_PUBLIC_BASE_URL` when that is set, and
   otherwise the one the request came to (`server/public_url.py`, which the
   connectors use too), so a tunnel needs no configuration. A link is often made
-  with no request at hand, so each connection remembers the address it was made
+  with no request at hand, so each Channel remembers the address it was made
   at.
 - It needs an account, so an install before `bootstrap` has no MCP channel.
 
 **`pairing` (Slack).** Setup takes the bot's tokens, checks them
 (`verify`), and shows a one-time link or code, good for ten minutes. Whoever
-opens it from inside the tool becomes the connection's person.
+opens it from inside the tool becomes the Channel's person.
 
 Secrets are encrypted under the account's key, as a connector's are.
 
@@ -311,11 +322,11 @@ Secrets are encrypted under the account's key, as a connector's are.
 An Agent runs commands on its owner's machine with its owner's accounts. A
 channel puts that behind somebody else's app. So:
 
-- **The owner only.** One person per connection in this plan. `channel_people`
+- **The owner only.** One person per Channel in this plan. `channel_people`
   already has a row per person and a role, so teammates are a new role with a
   restricted Agent, not a new table. That is a separate plan (§11).
-- **The Channel's Agents, and no others.** The person picks them; none is
-  preselected, except when the account has one.
+- **The Channel's Agents, and no others.** The person picks them, at least
+  one, and can change them later on the Channels page.
 - **Reading past work is each Agent's setting**, on the Agent's page beside its
   two Ledger ones: "Channels may read this Agent's work", on by default
   (`agents.channels_may_read`). The migration starts it off for an Agent whose
@@ -412,7 +423,7 @@ may refuse. They are stored by `attachments.py` like any upload.
 published comes back as MCP image content when it is small enough; Claude's docs
 say a tool may return one, not whether the person is shown it, so a link goes
 with it. Any other file is a link, signed, good for a day, and dead as soon as the
-connection it was given to is disconnected. What it serves is decided by the
+Channel it was given to is disconnected. What it serves is decided by the
 file's name, as in Octopus, so nothing an Agent wrote runs on this origin.
 
 | | Claude | Gemini |
@@ -462,11 +473,11 @@ and a scripted Agent. `pushed` and `fetched` run the same cases; a helper reads
 14. A delivery refused twice arrives on the third try, once.
 15. Restarted with a reply undelivered, it is delivered.
 16. Draining accepts nothing new and loses nothing.
-17. A passive copy opens no connection.
+17. A passive copy connects to nothing.
 18. Disconnecting ends access at once.
-19. One account's connection never reaches another's Agent.
-20. A conversation begun on one connection continues from another on the same
-    Channel, and each answer goes to the one that asked.
+19. One account's Channel never reaches another's Agent.
+20. A conversation can be named from another of the Channel's threads, and the
+    answer goes to the thread that asked.
 21. An Agent that does not allow reading is absent from every read, and its
     conversations with this Channel are not.
 
@@ -480,7 +491,7 @@ apps, since no test can sign in to them.
 ```
 channels            (id, user_id, name, agents)
 agents              + channels_may_read (default 1)
-channel_connections (id, channel_id, kind, label, config, pairing_link, status, error, strangers, …)
+channel_connections (id = the Channel's, kind, label, config, pairing_link, status, error, …)
 channel_secrets     (connection_id, secret_encrypted)
 channel_people      (connection_id, external_id, user_id, role)
 channel_conversations (id, channel_id, session_id UNIQUE, agent_id)
@@ -492,6 +503,14 @@ channel_messages    (connection_id, thread_key, seq, exchange_id, kind, body, qu
 channel_drops       a drop link's message, held until its files arrive
 oauth_clients, oauth_tokens                    -- requests and codes are in memory (§5)
 ```
+
+A Channel is one object stored in two rows under one id, and a `connection_id`
+anywhere is that id. Only `server/db/channels.py` knows it. The tables are the
+ones the first release made, so that release still starts on this database after
+a rollback. The upgrade (`_migrate_one_app_per_channel`) gives each app that
+shared a Channel its own, named after the app, with the same Agents and the
+conversations it began; nobody has to sign in again. A Channel nothing was ever
+connected to is removed.
 
 ```
 server/turn_watch.py            when an asked-for answer is final
@@ -513,13 +532,12 @@ web/src/components/ChannelsPage.tsx, AllowPage.tsx
 
 **Channels** is a row in the sidebar's Manage group and one page. At its top,
 open, is how an app that signs in from its own side is connected: the address,
-where to paste it in each app, and what happens then. It is the same for every
-Channel, which is chosen at sign-in, so it is said once, before any Channel
-exists. The steps fold away once an app is connected; the address stays. (It was
-behind a button on each Channel at first, and nobody found it.)
-A tool that is paired is connected from its Channel's card. Below it: each
-Channel with its Agents, and under it its connections, each with its state, its
-person, its last message, and Disconnect. Whether an Agent's work may be read is
+where to paste it in each app, and what happens then. The steps fold away once
+an app is connected; the address stays. (It was behind a button at first, and
+nobody found it.) A tool that is paired has a "Connect" button there, which asks
+for its fields and the Agents. Below: one card per Channel, with its state, its
+Agents and what each is for, its last message, Edit (its name and Agents) and
+Disconnect. The app's own name stays beside a name its person chose. Whether an Agent's work may be read is
 on the Agent's page, and the Channels page says which of its Agents allow it.
 Agents see them with `octox channels list` and change none. Conversations from a
 channel sit under their Agent like any others.
@@ -543,7 +561,7 @@ channel sit under their Agent like any others.
 - **MCP Tasks**, until the Python SDK has them and a client we use offers them
   in ordinary chats.
 - **Notifiers as a channel.** "Tell me on Slack when a session needs me" is
-  a `notice` on a pushed connection. The webhook notifier would then be one
+  a `notice` on a pushed Channel. The webhook notifier would then be one
   more `pushed` kind. It is worth doing once Slack is in use.
 - **The A2A protocol.** No consumer app found speaks it. If an outside Agent
   that does turns up, it is a `fetched` adapter.
@@ -560,7 +578,8 @@ channel sit under their Agent like any others.
 2. **The core** (done 2026-12-10): contract, tables, inbox, outbox, the conformance suite, and
    two fake adapters, one pushed and one fetched. Both pass before a real tool
    exists, so the contract is proven on the two opposite cases first.
-3. **MCP** (built 2026-12-10; the two apps are still to be tried on staging): the
+3. **MCP** (done 2026-12-10, in use from both apps; one Channel per app since
+   2026-12-11): the
    OAuth server, the adapter, the Channels page, reachability from both clouds.
    *Done when* a task given to an Agent from the
    Claude app and from the Gemini app comes back there with its result, and a photo

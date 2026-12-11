@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { ChannelsPage } from "./ChannelsPage";
 import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore, type Agent } from "../stores/sessionStore";
-import type { ChannelConnectionInfo, ChannelInfo, ChannelKindInfo } from "../api";
+import type { ChannelInfo, ChannelKindInfo } from "../api";
 
 const signsIn: ChannelKindInfo = {
   kind: "far",
@@ -34,10 +34,12 @@ const pairs: ChannelKindInfo = {
   address: null,
 };
 
-const connection = (o: Partial<ChannelConnectionInfo> = {}): ChannelConnectionInfo => ({
-  id: "x1",
-  kind: "pigeon",
-  label: "My loft",
+const channel = (o: Partial<ChannelInfo> = {}): ChannelInfo => ({
+  id: "c1",
+  name: "Farspeaker",
+  kind: "far",
+  app: "Farspeaker",
+  agents: [{ id: "a1", name: "Octo", description: "Runs Octopus", may_read: true }],
   state: "active",
   error: null,
   strangers: 0,
@@ -45,15 +47,8 @@ const connection = (o: Partial<ChannelConnectionInfo> = {}): ChannelConnectionIn
   last_message_at: null,
   ...o,
 });
-
-const channel = (o: Partial<ChannelInfo> = {}): ChannelInfo => ({
-  id: "c1",
-  name: "Personal",
-  agents: [{ id: "a1", name: "Octo", description: "Runs Octopus", may_read: true }],
-  connections: [],
-  created_at: "2026-12-01T00:00:00Z",
-  ...o,
-});
+const loft = (o: Partial<ChannelInfo> = {}) =>
+  channel({ id: "x1", name: "Pigeon", kind: "pigeon", app: "@loft", ...o });
 
 const agent = (id: string, name: string, channels_may_read: boolean) =>
   ({ id, name, avatar: null, channels_may_read }) as unknown as Agent;
@@ -78,9 +73,9 @@ beforeEach(() => {
       calls.push({ path, method, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (refuse) return respond({ detail: refuse }, 409);
       if (method === "DELETE") return respond(null, 204);
-      if (path.endsWith("/connections") || path.endsWith("/pairing"))
+      if (method === "POST")
         return respond({
-          connection_id: "x1",
+          channel_id: "x1",
           code: "coo-coo",
           link: "https://pigeon.example/?start=coo-coo",
           expires_at: "2026-12-10T10:00:00Z",
@@ -111,39 +106,38 @@ afterEach(() => {
 const show = () => render(<ChannelsPage onToggleSidebar={() => {}} />);
 
 describe("ChannelsPage", () => {
-  it("makes a Channel of the chosen Agents, and says what each lets it read", async () => {
+  it("shows an app as one Channel, under the name its person gave it", async () => {
+    channels = [channel(), channel({ id: "c2", name: "My phone", state: "signed_out" })];
     show();
-    fireEvent.click(screen.getByRole("button", { name: "New Channel" }));
-    const form = within(screen.getByRole("dialog"));
-    const create = form.getByRole("button", { name: "Create" }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    expect(form.getByRole("checkbox", { name: /Quiet.*Past work is private/ })).toBeTruthy();
-    fireEvent.change(form.getByLabelText("Name"), { target: { value: "  Work  " } });
-    expect(create.disabled).toBe(true);
-    fireEvent.click(form.getByRole("checkbox", { name: /Octo.*Past work can be read/ }));
-    channels = [channel({ name: "Work" })];
-    fireEvent.click(create);
-    expect(await screen.findByRole("region", { name: "Work" })).toBeTruthy();
-    expect(calls).toEqual([
-      { path: "/api/channels", method: "POST", body: { name: "Work", agents: ["a1"] } },
-    ]);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const own = within(await screen.findByRole("region", { name: "Farspeaker" }));
+    expect(own.getByText("connected")).toBeTruthy();
+    expect(own.getByText("No messages yet").textContent).toBe("No messages yet");
+    const renamed = within(screen.getByRole("region", { name: "My phone" }));
+    expect(renamed.getByText(/Farspeaker ·/)).toBeTruthy();
+    expect(renamed.getByText("Sign in again from the app to use it.")).toBeTruthy();
   });
 
-  it("edits in place, keeping what it had", async () => {
+  it("renames it and changes its Agents, keeping what it had", async () => {
     channels = [channel()];
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Personal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Farspeaker" }));
     const form = within(screen.getByRole("dialog"));
-    expect((form.getByLabelText("Name") as HTMLInputElement).value).toBe("Personal");
-    fireEvent.click(form.getByRole("checkbox", { name: /Quiet/ }));
-    fireEvent.click(form.getByRole("button", { name: "Save" }));
+    const save = form.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    const octo = form.getByRole("checkbox", { name: /Octo.*Past work can be read/ });
+    fireEvent.click(octo);
+    expect(save.disabled).toBe(true);
+    fireEvent.click(octo);
+    fireEvent.click(form.getByRole("checkbox", { name: /Quiet.*Past work is private/ }));
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " " } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " My phone " } });
+    fireEvent.click(save);
     await waitFor(() =>
       expect(calls).toEqual([
         {
           path: "/api/channels/c1",
           method: "PUT",
-          body: { name: "Personal", agents: ["a1", "a2"] },
+          body: { name: "My phone", agents: ["a1", "a2"] },
         },
       ])
     );
@@ -175,16 +169,15 @@ describe("ChannelsPage", () => {
 
   it("keeps the form and says why when the server refuses", async () => {
     channels = [channel()];
-    refuse = "There is already a Channel called Personal.";
+    refuse = "A Channel needs a name.";
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Edit Personal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Farspeaker" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toBe(refuse);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("says in the open how a tool that signs in from its own side is connected", async () => {
-    // Before there is any Channel: one can be made at sign-in.
     show();
     const how = within(await screen.findByRole("region", { name: "Connect Farspeaker" }));
     expect(how.getByLabelText("Address").textContent).toBe("https://octo.example/channels/far");
@@ -197,15 +190,10 @@ describe("ChannelsPage", () => {
     ]);
     expect(screen.queryByRole("region", { name: "Connect Pigeon" })).toBeNull();
 
-    // Once, not on every Channel; a tool that is paired is connected from its card.
-    channels = [channel(), channel({ id: "c2", name: "Work" })];
-    await act(refreshChannels);
-    expect(screen.getAllByLabelText("Address")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "Farspeaker" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Pigeon" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Connect Pigeon" })).toBeTruthy();
 
     // Connected: the steps fold away, the address stays.
-    channels = [channel({ connections: [connection({ kind: "far", label: "Far" })] })];
+    channels = [channel()];
     await act(refreshChannels);
     expect(how.queryByRole("listitem")).toBeNull();
     expect(how.getByLabelText("Address")).toBeTruthy();
@@ -213,53 +201,49 @@ describe("ChannelsPage", () => {
     expect(how.getAllByRole("listitem")).toHaveLength(4);
   });
 
-  it("asks for a tool's fields, then pairs, and says when the code has been used", async () => {
-    channels = [channel()];
+  it("asks for a tool's fields and Agents, then pairs, and says when that is done", async () => {
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Pigeon" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Pigeon" }));
     const token = screen.getByLabelText("Loft token") as HTMLInputElement;
     expect(token.type).toBe("password");
     fireEvent.change(token, { target: { value: " s3cret " } });
-    channels = [channel({ connections: [connection({ state: "unpaired" })] })];
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const connect = screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+    expect(connect.disabled, "no Agent chosen").toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Octo/ }));
+    channels = [loft({ state: "unpaired" })];
+    fireEvent.click(connect);
     expect((await screen.findByLabelText("Pairing code")).textContent).toBe("coo-coo");
     expect(calls[0]).toEqual({
-      path: "/api/channels/c1/connections",
+      path: "/api/channels",
       method: "POST",
-      body: { kind: "pigeon", fields: { token: "s3cret" } },
+      body: { kind: "pigeon", agents: ["a1"], fields: { token: "s3cret" } },
     });
     const link = screen.getByRole("link", { name: "Open Pigeon with the code" });
     expect(link.getAttribute("href")).toBe("https://pigeon.example/?start=coo-coo");
 
     // The server's news arrives through the store (`channels_changed`).
-    act(() =>
-      useSessionStore.setState({ channels: [channel({ connections: [connection()] })] })
-    );
+    act(() => useSessionStore.setState({ channels: [loft()] }));
     expect(screen.getByText("You can message your Agents from Pigeon now.")).toBeTruthy();
     expect(screen.queryByLabelText("Pairing code")).toBeNull();
   });
 
   it("pairs again without taking the old pairing for the new one", async () => {
-    channels = [channel({ connections: [connection()] })];
+    channels = [loft()];
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Pair again" }));
     expect((await screen.findByLabelText("Pairing code")).textContent).toBe("coo-coo");
+    expect(calls[0].path).toBe("/api/channels/x1/pairing");
   });
 
-  it("says what is wrong with each connection", async () => {
+  it("says what is wrong with each Channel", async () => {
     channels = [
-      channel({
-        connections: [
-          connection({ id: "1", label: "Broken", state: "error", error: "The loft is empty." }),
-          connection({ id: "2", label: "Away", kind: "far", state: "signed_out" }),
-          connection({ id: "3", label: "Busy", strangers: 2 }),
-        ],
-      }),
+      loft({ id: "1", name: "Broken", state: "error", error: "The loft is empty." }),
+      channel({ id: "2", name: "Away", state: "signed_out" }),
+      loft({ id: "3", name: "Busy", strangers: 2 }),
     ];
     show();
     expect(await screen.findByText("The loft is empty.")).toBeTruthy();
     expect(screen.getByText("not working")).toBeTruthy();
-    expect(screen.getByText("Sign in again from the app to use it.")).toBeTruthy();
     expect(
       screen.getByText("2 messages from people it does not know got no answer.")
     ).toBeTruthy();
@@ -267,24 +251,25 @@ describe("ChannelsPage", () => {
     expect(screen.getAllByRole("button", { name: /^Pair/ })).toHaveLength(2);
   });
 
-  it("disconnects and deletes only once confirmed", async () => {
-    channels = [channel({ connections: [connection()] })];
+  it("disconnects only once confirmed, and says why when it could not", async () => {
+    channels = [loft()];
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Disconnect My loft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Pigeon" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(calls).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect My loft" }));
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Disconnect" })
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Pigeon" }));
+    const sure = within(screen.getByRole("dialog"));
+    refuse = "Octopus is being updated.";
+    fireEvent.click(sure.getByRole("button", { name: "Disconnect" }));
+    expect((await sure.findByRole("alert")).textContent).toBe(refuse);
+    refuse = null;
+    channels = [];
+    fireEvent.click(sure.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Delete Personal" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    await waitFor(() =>
-      expect(calls.map((c) => [c.method, c.path])).toEqual([
-        ["DELETE", "/api/channels/connections/x1"],
-        ["DELETE", "/api/channels/c1"],
-      ])
-    );
+    expect(calls.map((c) => [c.method, c.path])).toEqual([
+      ["DELETE", "/api/channels/x1"],
+      ["DELETE", "/api/channels/x1"],
+    ]);
+    expect(screen.getByText("Nothing outside Octopus reaches your Agents yet.")).toBeTruthy();
   });
 });

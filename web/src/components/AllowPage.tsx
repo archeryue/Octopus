@@ -5,24 +5,18 @@ import {
   ChannelRequestError,
   denySignIn,
   fetchSignInRequest,
-  saveChannel,
 } from "../api/channels";
 import { loadIdentity } from "../lib/loadIdentity";
-import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore, type Agent } from "../stores/sessionStore";
 import { ChannelAgentPicker } from "./ChannelAgents";
 import { StandalonePage } from "./StandalonePage";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
-import { Label } from "./ui/label";
-
-const NEW = "new";
 
 /** "Let this app in?" — where an outside app's sign-in lands (channels.md §5).
  *
  * The app names itself, so the page also says where the answer is sent, which
- * the app cannot make up. What it will reach is the Channel chosen here: the
- * list is the whole of it, and each Agent says whether its past work is open.
+ * the app cannot make up. Allow makes its Channel, which reaches the Agents
+ * ticked here and no others; an app that had one finds its Agents ticked.
  */
 export function AllowPage({
   requestId,
@@ -34,7 +28,6 @@ export function AllowPage({
 }) {
   const token = useSessionStore((s) => s.token);
   const identity = useSessionStore((s) => s.identity);
-  const channels = useSessionStore((s) => s.channels);
   const agents = useSessionStore((s) => s.agents);
   const setAgents = useSessionStore((s) => s.setAgents);
   const setToken = useSessionStore((s) => s.setToken);
@@ -42,8 +35,6 @@ export function AllowPage({
   const [asking, setAsking] = useState<SignInRequest | null>(null);
   const [gone, setGone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [choice, setChoice] = useState<string | null>(null);
-  const [name, setName] = useState("Personal");
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState(false);
@@ -67,13 +58,12 @@ export function AllowPage({
         fetch(`${window.location.origin}/api/agents`, {
           headers: { Authorization: `Bearer ${token}` },
         }),
-        refreshChannels(),
         loadIdentity(),
       ]);
       if (!res.ok) throw new Error(`Could not read your Agents (HTTP ${res.status}).`);
-      setAgents((await res.json()) as Agent[]);
-      const all = useSessionStore.getState().channels;
-      setChoice(all.length === 0 ? NEW : all.length === 1 ? all[0].id : null);
+      const mine = (await res.json()) as Agent[];
+      setAgents(mine);
+      setChosen(request.agents.filter((id) => mine.some((a) => a.id === id)));
       setAsking(request);
     } catch (e) {
       failed(e);
@@ -98,20 +88,7 @@ export function AllowPage({
     }
   };
 
-  const allow = () =>
-    decide(async () => {
-      let channel = choice as string;
-      if (channel === NEW) {
-        const made = await saveChannel(token, null, { name: name.trim(), agents: chosen });
-        channel = made.id;
-        // Kept if letting the app in then fails, so trying again reuses it.
-        await refreshChannels();
-        setChoice(made.id);
-      }
-      return allowSignIn(token, requestId, channel);
-    });
-
-  const ready = choice === NEW ? name.trim() !== "" && chosen.length > 0 : choice !== null;
+  const ready = chosen.length > 0;
 
   return (
     <StandalonePage className="allow-page" card="main" cardClassName="max-w-md p-6 sm:p-8">
@@ -152,7 +129,7 @@ export function AllowPage({
             className="grid gap-5"
             onSubmit={(e) => {
               e.preventDefault();
-              if (ready && !busy) void allow();
+              if (ready && !busy) void decide(() => allowSignIn(token, requestId, chosen));
             }}
           >
             <div>
@@ -173,54 +150,16 @@ export function AllowPage({
               )}
             </div>
 
-            <fieldset className="grid gap-2">
+            <fieldset className="grid">
               <legend className="mb-2 text-sm font-medium text-gray-950">
-                {channels.length === 0 ? "The Channel it connects to" : "Choose its Channel"}
+                Agents it may reach
               </legend>
-              {channels.map((c) => (
-                <Choice
-                  key={c.id}
-                  value={c.id}
-                  checked={choice === c.id}
-                  onChoose={setChoice}
-                  title={c.name}
-                >
-                  {c.agents.length === 0
-                    ? "It reaches no Agent yet."
-                    : c.agents.map((a) => (
-                        <span key={a.id} className="block">
-                          {a.name}
-                          {a.may_read ? " · past work can be read" : " · past work is private"}
-                        </span>
-                      ))}
-                </Choice>
-              ))}
-              {channels.length > 0 && (
-                <Choice
-                  value={NEW}
-                  checked={choice === NEW}
-                  onChoose={setChoice}
-                  title="A new Channel"
-                >
-                  Choose the Agents it reaches.
-                </Choice>
-              )}
-              {choice === NEW && (
-                <div className="allow-new-channel mt-1 grid gap-3">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="allow-channel-name">Name</Label>
-                    <Input
-                      id="allow-channel-name"
-                      value={name}
-                      maxLength={100}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Agents it reaches</Label>
-                    <ChannelAgentPicker agents={agents} chosen={chosen} onChange={setChosen} />
-                  </div>
-                </div>
+              <ChannelAgentPicker agents={agents} chosen={chosen} onChange={setChosen} />
+              {asking.channel && (
+                <p className="allow-again mt-2 text-[12.5px] text-gray-700">
+                  It has been here before, as {asking.channel}. Allowing it goes on with the same
+                  Channel.
+                </p>
               )}
             </fieldset>
 
@@ -251,40 +190,5 @@ export function AllowPage({
           </form>
         )}
     </StandalonePage>
-  );
-}
-
-function Choice({
-  value,
-  checked,
-  onChoose,
-  title,
-  children,
-}: {
-  value: string;
-  checked: boolean;
-  onChoose: (value: string) => void;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label
-      className={`allow-channel flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 ${
-        checked ? "border-primary bg-primary-50" : "border-gray-400"
-      }`}
-    >
-      <input
-        type="radio"
-        name="channel"
-        value={value}
-        checked={checked}
-        onChange={() => onChoose(value)}
-        className="mt-0.5 size-4 shrink-0 accent-[hsl(var(--primary-600))]"
-      />
-      <span className="min-w-0">
-        <span className="block text-[14px] font-medium text-gray-950">{title}</span>
-        <span className="mt-0.5 block text-[12.5px] leading-relaxed text-gray-800">{children}</span>
-      </span>
-    </label>
   );
 }

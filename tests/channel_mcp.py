@@ -75,14 +75,14 @@ class App:
             "/oauth/authorize", params={k: v for k, v in params.items() if v is not None}
         )
 
-    async def allowed(self, bearer: str, channel_id: str, **changes: Any) -> str:
+    async def allowed(self, bearer: str, agents: list[str], **changes: Any) -> str:
         """The person allows it; the code the app is sent."""
         r = await self.authorize(**changes)
         assert r.status_code == 302, r.text
         rid = parse_qs(urlsplit(r.headers["location"]).query)["allow"][0]
         r = await self.http.post(
             f"/api/oauth/requests/{rid}/allow",
-            json={"channel_id": channel_id},
+            json={"agents": agents},
             headers={"Authorization": f"Bearer {bearer}"},
         )
         assert r.status_code == 200, r.text
@@ -106,9 +106,9 @@ class App:
             },
         )
 
-    async def sign_in(self, bearer: str, channel_id: str) -> None:
+    async def sign_in(self, bearer: str, agents: list[str]) -> None:
         await self.register()
-        r = await self.exchange(await self.allowed(bearer, channel_id))
+        r = await self.exchange(await self.allowed(bearer, agents))
         assert r.status_code == 200, r.text
         self.tokens = r.json()
 
@@ -182,14 +182,12 @@ class McpBench(Bench):
         await self._serving
         await self.http.aclose()
 
-    async def _connect(self, channel_id: str, user_id: str | None) -> None:
+    async def _connect(self, agents: list[str], user_id: str | None) -> None:
         assert user_id is not None
         app = App(self.http)
         bearer = await deps.get_user_manager().issue_token(user_id)
-        await app.sign_in(bearer, channel_id)
-        newest = (await self.db.list_channel_connections(user_id=user_id, channel_id=channel_id))[-1]
-        while len(self.apps) < len(self.connections):
-            self.apps.append(app)  # a number the suite skipped
+        await app.sign_in(bearer, agents)
+        newest = (await self.db.list_channels(user_id=user_id))[-1]
         self.apps.append(app)
         self.connections.append((newest["id"], ""))
 

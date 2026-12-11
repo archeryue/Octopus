@@ -69,7 +69,7 @@ class OAuthMixin(DatabaseBase):
         token_hash: str,
         kind: str,
         client_id: str,
-        connection_id: str,
+        channel_id: str,
         user_id: str,
         resource: str,
         created_at: str,
@@ -77,7 +77,7 @@ class OAuthMixin(DatabaseBase):
     ) -> None:
         await self._write(
             f"INSERT INTO oauth_tokens ({_TOKEN}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-            (token_hash, kind, client_id, connection_id, user_id, resource, created_at, expires_at),
+            (token_hash, kind, client_id, channel_id, user_id, resource, created_at, expires_at),
         )
 
     async def get_oauth_token(self, token_hash: str, kind: str) -> dict[str, Any] | None:
@@ -85,7 +85,11 @@ class OAuthMixin(DatabaseBase):
             f"SELECT {_TOKEN} FROM oauth_tokens WHERE token_hash = ? AND kind = ?",
             (token_hash, kind),
         )
-        return dict(zip(_TOKEN.split(", "), rows[0], strict=True)) if rows else None
+        if not rows:
+            return None
+        # `connection_id` is the Channel (db/channels.py).
+        names = ("channel_id" if n == "connection_id" else n for n in _TOKEN.split(", "))
+        return dict(zip(names, rows[0], strict=True))
 
     async def replace_oauth_token(self, token_hash: str, now: str) -> None:
         await self._write(
@@ -102,11 +106,16 @@ class OAuthMixin(DatabaseBase):
         """Every app signed in to one of this account's Channels."""
         await self._write("DELETE FROM oauth_tokens WHERE user_id = ?", (user_id,))
 
-    async def end_connection_sign_in(self, connection_id: str) -> None:
-        await self._write("DELETE FROM oauth_tokens WHERE connection_id = ?", (connection_id,))
+    async def end_channel_sign_in(self, channel_id: str, client_id: str) -> None:
+        """One registration's. The same app on another machine registers for
+        itself and shares the Channel, and keeps its own way in."""
+        await self._write(
+            "DELETE FROM oauth_tokens WHERE connection_id = ? AND client_id = ?",
+            (channel_id, client_id),
+        )
 
-    async def signed_in_connections(self, now: str) -> set[str]:
-        """The connections whose app still holds a way in."""
+    async def signed_in_channels(self, now: str) -> set[str]:
+        """The Channels whose app still holds a way in."""
         return {
             r[0]
             for r in await self._all(

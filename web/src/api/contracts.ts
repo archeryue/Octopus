@@ -2238,8 +2238,12 @@ export interface paths {
         /** List Channels */
         get: operations["list_channels_api_channels_get"];
         put?: never;
-        /** Create Channel */
-        post: operations["create_channel_api_channels_post"];
+        /**
+         * Connect
+         * @description A Channel for a tool that is paired, and how its person now pairs with
+         *     it. An app that signs in from its own side makes its own (§5).
+         */
+        post: operations["connect_api_channels_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2257,34 +2261,14 @@ export interface paths {
         /** Update Channel */
         put: operations["update_channel_api_channels__channel_id__put"];
         post?: never;
-        /** Delete Channel */
-        delete: operations["delete_channel_api_channels__channel_id__delete"];
+        /** Disconnect */
+        delete: operations["disconnect_api_channels__channel_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/channels/{channel_id}/connections": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Connect
-         * @description Attach a tool, and how its person now pairs with it.
-         */
-        post: operations["connect_api_channels__channel_id__connections_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/channels/connections/{connection_id}/pairing": {
+    "/api/channels/{channel_id}/pairing": {
         parameters: {
             query?: never;
             header?: never;
@@ -2297,25 +2281,8 @@ export interface paths {
          * Pair
          * @description A new one-time code, in place of any before it.
          */
-        post: operations["pair_api_channels_connections__connection_id__pairing_post"];
+        post: operations["pair_api_channels__channel_id__pairing_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/channels/connections/{connection_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Disconnect */
-        delete: operations["disconnect_api_channels_connections__connection_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3223,7 +3190,7 @@ export interface paths {
         /**
          * Open File
          * @description A file an Agent sent, by the link that came with it. Good for a day, and
-         *     only while the connection it was given to stands.
+         *     only while the Channel it was given to stands.
          */
         get: operations["open_file_channels_file_get"];
         put?: never;
@@ -3233,7 +3200,7 @@ export interface paths {
         /**
          * Open File
          * @description A file an Agent sent, by the link that came with it. Good for a day, and
-         *     only while the connection it was given to stands.
+         *     only while the Channel it was given to stands.
          */
         head: operations["open_file_channels_file_head"];
         patch?: never;
@@ -3565,8 +3532,8 @@ export interface components {
         };
         /** AllowRequest */
         AllowRequest: {
-            /** Channel Id */
-            channel_id: string;
+            /** Agents */
+            agents: string[];
         };
         /**
          * AnswerItem
@@ -4436,6 +4403,8 @@ export interface components {
         ChannelConnectRequest: {
             /** Kind */
             kind: string;
+            /** Agents */
+            agents: string[];
             /**
              * Fields
              * @default {}
@@ -4443,31 +4412,6 @@ export interface components {
             fields: {
                 [key: string]: string;
             };
-        };
-        /** ChannelConnectionInfo */
-        ChannelConnectionInfo: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Label */
-            label: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "active" | "unpaired" | "signed_out" | "error";
-            /** Error */
-            error?: string | null;
-            /**
-             * Strangers
-             * @default 0
-             */
-            strangers: number;
-            /** Created At */
-            created_at: string;
-            /** Last Message At */
-            last_message_at?: string | null;
         };
         /**
          * ChannelField
@@ -4496,7 +4440,10 @@ export interface components {
             /** Steps */
             steps: string[];
         };
-        /** ChannelInfo */
+        /**
+         * ChannelInfo
+         * @description One outside app, and what it reaches.
+         */
         ChannelInfo: {
             /** Id */
             id: string;
@@ -4504,10 +4451,26 @@ export interface components {
             name: string;
             /** Agents */
             agents: components["schemas"]["ChannelAgent"][];
-            /** Connections */
-            connections: components["schemas"]["ChannelConnectionInfo"][];
+            /** Kind */
+            kind: string;
+            /** App */
+            app: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "unpaired" | "signed_out" | "error";
+            /** Error */
+            error?: string | null;
+            /**
+             * Strangers
+             * @default 0
+             */
+            strangers: number;
             /** Created At */
             created_at: string;
+            /** Last Message At */
+            last_message_at?: string | null;
         };
         /**
          * ChannelKindInfo
@@ -4543,8 +4506,8 @@ export interface components {
         };
         /** ChannelPairing */
         ChannelPairing: {
-            /** Connection Id */
-            connection_id: string;
+            /** Channel Id */
+            channel_id: string;
             /** Code */
             code: string;
             /** Link */
@@ -6239,6 +6202,10 @@ export interface components {
             kind: string;
             /** Display */
             display: string;
+            /** Channel */
+            channel: string | null;
+            /** Agents */
+            agents: string[];
         };
         /**
          * SubagentDefinition
@@ -11015,7 +10982,7 @@ export interface operations {
             };
         };
     };
-    create_channel_api_channels_post: {
+    connect_api_channels_post: {
         parameters: {
             query?: {
                 token?: string | null;
@@ -11026,7 +10993,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChannelWriteRequest"];
+                "application/json": components["schemas"]["ChannelConnectRequest"];
             };
         };
         responses: {
@@ -11036,7 +11003,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChannelInfo"];
+                    "application/json": components["schemas"]["ChannelPairing"];
                 };
             };
             /** @description Validation Error */
@@ -11087,7 +11054,7 @@ export interface operations {
             };
         };
     };
-    delete_channel_api_channels__channel_id__delete: {
+    disconnect_api_channels__channel_id__delete: {
         parameters: {
             query?: {
                 token?: string | null;
@@ -11118,7 +11085,7 @@ export interface operations {
             };
         };
     };
-    connect_api_channels__channel_id__connections_post: {
+    pair_api_channels__channel_id__pairing_post: {
         parameters: {
             query?: {
                 token?: string | null;
@@ -11126,43 +11093,6 @@ export interface operations {
             header?: never;
             path: {
                 channel_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChannelConnectRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChannelPairing"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    pair_api_channels_connections__connection_id__pairing_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                connection_id: string;
             };
             cookie?: never;
         };
@@ -11176,37 +11106,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChannelPairing"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    disconnect_api_channels_connections__connection_id__delete: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                connection_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

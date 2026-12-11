@@ -47,39 +47,29 @@ const at = (id: string) => encodeURIComponent(id);
 
 export const fetchChannels = (token: string) => call<ChannelsResponse>(token, "/api/channels");
 
-export const saveChannel = (
-  token: string,
-  id: string | null,
-  values: { name: string; agents: string[] }
-) =>
-  call<ChannelInfo>(
-    token,
-    id ? `/api/channels/${at(id)}` : "/api/channels",
-    id ? "PUT" : "POST",
-    values
-  );
+/** Its name is its person's to change; the Agents are the ones it reaches. */
+export const saveChannel = (token: string, id: string, values: { name: string; agents: string[] }) =>
+  call<ChannelInfo>(token, `/api/channels/${at(id)}`, "PUT", values);
 
-export const deleteChannel = (token: string, id: string) =>
-  call<void>(token, `/api/channels/${at(id)}`, "DELETE");
-
+/** A tool that is paired. An app that signs in makes its own Channel. */
 export const connectTool = (
   token: string,
-  channelId: string,
   kind: string,
+  agents: string[],
   fields: Record<string, string>
-) => call<ChannelPairing>(token, `/api/channels/${at(channelId)}/connections`, "POST", { kind, fields });
+) => call<ChannelPairing>(token, "/api/channels", "POST", { kind, agents, fields });
 
-export const newPairing = (token: string, connectionId: string) =>
-  call<ChannelPairing>(token, `/api/channels/connections/${at(connectionId)}/pairing`, "POST");
+export const newPairing = (token: string, id: string) =>
+  call<ChannelPairing>(token, `/api/channels/${at(id)}/pairing`, "POST");
 
-export const disconnectTool = (token: string, connectionId: string) =>
-  call<void>(token, `/api/channels/connections/${at(connectionId)}`, "DELETE");
+export const disconnect = (token: string, id: string) =>
+  call<void>(token, `/api/channels/${at(id)}`, "DELETE");
 
 export const fetchSignInRequest = (token: string, id: string) =>
   call<SignInRequest>(token, `/api/oauth/requests/${at(id)}`);
 
-export const allowSignIn = (token: string, id: string, channelId: string) =>
-  call<SignInDecided>(token, `/api/oauth/requests/${at(id)}/allow`, "POST", { channel_id: channelId });
+export const allowSignIn = (token: string, id: string, agents: string[]) =>
+  call<SignInDecided>(token, `/api/oauth/requests/${at(id)}/allow`, "POST", { agents });
 
 export const denySignIn = (token: string, id: string) =>
   call<SignInDecided>(token, `/api/oauth/requests/${at(id)}/deny`, "POST");

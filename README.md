@@ -335,7 +335,7 @@ in-process over streamable-HTTP
 ```bash
 ./scripts/check.sh                # every gate: ruff · mypy · pytest · eslint · vitest · tsc · contracts · docs index
 
-.venv/bin/pytest -m "not real"    # 2,154 backend tests, hermetic — no CLI, no network, ~2 min
+.venv/bin/pytest -m "not real"    # 2,718 backend tests, hermetic — no CLI, no network, ~2 min
 .venv/bin/pytest -m real          # the 43 that drive a live model (needs a signed-in claude / codex)
 cd web && bun run test            # 491 frontend unit tests (vitest)
 cd web && bun run typecheck       # TypeScript check (tsc -b across the project)

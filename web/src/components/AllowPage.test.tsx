@@ -1,6 +1,6 @@
 /**
  * Letting an outside app in (channels.md §5). What matters: the page says where
- * the answer goes, never lets anything in without a Channel being chosen, and
+ * the answer goes, never lets anything in without an Agent being chosen, and
  * survives an expired request or a lapsed sign-in.
  */
 
@@ -9,17 +9,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 
 import { AllowPage } from "./AllowPage";
 import { useSessionStore } from "../stores/sessionStore";
-import type { ChannelInfo } from "../api";
 
-const channel = (id: string, name: string, may_read = true): ChannelInfo => ({
-  id,
-  name,
-  agents: [{ id: "a1", name: "Octo", description: "", may_read }],
-  connections: [],
-  created_at: "2026-12-01T00:00:00Z",
-});
-
-let channels: ChannelInfo[];
+let asked: { channel: string | null; agents: string[] };
 let posts: { path: string; body: unknown }[];
 let answers: Record<string, () => Response>;
 const leaveTo = vi.fn();
@@ -27,7 +18,7 @@ const leaveTo = vi.fn();
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {
-  channels = [];
+  asked = { channel: null, agents: [] };
   posts = [];
   answers = {};
   leaveTo.mockReset();
@@ -39,7 +30,13 @@ beforeEach(() => {
         posts.push({ path, body: init.body ? JSON.parse(String(init.body)) : null });
       if (answers[path]) return answers[path]();
       if (path === "/api/oauth/requests/r1")
-        return respond({ app: "Claude", returns_to: "claude.ai", kind: "far", display: "Far" });
+        return respond({
+          app: "Claude",
+          returns_to: "claude.ai",
+          kind: "far",
+          display: "Far",
+          ...asked,
+        });
       if (path.endsWith("/allow")) return respond({ redirect: "https://claude.ai/cb?code=1" });
       if (path.endsWith("/deny"))
         return respond({ redirect: "https://claude.ai/cb?error=access_denied" });
@@ -50,19 +47,12 @@ beforeEach(() => {
           { id: "a1", name: "Octo", avatar: null, channels_may_read: true },
           { id: "a2", name: "Quiet", avatar: null, channels_may_read: false },
         ]);
-      if (path === "/api/channels" && init?.method === "POST") {
-        const made = channel("new1", "Claude");
-        channels = [...channels, made];
-        return respond(made, 201);
-      }
-      return respond({ channels, kinds: [] });
+      throw new Error(`unexpected ${path}`);
     })
   );
   useSessionStore.setState({
     token: "t",
     identity: null,
-    channels: [],
-    channelKinds: [],
     agents: [],
   });
 });
@@ -76,41 +66,39 @@ const allowButton = () => screen.getByRole("button", { name: "Allow" }) as HTMLB
 
 describe("AllowPage", () => {
   it("says which app, where the answer goes and who is signed in", async () => {
-    channels = [channel("c1", "Personal")];
     show();
     expect((await screen.findByRole("heading")).textContent).toBe("Let Claude reach your Agents?");
     expect(screen.getByText("claude.ai")).toBeTruthy();
     expect(screen.getByText("Signed in as archer")).toBeTruthy();
-    expect(screen.getByRole("radio", { name: /Personal.*Octo · past work can be read/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Octo.*Past work can be read/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Quiet.*Past work is private/ })).toBeTruthy();
   });
 
-  it("lets it in to the only Channel, and goes back to the app", async () => {
-    channels = [channel("c1", "Personal")];
+  it("lets it in to the Agents ticked, and to no fewer than one", async () => {
     show();
     await screen.findByRole("heading");
+    expect(allowButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Quiet/ }));
     fireEvent.click(allowButton());
     await waitFor(() => expect(leaveTo).toHaveBeenCalledWith("https://claude.ai/cb?code=1"));
-    expect(posts).toEqual([
-      { path: "/api/oauth/requests/r1/allow", body: { channel_id: "c1" } },
-    ]);
+    expect(posts).toEqual([{ path: "/api/oauth/requests/r1/allow", body: { agents: ["a2"] } }]);
     expect(screen.getByRole("status").textContent).toContain("Going back to claude.ai");
   });
 
-  it("chooses nothing for the person when there is more than one Channel", async () => {
-    channels = [channel("c1", "Personal"), channel("c2", "Work", false)];
+  it("finds an app that was here before as its person left it", async () => {
+    // One of its Agents has been archived since.
+    asked = { channel: "My phone", agents: ["gone", "a1"] };
     show();
     await screen.findByRole("heading");
-    expect(allowButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole("radio", { name: /Work.*past work is private/ }));
+    expect(screen.getByText(/here before, as My phone/)).toBeTruthy();
     fireEvent.click(allowButton());
-    await waitFor(() => expect(posts[0]?.body).toEqual({ channel_id: "c2" }));
+    await waitFor(() => expect(posts[0]?.body).toEqual({ agents: ["a1"] }));
   });
 
-  it("makes the first Channel on the spot, and makes it once if allowing fails", async () => {
+  it("keeps what was ticked when allowing fails", async () => {
     answers["/api/oauth/requests/r1/allow"] = () => respond({ detail: "Busy." }, 503);
     show();
     await screen.findByRole("heading");
-    expect(allowButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /Octo/ }));
     fireEvent.click(allowButton());
     expect((await screen.findByRole("alert")).textContent).toBe("Busy.");
@@ -118,11 +106,6 @@ describe("AllowPage", () => {
     delete answers["/api/oauth/requests/r1/allow"];
     fireEvent.click(allowButton());
     await waitFor(() => expect(leaveTo).toHaveBeenCalled());
-    expect(posts).toEqual([
-      { path: "/api/channels", body: { name: "Personal", agents: ["a1"] } },
-      { path: "/api/oauth/requests/r1/allow", body: { channel_id: "new1" } },
-      { path: "/api/oauth/requests/r1/allow", body: { channel_id: "new1" } },
-    ]);
   });
 
   it("denies, and tells the app so", async () => {

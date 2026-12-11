@@ -1,4 +1,4 @@
-"""What an adapter is handed: Octopus, for one connection (contract.Desk).
+"""What an adapter is handed: Octopus, for one Channel (contract.Desk).
 
 Asking goes through the core. Reading an Agent's other work goes through
 `/api/v1`'s own routes, as a `Caller` of kind `channel`, so the rule that
@@ -54,27 +54,27 @@ FILES_NEVER_CAME = (
 )
 
 
-class ConnectionDesk:
+class ChannelDesk:
     def __init__(
-        self, manager: ChannelManager, connection_id: str, *, person: str | None = None
+        self, manager: ChannelManager, channel_id: str, *, person: str | None = None
     ) -> None:
         self._manager = manager
-        self._connection_id = connection_id
+        self._channel_id = channel_id
         self.person = person
 
     async def _row(self) -> dict[str, Any]:
-        row = await self._manager._db.get_channel_connection(self._connection_id, user_id=UNSCOPED)  # unscoped: the connection is what proves the account
+        row = await self._manager._db.get_channel(self._channel_id, user_id=UNSCOPED)  # unscoped: the Channel is what proves the account
         if row is None:
-            raise NotThere("This connection has been removed in Octopus.")
+            raise NotThere("This app has been disconnected in Octopus.")
         return row
 
     # ---------------------------------------------------------------- asking
 
     async def receive(self, message: Inbound) -> Receipt:
-        return await self._manager.receive(self._connection_id, message)
+        return await self._manager.receive(self._channel_id, message)
 
     async def read(self, thread_key: str, *, wait: float = 0.0) -> list[ChannelMessage]:
-        return await self._manager.read(self._connection_id, thread_key, wait=wait)
+        return await self._manager.read(self._channel_id, thread_key, wait=wait)
 
     async def latest(self, thread_key: str) -> ChannelMessage | None:
         row = await self._row()
@@ -116,7 +116,7 @@ class ConnectionDesk:
                 last_active=c["last_active"],
             )
             for c in await self._manager._db.latest_channel_conversations(
-                row["channel_id"], CONVERSATIONS_LISTED
+                row["id"], CONVERSATIONS_LISTED
             )
         ]
 
@@ -132,7 +132,7 @@ class ConnectionDesk:
     async def state(self, conversation: str) -> ConversationState:
         row = await self._row()
         db = self._manager._db
-        found = await db.get_channel_conversation(conversation, channel_id=row["channel_id"])
+        found = await db.get_channel_conversation(conversation, channel_id=row["id"])
         if found is None and self._manager.choosing(row["id"], conversation):
             return "asking"
         state = self._state_of(found["session_id"]) if found else "done"
@@ -151,7 +151,7 @@ class ConnectionDesk:
     async def stop(self, conversation: str) -> bool:
         row = await self._row()
         found = await self._manager._db.get_channel_conversation(
-            conversation, channel_id=row["channel_id"]
+            conversation, channel_id=row["id"]
         )
         if found is None:
             raise NotThere(NO_CONVERSATION)
@@ -167,7 +167,7 @@ class ConnectionDesk:
         token = secrets.token_urlsafe(32)
         await self._manager._db.create_channel_drop(
             token_hash=token_digest(token),
-            connection_id=row["id"],
+            channel_id=row["id"],
             thread_key=message.thread_key,
             message=await _as_json(message),
             expires_at=(datetime.now(UTC) + timedelta(minutes=DROP_MINUTES)).isoformat(),
@@ -209,7 +209,7 @@ class ConnectionDesk:
             )
         )
         ours = await self._manager._db.channel_conversations_of(
-            row["channel_id"], [i.session_id for i in page.items]
+            row["id"], [i.session_id for i in page.items]
         )
         return [
             WorkCard(
@@ -229,7 +229,7 @@ class ConnectionDesk:
 
         row = await self._row()
         db = self._manager._db
-        ours = await db.get_channel_conversation(work, channel_id=row["channel_id"])
+        ours = await db.get_channel_conversation(work, channel_id=row["id"])
         if ours is not None:
             # What was said here, whatever its Agent lets others read.
             sid, caller = ours["session_id"], channel_caller(row["user_id"], {ours["agent_id"]})
@@ -281,7 +281,7 @@ class ConnectionDesk:
         row = await self._row()
         db = self._manager._db
         found = await db.get_artifact(artifact, user_id=row["user_id"])
-        ours = found and await db.channel_conversations_of(row["channel_id"], [found["session_id"]])
+        ours = found and await db.channel_conversations_of(row["id"], [found["session_id"]])
         if not ours:
             await _asked(show_artifact(self._manager._mgr, await self._caller(row), artifact))
         files = await self._manager._outbox._files(row, [artifact])

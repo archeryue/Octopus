@@ -229,8 +229,8 @@ test.describe("Accounts", () => {
 });
 
 /**
- * An outside app, let in to a Channel (channels.md §5, §7, §10). Here because
- * a connection belongs to an account. The app is a stand-in for Claude or
+ * An outside app, let in as a Channel (channels.md §5, §7, §10). Here because
+ * a Channel belongs to an account. The app is a stand-in for Claude or
  * Gemini that signs in and calls the tools as they do; no Agent is asked
  * anything, which is accounts-llm.spec.ts's half.
  */
@@ -242,7 +242,7 @@ test.describe("Channels", () => {
     await expect(page.locator(".channels-page")).toBeVisible();
   }
 
-  test("an app signs in through the person, to a Channel made on the spot", async ({ page }) => {
+  test("an app signs in through the person, who ticks the Agents it may reach", async ({ page }) => {
     await app.register();
     const back = app.catchAnswer(page);
     await page.goto(app.authorizeUrl());
@@ -258,7 +258,6 @@ test.describe("Channels", () => {
 
     const allow = page.getByRole("button", { name: "Allow" });
     await expect(allow).toBeDisabled();
-    await page.locator("#allow-channel-name").fill("Personal");
     await page.locator(".channel-agent-picker label", { hasText: "Octo" }).click();
     await allow.click();
     await app.exchange(await back);
@@ -269,11 +268,9 @@ test.describe("Channels", () => {
   test("the Channels page shows it connected, and gives the address", async ({ page }) => {
     await signIn(page, OWNER);
     await openChannels(page);
-    const card = page.getByRole("region", { name: "Personal" });
+    const card = page.getByRole("region", { name: "Claude" });
     await expect(card.locator(".channel-agents")).toContainText("Octo");
-    const row = card.locator(".channel-connection");
-    await expect(row).toContainText("Claude");
-    await expect(row).toContainText("connected");
+    await expect(card.locator(".channel-state")).toHaveText("connected");
 
     const how = page.locator('.channel-how[data-kind="mcp"]');
     await expect(how.locator(".copy-field")).toHaveText(
@@ -313,10 +310,32 @@ test.describe("Channels", () => {
     await page.locator("#username").fill(OWNER.username);
     await page.locator("#password").fill(OWNER.password);
     await page.locator("button.btn-login").click();
-    await page.getByRole("radio", { name: /A new Channel/ }).check();
     await page.mouse.move(550, 150);
     await page.mouse.wheel(0, -2000);
     await scrollTo(page.getByRole("button", { name: "Allow" }), page.getByRole("heading"));
+  });
+
+  test("renamed, it is the same Channel when the app signs in again", async ({ page }) => {
+    await signIn(page, OWNER);
+    await openChannels(page);
+    await page.getByRole("button", { name: "Edit Claude" }).click();
+    await page.getByLabel("Name").fill("Claude at home");
+    await page.getByRole("button", { name: "Save" }).click();
+    const card = page.getByRole("region", { name: "Claude at home" });
+    await expect(card.locator(".channel-app")).toContainText("Claude");
+
+    // Added again in the app, it registers as somebody new.
+    await app.register();
+    const back = app.catchAnswer(page);
+    await page.goto(app.authorizeUrl());
+    await expect(page.locator(".allow-again")).toContainText("Claude at home");
+    await expect(page.getByRole("checkbox", { name: /Octo/ })).toBeChecked();
+    await page.getByRole("button", { name: "Allow" }).click();
+    await app.exchange(await back);
+    await page.goto("/");
+    await openChannels(page);
+    await expect(page.locator(".channel-item")).toHaveCount(1);
+    await expect(card).toBeVisible();
   });
 
   test("a refusal is sent back to the app, which gets nothing", async ({ page }) => {
@@ -372,7 +391,6 @@ test.describe("Channels", () => {
     await page.locator("#username").fill(OWNER.username);
     await page.locator("#password").fill(OWNER.password);
     await page.locator("button.btn-login").click();
-    await page.getByRole("radio", { name: /A new Channel/ }).check();
     const allow = page.getByRole("button", { name: "Allow" });
     await page.mouse.move(195, 300);
     await page.mouse.wheel(0, 3000);
@@ -382,9 +400,9 @@ test.describe("Channels", () => {
     await page.goto("/");
     await page.locator(".btn-menu:visible").first().click();
     await openChannels(page);
-    await expect(page.locator(".channel-connection")).toBeVisible();
+    await expect(page.locator(".channel-item")).toBeVisible();
     expect(await fits()).toBe(true);
-    const disconnect = page.getByRole("button", { name: "Disconnect Claude" });
+    const disconnect = page.getByRole("button", { name: "Disconnect Claude at home" });
     await expect(disconnect).toBeInViewport();
     await phone.close();
   });
@@ -392,9 +410,9 @@ test.describe("Channels", () => {
   test("Disconnect ends the app's access at once", async ({ page }) => {
     await signIn(page, OWNER);
     await openChannels(page);
-    await page.getByRole("button", { name: "Disconnect Claude" }).click();
+    await page.getByRole("button", { name: "Disconnect Claude at home" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
-    await expect(page.locator(".channel-connection")).toHaveCount(0);
+    await expect(page.locator(".channel-item")).toHaveCount(0);
     expect(await app.status()).toBe(401);
   });
 });

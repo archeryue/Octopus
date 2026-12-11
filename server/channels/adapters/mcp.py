@@ -430,7 +430,7 @@ class McpAdapter:
         ),
         steps=(
             "Sign in to Octopus when the app sends you here.",
-            "Choose a Channel, or make one, and press Allow.",
+            "Choose the Agents it may reach, and press Allow.",
             "Back in the app, ask “Which Agents do I have in Octopus?”",
         ),
         relayed=True,

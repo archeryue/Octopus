@@ -66,11 +66,10 @@ export function SidebarManage() {
   const credentialError = credentials.some(
     (c) => c.needs_reconnect
   );
-  const connectionStates = channels.flatMap((c) => c.connections.map((x) => x.state));
-  const channelError = connectionStates.includes("error");
-  // Green only once something can reach an Agent: a Channel with nothing on it,
-  // or with an app that has been signed out, is not working and not broken.
-  const channelConnected = connectionStates.includes("active");
+  const channelError = channels.some((c) => c.state === "error");
+  // Green only while something can reach an Agent: an app that has been signed
+  // out, or a tool not paired yet, is not working and not broken.
+  const channelConnected = channels.some((c) => c.state === "active");
   const next = nextRunLabel(schedules);
 
   return (

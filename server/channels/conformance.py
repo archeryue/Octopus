@@ -64,8 +64,9 @@ class ScriptedAgent(Protocol):
 
 
 class Bench(Protocol):
-    """One connection of the kind under test, on a Channel that reaches two
-    Agents, Vera and Pete. A third, Quinn, exists and is not on it."""
+    """One Channel of the kind under test, reaching two Agents, Vera and Pete.
+    A third, Quinn, exists and is not on it. `connection` numbers the Channels
+    opened here."""
 
     kind: ChannelKind
 
@@ -100,12 +101,8 @@ class Bench(Protocol):
     async def conversation(self, thread: str = "t1") -> str: ...
     async def is_open(self, session_id: str) -> bool: ...
     async def answer_in_octopus(self, session_id: str, question_id: str, text: str) -> None: ...
-    async def connect_second(self) -> None:
-        """Another connection of the same kind on the same Channel."""
-        ...
-
     async def connect_other_account(self) -> None:
-        """A connection (number 2) on another account's Channel, whose one
+        """A connection (number 1) on another account's Channel, whose one
         Agent is called Vera too."""
         ...
 
@@ -587,28 +584,27 @@ async def one_accounts_connection_never_reaches_anothers_agent(b: Bench) -> None
     await _answered(b, "Vera: mine", "Yours.")
     await b.sees()
     mine = await b.conversation()
-    await b.send("hello", thread="x", conversation=mine, connection=2)
-    [refused] = await b.sees(thread="x", connection=2)
+    await b.send("hello", thread="x", conversation=mine, connection=1)
+    [refused] = await b.sees(thread="x", connection=1)
     assert "no such conversation" in refused.text, refused
-    theirs = await _answered(b, "Vera: hello", "Theirs.", thread="y", connection=2)
-    [seen] = await b.sees(thread="y", connection=2)
+    theirs = await _answered(b, "Vera: hello", "Theirs.", thread="y", connection=1)
+    [seen] = await b.sees(thread="y", connection=1)
     _eq(seen.text, "Theirs.", "the other account's own answer")
     assert theirs.session_id != (await b.agent()).session_id
     await b.sees_nothing()
 
 
 @case
-async def a_conversation_moves_between_connections(b: Bench) -> None:
+async def a_conversation_named_from_elsewhere_is_answered_there(b: Bench) -> None:
     first = await _answered(b, "Vera: remember 7", "Noted.")
     await b.sees()
-    await b.connect_second()
     here = await b.conversation()
-    await b.send("what was it?", thread="elsewhere", conversation=here, connection=1)
-    agent = await b.agent("elsewhere", connection=1)
+    await b.send("what was it?", thread="elsewhere", conversation=here)
+    agent = await b.agent("elsewhere")
     _eq(agent.session_id, first.session_id, "the session")
     await agent.turn()
     await agent.says("7.")
     await agent.ends()
-    [seen] = await b.sees(thread="elsewhere", connection=1)
+    [seen] = await b.sees(thread="elsewhere")
     _eq(seen.text, "7.", "the answer, where it was asked")
     await b.sees_nothing()

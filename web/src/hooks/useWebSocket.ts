@@ -128,8 +128,8 @@ export function handleWsMessage(data: Record<string, unknown>) {
       void refreshSchedules();
       break;
 
-    // A Channel or one of its connections changed: an app signed in, a tool
-    // was paired, a connection failed (channels.md §10).
+    // A Channel changed: an app signed in, a tool was paired, one stopped
+    // working (channels.md §10).
     case "channels_changed":
       void refreshChannels();
       break;

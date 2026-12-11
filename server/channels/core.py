@@ -35,7 +35,7 @@ from .contract import (
     Rejected,
     TryAgain,
 )
-from .desk import ABOUT, NO_CONVERSATION, ConnectionDesk
+from .desk import ABOUT, NO_CONVERSATION, ChannelDesk
 from .links import session_link
 from .outbox import Outbox, now
 
@@ -85,7 +85,7 @@ class ChannelError(ValueError):
 class _Address:
     """Where in which tool an answer goes."""
 
-    connection_id: str
+    channel_id: str
     thread_key: str
 
 
@@ -145,9 +145,10 @@ class ChannelManager:
         self._arriving: Counter[str] = Counter()
         # Event ids being handled now: two copies may arrive at once.
         self._handling: set[tuple[str, str]] = set()
-        # code -> (connection, until)
+        # code -> (Channel, until)
         self._pairing: dict[str, tuple[str, datetime]] = {}
         self._address_locks: defaultdict[_Address, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._signing_in: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._channel_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     # ---------------------------------------------------------------- wiring
@@ -159,7 +160,7 @@ class ChannelManager:
         session_mgr.on_broadcast(self.BROADCAST_KEY, self._on_broadcast)
 
     async def start(self) -> None:
-        """Say what a restart cut short, then open the connections. Never on a
+        """Say what a restart cut short, then open the Channels. Never on a
         passive copy: two pollers on one bot steal each other's messages."""
         if instance.passive:
             return
@@ -168,13 +169,13 @@ class ChannelManager:
         for row in await db.running_channel_exchanges():
             await db.close_channel_exchange(row["id"], "failed", now())
             await outbox.post(
-                row["connection_id"], row["thread_key"], "problem", RESTARTED, exchange_id=row["id"]
+                row["channel_id"], row["thread_key"], "problem", RESTARTED, exchange_id=row["id"]
             )
         for address in await db.channel_addresses_choosing():
-            key = (address["connection_id"], address["thread_key"])
+            key = (address["channel_id"], address["thread_key"])
             await db.put_channel_address(*key, conversation_id=None)
             await outbox.post(*key, "problem", RESTARTED)
-        for row in await db.list_channel_connections(user_id=UNSCOPED):  # unscoped: boot: every account's connections are opened
+        for row in await db.list_channels(user_id=UNSCOPED):  # unscoped: boot: every account's Channels are opened
             self._open(row)
         self._housekeeping = asyncio.create_task(self._housekeep(), name="channels-housekeeping")
 
@@ -188,8 +189,8 @@ class ChannelManager:
         self._exchanges.clear()
         self._asking.clear()
         self._held.clear()
-        for connection_id in list(self._runners):
-            await self._close(connection_id)
+        for channel_id in list(self._runners):
+            await self._close(channel_id)
         await drain_cancelled(self._housekeeping, "channels housekeeping")
         self._housekeeping = None
 
@@ -221,34 +222,17 @@ class ChannelManager:
 
     # ----------------------------------------------------- Channels and setup
 
-    async def create_channel(
-        self, *, name: str, agents: list[str], user_id: str | None
-    ) -> dict[str, Any]:
-        name, agents = await self._checked(name, agents, user_id)
-        channel_id = uuid.uuid4().hex[:12]
-        await self._db.create_channel(
-            channel_id=channel_id, user_id=user_id, name=name, agents=agents, now=now()
-        )
-        await self.changed(user_id)
-        return await self._channel(channel_id, user_id)
-
     async def update_channel(
         self, channel_id: str, *, name: str, agents: list[str], user_id: str | None
     ) -> dict[str, Any]:
         await self._channel(channel_id, user_id)
-        name, agents = await self._checked(name, agents, user_id)
+        name = (name or "").strip()[:80]
+        if not name:
+            raise ChannelError("A Channel needs a name.")
+        agents = await self.checked_agents(agents, user_id)
         await self._db.update_channel(channel_id, name=name, agents=agents)
         await self.changed(user_id)
         return await self._channel(channel_id, user_id)
-
-    async def delete_channel(self, channel_id: str, *, user_id: str | None) -> None:
-        """Its connections end at once. Its conversations are sessions, and
-        stay in Octopus."""
-        await self._channel(channel_id, user_id)
-        for row in await self._db.list_channel_connections(user_id=user_id, channel_id=channel_id):
-            await self.disconnect(row["id"], user_id=user_id)
-        await self._db.delete_channel(channel_id)
-        await self.changed(user_id)
 
     async def _channel(self, channel_id: str, user_id: str | None) -> dict[str, Any]:
         row = await self._db.get_channel(channel_id, user_id=user_id)
@@ -256,38 +240,35 @@ class ChannelManager:
             raise ChannelError("Channel not found", status_code=404)
         return row
 
-    async def _checked(
-        self, name: str, agents: list[str], user_id: str | None
-    ) -> tuple[str, list[str]]:
-        name = (name or "").strip()[:80]
-        if not name:
-            raise ChannelError("A Channel needs a name.")
+    async def checked_agents(self, agents: list[str], user_id: str | None) -> list[str]:
         mine = {a["id"] for a in await self._db.load_agents(user_id=user_id) if not a["archived"]}
         chosen = list(dict.fromkeys(agents))
+        if not chosen:
+            raise ChannelError("Choose at least one Agent.")
         if not set(chosen) <= mine:
             raise ChannelError("Agent not found", status_code=404)
-        return name, chosen
+        return chosen
 
     async def connect(
         self,
-        channel_id: str,
         kind: str,
         fields: dict[str, str],
         *,
+        agents: list[str],
         origin: str,
         user_id: str | None,
     ) -> dict[str, Any]:
-        """Attach a tool by the values its setup asks for. It answers nobody
-        until somebody pairs."""
+        """A Channel for a tool, by the values its setup asks for. It answers
+        nobody until somebody pairs."""
         from ..deps import data_key_for
 
-        await self._channel(channel_id, user_id)
         try:
             adapter = registry.adapter_for(kind)
         except KeyError:
             raise ChannelError(f"There is no {kind!r} to connect.", status_code=404) from None
         if adapter.kind.sign_in != "pairing":
             raise ChannelError(f"{adapter.kind.display} connects from its own side.")
+        agents = await self.checked_agents(agents, user_id)
         given = {f.name: (fields.get(f.name) or "").strip() for f in adapter.kind.fields}
         for f in adapter.kind.fields:
             if not given[f.name]:
@@ -298,11 +279,12 @@ class ChannelManager:
             raise ChannelError(str(refused)) from None
         kept = {f.name: given[f.name] for f in adapter.kind.fields if not f.secret}
         private = {f.name: given[f.name] for f in adapter.kind.fields if f.secret}
-        connection_id = uuid.uuid4().hex[:12]
-        await self._db.create_channel_connection(
-            connection_id=connection_id,
+        channel_id = uuid.uuid4().hex[:12]
+        await self._db.create_channel(
             channel_id=channel_id,
             user_id=user_id,
+            name=adapter.kind.display,
+            agents=agents,
             kind=kind,
             label=identity.label,
             config={**kept, **identity.config},
@@ -313,73 +295,111 @@ class ChannelManager:
             else None,
             now=now(),
         )
-        row = await self._connection(connection_id, user_id)
+        row = await self._channel(channel_id, user_id)
         self._open(row)
         await self.changed(user_id)
         return row
 
+    async def channel_of_app(
+        self, kind: str, *, app: str, host: str, client_id: str, user_id: str
+    ) -> dict[str, Any] | None:
+        """The Channel this app already has. An app registers again whenever it
+        likes, so it is also known by what it calls itself and where its answers
+        go: the name alone is anybody's to claim, the host is not."""
+        for row in await self._db.list_channels(user_id=user_id):
+            known = row["config"]
+            if row["kind"] == kind and (
+                known.get("client_id") == client_id
+                or (row["label"] == app and known.get("host") == host)
+            ):
+                return row
+        return None
+
     async def signed_in(
-        self, channel_id: str, kind: str, *, app: str, client_id: str, origin: str, user_id: str
+        self,
+        kind: str,
+        *,
+        app: str,
+        host: str,
+        client_id: str,
+        agents: list[str],
+        origin: str,
+        user_id: str,
     ) -> dict[str, Any]:
-        """The connection of an app whose person has just allowed it on this
-        Channel: the one it had, if it signs in again."""
-        await self._channel(channel_id, user_id)
-        for row in await self._db.list_channel_connections(user_id=user_id, channel_id=channel_id):
-            if row["kind"] == kind and row["config"].get("client_id") == client_id:
-                await self._db.set_channel_connection_origin(row["id"], origin)
-                return {**row, "origin": origin}
-        connection_id = uuid.uuid4().hex[:12]
-        await self._db.create_channel_connection(
-            connection_id=connection_id,
+        """The Channel of an app its person has just allowed, reaching the
+        Agents they chose: the one it had, or one named after it."""
+        # One at a time: two sign-ins of one app must not make two Channels.
+        async with self._signing_in[user_id]:
+            return await self._signed_in(
+                kind, app=app, agents=await self.checked_agents(agents, user_id),
+                config={"client_id": client_id, "host": host}, origin=origin, user_id=user_id,
+            )
+
+    async def _signed_in(
+        self,
+        kind: str,
+        *,
+        app: str,
+        agents: list[str],
+        config: dict[str, str],
+        origin: str,
+        user_id: str,
+    ) -> dict[str, Any]:
+        had = await self.channel_of_app(
+            kind, app=app, host=config["host"], client_id=config["client_id"], user_id=user_id
+        )
+        if had is not None:
+            await self._db.set_channel_sign_in(had["id"], config=config, origin=origin)
+            await self._db.update_channel(had["id"], name=had["name"], agents=agents)
+            return await self._channel(had["id"], user_id)
+        channel_id = uuid.uuid4().hex[:12]
+        await self._db.create_channel(
             channel_id=channel_id,
             user_id=user_id,
+            name=app,
+            agents=agents,
             kind=kind,
             label=app,
-            config={"client_id": client_id},
+            config=config,
             pairing_link=None,
             origin=origin,
             secret_encrypted=None,
             now=now(),
         )
-        await self._db.set_channel_owner(connection_id, user_id, user_id=user_id, name=None)
-        return await self._connection(connection_id, user_id)
+        await self._db.set_channel_owner(channel_id, user_id, user_id=user_id, name=None)
+        return await self._channel(channel_id, user_id)
 
-    def desk(self, connection_id: str, *, person: str | None = None) -> ConnectionDesk:
-        return ConnectionDesk(self, connection_id, person=person)
+    def desk(self, channel_id: str, *, person: str | None = None) -> ChannelDesk:
+        return ChannelDesk(self, channel_id, person=person)
 
-    async def _connection(self, connection_id: str, user_id: str | None) -> dict[str, Any]:
-        row = await self._db.get_channel_connection(connection_id, user_id=user_id)
-        if row is None:
-            raise ChannelError("Connection not found", status_code=404)
-        return row
-
-    async def disconnect(self, connection_id: str, *, user_id: str | None) -> None:
+    async def disconnect(self, channel_id: str, *, user_id: str | None) -> None:
         """At once: its loop stops, its secret goes, and what it was waiting for
-        is nobody's any more."""
-        await self._connection(connection_id, user_id)
-        await self._close(connection_id)
-        await self._db.delete_channel_connection(connection_id)
+        is nobody's any more. Its conversations are sessions, and stay in
+        Octopus."""
+        await self._channel(channel_id, user_id)
+        await self._close(channel_id)
+        await self._db.delete_channel(channel_id)
         for code, (cid, _) in list(self._pairing.items()):
-            if cid == connection_id:
+            if cid == channel_id:
                 del self._pairing[code]
-        for held in [a for a in self._held if a.connection_id == connection_id]:
+        for held in [a for a in self._held if a.channel_id == channel_id]:
             del self._held[held]
         for exchange in list(self._exchanges.values()):
-            for address in [a for a in exchange.asked_from if a.connection_id == connection_id]:
+            for address in [a for a in exchange.asked_from if a.channel_id == channel_id]:
                 del exchange.asked_from[address]
-        self._outbox.wake(connection_id)
+        self._outbox.wake(channel_id)
         await self.changed(user_id)
 
-    async def pairing_code(self, connection_id: str, *, user_id: str | None) -> dict[str, Any]:
+    async def pairing_code(self, channel_id: str, *, user_id: str | None) -> dict[str, Any]:
         """A one-time code. Whoever sends it from inside the tool becomes this
-        connection's person, in place of whoever was."""
-        row = await self._connection(connection_id, user_id)
+        Channel's person, in place of whoever was."""
+        row = await self._channel(channel_id, user_id)
         for code, (cid, _) in list(self._pairing.items()):
-            if cid == connection_id:
+            if cid == channel_id:
                 del self._pairing[code]
         code = secrets.token_urlsafe(12)
         until = datetime.now(UTC) + timedelta(minutes=PAIRING_MINUTES)
-        self._pairing[code] = (connection_id, until)
+        self._pairing[code] = (channel_id, until)
         link = row["pairing_link"]
         return {
             "code": code,
@@ -387,7 +407,7 @@ class ChannelManager:
             "expires_at": until.isoformat(),
         }
 
-    # ------------------------------------------------------- open connections
+    # ---------------------------------------------------------- open Channels
 
     def _open(self, row: dict[str, Any]) -> None:
         if instance.passive:
@@ -395,7 +415,7 @@ class ChannelManager:
         try:
             adapter = registry.adapter_for(row["kind"])
         except KeyError:
-            logger.error("channel connection %s: no adapter for %r", row["id"], row["kind"])
+            logger.error("channel %s: no adapter for %r", row["id"], row["kind"])
             return
         if adapter.kind.delivery != "pushed":
             return
@@ -404,14 +424,14 @@ class ChannelManager:
             asyncio.create_task(self._keep_sending(row), name=f"channel-out-{row['id']}"),
         ]
 
-    async def _close(self, connection_id: str) -> None:
+    async def _close(self, channel_id: str) -> None:
         from ..aio import drain_cancelled
 
-        for task in self._runners.pop(connection_id, []):
-            await drain_cancelled(task, f"channel connection {connection_id}")
+        for task in self._runners.pop(channel_id, []):
+            await drain_cancelled(task, f"channel {channel_id}")
 
     async def opened(self, row: dict[str, Any]) -> Connection:
-        """A connection as its adapter sees it."""
+        """A Channel as its adapter sees it."""
         from ..deps import data_key_for
 
         blob = await self._db.channel_secret(row["id"])
@@ -433,7 +453,7 @@ class ChannelManager:
                 await self._set_status(row, "error", str(refused))
                 return
             except Exception as exc:
-                logger.warning("channel connection %s fell over", row["id"], exc_info=True)
+                logger.warning("channel %s fell over", row["id"], exc_info=True)
                 error = str(exc) or type(exc).__name__
             if asyncio.get_running_loop().time() - started > 60:
                 failures = 0
@@ -448,11 +468,11 @@ class ChannelManager:
                 await self._outbox.deliver_forever(row, adapter, await self.opened(row))
             except Exception:
                 # Ours, not the tool's: a delivery that fails has its own retry.
-                logger.exception("channel connection %s: its outbox stopped", row["id"])
+                logger.exception("channel %s: its outbox stopped", row["id"])
                 await asyncio.sleep(RESTART_SECONDS[1])
 
     async def _set_status(self, row: dict[str, Any], status: str, error: str | None = None) -> None:
-        if await self._db.set_channel_connection_status(row["id"], status, error):
+        if await self._db.set_channel_status(row["id"], status, error):
             await self.changed(row["user_id"])
 
     async def changed(self, user_id: str | None) -> None:
@@ -461,15 +481,15 @@ class ChannelManager:
 
     # ------------------------------------------------------------ a message in
 
-    async def receive(self, connection_id: str, message: Inbound) -> Receipt:
+    async def receive(self, channel_id: str, message: Inbound) -> Receipt:
         try:
             instance.refuse_turn(new_work=True)
         except TurnsRefused as refused:
             raise TryAgain(str(refused)) from None
-        row = await self._db.get_channel_connection(connection_id, user_id=UNSCOPED)  # unscoped: the connection is what proves the account
+        row = await self._db.get_channel(channel_id, user_id=UNSCOPED)  # unscoped: the Channel is what proves the account
         if row is None:
             return Receipt("stranger")
-        key = (connection_id, message.event_id)
+        key = (channel_id, message.event_id)
         if key in self._handling or await self._db.channel_event_seen(*key, now()):
             return Receipt("duplicate")
         self._handling.add(key)
@@ -522,7 +542,7 @@ class ChannelManager:
 
     async def _agents_of(self, row: dict[str, Any]) -> list[dict[str, Any]]:
         """The Channel's Agents that can be asked now, in the order chosen."""
-        channel = await self._db.get_channel(row["channel_id"], user_id=row["user_id"])
+        channel = await self._db.get_channel(row["id"], user_id=row["user_id"])
         live = {
             a["id"]: a
             for a in await self._db.load_agents(user_id=row["user_id"])
@@ -560,22 +580,22 @@ class ChannelManager:
         """The conversation this thread is, if it is one yet."""
         wanted = message.conversation
         if wanted is None:
-            at = await self._db.get_channel_address(address.connection_id, address.thread_key)
+            at = await self._db.get_channel_address(address.channel_id, address.thread_key)
             wanted = at["conversation_id"] if at else None
             if wanted is None:
                 return None
-            return await self._db.get_channel_conversation(wanted, channel_id=row["channel_id"])
-        found = await self._db.get_channel_conversation(wanted, channel_id=row["channel_id"])
+            return await self._db.get_channel_conversation(wanted, channel_id=row["id"])
+        found = await self._db.get_channel_conversation(wanted, channel_id=row["id"])
         if found is not None:
             await self._db.put_channel_address(
-                address.connection_id, address.thread_key, conversation_id=wanted
+                address.channel_id, address.thread_key, conversation_id=wanted
             )
         return found
 
     async def _refuse(
         self, address: _Address, why: str, conversation: dict[str, Any] | None = None
     ) -> Receipt:
-        await self._outbox.post(address.connection_id, address.thread_key, "problem", why)
+        await self._outbox.post(address.channel_id, address.thread_key, "problem", why)
         return Receipt("refused", conversation["id"] if conversation else None)
 
     # ------------------------------------------------------- which Agent is it
@@ -618,7 +638,7 @@ class ChannelManager:
             return await self._ask_new(row, address, agents[0], message)
         self._held[address] = message
         await self._db.put_channel_address(
-            address.connection_id, address.thread_key, conversation_id=None, choosing=True
+            address.channel_id, address.thread_key, conversation_id=None, choosing=True
         )
         return await self._which(address, agents)
 
@@ -629,7 +649,7 @@ class ChannelManager:
             options=tuple(a["name"] for a in agents),
         )
         await self._outbox.post(
-            address.connection_id, address.thread_key, "question", question.text, question=question
+            address.channel_id, address.thread_key, "question", question.text, question=question
         )
         return Receipt("accepted")
 
@@ -642,10 +662,10 @@ class ChannelManager:
     async def _ask_new(
         self, row: dict[str, Any], address: _Address, agent: dict[str, Any], message: Inbound
     ) -> Receipt:
-        async with self._channel_locks[row["channel_id"]]:
+        async with self._channel_locks[row["id"]]:
             open_now = sum(
                 1
-                for c in await self._db.list_channel_conversations(row["channel_id"])
+                for c in await self._db.list_channel_conversations(row["id"])
                 if self._mgr.get_session(c["session_id"], user_id=row["user_id"]) is not None
             )
             if open_now >= MAX_OPEN_CONVERSATIONS:
@@ -664,16 +684,16 @@ class ChannelManager:
             conversation_id = message.begin_as or uuid.uuid4().hex[:12]
             await self._db.create_channel_conversation(
                 conversation_id=conversation_id,
-                channel_id=row["channel_id"],
+                channel_id=row["id"],
                 session_id=session.id,
                 agent_id=agent["id"],
                 now=now(),
             )
             await self._db.put_channel_address(
-                address.connection_id, address.thread_key, conversation_id=conversation_id
+                address.channel_id, address.thread_key, conversation_id=conversation_id
             )
         conversation = await self._db.get_channel_conversation(
-            conversation_id, channel_id=row["channel_id"]
+            conversation_id, channel_id=row["id"]
         )
         assert conversation is not None
         return await self._ask(row, address, conversation, message, first=True)
@@ -724,12 +744,12 @@ class ChannelManager:
                 return await self._refuse(
                     address, "This conversation's session is gone. Start a new one.", conversation
                 )
-        if sid not in self._exchanges and self._full(row["channel_id"]):
+        if sid not in self._exchanges and self._full(row["id"]):
             return await self._refuse(address, TOO_BUSY, conversation)
         try:
             attachments = await self._take_files(session, message)
         except Exception as exc:
-            logger.warning("channel connection %s: a file was not taken", row["id"], exc_info=True)
+            logger.warning("channel %s: a file was not taken", row["id"], exc_info=True)
             return await self._refuse(
                 address, f"A file could not be received, so nothing was sent: {exc}", conversation
             )
@@ -745,7 +765,7 @@ class ChannelManager:
         # No await between looking and registering: a second message for the
         # same conversation may be right behind.
         exchange = self._exchanges.get(sid)
-        if exchange is None and self._full(row["channel_id"]):
+        if exchange is None and self._full(row["id"]):
             # Others came in while its files did.
             return await self._refuse(address, TOO_BUSY, conversation)
         if exchange is None:
@@ -764,7 +784,7 @@ class ChannelManager:
             await self._db.open_channel_exchange(
                 exchange_id=exchange.asked_from[address],
                 conversation_id=conversation["id"],
-                connection_id=address.connection_id,
+                channel_id=address.channel_id,
                 thread_key=address.thread_key,
                 now=now(),
             )
@@ -844,7 +864,7 @@ class ChannelManager:
                 return _no_such_agent(agents, message.agent)
             return None
         found = await self._db.get_channel_conversation(
-            message.conversation, channel_id=row["channel_id"]
+            message.conversation, channel_id=row["id"]
         )
         if found is None:
             return NO_CONVERSATION
@@ -869,12 +889,12 @@ class ChannelManager:
         for address, exchange_id in list(exchange.asked_from.items()):
             said = text
             if links_to is not None:
-                row = await self._db.get_channel_connection(address.connection_id, user_id=UNSCOPED)  # unscoped: one of this exchange's own connections
+                row = await self._db.get_channel(address.channel_id, user_id=UNSCOPED)  # unscoped: where this exchange was asked
                 if row is None:
                     continue  # disconnected a moment ago
                 said += f"\n\n[Open it in Octopus]({session_link(row, links_to)})"
             await self._outbox.post(
-                address.connection_id,
+                address.channel_id,
                 address.thread_key,
                 kind,
                 said,
@@ -1028,7 +1048,7 @@ class ChannelManager:
         asked = await self._db.channel_exchange_at(conversation["id"], when)
         if asked is None or session_id in self._exchanges:
             return
-        address = _Address(asked["connection_id"], asked["thread_key"])
+        address = _Address(asked["channel_id"], asked["thread_key"])
         exchange = _Exchange(conversation=conversation)
         self._exchanges[session_id] = exchange
 
@@ -1040,7 +1060,7 @@ class ChannelManager:
         await self._db.open_channel_exchange(
             exchange_id=exchange.asked_from[address],
             conversation_id=conversation["id"],
-            connection_id=address.connection_id,
+            channel_id=address.channel_id,
             thread_key=address.thread_key,
             now=now(),
         )
@@ -1048,9 +1068,9 @@ class ChannelManager:
     # ------------------------------------------------------- for fetched tools
 
     async def read(
-        self, connection_id: str, thread_key: str, *, wait: float = 0.0
+        self, channel_id: str, thread_key: str, *, wait: float = 0.0
     ) -> list[ChannelMessage]:
-        row = await self._db.get_channel_connection(connection_id, user_id=UNSCOPED)  # unscoped: the connection is what proves the account
+        row = await self._db.get_channel(channel_id, user_id=UNSCOPED)  # unscoped: the Channel is what proves the account
         if row is None:
             return []
         kind = registry.adapter_for(row["kind"]).kind
@@ -1059,9 +1079,9 @@ class ChannelManager:
     def working(self, session_id: str) -> bool:
         return session_id in self._exchanges
 
-    def choosing(self, connection_id: str, thread_key: str) -> bool:
+    def choosing(self, channel_id: str, thread_key: str) -> bool:
         """Whether this thread's person has been asked which Agent it is for."""
-        return _Address(connection_id, thread_key) in self._held
+        return _Address(channel_id, thread_key) in self._held
 
 
 # ------------------------------------------------------------------- small words

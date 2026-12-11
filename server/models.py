@@ -966,10 +966,16 @@ class ChannelAgent(BaseModel):
     may_read: bool
 
 
-class ChannelConnectionInfo(BaseModel):
+class ChannelInfo(BaseModel):
+    """One outside app, and what it reaches."""
+
     id: str
+    # What the person calls it: the app's own name until they change it.
+    name: str
+    agents: list[ChannelAgent]
     kind: str
-    label: str
+    # What the app calls itself.
+    app: str
     # unpaired: nobody has sent its code yet. signed_out: the app has to sign
     # in again.
     state: Literal["active", "unpaired", "signed_out", "error"]
@@ -978,14 +984,6 @@ class ChannelConnectionInfo(BaseModel):
     strangers: int = 0
     created_at: str
     last_message_at: str | None = None
-
-
-class ChannelInfo(BaseModel):
-    id: str
-    name: str
-    agents: list[ChannelAgent]
-    connections: list[ChannelConnectionInfo]
-    created_at: str
 
 
 class ChannelsResponse(BaseModel):
@@ -1000,11 +998,12 @@ class ChannelWriteRequest(BaseModel):
 
 class ChannelConnectRequest(BaseModel):
     kind: str
+    agents: list[str]
     fields: dict[str, str] = {}
 
 
 class ChannelPairing(BaseModel):
-    connection_id: str
+    channel_id: str
     code: str
     # Opens the tool with the code in place, where the tool can do that.
     link: str | None = None

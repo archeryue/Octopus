@@ -1,5 +1,5 @@
 """A Channel as a person or an Agent is shown it: who it reaches, what is
-connected, and whether each connection works (docs/plans/channels.md §10).
+what app it is, and whether it works (docs/plans/channels.md §10).
 """
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from ..models import (
     ChannelAgent,
-    ChannelConnectionInfo,
     ChannelField,
     ChannelGuide,
     ChannelInfo,
@@ -23,46 +22,39 @@ if TYPE_CHECKING:
 
 async def channels_of(db: Database, user_id: str | None) -> list[ChannelInfo]:
     agents = {a["id"]: a for a in await db.load_agents(user_id=user_id) if not a["archived"]}
-    signed_in = await db.signed_in_connections(now())
-    connections: dict[str, list[ChannelConnectionInfo]] = {}
-    for c in await db.list_channel_connections(user_id=user_id):
-        kind = registry.adapter_for(c["kind"]).kind
-        state, error = c["status"], c["error"]
-        if kind.sign_in == "oauth" and c["id"] not in signed_in:
+    signed_in = await db.signed_in_channels(now())
+    out: list[ChannelInfo] = []
+    for row in await db.list_channels(user_id=user_id):
+        kind = registry.adapter_for(row["kind"]).kind
+        state, error = row["status"], row["error"]
+        if kind.sign_in == "oauth" and row["id"] not in signed_in:
             state, error = "signed_out", None
-        elif not await db.channel_people(c["id"]):
+        elif not await db.channel_people(row["id"]):
             state = "unpaired" if state == "active" else state
-        connections.setdefault(c["channel_id"], []).append(
-            ChannelConnectionInfo(
-                id=c["id"],
-                kind=c["kind"],
-                label=c["label"],
+        out.append(
+            ChannelInfo(
+                id=row["id"],
+                name=row["name"],
+                agents=[
+                    ChannelAgent(
+                        id=i,
+                        name=agents[i]["name"],
+                        description=agents[i]["description"] or "",
+                        may_read=bool(agents[i]["channels_may_read"]),
+                    )
+                    for i in row["agents"]
+                    if i in agents
+                ],
+                kind=row["kind"],
+                app=row["label"],
                 state=state,
                 error=error,
-                strangers=c["strangers"],
-                created_at=c["created_at"],
-                last_message_at=c["last_message_at"],
+                strangers=row["strangers"],
+                created_at=row["created_at"],
+                last_message_at=row["last_message_at"],
             )
         )
-    return [
-        ChannelInfo(
-            id=row["id"],
-            name=row["name"],
-            agents=[
-                ChannelAgent(
-                    id=i,
-                    name=agents[i]["name"],
-                    description=agents[i]["description"] or "",
-                    may_read=bool(agents[i]["channels_may_read"]),
-                )
-                for i in row["agents"]
-                if i in agents
-            ],
-            connections=connections.get(row["id"], []),
-            created_at=row["created_at"],
-        )
-        for row in await db.list_channels(user_id=user_id)
-    ]
+    return out
 
 
 def kinds(origin: str) -> list[ChannelKindInfo]:

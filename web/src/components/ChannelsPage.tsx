@@ -1,13 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { IconPencil, IconPlugConnected, IconTrash } from "@tabler/icons-react";
-import type { ChannelConnectionInfo, ChannelInfo, ChannelKindInfo, ChannelPairing } from "../api";
-import {
-  connectTool,
-  deleteChannel,
-  disconnectTool,
-  newPairing,
-  saveChannel,
-} from "../api/channels";
+import { useEffect, useState } from "react";
+import { IconPencil, IconPlugConnected } from "@tabler/icons-react";
+import type { ChannelInfo, ChannelKindInfo, ChannelPairing } from "../api";
+import { connectTool, disconnect, newPairing, saveChannel } from "../api/channels";
 import { formatWhen } from "../lib/formatWhen";
 import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore } from "../stores/sessionStore";
@@ -26,20 +20,20 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 
 type Open =
-  | { what: "channel"; channel: ChannelInfo | null }
-  | { what: "connect"; channel: ChannelInfo; tool: ChannelKindInfo }
+  | { what: "edit"; channel: ChannelInfo }
+  | { what: "connect"; tool: ChannelKindInfo }
   | { what: "pair"; display: string; pairing: ChannelPairing; wasPaired: boolean }
-  | { what: "remove"; title: string; words: string; button: string; act: () => Promise<void> };
+  | { what: "disconnect"; channel: ChannelInfo };
 
-const STATES: Record<ChannelConnectionInfo["state"], { words: string; pill: string }> = {
+const STATES: Record<ChannelInfo["state"], { words: string; pill: string }> = {
   active: { words: "connected", pill: "pill-success" },
   unpaired: { words: "not paired yet", pill: "pill-warn" },
   signed_out: { words: "signed out", pill: "pill-neutral" },
   error: { words: "not working", pill: "pill-danger" },
 };
 
-/** The Channels manage page (channels.md §10): what reaches the Agents from
- * outside Octopus. Everything about a tool — its name, what its setup asks for,
+/** The Channels manage page (channels.md §10): the apps that reach the Agents
+ * from outside Octopus, one Channel each. Everything about a tool — its name, what its setup asks for,
  * the steps in the tool itself — comes from the server, so nothing here knows
  * which tools exist. */
 export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void }) {
@@ -54,30 +48,24 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
     void refreshChannels();
   }, []);
 
-  const pair = async (connection: ChannelConnectionInfo, display: string) => {
+  const pair = async (channel: ChannelInfo, display: string) => {
     setError(null);
     try {
-      const pairing = await newPairing(token, connection.id);
-      setOpen({ what: "pair", display, pairing, wasPaired: connection.state !== "unpaired" });
+      const pairing = await newPairing(token, channel.id);
+      setOpen({ what: "pair", display, pairing, wasPaired: channel.state !== "unpaired" });
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const connections = channels.reduce((n, c) => n + c.connections.length, 0);
-  const add = () => setOpen({ what: "channel", channel: null });
+  const paired = kinds.filter((k) => k.sign_in === "pairing");
 
   return (
     <div className="channels-page flex min-h-0 flex-1 flex-col">
       <PageHeader
         crumbs={["Channels"]}
-        meta={`${channels.length} · ${connections} connection${connections === 1 ? "" : "s"}`}
+        meta={String(channels.length)}
         onToggleSidebar={onToggleSidebar}
-        actions={
-          <Button className="btn-channel-add" size="sm" onClick={add}>
-            + New Channel
-          </Button>
-        }
       />
 
       <div className="page-body">
@@ -92,20 +80,32 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
             <HowToConnect
               key={k.kind}
               tool={k}
-              connected={channels.some((c) => c.connections.some((x) => x.kind === k.kind))}
+              connected={channels.some((c) => c.kind === k.kind)}
             />
           ))}
+        {paired.length > 0 && (
+          <div className="channel-connect mb-4 flex flex-wrap gap-2">
+            {paired.map((k) => (
+              <Button
+                key={k.kind}
+                size="sm"
+                variant="outline"
+                className="btn-channel-connect h-auto min-h-9 whitespace-normal text-left"
+                data-kind={k.kind}
+                onClick={() => setOpen({ what: "connect", tool: k })}
+              >
+                Connect {k.display}
+              </Button>
+            ))}
+          </div>
+        )}
         {channels.length === 0 ? (
           <div className="channels-empty card px-6 py-12 text-center">
             <IconPlugConnected size={22} className="mx-auto mb-3 text-gray-600" />
             <p className="text-sm text-gray-900">Nothing outside Octopus reaches your Agents yet.</p>
             <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
-              A Channel lets you talk to the Agents you choose from another app. Make one here, or
-              when an app asks you to choose.
+              Connect an app and it appears here, with the Agents you let it reach.
             </p>
-            <Button className="btn-channel-add-first mt-5" size="sm" onClick={add}>
-              New Channel
-            </Button>
           </div>
         ) : (
           <div className="channels-list flex flex-col gap-4">
@@ -113,12 +113,10 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
               <ChannelCard
                 key={channel.id}
                 channel={channel}
-                kinds={kinds}
-                onEdit={() => setOpen({ what: "channel", channel })}
-                onConnect={(tool) => setOpen({ what: "connect", channel, tool })}
+                tool={kinds.find((k) => k.kind === channel.kind)}
+                onEdit={() => setOpen({ what: "edit", channel })}
                 onPair={pair}
-                onRemove={(what) => setOpen({ what: "remove", ...what })}
-                token={token}
+                onDisconnect={() => setOpen({ what: "disconnect", channel })}
               />
             ))}
           </div>
@@ -128,12 +126,11 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
       <Dialog open={open !== null} onOpenChange={(v) => !v && setOpen(null)}>
         {open && (
           <DialogContent className="channel-dialog">
-            {open.what === "channel" && (
+            {open.what === "edit" && (
               <ChannelForm channel={open.channel} onDone={() => setOpen(null)} />
             )}
             {open.what === "connect" && (
               <ConnectTool
-                channel={open.channel}
                 tool={open.tool}
                 onPairing={(pairing) =>
                   setOpen({
@@ -146,7 +143,9 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
               />
             )}
             {open.what === "pair" && <Pairing {...open} onDone={() => setOpen(null)} />}
-            {open.what === "remove" && <Remove {...open} onDone={() => setOpen(null)} />}
+            {open.what === "disconnect" && (
+              <Disconnect channel={open.channel} onDone={() => setOpen(null)} />
+            )}
           </DialogContent>
         )}
       </Dialog>
@@ -155,9 +154,8 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
 }
 
 /** How an app that signs in from its own side is connected. Said once and in the
- * open: the address is the same for every Channel, because the Channel is chosen
- * at sign-in. The steps fold away once an app is connected, when what is
- * connected matters more than how; the address stays. */
+ * open: the address is the same for every app. The steps fold away once one is
+ * connected, when what is connected matters more than how; the address stays. */
 function HowToConnect({ tool, connected }: { tool: ChannelKindInfo; connected: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const open = chosen ?? !connected;
@@ -214,189 +212,109 @@ function Steps({ steps }: { steps: string[] }) {
   );
 }
 
-type Removal = { title: string; words: string; button: string; act: () => Promise<void> };
-
 function ChannelCard({
   channel,
-  kinds,
+  tool,
   onEdit,
-  onConnect,
   onPair,
-  onRemove,
-  token,
+  onDisconnect,
 }: {
   channel: ChannelInfo;
-  kinds: ChannelKindInfo[];
+  tool: ChannelKindInfo | undefined;
   onEdit: () => void;
-  onConnect: (tool: ChannelKindInfo) => void;
-  onPair: (connection: ChannelConnectionInfo, display: string) => void;
-  onRemove: (removal: Removal) => void;
-  token: string;
+  onPair: (channel: ChannelInfo, display: string) => void;
+  onDisconnect: () => void;
 }) {
+  const state = STATES[channel.state];
+  const display = tool?.display ?? channel.app;
   return (
-    <section className="channel-item card" aria-label={channel.name}>
-      <div className="flex items-start gap-3 px-5 py-4">
-        <div className="min-w-0 flex-1">
-          <h2 className="channel-name text-[15px] font-semibold text-gray-950">{channel.name}</h2>
-          <ul className="channel-agents mt-2 grid gap-3">
-            {channel.agents.map((a) => (
-              <ChannelAgentRow key={a.id} agent={a} />
-            ))}
-            {channel.agents.length === 0 && (
-              <li className="text-[13px] text-warn-foreground">It reaches no Agent. Edit it to choose one.</li>
+    <section
+      className="channel-item card px-5 py-4"
+      aria-label={channel.name}
+      data-state={channel.state}
+    >
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-28">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="channel-name min-w-0 break-words text-[15px] font-semibold text-gray-950">
+              {channel.name}
+            </h2>
+            <span className={`channel-state pill ${state.pill} text-[10.5px]`}>{state.words}</span>
+          </div>
+          <p className="mt-0.5 text-[12.5px] text-gray-700">
+            {channel.app !== channel.name && (
+              <span className="channel-app">{channel.app} · </span>
             )}
-          </ul>
+            {channel.last_message_at
+              ? `Last message ${formatWhen(channel.last_message_at)}`
+              : "No messages yet"}
+          </p>
+          {channel.state === "signed_out" && (
+            <p className="mt-0.5 text-[12.5px] text-gray-700">
+              Sign in again from the app to use it.
+            </p>
+          )}
+          {channel.error && (
+            <p className="channel-error mt-0.5 text-[12.5px] text-destructive">{channel.error}</p>
+          )}
+          {channel.strangers > 0 && (
+            <p className="channel-strangers mt-0.5 text-[12.5px] text-gray-700">
+              {channel.strangers === 1
+                ? "1 message from somebody it does not know got no answer."
+                : `${channel.strangers} messages from people it does not know got no answer.`}
+            </p>
+          )}
         </div>
-        <IconButton label={`Edit ${channel.name}`} className="btn-channel-edit" onClick={onEdit}>
-          <IconPencil size={15} />
-        </IconButton>
-        <IconButton
-          label={`Delete ${channel.name}`}
-          className="btn-channel-delete"
-          danger
-          onClick={() =>
-            onRemove({
-              title: `Delete ${channel.name}?`,
-              words:
-                channel.connections.length > 0
-                  ? "Everything connected to it stops reaching your Agents at once. Conversations stay in Octopus."
-                  : "Conversations begun through it stay in Octopus.",
-              button: "Delete",
-              act: () => deleteChannel(token, channel.id),
-            })
-          }
-        >
-          <IconTrash size={15} />
-        </IconButton>
-      </div>
-
-      {channel.connections.length > 0 && (
-        <ul className="channel-connections divide-y divide-gray-300 border-t border-gray-300">
-          {channel.connections.map((c) => {
-            const tool = kinds.find((k) => k.kind === c.kind);
-            const display = tool?.display ?? c.label;
-            const state = STATES[c.state];
-            return (
-              <li
-                key={c.id}
-                className="channel-connection flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3"
-                data-state={c.state}
-              >
-                <div className="min-w-0 flex-1 basis-40">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="connection-label truncate text-[13.5px] font-medium text-gray-950">
-                      {c.label}
-                    </span>
-                    <span className={`pill ${state.pill} text-[10.5px]`}>{state.words}</span>
-                  </div>
-                  <p className="mt-0.5 text-[12.5px] text-gray-700">
-                    {c.last_message_at
-                      ? `Last message ${formatWhen(c.last_message_at)}`
-                      : "No messages yet"}
-                  </p>
-                  {c.state === "signed_out" && (
-                    <p className="mt-0.5 text-[12.5px] text-gray-700">
-                      Sign in again from the app to use it.
-                    </p>
-                  )}
-                  {c.error && (
-                    <p className="connection-error mt-0.5 text-[12.5px] text-destructive">{c.error}</p>
-                  )}
-                  {c.strangers > 0 && (
-                    <p className="connection-strangers mt-0.5 text-[12.5px] text-gray-700">
-                      {c.strangers === 1
-                        ? "1 message from somebody it does not know got no answer."
-                        : `${c.strangers} messages from people it does not know got no answer.`}
-                    </p>
-                  )}
-                </div>
-                {tool?.sign_in === "pairing" && (
-                  <Button
-                    size="sm"
-                    variant={c.state === "unpaired" ? "default" : "ghost"}
-                    className="btn-connection-pair"
-                    onClick={() => onPair(c, display)}
-                  >
-                    {c.state === "unpaired" ? "Pair" : "Pair again"}
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="btn-connection-disconnect text-gray-800 hover:text-destructive"
-                  aria-label={`Disconnect ${c.label}`}
-                  onClick={() =>
-                    onRemove({
-                      title: `Disconnect ${c.label}?`,
-                      words:
-                        "It stops reaching your Agents at once. Conversations stay in Octopus.",
-                      button: "Disconnect",
-                      act: () => disconnectTool(token, c.id),
-                    })
-                  }
-                >
-                  Disconnect
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {kinds.some((k) => k.sign_in === "pairing") && (
-        <div className="channel-connect flex flex-wrap items-center gap-2 border-t border-gray-300 px-5 py-3">
-          <span className="text-[13px] text-gray-700">Connect</span>
-          {kinds.filter((k) => k.sign_in === "pairing").map((k) => (
+        <div className="channel-actions -mr-2 ml-auto flex shrink-0 items-center">
+          {tool?.sign_in === "pairing" && (
             <Button
-              key={k.kind}
               size="sm"
-              variant="outline"
-              className="btn-channel-connect h-auto min-h-9 whitespace-normal text-left"
-              data-kind={k.kind}
-              onClick={() => onConnect(k)}
+              variant={channel.state === "unpaired" ? "default" : "ghost"}
+              className="btn-channel-pair"
+              onClick={() => onPair(channel, display)}
             >
-              {k.display}
+              {channel.state === "unpaired" ? "Pair" : "Pair again"}
             </Button>
-          ))}
+          )}
+          <button
+            type="button"
+            title={`Edit ${channel.name}`}
+            aria-label={`Edit ${channel.name}`}
+            className="btn-channel-edit inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-950"
+            onClick={onEdit}
+          >
+            <IconPencil size={15} />
+          </button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="btn-channel-disconnect text-gray-800 hover:text-destructive"
+            aria-label={`Disconnect ${channel.name}`}
+            onClick={onDisconnect}
+          >
+            Disconnect
+          </Button>
         </div>
-      )}
+      </div>
+      <ul className="channel-agents mt-3 grid gap-3 border-t border-gray-300 pt-3">
+        {channel.agents.map((a) => (
+          <ChannelAgentRow key={a.id} agent={a} />
+        ))}
+        {channel.agents.length === 0 && (
+          <li className="text-[13px] text-warn-foreground">
+            It reaches no Agent. Edit it to choose one.
+          </li>
+        )}
+      </ul>
     </section>
   );
 }
 
-function IconButton({
-  label,
-  className,
-  danger = false,
-  onClick,
-  children,
-}: {
-  label: string;
-  className: string;
-  danger?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      className={`${className} inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-gray-700 transition-colors ${
-        danger ? "hover:bg-danger-bg hover:text-destructive" : "hover:bg-gray-100 hover:text-gray-950"
-      }`}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
-function ChannelForm({ channel, onDone }: { channel: ChannelInfo | null; onDone: () => void }) {
+function ChannelForm({ channel, onDone }: { channel: ChannelInfo; onDone: () => void }) {
   const token = useSessionStore((s) => s.token);
   const agents = useSessionStore((s) => s.agents);
-  const [name, setName] = useState(channel?.name ?? "");
-  const [chosen, setChosen] = useState(channel?.agents.map((a) => a.id) ?? []);
+  const [name, setName] = useState(channel.name);
+  const [chosen, setChosen] = useState(channel.agents.map((a) => a.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ready = name.trim() !== "" && chosen.length > 0;
@@ -405,7 +323,7 @@ function ChannelForm({ channel, onDone }: { channel: ChannelInfo | null; onDone:
     setBusy(true);
     setError(null);
     try {
-      await saveChannel(token, channel?.id ?? null, { name: name.trim(), agents: chosen });
+      await saveChannel(token, channel.id, { name: name.trim(), agents: chosen });
       await refreshChannels();
       onDone();
     } catch (e) {
@@ -423,9 +341,9 @@ function ChannelForm({ channel, onDone }: { channel: ChannelInfo | null; onDone:
       }}
     >
       <DialogHeader>
-        <DialogTitle>{channel ? `Edit ${channel.name}` : "New Channel"}</DialogTitle>
+        <DialogTitle>Edit {channel.name}</DialogTitle>
         <DialogDescription>
-          What you connect to it can message these Agents and no others.
+          {channel.app} can message these Agents and no others.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-1.5">
@@ -435,7 +353,7 @@ function ChannelForm({ channel, onDone }: { channel: ChannelInfo | null; onDone:
           value={name}
           maxLength={100}
           autoFocus
-          placeholder="Personal"
+          placeholder={channel.app}
           onChange={(e) => setName(e.target.value)}
         />
       </div>
@@ -452,34 +370,35 @@ function ChannelForm({ channel, onDone }: { channel: ChannelInfo | null; onDone:
         </p>
       )}
       <Button type="submit" className="btn-channel-save justify-self-end" disabled={!ready || busy}>
-        {busy ? "Saving…" : channel ? "Save" : "Create"}
+        {busy ? "Saving…" : "Save"}
       </Button>
     </form>
   );
 }
 
 function ConnectTool({
-  channel,
   tool,
   onPairing,
 }: {
-  channel: ChannelInfo;
   tool: ChannelKindInfo;
   onPairing: (pairing: ChannelPairing) => void;
 }) {
   const token = useSessionStore((s) => s.token);
+  const agents = useSessionStore((s) => s.agents);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fields = tool.fields ?? [];
-  const ready = fields.every((f) => (values[f.name] ?? "").trim() !== "");
+  const ready =
+    chosen.length > 0 && fields.every((f) => (values[f.name] ?? "").trim() !== "");
 
   const connect = async () => {
     setBusy(true);
     setError(null);
     try {
       const trimmed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]));
-      const pairing = await connectTool(token, channel.id, tool.kind, trimmed);
+      const pairing = await connectTool(token, tool.kind, chosen, trimmed);
       await refreshChannels();
       onPairing(pairing);
     } catch (e) {
@@ -499,7 +418,7 @@ function ConnectTool({
       <DialogHeader>
         <DialogTitle>Connect {tool.display}</DialogTitle>
         <DialogDescription>
-          To {channel.name}. Anything secret is stored encrypted and never shown again.
+          Anything secret is stored encrypted and never shown again.
         </DialogDescription>
       </DialogHeader>
       {(tool.steps ?? []).length > 0 && <Steps steps={tool.steps ?? []} />}
@@ -516,6 +435,10 @@ function ConnectTool({
           {f.help && <p className="text-[12px] text-gray-700">{f.help}</p>}
         </div>
       ))}
+      <div className="space-y-1.5">
+        <Label>Agents it reaches</Label>
+        <ChannelAgentPicker agents={agents} chosen={chosen} onChange={setChosen} />
+      </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -542,8 +465,7 @@ function Pairing({
   onDone: () => void;
 }) {
   const state = useSessionStore(
-    (s) =>
-      s.channels.flatMap((c) => c.connections).find((c) => c.id === pairing.connection_id)?.state
+    (s) => s.channels.find((c) => c.id === pairing.channel_id)?.state
   );
   if (!wasPaired && state === "active") {
     return (
@@ -584,14 +506,15 @@ function Pairing({
   );
 }
 
-function Remove({ title, words, button, act, onDone }: Removal & { onDone: () => void }) {
+function Disconnect({ channel, onDone }: { channel: ChannelInfo; onDone: () => void }) {
+  const token = useSessionStore((s) => s.token);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const remove = async () => {
+  const act = async () => {
     setBusy(true);
     setError(null);
     try {
-      await act();
+      await disconnect(token, channel.id);
       await refreshChannels();
       onDone();
     } catch (e) {
@@ -600,10 +523,12 @@ function Remove({ title, words, button, act, onDone }: Removal & { onDone: () =>
     }
   };
   return (
-    <div className="channel-remove grid gap-4">
+    <div className="channel-disconnect grid gap-4">
       <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{words}</DialogDescription>
+        <DialogTitle>Disconnect {channel.name}?</DialogTitle>
+        <DialogDescription>
+          It stops reaching your Agents at once. Conversations stay in Octopus.
+        </DialogDescription>
       </DialogHeader>
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -614,8 +539,13 @@ function Remove({ title, words, button, act, onDone }: Removal & { onDone: () =>
         <Button variant="secondary" onClick={onDone}>
           Cancel
         </Button>
-        <Button variant="destructive" className="btn-remove-confirm" disabled={busy} onClick={remove}>
-          {button}
+        <Button
+          variant="destructive"
+          className="btn-disconnect-confirm"
+          disabled={busy}
+          onClick={act}
+        >
+          Disconnect
         </Button>
       </div>
     </div>

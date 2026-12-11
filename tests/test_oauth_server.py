@@ -132,7 +132,7 @@ async def test_the_page_is_told_who_asks_and_where_the_answer_goes(bench, bearer
     assert (await bench.http.get(url, headers=auth)).status_code == 404, "it was decided"
 
 
-async def test_only_ones_own_channel_can_be_joined(bench):
+async def test_only_ones_own_agents_can_be_reached(bench):
     theirs = await deps.get_user_manager().issue_token(bench.other)
     app = App(bench.http)
     await app.register()
@@ -140,10 +140,16 @@ async def test_only_ones_own_channel_can_be_joined(bench):
     rid = parse_qs(urlsplit(r.headers["location"]).query)["allow"][0]
     r = await bench.http.post(
         f"/api/oauth/requests/{rid}/allow",
-        json={"channel_id": bench.channel["id"]},
+        json={"agents": bench.reached},
         headers={"Authorization": f"Bearer {theirs}"},
     )
     assert r.status_code == 404
+    r = await bench.http.post(
+        f"/api/oauth/requests/{rid}/allow",
+        json={"agents": []},
+        headers={"Authorization": f"Bearer {theirs}"},
+    )
+    assert r.status_code == 400 and r.json()["detail"] == "Choose at least one Agent."
 
 
 async def test_an_agents_own_bearer_cannot_let_an_app_in(bench):
@@ -157,7 +163,7 @@ async def test_an_agents_own_bearer_cannot_let_an_app_in(bench):
     rid = parse_qs(urlsplit(r.headers["location"]).query)["allow"][0]
     r = await bench.http.post(
         f"/api/oauth/requests/{rid}/allow",
-        json={"channel_id": bench.channel["id"]},
+        json={"agents": bench.reached},
         headers={"Authorization": f"Bearer {mint('some-session', user_id=bench.me)}"},
     )
     assert r.status_code == 401
@@ -189,7 +195,7 @@ async def test_a_challenge_is_required(bench):
 async def test_a_code_works_once_and_a_second_use_ends_what_it_gave(bench, bearer):
     app = App(bench.http)
     await app.register()
-    code = await app.allowed(bearer, bench.channel["id"])
+    code = await app.allowed(bearer, bench.reached)
     r = await app.exchange(code)
     app.tokens = r.json()
     assert await _works(app)
@@ -210,17 +216,17 @@ async def test_a_code_works_once_and_a_second_use_ends_what_it_gave(bench, beare
 async def test_a_code_is_exchanged_only_as_it_was_asked_for(bench, bearer, changes, error):
     app = App(bench.http)
     await app.register()
-    _wrong(await app.exchange(await app.allowed(bearer, bench.channel["id"]), **changes), error)
+    _wrong(await app.exchange(await app.allowed(bearer, bench.reached), **changes), error)
 
 
 async def test_a_code_is_no_use_to_another_app_nor_after_its_time(bench, bearer, monkeypatch):
     app, thief = App(bench.http), App(bench.http)
     await app.register()
     await thief.register()
-    code = await app.allowed(bearer, bench.channel["id"])
+    code = await app.allowed(bearer, bench.reached)
     _wrong(await app.exchange(code, client_id=thief.client["client_id"]), "invalid_grant")
     monkeypatch.setattr(oauth_server, "CODE_SECONDS", -1)
-    _wrong(await app.exchange(await app.allowed(bearer, bench.channel["id"])), "invalid_grant")
+    _wrong(await app.exchange(await app.allowed(bearer, bench.reached)), "invalid_grant")
 
 
 async def test_an_app_with_a_secret_must_show_it(bench, bearer):
@@ -229,8 +235,8 @@ async def test_an_app_with_a_secret_must_show_it(bench, bearer):
         client = await app.register()
         row = await bench.db.get_oauth_client(client["client_id"])
         assert client["client_secret"] not in str(row), "the secret was kept in the clear"
-        _wrong(await app.exchange(await app.allowed(bearer, bench.channel["id"])), "invalid_client", 401)
-        code = await app.allowed(bearer, bench.channel["id"])
+        _wrong(await app.exchange(await app.allowed(bearer, bench.reached)), "invalid_client", 401)
+        code = await app.allowed(bearer, bench.reached)
         _wrong(await app.exchange(code, client_secret="wrong"), "invalid_client", 401)
         # Not spent by somebody without the secret.
         assert (await app.exchange(code, client_secret=client["client_secret"])).status_code == 200
@@ -239,7 +245,7 @@ async def test_an_app_with_a_secret_must_show_it(bench, bearer):
 async def test_basic_authentication_needs_no_client_id_in_the_body(bench, bearer):
     app = App(bench.http, token_endpoint_auth_method="client_secret_basic")
     client = await app.register()
-    code = await app.allowed(bearer, bench.channel["id"])
+    code = await app.allowed(bearer, bench.reached)
     basic = base64.b64encode(f"{client['client_id']}:{client['client_secret']}".encode()).decode()
     r = await bench.http.post(
         "/oauth/token",
@@ -284,7 +290,7 @@ async def test_a_confidential_apps_refresh_token_stays(bench, bearer):
     app = App(bench.http, token_endpoint_auth_method="client_secret_post")
     client = await app.register()
     secret = {"client_secret": client["client_secret"]}
-    app.tokens = (await app.exchange(await app.allowed(bearer, bench.channel["id"]), **secret)).json()
+    app.tokens = (await app.exchange(await app.allowed(bearer, bench.reached), **secret)).json()
     r = await _refresh(app, **secret)
     assert r.json()["refresh_token"] == app.tokens["refresh_token"]
     _wrong(await _refresh(app), "invalid_client", 401)
@@ -300,7 +306,7 @@ async def test_tokens_run_out(bench, bearer, monkeypatch):
     monkeypatch.setattr(oauth_server, "ACCESS_SECONDS", -1)
     monkeypatch.setattr(oauth_server, "REFRESH_DAYS", -1)
     app = App(bench.http)
-    await app.sign_in(bearer, bench.channel["id"])
+    await app.sign_in(bearer, bench.reached)
     r = await app.rpc("tools/list", {})
     assert r.status_code == 401 and 'error="invalid_token"' in r.headers["www-authenticate"]
     _wrong(await _refresh(app), "invalid_grant")
@@ -340,15 +346,15 @@ async def test_without_a_setting_the_address_is_the_one_the_app_was_given(bench)
 
 async def test_signing_in_again_from_a_new_address_moves_the_links(bench):
     """A link is made later, with no request to read an address from, so the
-    connection remembers where its person is."""
-    [row] = await bench.db.list_channel_connections(user_id=bench.me)
+    Channel remembers where its person is."""
+    [row] = await bench.db.list_channels(user_id=bench.me)
     assert row["origin"] == BASE
     again = await bench.channels.signed_in(
-        row["channel_id"], "mcp", app="Claude", client_id=row["config"]["client_id"],
-        origin="https://new.example", user_id=bench.me,
+        "mcp", app="Claude", host="claude.example", client_id=row["config"]["client_id"],
+        agents=bench.reached, origin="https://new.example", user_id=bench.me,
     )
     assert again["id"] == row["id"]
-    row = await bench.db.get_channel_connection(row["id"], user_id=bench.me)
+    row = await bench.db.get_channel(row["id"], user_id=bench.me)
     assert links.session_link(row, "s1") == "https://new.example/?session=s1"
     assert links.drop_link(row, "t").startswith("https://new.example/channels/drop?")
 
@@ -364,30 +370,77 @@ async def test_revoking_either_token_ends_both(bench):
     _wrong(await _refresh(app), "invalid_grant")
 
 
-@pytest.mark.parametrize("how", ["password", "disabled", "disconnect", "deleted"])
+@pytest.mark.parametrize("how", ["password", "disabled", "disconnect"])
 async def test_access_ends_at_once(bench, how):
     app, users = bench.apps[0], deps.get_user_manager()
     if how == "password":
         await users.set_password(bench.me, "another-password")
     elif how == "disabled":
         await users.set_disabled(bench.me, True)
-    elif how == "disconnect":
-        await bench.disconnect()
     else:
-        await bench.channels.delete_channel(bench.channel["id"], user_id=bench.me)
+        await bench.disconnect()
     assert not await _works(app)
     _wrong(await _refresh(app), "invalid_grant")
 
 
-async def test_signing_in_again_is_the_same_connection(bench, bearer):
+async def test_signing_in_again_is_the_same_channel(bench, bearer):
     app = bench.apps[0]
     await deps.get_user_manager().set_password(bench.me, "another-password")
-    assert await bench.db.signed_in_connections(datetime.now(UTC).isoformat()) == set()
+    assert await bench.db.signed_in_channels(datetime.now(UTC).isoformat()) == set()
     bearer = await deps.get_user_manager().issue_token(bench.me)
-    app.tokens = (await app.exchange(await app.allowed(bearer, bench.channel["id"]))).json()
+    app.tokens = (await app.exchange(await app.allowed(bearer, bench.reached))).json()
     assert await _works(app)
-    rows = await bench.db.list_channel_connections(user_id=bench.me)
+    rows = await bench.db.list_channels(user_id=bench.me)
     assert [r["id"] for r in rows] == [bench.connections[0][0]]
+
+
+async def test_an_app_that_registers_again_has_the_channel_it_had(bench, bearer):
+    """Removed in the app and added back, it is a new client to OAuth. Its
+    person sees one Channel, with the name they gave it."""
+    channel = bench.channel["id"]
+    await bench.channels.update_channel(
+        channel, name="My phone", agents=bench.reached, user_id=bench.me
+    )
+    again = App(bench.http)
+    await again.register()
+    r = await again.authorize()
+    rid = parse_qs(urlsplit(r.headers["location"]).query)["allow"][0]
+    asked = (
+        await bench.http.get(
+            f"/api/oauth/requests/{rid}", headers={"Authorization": f"Bearer {bearer}"}
+        )
+    ).json()
+    assert (asked["channel"], asked["agents"]) == ("My phone", bench.reached)
+    await again.sign_in(bearer, [bench.agents["Quinn"]])
+    [row] = await bench.db.list_channels(user_id=bench.me)
+    assert (row["id"], row["name"], row["agents"]) == (channel, "My phone", [bench.agents["Quinn"]])
+
+    # Both machines are in, and one signing out leaves the other.
+    assert await _works(bench.apps[0]) and await _works(again)
+    await bench.http.post(
+        "/oauth/revoke",
+        data={"token": again.tokens["refresh_token"], "client_id": again.client["client_id"]},
+    )
+    assert await _works(bench.apps[0]) and not await _works(again)
+
+
+async def test_a_name_alone_does_not_open_another_apps_channel(bench, bearer):
+    elsewhere = "https://not-claude.example/callback"
+    impostor = App(bench.http, redirect_uris=[elsewhere])
+    await impostor.register()
+    r = await impostor.authorize(redirect_uri=elsewhere)
+    rid = parse_qs(urlsplit(r.headers["location"]).query)["allow"][0]
+    asked = (
+        await bench.http.get(
+            f"/api/oauth/requests/{rid}", headers={"Authorization": f"Bearer {bearer}"}
+        )
+    ).json()
+    assert (asked["channel"], asked["agents"]) == (None, [])
+    row = await bench.channels.signed_in(
+        "mcp", app=asked["app"], host=asked["returns_to"],
+        client_id=impostor.client["client_id"], agents=bench.reached, origin=BASE, user_id=bench.me,
+    )
+    assert row["id"] != bench.channel["id"] and row["name"] == asked["app"]
 
 
 async def test_nothing_that_opens_anything_is_kept_in_the_clear(bench):

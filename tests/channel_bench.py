@@ -237,7 +237,7 @@ class Script:
 
 
 class Bench:
-    """Octopus with one Channel and one connection of `kind`."""
+    """Octopus with one Channel of `kind`."""
 
     redelivers = True
 
@@ -260,11 +260,10 @@ class Bench:
             for name in ("Vera", "Pete", "Quinn")
         }
         await self._boot()
-        self.channel = await self.channels.create_channel(
-            name="Mine", agents=[ids["Vera"], ids["Pete"]], user_id=self.me
-        )
         self.agents = ids
-        await self._connect(self.channel["id"], self.me)
+        self.reached = [ids["Vera"], ids["Pete"]]
+        await self._connect(self.reached, self.me)
+        self.channel = {"id": self.connections[0][0]}
 
     async def _boot(self) -> None:
         self.mgr = SessionManager()
@@ -293,18 +292,18 @@ class Bench:
             if event["type"] == "result":
                 return
 
-    async def _connect(self, channel_id: str, user_id: str | None) -> None:
+    async def _connect(self, agents: list[str], user_id: str | None) -> None:
         token = f"token-{len(self.connections)}"
         if self.kind.sign_in == "oauth":
             row = await self.channels.signed_in(
-                channel_id, self.kind.kind, app=self.kind.display, client_id=token,
-                origin="http://octopus.test", user_id=user_id,
+                self.kind.kind, app=self.kind.display, host="app.test", client_id=token,
+                agents=agents, origin="http://octopus.test", user_id=user_id,
             )
             await self.db.set_channel_owner(row["id"], OWNER, user_id=user_id, name=None)
             self.connections.append((row["id"], token))
         else:
             row = await self.channels.connect(
-                channel_id, self.kind.kind, {"name": "bot", "token": token},
+                self.kind.kind, {"name": "bot", "token": token}, agents=agents,
                 origin="http://octopus.test", user_id=user_id,
             )
             self.connections.append((row["id"], token))
@@ -412,18 +411,18 @@ class Bench:
         address = await self.db.get_channel_address(cid, self.thread_key(thread, connection))
         if not address or not address["conversation_id"]:
             return None
-        row = await self.db.get_channel_connection(cid, user_id=None)
-        assert row is not None
-        return await self.db.get_channel_conversation(
-            address["conversation_id"], channel_id=row["channel_id"]
-        )
+        return await self.db.get_channel_conversation(address["conversation_id"], channel_id=cid)
 
     async def agent(self, thread: str = "t1", *, connection: int = 0) -> Script:
         at = await until("a conversation", lambda: self._at(thread, connection))
         return self.script(at["session_id"])
 
     async def sessions(self) -> int:
-        return len(await self.db.list_channel_conversations(self.channel["id"]))
+        # The sessions themselves: they outlive the Channel they were begun in.
+        [row] = await self.db._all(
+            "SELECT COUNT(*) FROM sessions WHERE origin = 'channel' AND user_id = ?", (self.me,)
+        )
+        return row[0]
 
     async def agent_name(self, thread: str = "t1") -> str:
         at = await self._at(thread, 0)
@@ -443,16 +442,9 @@ class Bench:
             session_id, question_id, [{"selected": [text], "text": None}]
         )
 
-    async def connect_second(self) -> None:
-        await self._connect(self.channel["id"], self.me)
-
     async def connect_other_account(self) -> None:
-        self.connections.append(("", ""))  # so the next one is number 2
         agent = await AgentManager(self.db).create_agent(name="Vera", user_id=self.other)
-        channel = await self.channels.create_channel(
-            name="Theirs", agents=[agent["id"]], user_id=self.other
-        )
-        await self._connect(channel["id"], self.other)
+        await self._connect([agent["id"]], self.other)
 
     async def disconnect(self) -> None:
         await self.channels.disconnect(self.connections[0][0], user_id=self.me)

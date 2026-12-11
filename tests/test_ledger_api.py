@@ -84,7 +84,8 @@ async def board(world, monkeypatch):  # noqa: F811
     assert published.status_code == 201, published.text
     await db.create_channel(
         channel_id="bare-channel", user_id=vera["user"]["id"], name="Outside",
-        agents=[vera["bare"]["id"]], now="2026-12-10T00:00:00+00:00",
+        agents=[vera["bare"]["id"]], kind="mcp", label="Outside", config={}, pairing_link=None,
+        origin="http://here.test", secret_encrypted=None, now="2026-12-10T00:00:00+00:00",
     )
     await ledger.drain()
     world["ledger"] = ledger

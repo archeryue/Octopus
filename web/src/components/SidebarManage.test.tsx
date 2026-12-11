@@ -92,11 +92,9 @@ describe("SidebarManage", () => {
     expect(useSessionStore.getState().mainView).toBe("harness");
   });
 
-  it("says from anywhere whether a Channel's connections work", async () => {
+  it("says from anywhere whether a Channel works", async () => {
     const of = (state: string) => ({
-      channels: [
-        { id: "c1", name: "Personal", agents: [], created_at: "", connections: [{ id: "x", state }] },
-      ],
+      channels: [{ id: "c1", name: "Claude", agents: [], created_at: "", state }],
       kinds: [],
     });
     let now = of("active");

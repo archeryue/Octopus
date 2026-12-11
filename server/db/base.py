@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiosqlite
 
@@ -499,6 +500,7 @@ class DatabaseBase:
         for table, column, ddl in self._LATE_COLUMN_MIGRATIONS:
             await self._add_column(table, column, ddl)
         await self._migrate_channels_may_read()
+        await self._migrate_one_app_per_channel()
 
         # After the columns, necessarily: these indexes name `user_id`, which
         # the loop above is what adds to a database that predates accounts.
@@ -642,6 +644,52 @@ class DatabaseBase:
             )
             logger.info("migration applied: agents.channels_may_read")
         await self._stamp("column:agents.channels_may_read")
+
+    async def _migrate_one_app_per_channel(self) -> None:
+        """A Channel used to hold any number of apps; now it is one
+        (channels.md §2). Each app that was on one gets a Channel of its own,
+        under the app's id, with the name it calls itself and the same Agents,
+        so whatever it holds (its tokens, its person, its threads) stays good.
+        A conversation goes to the app that began it, and a Channel with no app
+        on it, which reached nobody, goes. Nothing here depends on whether it
+        has run: a rollback to the release before may make the old shape again.
+        """
+        c = self.conn
+        rows = await (
+            await c.execute(
+                "SELECT k.id, k.label, k.config, c.user_id, c.agents, k.created_at, "
+                "o.metadata FROM channel_connections k JOIN channels c ON c.id = k.channel_id "
+                "LEFT JOIN oauth_clients o ON o.id = json_extract(k.config, '$.client_id') "
+                "WHERE k.id != k.channel_id"
+            )
+        ).fetchall()
+        for kid, label, config, user_id, agents, created_at, metadata in rows:
+            kept = json.loads(config)
+            uris = json.loads(metadata).get("redirect_uris") if metadata else None
+            if uris:
+                # What tells one app from another that says the same name.
+                kept["host"] = urlsplit(uris[0]).hostname or ""
+            await c.execute(
+                "INSERT INTO channels (id, user_id, name, agents, created_at) VALUES (?, ?, ?, ?, ?)",
+                (kid, user_id, label, agents, created_at),
+            )
+            await c.execute(
+                "UPDATE channel_connections SET channel_id = ?, config = ? WHERE id = ?",
+                (kid, json.dumps(kept), kid),
+            )
+        if rows:
+            # By its first exchange; one that never had any, by its first thread.
+            await c.execute(
+                "UPDATE channel_conversations SET channel_id = COALESCE("
+                "(SELECT e.connection_id FROM channel_exchanges e "
+                " WHERE e.conversation_id = channel_conversations.id ORDER BY e.started_at LIMIT 1), "
+                "(SELECT a.connection_id FROM channel_addresses a "
+                " WHERE a.conversation_id = channel_conversations.id LIMIT 1), channel_id) "
+                "WHERE channel_id NOT IN (SELECT id FROM channel_connections)"
+            )
+            logger.info("migration applied: %d apps given a Channel of their own", len(rows))
+        await c.execute("DELETE FROM channels WHERE id NOT IN (SELECT id FROM channel_connections)")
+        await self._stamp("split:channels_one_app")
 
     async def _backfill_pin_order(self) -> None:
         """Give every agent and application without a sidebar position one.

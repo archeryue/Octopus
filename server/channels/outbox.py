@@ -1,6 +1,6 @@
 """The outbox: whatever an Agent says back is a row first (channels.md §2).
 
-`pushed` tools are sent their rows by one worker per connection, a thread's rows
+`pushed` tools are sent their rows by one worker per Channel, a thread's rows
 in order, until the tool accepts them. `fetched` tools read theirs. Neither is
 a special case of the other, and no kind is named here.
 """
@@ -61,7 +61,7 @@ class Outbox:
 
     async def post(
         self,
-        connection_id: str,
+        channel_id: str,
         thread_key: str,
         kind: MessageKind,
         text: str,
@@ -72,7 +72,7 @@ class Outbox:
     ) -> int:
         """`files` are artifacts, by id."""
         seq = await self._db.post_channel_message(
-            connection_id,
+            channel_id,
             thread_key,
             exchange_id=exchange_id,
             kind=kind,
@@ -88,23 +88,23 @@ class Outbox:
             files=list(files),
             now=now(),
         )
-        self.wake(connection_id)
+        self.wake(channel_id)
         return seq
 
-    def wake(self, connection_id: str) -> None:
-        """Every waiter on the connection looks again."""
-        event = self._changed.pop(connection_id, None)
+    def wake(self, channel_id: str) -> None:
+        """Every waiter on the Channel looks again."""
+        event = self._changed.pop(channel_id, None)
         if event is not None:
             event.set()
 
-    def _change(self, connection_id: str) -> asyncio.Event:
-        return self._changed.setdefault(connection_id, asyncio.Event())
+    def _change(self, channel_id: str) -> asyncio.Event:
+        return self._changed.setdefault(channel_id, asyncio.Event())
 
     # ------------------------------------------------------------ fetched
 
     async def read(
         self,
-        connection: dict[str, Any],
+        channel: dict[str, Any],
         kind: ChannelKind,
         thread_key: str,
         *,
@@ -112,7 +112,7 @@ class Outbox:
     ) -> list[ChannelMessage]:
         """The rows after the last ones read, waiting up to `wait` seconds for
         one. What this returns has been seen."""
-        cid = connection["id"]
+        cid = channel["id"]
         deadline = asyncio.get_running_loop().time() + wait
         while True:
             # Before looking: a row posted in between then sets this one.
@@ -125,7 +125,7 @@ class Outbox:
                 break
             if instance.stopping or not await _woken(changed, left):
                 break
-        messages = [await self._message(connection, kind, r) for r in rows]
+        messages = [await self._message(channel, kind, r) for r in rows]
         if rows:
             stamp = now()
             for r in rows:
@@ -134,33 +134,33 @@ class Outbox:
         return messages
 
     async def latest(
-        self, connection: dict[str, Any], kind: ChannelKind, thread_key: str
+        self, channel: dict[str, Any], kind: ChannelKind, thread_key: str
     ) -> ChannelMessage | None:
         """The newest row, read or not: an answer may have been read by a
         request nobody was listening to any more."""
-        row = await self._db.latest_channel_message(connection["id"], thread_key)
-        return await self._message(connection, kind, row) if row else None
+        row = await self._db.latest_channel_message(channel["id"], thread_key)
+        return await self._message(channel, kind, row) if row else None
 
     async def _message(
-        self, connection: dict[str, Any], kind: ChannelKind, r: dict[str, Any]
+        self, channel: dict[str, Any], kind: ChannelKind, r: dict[str, Any]
     ) -> ChannelMessage:
         return ChannelMessage(
             seq=r["seq"],
             kind=r["kind"],
             text=spelled_out(kind, r["body"], question_in(r)),
             question=question_in(r),
-            files=await self._files(connection, r["files"]),
+            files=await self._files(channel, r["files"]),
         )
 
     async def _files(
-        self, connection: dict[str, Any], artifact_ids: list[str]
+        self, channel: dict[str, Any], artifact_ids: list[str]
     ) -> tuple[OutboundFile, ...]:
         from ..artifacts import describe, locate
         from ..runtime import get_runtime
 
         out: list[OutboundFile] = []
         for artifact_id in artifact_ids:
-            row = await self._db.get_artifact(artifact_id, user_id=connection["user_id"])
+            row = await self._db.get_artifact(artifact_id, user_id=channel["user_id"])
             path = await locate(row) if row else None
             if row is None or path is None:
                 continue  # deleted since; the text still says what it was
@@ -169,12 +169,12 @@ class Outbox:
                 continue
 
             async def read(path: str = path) -> bytes:
-                return await get_runtime().read_file(connection["user_id"], path)
+                return await get_runtime().read_file(channel["user_id"], path)
 
             out.append(
                 OutboundFile(
                     name=said["name"], mime_type=said["mime_type"], size=said["size"], read=read,
-                    id=artifact_id, link=file_link(connection, artifact_id),
+                    id=artifact_id, link=file_link(channel, artifact_id),
                 )
             )
         return tuple(out)
@@ -184,7 +184,7 @@ class Outbox:
     async def deliver_forever(
         self, row: dict[str, Any], adapter: ChannelAdapter, connection: Connection
     ) -> None:
-        """Send this connection its rows until cancelled."""
+        """Send this Channel its rows until cancelled."""
         while True:
             changed = self._change(row["id"])
             pending = await self._db.next_channel_messages(row["id"])
@@ -227,14 +227,14 @@ class Outbox:
                 message["parts_sent"] = i
         except Rejected as refused:
             logger.info(
-                "channel connection %s: a message was refused for good: %s", row["id"], refused
+                "channel %s: a message was refused for good: %s", row["id"], refused
             )
             await self._db.channel_message_delivered(message, now(), refused=str(refused))
             return
         except Exception:
             wait = RETRY_SECONDS[min(message["attempts"], len(RETRY_SECONDS) - 1)]
             logger.warning(
-                "channel connection %s: delivery failed, again in %.0f s",
+                "channel %s: delivery failed, again in %.0f s",
                 row["id"], wait, exc_info=True,
             )
             await self._db.channel_message_retry(
