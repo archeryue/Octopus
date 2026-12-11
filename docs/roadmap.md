@@ -108,8 +108,8 @@ in with an API key or ADC is deferred (plan §10).
 Plan: [`plans/channels.md`](plans/channels.md). Added by Archer on 2026-12-09.
 
 A Channel reaches some of your Agents and holds the conversations with them.
-Tools connect to it: Claude and Gemini over MCP first, then Slack, then any
-other bot. Telegram is not supported for now (Archer, 2026-12-10). The core is
+Tools connect to it: Claude and Gemini over MCP first, then any other MCP
+client. Slack and Telegram are not for now (Archer, 2026-12-10). The core is
 one, and an adapter only translates. The person names the Agent; there is no
 Router. Only the owner is answered.
 
@@ -119,7 +119,8 @@ Router. Only the owner is answered.
 3. The MCP adapter, OAuth sign-in and the Channels page.
    *Done when* a real task given to an Agent from the Claude app and from the
    Gemini app comes back there with its result.
-4. Slack, with no change to the core.
+
+**Built and live** (2026-12-10; production `6ff92bd`), without Slack.
 
 ## 4. Plugins — what enriches the Octopus session interface
 

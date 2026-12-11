@@ -1,6 +1,6 @@
 # Channels: what can connect to Octopus Agents
 
-> **Status:** in-progress — People reach their Agents from Claude, Gemini and Slack one Channel per app and one layer under them: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
+> **Status:** shipped — People reach their Agents from Claude, Gemini and any MCP client one Channel per app and one layer under them: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
 
 **A Channel is what connects something outside to Octopus Agents. A Plugin is
 what enriches the Octopus session interface** ([`plugins.md`](plugins.md)).
@@ -544,6 +544,9 @@ channel sit under their Agent like any others.
 
 ## 11. What this defers
 
+- **Slack** (Archer, 2026-12-10: not for now). The design stays in §8. It is the
+  first `pushed` adapter, and is done when it passes the suite with no change to
+  the core. If the core has to change, the contract was wrong and is fixed there.
 - **Telegram** (Archer, 2026-12-10: not for now). Nothing in the core waits for
   it. The design, for when it is wanted: long polling (`getUpdates`), so no
   public address is needed. A thread is a topic where the bot has topics in
@@ -584,6 +587,5 @@ channel sit under their Agent like any others.
    *Done when* a task given to an Agent from the
    Claude app and from the Gemini app comes back there with its result, and a photo
    from a phone reaches the Agent from each.
-4. **Slack.** *Done when* it passes the suite with no change to the core.
-   If the core has to change, the contract was wrong and is fixed there.
-5. Docs, the A2A announcement to every Agent, counts in `CLAUDE.md`.
+4. Docs, the A2A announcement to every Agent, counts in `CLAUDE.md` (done
+   2026-12-10, production `6ff92bd`).
