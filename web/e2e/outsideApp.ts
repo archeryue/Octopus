@@ -7,12 +7,15 @@ import { E2E_ACCOUNTS_PORT, E2E_ACCOUNTS_WEB_PORT } from "../playwright.config";
 /** What Octopus calls itself, and where its person's browser goes. */
 const OCTOPUS = `http://localhost:${E2E_ACCOUNTS_WEB_PORT}`;
 /** The same server without the dev server in front: the app's own calls come
- * from its servers, not from a browser. */
+ * from its servers, not from a browser. They carry what a tunnel adds, and
+ * Octopus is told its own address nowhere else. */
 const SERVER = `http://127.0.0.1:${E2E_ACCOUNTS_PORT}`;
+const TUNNEL = { "X-Forwarded-Host": `localhost:${E2E_ACCOUNTS_WEB_PORT}`, "X-Forwarded-Proto": "http" };
 const ADDRESS = `${OCTOPUS}/channels/mcp`;
 /** Where this app is told the answer. Nothing listens there: the browser is
- * caught on its way. */
-const CALLBACK = "http://localhost:9/callback";
+ * caught on its way. (Not a port browsers refuse outright, so a redirect that
+ * comes too early is caught and read as well.) */
+const CALLBACK = "http://localhost:49151/callback";
 
 /** A client such as Claude or Gemini, as Octopus sees one: it registers itself,
  * sends its person to sign in, trades the code for a token and calls the tools
@@ -29,13 +32,15 @@ export class OutsideApp {
 
   async register(): Promise<void> {
     const about = await this.json(
-      await fetch(`${SERVER}/.well-known/oauth-protected-resource/channels/mcp`)
+      await fetch(`${SERVER}/.well-known/oauth-protected-resource/channels/mcp`, {
+        headers: TUNNEL,
+      })
     );
     if (about.resource !== ADDRESS) throw new Error(`the address says it is ${about.resource}`);
     const client = await this.json(
       await fetch(`${SERVER}/oauth/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...TUNNEL, "Content-Type": "application/json" },
         body: JSON.stringify({
           client_name: this.name,
           redirect_uris: [CALLBACK],
@@ -75,6 +80,7 @@ export class OutsideApp {
     const tokens = await this.json(
       await fetch(`${SERVER}/oauth/token`, {
         method: "POST",
+        headers: TUNNEL,
         body: new URLSearchParams({
           grant_type: "authorization_code",
           code: answer.searchParams.get("code") ?? "",
@@ -111,6 +117,7 @@ export class OutsideApp {
     return fetch(`${SERVER}/channels/mcp`, {
       method: "POST",
       headers: {
+        ...TUNNEL,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         Authorization: `Bearer ${this.token}`,

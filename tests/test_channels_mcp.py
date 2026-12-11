@@ -391,7 +391,7 @@ async def test_a_picture_comes_back_as_one_with_a_link_beside_it(bench):  # noqa
 
 def test_a_file_link_works_for_a_day(monkeypatch):
     monkeypatch.setattr("server.config.settings.master_key", "k")
-    token = links.file_link("a1", "c1").split("token=")[1]
+    token = links.file_link({"id": "c1", "origin": "http://here.test"}, "a1").split("token=")[1]
     assert links.file_grant(token) == links.FileGrant("a1", "c1")
     late = time.time() + links.FILE_SECONDS + 1
     monkeypatch.setattr(links.time, "time", lambda: late)

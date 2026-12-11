@@ -636,6 +636,7 @@ CREATE TABLE IF NOT EXISTS channel_connections (
     label TEXT NOT NULL,                   -- what the tool calls it: '@weber_bot'
     config TEXT NOT NULL,                  -- JSON, nothing secret
     pairing_link TEXT,                     -- with `{code}` in it
+    origin TEXT NOT NULL,                  -- where its person reaches Octopus; links start there
     status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'error'
     error TEXT,
     strangers INTEGER NOT NULL DEFAULT 0,  -- messages from people it does not know

@@ -116,7 +116,8 @@ of the Set up dialog (the in-app config takes precedence when both exist):
 ```bash
 OCTOPUS_GITHUB_OAUTH_CLIENT_ID=...     OCTOPUS_GITHUB_OAUTH_CLIENT_SECRET=...
 OCTOPUS_GMAIL_OAUTH_CLIENT_ID=...      OCTOPUS_GMAIL_OAUTH_CLIENT_SECRET=...
-# Only needed if the request-derived redirect URI is ever wrong for your setup:
+# Only needed if the request-derived address is ever wrong for your setup; it is
+# also the one outside apps and Channel links are given:
 OCTOPUS_PUBLIC_BASE_URL=https://your-stable-host
 ```
 

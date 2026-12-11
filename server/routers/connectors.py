@@ -50,6 +50,7 @@ from ..models import (
     ToggleAgentConnectorRequest,
     UpdateConnectorRequest,
 )
+from ..public_url import public_origin
 
 logger = logging.getLogger(__name__)
 
@@ -101,15 +102,6 @@ def _to_info(row: dict) -> ConnectorInstallationInfo:
     )
 
 
-def _public_base(request: Request) -> str:
-    """The browser-facing base URL, derived from the request so a remote /
-    tunneled user (no server env access) gets a redirect URI that matches what
-    they registered with the provider. Honors proxy forwarding headers."""
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    return f"{proto}://{host}" if host else str(request.base_url).rstrip("/")
-
-
 def _callback_page(title: str, body: str) -> HTMLResponse:
     return HTMLResponse(
         f"""<!doctype html><html><head><meta charset="utf-8">
@@ -155,7 +147,7 @@ async def get_oauth_client(
     # secret itself is never in the response.
     try:
         return ConnectorOAuthClientInfo(
-            **await _require_manager().client_config(kind, _public_base(request))
+            **await _require_manager().client_config(kind, public_origin(request))
         )
     except ConnectorError as e:
         raise _http_error(e)
@@ -175,7 +167,7 @@ async def set_oauth_client(
     try:
         await mgr.set_client_creds(kind, req.client_id, req.client_secret)
         return ConnectorOAuthClientInfo(
-            **await mgr.client_config(kind, _public_base(request))
+            **await mgr.client_config(kind, public_origin(request))
         )
     except ConnectorError as e:
         raise _http_error(e)
@@ -258,7 +250,7 @@ async def oauth_start(
                 "secret first (Set up)"
             ),
         )
-    redirect_uri = f"{_public_base(request)}/api/connectors/oauth/callback"
+    redirect_uri = f"{public_origin(request)}/api/connectors/oauth/callback"
     # The account is remembered on the pending login here, where the request is
     # authenticated — the provider's redirect below carries no bearer of ours.
     # Bound to this browser (C3): the callback must come back with this cookie.

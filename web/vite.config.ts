@@ -88,18 +88,24 @@ export default defineConfig({
   // it.
   cacheDir: process.env.VITE_CACHE_DIR || undefined,
   server: {
+    // `xfwd`: the backend is told the address the browser is on, as it is by a
+    // tunnel in front of a real install (server/public_url.py).
     proxy: {
-      '/api': apiTarget,
-      // Applications are served by the backend out of their own directories
-      // (applications.md §3); the dev server has to forward them or the
-      // in-app iframe 404s on :5173/:5174.
-      '/apps': apiTarget,
+      ...Object.fromEntries(
+        [
+          '/api',
+          // Applications are served by the backend out of their own directories
+          // (applications.md §3); the dev server has to forward them or the
+          // in-app iframe 404s on :5173/:5174.
+          '/apps',
+          '/health',
+          // Where an outside app signs in and then calls (channels.md §5, §7).
+          '/.well-known',
+          '/oauth',
+          '/channels',
+        ].map((path) => [path, { target: apiTarget, xfwd: true }]),
+      ),
       '/ws': { target: apiTarget, ws: true },
-      '/health': apiTarget,
-      // Where an outside app signs in and then calls (channels.md §5, §7).
-      '/.well-known': apiTarget,
-      '/oauth': apiTarget,
-      '/channels': apiTarget,
     },
   },
   test: {

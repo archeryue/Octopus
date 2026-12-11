@@ -27,6 +27,7 @@ from ..deps import account_active
 from ..file_kinds import disposition_for, kind_of, mime_for
 from ..mcp_http import refuse_discover
 from ..oauth_server import oauth_server, protected_resource_url
+from ..public_url import public_origin
 from ..routers.responses import runtime_file_response
 from ..scoping import UNSCOPED
 from ..users import token_digest
@@ -67,13 +68,15 @@ class ChannelEndpoints:
         if app is None:
             await JSONResponse({"detail": "Not found"}, 404)(scope, receive, send)
             return
-        scheme, _, bearer = Request(scope).headers.get("authorization", "").partition(" ")
+        request = Request(scope)
+        origin = public_origin(request)
+        scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
         token = None
         if scheme.lower() == "bearer":
-            token = await oauth_server.signed_in(bearer.strip(), kind)
+            token = await oauth_server.signed_in(bearer.strip(), kind, origin)
         if token is None:
             # How a client learns where to sign in (RFC 9728).
-            challenge = f'Bearer resource_metadata="{protected_resource_url(kind)}"'
+            challenge = f'Bearer resource_metadata="{protected_resource_url(kind, origin)}"'
             if bearer:
                 challenge += ', error="invalid_token"'
             answer = JSONResponse(

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from server import deps, oauth_server
+from server import deps, oauth_server, public_url
+from server.channels import links
 from tests.channel_mcp import BASE, CALLBACK, App, McpBench
 from tests.test_channels import accounts  # noqa: F401  (a fixture)
 
@@ -312,8 +314,43 @@ async def test_a_refresh_token_does_not_open_the_channel(bench):
 async def test_a_token_is_for_this_address_alone(bench, monkeypatch):
     """The audience: a token made for another address of this server's, or for
     the same one under another name, is none of ours."""
-    monkeypatch.setattr(oauth_server.settings, "public_base_url", "http://moved.test")
+    monkeypatch.setattr(public_url.settings, "public_base_url", "http://moved.test")
     assert not await _works(bench.apps[0])
+
+
+async def test_without_a_setting_the_address_is_the_one_the_app_was_given(bench):
+    """Nothing is configured here (nor is it in most installs): everything an
+    app reads names the address it called, through the proxy in front."""
+    proxied = {
+        "X-Forwarded-Proto": "https, http",
+        "X-Forwarded-Host": "octo.example",
+        "Host": "127.0.0.1:8000",
+    }
+    r = await bench.http.post("/channels/mcp", headers=proxied)
+    where = re.search('resource_metadata="(.+?)"', r.headers["www-authenticate"])[1]
+    assert where == "https://octo.example/.well-known/oauth-protected-resource/channels/mcp"
+    meta = (await bench.http.get(urlsplit(where).path, headers=proxied)).json()
+    assert meta["resource"] == "https://octo.example/channels/mcp"
+    assert meta["authorization_servers"] == ["https://octo.example"]
+    server = (
+        await bench.http.get("/.well-known/oauth-authorization-server", headers=proxied)
+    ).json()
+    assert server["token_endpoint"] == "https://octo.example/oauth/token"
+
+
+async def test_signing_in_again_from_a_new_address_moves_the_links(bench):
+    """A link is made later, with no request to read an address from, so the
+    connection remembers where its person is."""
+    [row] = await bench.db.list_channel_connections(user_id=bench.me)
+    assert row["origin"] == BASE
+    again = await bench.channels.signed_in(
+        row["channel_id"], "mcp", app="Claude", client_id=row["config"]["client_id"],
+        origin="https://new.example", user_id=bench.me,
+    )
+    assert again["id"] == row["id"]
+    row = await bench.db.get_channel_connection(row["id"], user_id=bench.me)
+    assert links.session_link(row, "s1") == "https://new.example/?session=s1"
+    assert links.drop_link(row, "t").startswith("https://new.example/channels/drop?")
 
 
 async def test_revoking_either_token_ends_both(bench):

@@ -6,7 +6,7 @@ Channels through `octox channels list`, and its bearer is refused here.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth import verify_token
 from ..channels.core import ChannelError, channel_manager
@@ -19,6 +19,7 @@ from ..models import (
     ChannelsResponse,
     ChannelWriteRequest,
 )
+from ..public_url import public_origin
 
 
 async def _person_only(caller: CallerScope, _: str = Depends(verify_token)) -> None:
@@ -43,8 +44,10 @@ async def _one(session_manager: SessionMgr, channel_id: str, user_id: str | None
 
 
 @router.get("", response_model=ChannelsResponse)
-async def list_channels(session_manager: SessionMgr, user_id: ScopeUser = None) -> ChannelsResponse:
-    available = kinds()
+async def list_channels(
+    request: Request, session_manager: SessionMgr, user_id: ScopeUser = None
+) -> ChannelsResponse:
+    available = kinds(public_origin(request))
     if not await accounts_exist():
         # An app signs in to an account, and there is none yet (§5).
         available = [k for k in available if k.sign_in != "oauth"]
@@ -94,11 +97,13 @@ async def delete_channel(channel_id: str, user_id: ScopeUser = None) -> None:
     "/{channel_id}/connections", response_model=ChannelPairing, status_code=status.HTTP_201_CREATED
 )
 async def connect(
-    channel_id: str, req: ChannelConnectRequest, user_id: ScopeUser = None
+    request: Request, channel_id: str, req: ChannelConnectRequest, user_id: ScopeUser = None
 ) -> ChannelPairing:
     """Attach a tool, and how its person now pairs with it."""
     try:
-        row = await channel_manager.connect(channel_id, req.kind, req.fields, user_id=user_id)
+        row = await channel_manager.connect(
+            channel_id, req.kind, req.fields, origin=public_origin(request), user_id=user_id
+        )
         pairing = await channel_manager.pairing_code(row["id"], user_id=user_id)
     except ChannelError as e:
         raise _refused(e) from None

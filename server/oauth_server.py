@@ -45,8 +45,8 @@ from pydantic import BaseModel
 
 from .channels import registry
 from .channels.core import ChannelError, channel_manager
-from .config import settings
 from .deps import CurrentUser, account_active, accounts_exist
+from .public_url import public_origin
 from .users import new_token, token_digest
 
 if TYPE_CHECKING:
@@ -74,21 +74,18 @@ UNAPPROVED_DAYS = 7
 METADATA_BYTES = 8192
 
 
-def issuer() -> str:
-    return settings.resolved_public_base_url.rstrip("/")
-
-
-def resources() -> dict[str, str]:
-    """The addresses a token can open, each with the kind of Channel it is."""
+def resources(origin: str) -> dict[str, str]:
+    """The addresses a token can open at `origin` (public_url.py), each with the
+    kind of Channel it is."""
     return {
-        f"{issuer()}/channels/{a.kind.kind}": a.kind.kind
+        f"{origin}/channels/{a.kind.kind}": a.kind.kind
         for a in registry.adapters()
         if a.kind.sign_in == "oauth"
     }
 
 
-def protected_resource_url(kind: str) -> str:
-    return f"{issuer()}/.well-known/oauth-protected-resource/channels/{kind}"
+def protected_resource_url(kind: str, origin: str) -> str:
+    return f"{origin}/.well-known/oauth-protected-resource/channels/{kind}"
 
 
 class _Client(OAuthClientInformationFull):
@@ -104,6 +101,7 @@ class _Asking:
     client: _Client
     params: AuthorizationParams
     resource: str
+    origin: str
     until: float
 
 
@@ -169,10 +167,12 @@ class OAuthServer:
         )
         await self._db.drop_oldest_unapproved_clients(UNAPPROVED_KEPT)
 
-    async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+    async def authorize(
+        self, client: OAuthClientInformationFull, params: AuthorizationParams, origin: str
+    ) -> str:
         """Keep the request and send the browser to the page that asks."""
         assert isinstance(client, _Client)
-        resource = self._resource(params.resource)
+        resource = self._resource(params.resource, origin)
         if resource is None:
             raise AuthorizeError(
                 "invalid_request", f"This server does not protect {params.resource!r}."
@@ -180,12 +180,12 @@ class OAuthServer:
         now = time.monotonic()
         self._asking = {k: a for k, a in self._asking.items() if a.until > now}
         rid = secrets.token_urlsafe(16)
-        self._asking[rid] = _Asking(client, params, resource, now + REQUEST_SECONDS)
-        return f"{issuer()}/?allow={rid}"
+        self._asking[rid] = _Asking(client, params, resource, origin, now + REQUEST_SECONDS)
+        return f"{origin}/?allow={rid}"
 
     @staticmethod
-    def _resource(asked: str | None) -> str | None:
-        known = resources()
+    def _resource(asked: str | None, origin: str) -> str | None:
+        known = resources(origin)
         if asked is None:
             return next(iter(known)) if len(known) == 1 else None
         return next((r for r in known if r == asked.rstrip("/")), None)
@@ -269,7 +269,7 @@ class OAuthServer:
         form = await request.form()
         row, client = await self.authenticated(request, form)
         asked = form.get("resource")
-        resource = self._resource(str(asked)) if asked else None
+        resource = self._resource(str(asked), public_origin(request)) if asked else None
         if asked and resource is None:
             raise _OAuthError("invalid_target", "This server does not protect that resource.")
         match form.get("grant_type"):
@@ -303,13 +303,13 @@ class OAuthServer:
             raise bad
         if not await account_active(code.user_id):
             raise bad
-        kind = resources().get(code.asking.resource)
+        kind = resources(code.asking.origin).get(code.asking.resource)
         if kind is None:
             raise bad
         try:
             connection = await channel_manager.signed_in(
                 code.channel_id, kind, app=app_name(client), client_id=row["id"],
-                user_id=code.user_id,
+                origin=code.asking.origin, user_id=code.user_id,
             )
         except ChannelError:
             raise bad from None  # its Channel was deleted a moment ago
@@ -367,13 +367,13 @@ class OAuthServer:
             "refresh_token": refresh, "scope": SCOPE,
         }
 
-    async def signed_in(self, bearer: str, kind: str) -> dict[str, Any] | None:
-        """The access token this is, if it opens `kind`'s address: whose, and on
+    async def signed_in(self, bearer: str, kind: str, origin: str) -> dict[str, Any] | None:
+        """The access token this is, if it opens `kind`'s address at `origin`: whose, and on
         which connection. None for every reason it is no good."""
         token = await self._db.get_oauth_token(token_digest(bearer), "access") if bearer else None
         if token is None or token["expires_at"] <= _now():
             return None
-        if resources().get(token["resource"]) != kind or not await account_active(token["user_id"]):
+        if resources(origin).get(token["resource"]) != kind or not await account_active(token["user_id"]):
             return None
         return token
 
@@ -427,8 +427,8 @@ router = APIRouter(tags=["oauth"], dependencies=[Depends(_has_accounts)])
 
 
 @router.get("/.well-known/oauth-authorization-server")
-async def server_metadata() -> dict[str, Any]:
-    base = issuer()
+async def server_metadata(request: Request) -> dict[str, Any]:
+    base = public_origin(request)
     methods = ["none", "client_secret_post", "client_secret_basic"]
     return {
         "issuer": base,
@@ -446,14 +446,15 @@ async def server_metadata() -> dict[str, Any]:
 
 
 @router.get("/.well-known/oauth-protected-resource/channels/{kind}")
-async def resource_metadata(kind: str) -> dict[str, Any]:
-    found = next((url for url, k in resources().items() if k == kind), None)
+async def resource_metadata(request: Request, kind: str) -> dict[str, Any]:
+    origin = public_origin(request)
+    found = next((url for url, k in resources(origin).items() if k == kind), None)
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     return {
         "resource": found,
         "resource_name": "Octopus Agents",
-        "authorization_servers": [issuer()],
+        "authorization_servers": [origin],
         "scopes_supported": [SCOPE],
         "bearer_methods_supported": ["header"],
     }
@@ -478,9 +479,22 @@ async def register(request: Request) -> Response:
     return await handler.handle(request)
 
 
+class _At:
+    """The two things the SDK's handler asks of a server, at one address."""
+
+    def __init__(self, origin: str) -> None:
+        self.origin = origin
+
+    async def get_client(self, client_id: str) -> _Client | None:
+        return await oauth_server.get_client(client_id)
+
+    async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
+        return await oauth_server.authorize(client, params, self.origin)
+
+
 @router.get("/oauth/authorize")
 async def authorize(request: Request) -> Response:
-    answer = await AuthorizationHandler(oauth_server).handle(request)
+    answer = await AuthorizationHandler(_At(public_origin(request))).handle(request)  # type: ignore[arg-type]
     if answer.status_code != 400:
         return answer
     # Nowhere safe to send the browser back to, so a person is reading this.
@@ -546,7 +560,7 @@ class SignInDecided(BaseModel):
 @router.get("/api/oauth/requests/{request_id}", response_model=SignInRequest)
 async def sign_in_request(request_id: str, _user: CurrentUser) -> SignInRequest:
     asking = oauth_server.asking(request_id)
-    kind = resources()[asking.resource]
+    kind = resources(asking.origin)[asking.resource]
     return SignInRequest(
         app=app_name(asking.client),
         returns_to=returns_to(asking.client, asking.params.redirect_uri),

@@ -61,7 +61,7 @@ async def test_a_channel_is_made_changed_and_removed(page):
 async def test_the_page_is_told_what_can_be_connected_and_how(page):
     kinds = (await page["c"].get("/api/channels", headers=_as(page["vera"]["token"]))).json()["kinds"]
     by = {k["kind"]: k for k in kinds}
-    assert by["mcp"]["sign_in"] == "oauth" and by["mcp"]["address"].endswith("/channels/mcp")
+    assert by["mcp"]["sign_in"] == "oauth" and by["mcp"]["address"] == "http://test/channels/mcp"
     assert [(f["name"], f["secret"]) for f in by["fakechat"]["fields"]] == [("name", False), ("token", True)]
 
 
@@ -107,7 +107,8 @@ async def test_a_tool_is_connected_paired_and_disconnected(page):
 async def test_an_app_whose_tokens_are_gone_is_shown_signed_out(page):
     made = await _make(page)
     await channel_manager.signed_in(
-        made["id"], "mcp", app="Claude", client_id="c1", user_id=page["vera"]["user"]["id"]
+        made["id"], "mcp", app="Claude", client_id="c1", origin="http://here.test",
+        user_id=page["vera"]["user"]["id"]
     )
     [channel] = (await page["c"].get("/api/channels", headers=_as(page["vera"]["token"]))).json()["channels"]
     assert (channel["connections"][0]["label"], channel["connections"][0]["state"]) == ("Claude", "signed_out")
@@ -152,7 +153,8 @@ async def test_a_row_is_added_while_others_write(page):
     commit in between was refused, and the connection stopped sending."""
     made, db = await _make(page), page["db"]
     row = await channel_manager.signed_in(
-        made["id"], "mcp", app="Claude", client_id="c1", user_id=page["vera"]["user"]["id"]
+        made["id"], "mcp", app="Claude", client_id="c1", origin="http://here.test",
+        user_id=page["vera"]["user"]["id"]
     )
 
     async def other_writes() -> None:

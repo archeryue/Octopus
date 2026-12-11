@@ -11,7 +11,7 @@ from .base import DatabaseBase
 
 _CHANNEL = "id, user_id, name, agents, created_at"
 _CONNECTION = (
-    "id, channel_id, user_id, kind, label, config, pairing_link, status, error, "
+    "id, channel_id, user_id, kind, label, config, pairing_link, origin, status, error, "
     "strangers, created_at, last_message_at"
 )
 _ADDRESS = "connection_id, thread_key, conversation_id, choosing, cursor"
@@ -97,15 +97,19 @@ class ChannelsMixin(DatabaseBase):
         label: str,
         config: dict[str, str],
         pairing_link: str | None,
+        origin: str,
         secret_encrypted: str | None,
         now: str,
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
             "INSERT INTO channel_connections "
-            "(id, channel_id, user_id, kind, label, config, pairing_link, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (connection_id, channel_id, user_id, kind, label, json.dumps(config), pairing_link, now),
+            "(id, channel_id, user_id, kind, label, config, pairing_link, origin, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                connection_id, channel_id, user_id, kind, label, json.dumps(config), pairing_link,
+                origin, now,
+            ),
         )
         if secret_encrypted is not None:
             await self.conn.execute(
@@ -155,6 +159,11 @@ class ChannelsMixin(DatabaseBase):
                 "WHERE id = ? AND (status != ? OR error IS NOT ?)",
                 (status, error, connection_id, status, error),
             )
+        )
+
+    async def set_channel_connection_origin(self, connection_id: str, origin: str) -> None:
+        await self._write(
+            "UPDATE channel_connections SET origin = ? WHERE id = ?", (origin, connection_id)
         )
 
     async def count_channel_stranger(self, connection_id: str) -> None:

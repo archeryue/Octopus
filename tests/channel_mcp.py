@@ -22,7 +22,6 @@ from server import deps, oauth_server
 from server.channels import web
 from server.channels.adapters import mcp as adapter
 from server.channels.conformance import STEP_TIMEOUT_S, Seen
-from server.config import settings
 from server.database import Database
 from tests.channel_bench import Bench
 
@@ -151,8 +150,6 @@ class McpBench(Bench):
         self._files: list[tuple[tuple[int, str], str, str]] = []
 
     async def open(self) -> None:
-        self._was = settings.public_base_url
-        settings.public_base_url = BASE
         oauth_server.oauth_server.bind(self.db)
         oauth_server.oauth_server._registrations.clear()
         self.http = httpx.AsyncClient(
@@ -184,7 +181,6 @@ class McpBench(Bench):
         self._done.set()
         await self._serving
         await self.http.aclose()
-        settings.public_base_url = self._was
 
     async def _connect(self, channel_id: str, user_id: str | None) -> None:
         assert user_id is not None

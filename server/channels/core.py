@@ -269,7 +269,13 @@ class ChannelManager:
         return name, chosen
 
     async def connect(
-        self, channel_id: str, kind: str, fields: dict[str, str], *, user_id: str | None
+        self,
+        channel_id: str,
+        kind: str,
+        fields: dict[str, str],
+        *,
+        origin: str,
+        user_id: str | None,
     ) -> dict[str, Any]:
         """Attach a tool by the values its setup asks for. It answers nobody
         until somebody pairs."""
@@ -301,6 +307,7 @@ class ChannelManager:
             label=identity.label,
             config={**kept, **identity.config},
             pairing_link=identity.pairing_link,
+            origin=origin,
             secret_encrypted=encrypt(json.dumps(private), await data_key_for(user_id))
             if private
             else None,
@@ -312,14 +319,15 @@ class ChannelManager:
         return row
 
     async def signed_in(
-        self, channel_id: str, kind: str, *, app: str, client_id: str, user_id: str
+        self, channel_id: str, kind: str, *, app: str, client_id: str, origin: str, user_id: str
     ) -> dict[str, Any]:
         """The connection of an app whose person has just allowed it on this
         Channel: the one it had, if it signs in again."""
         await self._channel(channel_id, user_id)
         for row in await self._db.list_channel_connections(user_id=user_id, channel_id=channel_id):
             if row["kind"] == kind and row["config"].get("client_id") == client_id:
-                return row
+                await self._db.set_channel_connection_origin(row["id"], origin)
+                return {**row, "origin": origin}
         connection_id = uuid.uuid4().hex[:12]
         await self._db.create_channel_connection(
             connection_id=connection_id,
@@ -329,6 +337,7 @@ class ChannelManager:
             label=app,
             config={"client_id": client_id},
             pairing_link=None,
+            origin=origin,
             secret_encrypted=None,
             now=now(),
         )
@@ -853,14 +862,22 @@ class ChannelManager:
         *,
         question: Question | None = None,
         files: tuple[str, ...] = (),
+        links_to: str | None = None,
     ) -> None:
-        """To every place that asked."""
+        """To every place that asked. `links_to` is a session to end with a link
+        to, from where each one's person reaches Octopus."""
         for address, exchange_id in list(exchange.asked_from.items()):
+            said = text
+            if links_to is not None:
+                row = await self._db.get_channel_connection(address.connection_id, user_id=UNSCOPED)  # unscoped: one of this exchange's own connections
+                if row is None:
+                    continue  # disconnected a moment ago
+                said += f"\n\n[Open it in Octopus]({session_link(row, links_to)})"
             await self._outbox.post(
                 address.connection_id,
                 address.thread_key,
                 kind,
-                text,
+                said,
                 exchange_id=exchange_id,
                 question=question,
                 files=files,
@@ -924,8 +941,8 @@ class ChannelManager:
             await self._say(
                 exchange,
                 "notice",
-                f"This needs your confirmation, which can only be given in Octopus:\n\n{what}\n\n"
-                f"[Open it in Octopus]({session_link(sid)})",
+                f"This needs your confirmation, which can only be given in Octopus:\n\n{what}",
+                links_to=sid,
             )
             return
         if not pending.questions:

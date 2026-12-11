@@ -30,6 +30,8 @@ from server.users import UserManager
 from tests.channel_bench import OWNER, Bench, FakeChat, FakeFetcher, until
 from tests.channel_mcp import McpBench
 
+HERE = "http://here.test"
+
 
 @pytest.fixture
 async def accounts(tmp_path, monkeypatch):
@@ -250,14 +252,16 @@ async def test_a_token_is_stored_encrypted_and_never_in_the_connection(chat):
 async def test_a_bad_token_makes_no_connection(chat):
     with pytest.raises(ChannelError, match="does not know this token"):
         await chat.channels.connect(
-            chat.channel["id"], "fakechat", {"name": "b", "token": "bad"}, user_id=chat.me
+            chat.channel["id"], "fakechat", {"name": "b", "token": "bad"},
+            origin=HERE, user_id=chat.me,
         )
     with pytest.raises(ChannelError, match="Bot token is required"):
         await chat.channels.connect(
-            chat.channel["id"], "fakechat", {"name": "b", "token": " "}, user_id=chat.me
+            chat.channel["id"], "fakechat", {"name": "b", "token": " "},
+            origin=HERE, user_id=chat.me,
         )
     with pytest.raises(ChannelError):
-        await chat.channels.connect(chat.channel["id"], "nothing", {}, user_id=chat.me)
+        await chat.channels.connect(chat.channel["id"], "nothing", {}, origin=HERE, user_id=chat.me)
     assert len(await chat.db.list_channel_connections(user_id=chat.me)) == 1
 
 
@@ -266,7 +270,7 @@ async def test_another_accounts_channel_is_not_found(chat):
     for attempt in (
         chat.channels.update_channel(chat.channel["id"], name="x", agents=[], user_id=chat.other),
         chat.channels.delete_channel(chat.channel["id"], user_id=chat.other),
-        chat.channels.connect(chat.channel["id"], "fakechat", {}, user_id=chat.other),
+        chat.channels.connect(chat.channel["id"], "fakechat", {}, origin=HERE, user_id=chat.other),
         chat.channels.disconnect(cid, user_id=chat.other),
         chat.channels.pairing_code(cid, user_id=chat.other),
         chat.channels.create_channel(name="x", agents=[chat.agents["Vera"]], user_id=chat.other),
@@ -524,7 +528,7 @@ async def test_a_token_rotation_rekeys_a_connections_secret(tmp_path, monkeypatc
     await db.create_channel(channel_id="c", user_id=None, name="c", agents=[], now=now())
     await db.create_channel_connection(
         connection_id="k", channel_id="c", user_id=None, kind="x", label="x", config={},
-        pairing_link=None, secret_encrypted=encrypt('{"token": "t"}', "old-token-0123456789"),
+        pairing_link=None, origin=HERE, secret_encrypted=encrypt('{"token": "t"}', "old-token-0123456789"),
         now=now(),
     )
     for tables in (token_rotation._SECRET_COLUMNS, bootstrap._SECRET_COLUMNS):

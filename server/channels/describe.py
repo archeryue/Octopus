@@ -14,7 +14,6 @@ from ..models import (
     ChannelKindInfo,
 )
 from . import registry
-from .links import public
 from .outbox import now
 
 if TYPE_CHECKING:
@@ -62,8 +61,8 @@ async def channels_of(db: Database, user_id: str | None) -> list[ChannelInfo]:
     ]
 
 
-def kinds() -> list[ChannelKindInfo]:
-    """What can be connected. The page is drawn from this, so it names no tool."""
+def kinds(origin: str) -> list[ChannelKindInfo]:
+    """What can be connected, by somebody who reaches Octopus at `origin`. The page is drawn from this, so it names no tool."""
     return [
         ChannelKindInfo(
             kind=k.kind,
@@ -74,7 +73,7 @@ def kinds() -> list[ChannelKindInfo]:
                 for f in k.fields
             ],
             steps=list(k.steps),
-            address=public(f"/channels/{k.kind}") if k.sign_in == "oauth" else None,
+            address=f"{origin}/channels/{k.kind}" if k.sign_in == "oauth" else None,
         )
         for k in (a.kind for a in registry.adapters())
     ]

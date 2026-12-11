@@ -11,7 +11,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from ..config import settings
 from ..crypto import master_key
@@ -22,16 +24,18 @@ DROP_PATH = "/channels/drop"
 FILE_PATH = "/channels/file"
 
 
-def public(path: str) -> str:
-    return f"{settings.resolved_public_base_url.rstrip('/')}{path}"
+def _public(connection: Mapping[str, Any], path: str) -> str:
+    """A link is often made with no request to read an address from, so it
+    starts where the connection was made (public_url.py)."""
+    return f"{(settings.public_base_url or connection['origin']).rstrip('/')}{path}"
 
 
-def session_link(session_id: str) -> str:
-    return public(f"/?session={session_id}")
+def session_link(connection: Mapping[str, Any], session_id: str) -> str:
+    return _public(connection, f"/?session={session_id}")
 
 
-def drop_link(token: str) -> str:
-    return public(f"{DROP_PATH}?token={token}")
+def drop_link(connection: Mapping[str, Any], token: str) -> str:
+    return _public(connection, f"{DROP_PATH}?token={token}")
 
 
 @dataclass(frozen=True)
@@ -45,9 +49,9 @@ def _sign(payload: str) -> str:
     return hmac.new(key, f"channel-file:{payload}".encode(), hashlib.sha256).hexdigest()
 
 
-def file_link(artifact_id: str, connection_id: str) -> str:
-    payload = f"{artifact_id}.{connection_id}.{int(time.time()) + FILE_SECONDS}"
-    return public(f"{FILE_PATH}?token={payload}.{_sign(payload)}")
+def file_link(connection: Mapping[str, Any], artifact_id: str) -> str:
+    payload = f"{artifact_id}.{connection['id']}.{int(time.time()) + FILE_SECONDS}"
+    return _public(connection, f"{FILE_PATH}?token={payload}.{_sign(payload)}")
 
 
 def file_grant(token: str) -> FileGrant | None:

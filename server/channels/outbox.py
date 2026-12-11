@@ -174,7 +174,7 @@ class Outbox:
             out.append(
                 OutboundFile(
                     name=said["name"], mime_type=said["mime_type"], size=said["size"], read=read,
-                    id=artifact_id, link=file_link(artifact_id, connection["id"]),
+                    id=artifact_id, link=file_link(connection, artifact_id),
                 )
             )
         return tuple(out)

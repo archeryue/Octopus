@@ -292,6 +292,11 @@ ships:
   `auth_tokens`. Disconnect, a disabled account or a
   changed password ends them at once. The app signing in again finds the same
   connection.
+- Octopus's own address is `OCTOPUS_PUBLIC_BASE_URL` when that is set, and
+  otherwise the one the request came to (`server/public_url.py`, which the
+  connectors use too), so a tunnel needs no configuration. A link is often made
+  with no request at hand, so each connection remembers the address it was made
+  at.
 - It needs an account, so an install before `bootstrap` has no MCP channel.
 
 **`pairing` (Telegram, Slack).** Setup takes the bot's tokens, checks them

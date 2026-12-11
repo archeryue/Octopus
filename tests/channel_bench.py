@@ -297,13 +297,15 @@ class Bench:
         token = f"token-{len(self.connections)}"
         if self.kind.sign_in == "oauth":
             row = await self.channels.signed_in(
-                channel_id, self.kind.kind, app=self.kind.display, client_id=token, user_id=user_id
+                channel_id, self.kind.kind, app=self.kind.display, client_id=token,
+                origin="http://octopus.test", user_id=user_id,
             )
             await self.db.set_channel_owner(row["id"], OWNER, user_id=user_id, name=None)
             self.connections.append((row["id"], token))
         else:
             row = await self.channels.connect(
-                channel_id, self.kind.kind, {"name": "bot", "token": token}, user_id=user_id
+                channel_id, self.kind.kind, {"name": "bot", "token": token},
+                origin="http://octopus.test", user_id=user_id,
             )
             self.connections.append((row["id"], token))
             n = len(self.connections) - 1

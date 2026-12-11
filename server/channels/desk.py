@@ -154,7 +154,7 @@ class ConnectionDesk:
             message=await _as_json(message),
             expires_at=(datetime.now(UTC) + timedelta(minutes=DROP_MINUTES)).isoformat(),
         )
-        return drop_link(token)
+        return drop_link(row, token)
 
     # --------------------------------------------------------------- reading
 
