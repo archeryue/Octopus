@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -9,6 +10,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
+from .aio import drain_cancelled
 from .instance import instance
 from .models import SessionStatus
 from .schedule_ai import cron_trigger
@@ -27,11 +29,19 @@ logger = logging.getLogger(__name__)
 # this, so it never replaces the schedule's own job.
 _OWED_SUFFIX = ":owed"
 
+# How often the clock is looked at (`_keep_time`).
+LOOK_SECONDS = 20.0
 
 
 class ScheduleRunner:
     def __init__(self, session_mgr: SessionManager, db: Database) -> None:
-        self._scheduler = AsyncIOScheduler()
+        # A fire that comes late runs, once, however late. APScheduler's own
+        # default drops one that is more than a second late, and says so only in
+        # the log: a reminder lost that way is lost for good.
+        self._scheduler = AsyncIOScheduler(
+            job_defaults={"misfire_grace_time": None, "coalesce": True}
+        )
+        self._clock: asyncio.Task[None] | None = None
         self._session_mgr = session_mgr
         self._db = db
 
@@ -95,7 +105,19 @@ class ScheduleRunner:
             replace_existing=True,
         )
         self._scheduler.start()
+        self._clock = asyncio.create_task(self._keep_time(), name="schedule-clock")
         await self.fire_deferred()
+
+    async def _keep_time(self) -> None:
+        """Have the scheduler look at the clock again every little while.
+
+        It sleeps until the next fire on the timer the event loop has, which is
+        not the clock a schedule is written for. Where the two part — a WSL
+        machine after a reboot, whose clock ran 4% ahead of its timers on
+        2026-12-11, or one that slept — a sleep of hours ends minutes late."""
+        while True:
+            await asyncio.sleep(LOOK_SECONDS)
+            self._scheduler.wakeup()
 
     async def fire_deferred(self) -> int:
         """Run, once each, the fires a release's drain held back
@@ -110,9 +132,6 @@ class ScheduleRunner:
                 id=f"{schedule_id}{_OWED_SUFFIX}",
                 args=[schedule_id],
                 replace_existing=True,
-                # At startup the loop can be busy for longer than APScheduler's
-                # default 1 s grace, which would drop an owed fire as missed.
-                misfire_grace_time=None,
             )
         if ids:
             logger.info("Running %d schedule fire(s) deferred by a drain", len(ids))
@@ -433,4 +452,7 @@ class ScheduleRunner:
             self._add_job(row)
 
     async def shutdown(self) -> None:
+        if self._clock is not None:
+            self._clock.cancel()
+            await drain_cancelled(self._clock, "schedule clock")
         self._scheduler.shutdown(wait=False)

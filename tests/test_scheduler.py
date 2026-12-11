@@ -1,5 +1,8 @@
 """Tests for the agent-scoped ScheduleRunner (agent-refactor.md §5.3/§5.6)."""
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from server.database import Database
@@ -692,3 +695,73 @@ async def test_a_fire_does_not_pile_up_behind_another_fire_in_a_chat(
     origin._pending_queue.clear()
     await runner._fire("chat1", agent["id"], "summarize", origin.id)
     assert len(started) == 2
+
+
+async def _due(db, runner, monkeypatch, run_at: str) -> list[str]:
+    """One one-time schedule, and a list of the fires it comes to."""
+    agent = await db.get_system_agent(user_id=None)
+    fired: list[str] = []
+
+    async def fire(schedule_id, *_):
+        fired.append(schedule_id)
+
+    monkeypatch.setattr(runner, "_fire", fire)
+    await db.save_schedule(
+        schedule_id="once", agent_id=agent["id"], name="reminder", prompt="x",
+        interval_seconds=None, created_at="2026-12-01T00:00:00+00:00", run_at=run_at,
+    )
+    return fired
+
+
+@pytest.mark.asyncio
+async def test_a_fire_that_comes_late_still_runs_and_once(setup, monkeypatch):
+    """24 s late on 2026-12-11, and dropped: APScheduler's default grace is one
+    second, and all that was left of the night's run was a line in the log."""
+    _, db, runner = setup
+    soon = datetime.now(UTC) + timedelta(hours=1)
+    fired = await _due(db, runner, monkeypatch, soon.isoformat())
+    await runner.initialize()
+    try:
+        job = runner._scheduler.get_job("once")
+        job.modify(next_run_time=datetime.now(UTC) - timedelta(minutes=10))
+        for _ in range(100):
+            if fired:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+    finally:
+        await runner.shutdown()
+    assert fired == ["once"]
+
+
+@pytest.mark.asyncio
+async def test_a_clock_that_runs_ahead_of_the_timers_is_noticed(setup, monkeypatch):
+    """The scheduler's own sleep would end an hour from now; the clock says the
+    hour has passed."""
+    from apscheduler.schedulers import base
+
+    from server import scheduler as scheduler_mod
+
+    _, db, runner = setup
+    monkeypatch.setattr(scheduler_mod, "LOOK_SECONDS", 0.02)
+    soon = datetime.now(UTC) + timedelta(hours=1)
+    fired = await _due(db, runner, monkeypatch, soon.isoformat())
+    await runner.initialize()
+    try:
+        await asyncio.sleep(0.1)
+        assert fired == [], "not before its time"
+
+        class Ahead(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(hours=1, seconds=1)
+
+        monkeypatch.setattr(base, "datetime", Ahead)
+        for _ in range(100):
+            if fired:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await runner.shutdown()
+    assert fired == ["once"]
+    assert runner._clock is not None and runner._clock.done()

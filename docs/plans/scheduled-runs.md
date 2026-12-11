@@ -69,7 +69,16 @@ clarifying question has asked nobody, and blocks until the question times out.
 question. The row is now a link into that session — for throwaway fires, the
 auto-archived session the turn ran in.
 
-## 5. What this defers
+## 5. A fire that comes late still runs
+
+APScheduler drops a job that starts more than a second after its time, and
+leaves one line in the log. That lost a weight reminder on 2026-11-11 and the
+nightly check on 2026-12-11, each after a reboot: the machine's clock then ran
+ahead of its timers (4% the second time), and the scheduler's sleep of hours
+ended late. So a late fire runs, once, however late, and the scheduler looks at
+the clock every 20 seconds instead of trusting one long sleep.
+
+## 6. What this defers
 
 * **Per-fire history.** One pointer, to the latest run. A real run list means
   a `schedule_runs` table; the sessions themselves already hold the history,
