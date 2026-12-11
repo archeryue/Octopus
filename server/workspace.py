@@ -73,7 +73,11 @@ class UserPaths:
 
 
 def _expand(raw: str) -> Path:
-    return Path(raw).expanduser()
+    """A configured directory, absolute. One given relative, as the default
+    workspace is (`.`), means the server's own directory, and is said so once,
+    here: a runtime takes no relative path, since it would mean another place on
+    another machine."""
+    return Path(raw).expanduser().absolute()
 
 
 def user_root(user_id: str) -> Path:
@@ -211,7 +215,8 @@ def confine(
     if not requested:
         return str(paths.workspace.resolve())
 
-    expanded = _expand(requested)
+    # As typed: what a relative one is relative to is decided below.
+    expanded = Path(requested).expanduser()
     if user_id is None:
         # Pre-accounts: unchanged behaviour, because there is no owner to
         # confine to and the install's existing sessions point where they do.

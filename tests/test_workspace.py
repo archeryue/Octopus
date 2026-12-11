@@ -224,6 +224,23 @@ class TestRelativePathsResolveAgainstTheWorkspace:
         with pytest.raises(WorkspaceError):
             confine("/etc", user_id="u1")
 
+    def test_every_directory_of_an_install_is_absolute(self, tmp_path, monkeypatch):
+        """With nothing configured the workspace is `.`, and a one-shot — the
+        model reading "/schedule every morning" — starts there. The runtime
+        refuses a relative path, so on such an install each one failed."""
+        import dataclasses
+
+        from server.config import settings
+        from server.harness.profile import OneShotContext
+        from server.harness.run import oneshot_cwd
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(settings, "default_working_dir", ".")
+        paths = paths_for(None)
+        assert all(getattr(paths, f.name).is_absolute() for f in dataclasses.fields(paths))
+        assert paths.workspace == tmp_path
+        assert oneshot_cwd(OneShotContext(prompt="x")) == str(tmp_path)
+
     def test_before_accounts_a_relative_path_is_unchanged(self, tmp_path, monkeypatch):
         # Pre-accounts keeps resolving against the server cwd, as it always did.
         monkeypatch.chdir(tmp_path)
