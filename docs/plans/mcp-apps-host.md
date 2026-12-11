@@ -76,6 +76,13 @@ addresses are allowed is `plugins.md` §2; underneath:
 - **Agents** attach it like any connector, so it appears in an agent's form,
   and a turn assembles it through `assembly` like the others.
 
+**The icons change places with it** (Archer, 2026-12-10). A Connector is now
+something you plug in by its address, so it gets the plug that Channels has
+today (`IconPlugConnected`), and Channels gets the bolt (`IconBolt`). They
+change together, everywhere: the two rows in the sidebar's Manage group, each
+Connector's row on the Connectors page, the empty Channels page, and an
+Application's Connectors panel, whose plug is a slightly different one now.
+
 ## 4. The proxy
 
 A turn never connects to the remote server. Its MCP entry is
@@ -256,7 +263,8 @@ of `app-tools-and-cards.md` stays for what a card can say.
 
 1. Prove call ↔ tool-use linking through a proxy on every CLI (§4); write the
    result into this plan.
-2. Custom Connectors with discovery-based OAuth, in place of the old kind.
+2. Custom Connectors with discovery-based OAuth, in place of the old kind, and
+   the two icons exchanged (§3).
 3. The proxy.
 4. The sandbox origin and its outer frame.
 5. The host protocol, inline views, lazy mount and heights.

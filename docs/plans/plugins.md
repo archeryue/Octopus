@@ -220,7 +220,8 @@ There is no page for Plugins. Connectors, built in and custom, are listed on the
 one page they have today. A card says what its Connector brings, *tools* or
 *tools and pages*, which tools are switched off, and what its pages were allowed:
 to load without asking, to send a message, to use the camera. Each can be taken
-back there. An Application's page says the same about the Plugins it brings.
+back there. Connectors takes the plug icon and Channels the bolt
+(`mcp-apps-host.md` §3). An Application's page says the same about the Plugins it brings.
 
 ## 9. What this defers
 
