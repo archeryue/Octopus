@@ -9,8 +9,9 @@ the plan that holds its design; this page is the list, not the design.
    neither of the others.
 3. Channels next: what can connect to Octopus Agents. MCP (Claude, Gemini) is
    the first adapter.
-4. Plugins last: what enriches the session interface. MCP Apps, from third
+4. Plugins next: what enriches the session interface. MCP Apps, from third
    parties and from your own Applications.
+5. Skills: a person sees and manages the skills of their Agents.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -136,3 +137,42 @@ the frame, the actions and the side panel.
 4. The Plugin host, with MCP servers as the first provider.
 5. Applications as the second, with no change to the host.
 6. Every tier, with a real MCP App end to end.
+
+## 5. Skills — what an Agent knows how to do, in its person's hands
+
+Added by Archer on 2026-12-10. No plan yet; it is written when this item starts.
+
+Skills were treated as an implementation detail users would not care about. That
+is no longer so: most of them know the word now. So a person sees which skills
+each of their Agents has, and manages them explicitly.
+
+What the plan has to settle:
+
+- **What "manage" covers.** At least: see them, read one, add, edit, remove, and
+  turn one on or off for an Agent.
+- **Where they belong.** To one Agent, or to the account and shared by the Agents
+  that are given them.
+- **What is already there.** Each engine has skills of its own, and a working
+  directory can carry some too. The page should show where each comes from and
+  which can be changed.
+- **One skill on every engine.** How Claude Code, Codex and Antigravity each find
+  skills goes behind the harness contract, like memory does. An Agent that
+  changes engine keeps its skills.
+- **Trust.** A skill is instructions, and sometimes scripts, that run with the
+  Agent's access. One brought in from outside is shown before it is added.
+- **Who may write one.** Whether an Agent can add or change its own skills, and
+  how its person hears of it.
+
+**The way into an Agent's config changes with it** (Archer, 2026-12-10). Today
+it opens by double-clicking the Agent's row in the sidebar, which nothing on
+screen says, so skills there would go unseen. Instead each row gets one
+three-dots button at its right, opening a short menu:
+
+- **New chat**
+- **Unpin** (**Pin**, on a row that is there only because it needs you)
+- **Config**
+
+The menu takes the place of the pin and "+" icons that appear on hover and of
+the double-click. It stays while the Agent is running, when the "+" is gone
+today. On a touch screen the button always shows, as nothing hovers there. The
+system Agent cannot be unpinned, so its menu leaves that out.
