@@ -24,7 +24,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from mcp.server.fastmcp import FastMCP  # noqa: E402
+from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 from server.mcp_servers.connectors._shared import (  # noqa: E402
     ConnectorContext,
@@ -41,7 +41,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("octopus-github")
+mcp = MCPServer("octopus-github", subscriptions=False)
 ctx = ConnectorContext()
 
 _API = "https://api.github.com"

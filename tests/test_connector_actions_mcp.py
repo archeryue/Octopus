@@ -68,7 +68,7 @@ async def test_list_tools_comes_from_the_installation(host):
     assert names == ["list_apps", "versions", "logs", "deploy", "switch", "rollback"]
     switch = next(t for t in tools if t.name == "switch")
     assert "confirm" in switch.description
-    assert switch.inputSchema["required"] == ["app"]
+    assert switch.input_schema["required"] == ["app"]
 
 
 async def test_an_unconfirmed_action_runs_straight_away(host):

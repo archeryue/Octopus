@@ -14,7 +14,7 @@ mode `test_delegations_real` was already written to avoid for the REST half.
 One helper, so the next transport change has one place to follow rather than a
 copy per test file.
 
-Mounting is not enough on its own: each `FastMCP` owns a session manager that
+Mounting is not enough on its own: each `MCPServer` owns a session manager that
 must be running before it will serve, and a mounted sub-app's lifespan is not
 run by its parent (see `server/mcp_http.lifespan`). And a host that stops has to
 leave the process able to serve the next one, which takes more than closing a
@@ -143,7 +143,7 @@ async def start_callback_api(
         app.include_router(router)
     app.dependency_overrides.update(overrides or {})
     # Fresh namespace instances, mounted and started as one set: each test gets
-    # its own event loop and its own server, and a FastMCP session manager runs
+    # its own event loop and its own server, and a MCPServer session manager runs
     # exactly once per instance (see mcp_http.build_servers).
     servers = build_servers(fresh=True) if mcp else {}
     if mcp:

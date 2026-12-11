@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
@@ -87,7 +87,7 @@ async def _image(f: OutboundFile) -> list[Block]:
     if f.mime_type not in IMAGE_TYPES or f.size > IMAGE_BYTES:
         return []
     data = base64.b64encode(await f.read()).decode()
-    return [ImageContent(type="image", data=data, mimeType=f.mime_type)]
+    return [ImageContent(type="image", data=data, mime_type=f.mime_type)]
 
 
 def _listed(files: tuple[OutboundFile, ...]) -> str:
@@ -156,17 +156,17 @@ def _answers(tool: Callable[..., Awaitable[CallToolResult]]) -> Callable[..., An
         try:
             return await tool(*args, **kwargs)
         except (NotThere, TryAgain) as e:
-            return CallToolResult(content=[_text(str(e))], isError=True)
+            return CallToolResult(content=[_text(str(e))], is_error=True)
 
     return run
 
 
-READS = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+READS = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 # An Agent can do whatever its person lets it, so asking one is not harmless.
-ASKS = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
-STOPS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+ASKS = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True)
+STOPS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
-Ctx = Context[Any, Any, Any]
+Ctx = Context[Any, Any]
 Conversation = Annotated[str, Field(description="The id `ask_agent` or `list_conversations` gave")]
 
 
@@ -441,16 +441,14 @@ class McpAdapter:
         # Every request stands alone: it is signed in by its own token, and a
         # release in the middle of a chat must not end the chat. Whoever calls
         # has passed the bearer check, so the Host header proves nothing more.
-        server = FastMCP(
-            "Octopus",
-            instructions=INSTRUCTIONS,
+        server = MCPServer("Octopus", instructions=INSTRUCTIONS, subscriptions=False)
+        for title, tool, hints in TOOLS:
+            hints = hints.model_copy(update={"title": title})
+            server.tool(title=title, annotations=hints, structured_output=False)(_answers(tool))
+        server.streamable_http_app(
             stateless_http=True,
             json_response=True,
             transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
         )
-        for title, tool, hints in TOOLS:
-            hints = hints.model_copy(update={"title": title})
-            server.tool(title=title, annotations=hints, structured_output=False)(_answers(tool))
-        server.streamable_http_app()
         async with server.session_manager.run():
             yield server.session_manager.handle_request

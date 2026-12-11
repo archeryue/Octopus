@@ -180,7 +180,7 @@ class TestServedToolCalls:
     Nothing else in the suite drives a mounted namespace end to end: the tool
     bodies are unit-tested by calling them directly, and the argv tests stop at
     the config. Both pass while every actual call fails, which is exactly what
-    happened — FastMCP runs a `def` tool on the event loop, and every body here
+    happened — the SDK ran a `def` tool on the event loop, and every body here
     makes a blocking HTTP call back into this same process, so each call
     deadlocked for its own 15-second timeout and answered "failed to reach
     Octopus". These tests are the missing middle.
@@ -188,7 +188,7 @@ class TestServedToolCalls:
 
     @pytest.mark.asyncio
     async def test_a_sync_tool_answers_over_http(self):
-        import httpx
+        import httpx2
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
 
@@ -210,17 +210,13 @@ class TestServedToolCalls:
             # (mcp_identity); the timeout is what makes a regression fail here
             # rather than hang the suite — a tool that deadlocks the loop cannot
             # finish inside it.
-            client = httpx.AsyncClient(
+            client = httpx2.AsyncClient(
                 headers={
                     "Authorization": f"Bearer {mint('no-such-session', 'no-such-inst')}"
                 },
                 timeout=15,
             )
-            async with streamable_http_client(url, http_client=client) as (
-                read,
-                write,
-                _,
-            ):
+            async with streamable_http_client(url, http_client=client) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     listed = await session.list_tools()
@@ -240,11 +236,23 @@ class TestServedToolCalls:
 
     @pytest.mark.asyncio
     async def test_every_namespace_serves_its_tools_off_the_loop(self):
-        """No `def` body is left dispatching on the event loop.
+        """No `def` body is dispatched on the event loop, and each still finds
+        whose call it is.
 
-        Checked per namespace rather than for one, because a new tool module
-        would otherwise reintroduce the deadlock for its own namespace only.
+        The SDK does this since 2.0 and Octopus no longer does it itself, so
+        what is pinned is the SDK's behaviour, on every tool each namespace
+        registers — asked through the tool's own dispatch, with a body that
+        says where it ran.
         """
+        import threading
+
+        from server.mcp_identity import (
+            current_scope,
+            reset_current_scope,
+            set_current_scope,
+        )
+
+        loop_thread = threading.get_ident()
         for name, server in mcp_http.build_servers(fresh=True).items():
             tools = server._tool_manager._tools
             if name == "actions":
@@ -256,7 +264,16 @@ class TestServedToolCalls:
                 continue
             assert tools, f"{name} registered no tools"
             for tool_name, tool in tools.items():
-                assert tool.is_async, f"mcp__{name}__{tool_name} runs on the loop"
+                assert not tool.is_async, f"mcp__{name}__{tool_name}: its body blocks"
+                token = set_current_scope(verify(mint("s-7")))
+                try:
+                    ran_on, scope = await tool.fn_metadata.call_fn(
+                        lambda **_: (threading.get_ident(), current_scope()), tool.is_async, {}
+                    )
+                finally:
+                    reset_current_scope(token)
+                assert ran_on != loop_thread, f"mcp__{name}__{tool_name} runs on the loop"
+                assert scope is not None and scope.session_id == "s-7"
 
     @pytest.mark.asyncio
     async def test_a_second_host_in_the_process_still_serves(self):
@@ -315,88 +332,86 @@ class TestServedToolCalls:
             assert AppStatus.should_exit is False
 
     @pytest.mark.asyncio
-    async def test_agys_opening_discover_is_refused_and_initialize_follows(self):
-        """agy's MCP client opens with `server/discover` (protocol 2026-07-28)
-        and falls back to `initialize` when that is refused
-        (antigravity-backend.md §1). The namespace must refuse it as a
-        JSON-RPC error — `-32601`, not the SDK's 400 "Missing session ID" —
-        so the fallback happens at once; and the `initialize` after it, whose
-        body was read to look at it, must still reach the SDK whole."""
+    async def test_both_openings_reach_the_tools(self):
+        """Claude Code and agy open with `server/discover` (revision
+        2026-07-28) and go on without `initialize` when it is answered; Codex
+        opens with `initialize`. Neither is asked to keep a session: the next
+        request is served on its own, which is also what lets a turn go quiet
+        for longer than any session would be kept."""
         import httpx
 
         from tests.callback_api import start_callback_api
 
-        api = await start_callback_api()
-        headers = {
+        revision = "2026-07-28"
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": revision,
+            "io.modelcontextprotocol/clientInfo": {"name": "agy", "version": "1.5.27"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+        auth = {
             "Authorization": f"Bearer {mint('s-1')}",
             "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
         }
+        api = await start_callback_api()
         url = f"http://127.0.0.1:{api.port}/mcp/github/mcp"
+
+        async def rpc(client, method, params, headers):
+            return await client.post(
+                url,
+                json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                headers={**auth, **headers},
+            )
+
         try:
             async with httpx.AsyncClient(timeout=10) as client:
-                discover = await client.post(
-                    url,
-                    json={"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {}},
-                    headers=headers,
+                modern = {"mcp-protocol-version": revision}
+                found = await rpc(
+                    client, "server/discover", {"_meta": meta},
+                    {**modern, "mcp-method": "server/discover"},
                 )
-                init = await client.post(
-                    url,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "protocolVersion": "2025-11-25",
-                            "capabilities": {},
-                            "clientInfo": {"name": "antigravity", "version": "1.5.27"},
-                        },
-                    },
-                    headers=headers,
+                modern_list = await rpc(
+                    client, "tools/list", {"_meta": meta}, {**modern, "mcp-method": "tools/list"}
+                )
+                # A discover without the revision's own headers is not an error
+                # to stop at: it is refused as JSON-RPC, and the client initializes.
+                bare = await rpc(client, "server/discover", {}, {})
+                init = await rpc(
+                    client, "initialize",
+                    {"protocolVersion": "2025-06-18", "capabilities": {},
+                     "clientInfo": {"name": "codex", "version": "0.164.0"}},
+                    {},
+                )
+                legacy_list = await rpc(
+                    client, "tools/list", {}, {"mcp-protocol-version": "2025-06-18"}
                 )
         finally:
             await api.stop()
-        assert discover.status_code == 200, discover.text
-        assert discover.json() == {
-            "jsonrpc": "2.0",
-            "id": 0,
-            "error": {"code": -32601, "message": "Method not found: server/discover"},
-        }
-        assert init.status_code == 200, init.text
-        assert b"serverInfo" in init.content
+        assert found.status_code == 200 and found.json()["result"]["supportedVersions"] == [revision]
+        assert bare.status_code == 200 and "-32601" in bare.text
+        assert "serverInfo" in init.text and "mcp-session-id" not in init.headers
+        for listed in (modern_list, legacy_list):
+            assert listed.status_code == 200 and "list_repos" in listed.text
 
     @pytest.mark.asyncio
-    async def test_a_400_is_logged_with_the_sdks_reason(self, caplog):
-        """The Monitor only records the status; the reason is in the body.
-
-        Every CLI start draws one 400 per namespace, and without the SDK's
-        message and the headers its 400 branches check, the cause can't be
-        told apart from the next request, which succeeds.
-        """
-        import logging
-
+    async def test_no_stream_outlives_a_call(self):
+        """Nothing is pushed from a namespace, so none opens a stream to wait on
+        and none offers one: held open, it would keep a release waiting."""
         import httpx
+        from mcp import Client
 
         from tests.callback_api import start_callback_api
 
+        servers = mcp_http.build_servers(fresh=True)
+        for name, server in servers.items():
+            async with Client(server) as client:
+                tools = client.server_capabilities.tools
+                assert tools is not None and not tools.list_changed, name
         api = await start_callback_api()
         try:
-            with caplog.at_level(logging.INFO, logger="server.mcp_http"):
-                async with httpx.AsyncClient(timeout=10) as client:
-                    reply = await client.post(
-                        f"http://127.0.0.1:{api.port}/mcp/github/mcp",
-                        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                        headers={
-                            "Authorization": f"Bearer {mint('s-1')}",
-                            "Accept": "application/json, text/event-stream",
-                            "Content-Type": "application/json",
-                        },
-                    )
+            async with httpx.AsyncClient(timeout=10) as http:
+                for name in servers:
+                    for method in ("GET", "DELETE"):
+                        r = await http.request(method, f"http://127.0.0.1:{api.port}/mcp/{name}/mcp")
+                        assert r.status_code == 405, (name, method)
         finally:
             await api.stop()
-        assert reply.status_code == 400
-        logged = [r.getMessage() for r in caplog.records if "-> 400" in r.getMessage()]
-        assert len(logged) == 1
-        assert "mcp/github: POST -> 400" in logged[0]
-        assert "Missing session ID" in logged[0]
-        assert "mcp-session-id=absent" in logged[0]

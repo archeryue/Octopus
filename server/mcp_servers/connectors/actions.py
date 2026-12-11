@@ -28,8 +28,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 import httpx  # noqa: E402
-from mcp.server.fastmcp import FastMCP  # noqa: E402
-from mcp.types import TextContent  # noqa: E402
+from mcp.server.mcpserver import MCPServer  # noqa: E402
+from mcp.types import CallToolResult, TextContent  # noqa: E402
 from mcp.types import Tool as MCPTool  # noqa: E402
 
 from server.mcp_servers import _host  # noqa: E402
@@ -53,23 +53,26 @@ _MAX_WAIT_SECONDS = 35 * 60
 _BACKOFF_MAX = 30.0
 
 
-class _ActionsMCP(FastMCP):
+class _ActionsMCP(MCPServer):
     async def list_tools(self) -> list[MCPTool]:
         return [
             MCPTool(
                 name=a["name"],
                 description=a["description"]
                 + (" Asks the user to confirm before it runs." if a.get("confirm") else ""),
-                inputSchema=a["input_schema"],
+                input_schema=a["input_schema"],
             )
             for a in await _specs()
         ]
 
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        return [TextContent(type="text", text=await call_action(name, arguments or {}))]
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Any = None
+    ) -> CallToolResult:
+        text = await call_action(name, arguments or {})
+        return CallToolResult(content=[TextContent(type="text", text=text)])
 
 
-mcp = _ActionsMCP("octopus-connector-actions")
+mcp = _ActionsMCP("octopus-connector-actions", subscriptions=False)
 
 
 def _context() -> tuple[str, str, dict[str, str]] | None:

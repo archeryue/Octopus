@@ -25,7 +25,6 @@ from ..artifacts import file_name, locate
 from ..attachments import MAX_ATTACHMENTS_PER_MESSAGE, MAX_FILE_BYTES
 from ..deps import account_active
 from ..file_kinds import disposition_for, kind_of, mime_for
-from ..mcp_http import refuse_discover
 from ..oauth_server import oauth_server, protected_resource_url
 from ..public_url import public_origin
 from ..routers.responses import runtime_file_response
@@ -90,13 +89,10 @@ class ChannelEndpoints:
             # Nothing is pushed over this address, so there is no stream to open.
             await JSONResponse({"detail": "POST only"}, 405, {"Allow": "POST"})(scope, receive, send)
             return
-        replayed = await refuse_discover(receive, send)
-        if replayed is None:
-            return
         # A call that waits for an Agent is not a slow request (main.py).
         scope.setdefault("state", {})["long_poll"] = True
         scope["desk"] = channel_manager.desk(token["channel_id"], person=token["user_id"])
-        await app(scope, replayed, send)
+        await app(scope, receive, send)
 
 
 endpoints = ChannelEndpoints()

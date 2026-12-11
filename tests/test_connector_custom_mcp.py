@@ -1,6 +1,6 @@
 """Generic custom-connector MCP server (connectors.md custom-connectors): the
 authenticated `request` tool. HTTP mocked by monkeypatching the module httpx;
-the tool is a plain callable in this FastMCP version."""
+the tool is a plain callable in this MCPServer version."""
 
 from __future__ import annotations
 

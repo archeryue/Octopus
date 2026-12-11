@@ -1,6 +1,6 @@
 """GitHub connector MCP server + _shared helpers (connectors.md §5.3 / §6.
 HTTP mocked by monkeypatching the modules' httpx. Tools are plain callables in
-this FastMCP version, so we call them directly."""
+this MCPServer version, so we call them directly."""
 
 from __future__ import annotations
 

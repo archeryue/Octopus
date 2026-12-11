@@ -80,6 +80,10 @@ async def _release_turn(tmp_path, monkeypatch, answer: str, backend: str = "clau
             from tests.test_backend_antigravity_real import agy_agent
 
             agent = await agy_agent(db, monkeypatch)
+        elif backend == "codex":
+            from server.agent_manager import AgentManager
+
+            agent = await AgentManager(db).create_agent(name="Codexy", backend="codex", user_id=None)
         else:
             agent = await db.get_system_agent(user_id=None)
         await mgr.set_agent_connector(agent["id"], inst["id"], True, None)
@@ -137,12 +141,23 @@ async def test_real_claude_cancel_switches_nothing(tmp_path, monkeypatch):
     assert posts == ["/apps/octopus/deploy"]
 
 
+@pytest.mark.real_codex
+@pytest.mark.asyncio
+async def test_real_codex_switches_only_after_confirm(tmp_path, monkeypatch):
+    """The one CLI that still opens with `initialize`, over the same namespace."""
+    posts, asked, done, transcript = await _release_turn(
+        tmp_path, monkeypatch, CONFIRM, backend="codex"
+    )
+    assert done, transcript
+    assert "Switch octopus to its verified candidate" in asked[0]
+    assert posts == ["/apps/octopus/deploy", "/apps/octopus/switch"]
+
+
 @pytest.mark.real_agy
 @pytest.mark.asyncio
 async def test_real_agy_switches_only_after_confirm(tmp_path, monkeypatch):
     """The connector reached from agy's own MCP client, over the namespace
-    Octopus serves in-process — agy opens with `server/discover` before
-    `initialize` (antigravity-backend.md §1) — with the same Confirm."""
+    Octopus serves in-process, with the same Confirm."""
     posts, asked, done, transcript = await _release_turn(
         tmp_path, monkeypatch, CONFIRM, backend="antigravity"
     )

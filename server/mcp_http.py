@@ -21,15 +21,12 @@ its verified scope. Key and URL are independent, which is what makes that work.
 from __future__ import annotations
 
 import contextlib
-import contextvars
-import functools
-import json
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
-import anyio.to_thread
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from .mcp_identity import reset_current_scope, set_current_scope
@@ -56,7 +53,7 @@ def mount_path(name: str) -> str:
 
 
 def _load(module_path: str, *, fresh: bool = False) -> Any:
-    """The module's `FastMCP` instance. Importing is safe: every server module
+    """The module's `MCPServer` instance. Importing is safe: every server module
     guards its `mcp.run()` behind `__main__`."""
     import importlib
 
@@ -66,55 +63,8 @@ def _load(module_path: str, *, fresh: bool = False) -> Any:
     return module.mcp
 
 
-def _threaded(fn: Any) -> Any:
-    """An async wrapper that runs `fn` in a worker thread, in this context."""
-
-    @functools.wraps(fn)
-    async def run(**kwargs: Any) -> Any:
-        # The tool reads its session from a ContextVar the ASGI middleware set
-        # (mcp_identity), so the calling context has to come along explicitly —
-        # a thread does not inherit one.
-        ctx = contextvars.copy_context()
-        return await anyio.to_thread.run_sync(functools.partial(ctx.run, fn, **kwargs))
-
-    return run
-
-
-def _offload_sync_tools(server: Any) -> None:
-    """Run `def` tool bodies in a worker thread instead of on the event loop.
-
-    FastMCP calls a sync tool straight on the loop
-    (`func_metadata.call_fn_with_arg_validation`). Every tool body in
-    `mcp_servers/` is sync and makes a *blocking* HTTP call back into this same
-    process, so on the loop it deadlocks: the loop cannot serve the loopback
-    request until the tool returns, and the tool cannot return until the request
-    is served. The result is one dead 15-second timeout per tool call, plus any
-    MCP handshake that a second CLI happened to attempt in that window — which
-    is how it presented: "failed to reach Octopus", and `CONNECT_TIMEOUT` on
-    another session's namespace discovery.
-
-    As stdio subprocesses the bodies were correct: a blocking call from another
-    process cannot starve the server. Moving the transport in-process is what
-    made them wrong, so the fix belongs here rather than in each tool module —
-    and threading a sync handler is what FastAPI does for a `def` endpoint.
-
-    The bound is anyio's default thread limiter (40). A connector action
-    waiting on the person's Confirm can hold its thread for as long as they
-    take, so the real ceiling is concurrent *blocking* tool calls, not
-    sessions; far above anything one box runs.
-    """
-    tools = getattr(getattr(server, "_tool_manager", None), "_tools", None)
-    if not tools:  # pragma: no cover - a namespace with no tools
-        return
-    for tool in tools.values():
-        if tool.is_async:
-            continue
-        tool.fn = _threaded(tool.fn)
-        tool.is_async = True
-
-
 def build_servers(*, fresh: bool = False) -> dict[str, Any]:
-    """The `FastMCP` instance per namespace key.
+    """The `MCPServer` instance per namespace key.
 
     `fresh` reloads each module to get *new* instances, which only the tests
     need and which they genuinely cannot do without: a `StreamableHTTPSession-
@@ -124,75 +74,10 @@ def build_servers(*, fresh: bool = False) -> dict[str, Any]:
     next one's. Production calls this once, at import, and mounts the
     singletons.
     """
-    servers = {
+    return {
         name: _load(path, fresh=fresh)
         for name, path in _CONNECTOR_MODULES.items()
     }
-    for server in servers.values():
-        _offload_sync_tools(server)
-    return servers
-
-
-async def refuse_discover(receive: Receive, send: Send) -> Receive | None:
-    """Answer a sessionless `server/discover` as the method it is not.
-
-    A client of the 2026-07-28 MCP revision (agy's) opens with
-    `server/discover` and falls back to `initialize` when the server says
-    it has no such method. The SDK here predates it, and to the SDK any
-    request before `initialize` is a request without a session — a 400
-    "Missing session ID", which is not the answer that client falls back
-    on (antigravity-backend.md §1). So it is answered here, as JSON-RPC
-    says an unknown method is: `-32601`, status 200.
-
-    Returns the `receive` the SDK should read the request from — the body
-    is read here to look at it, so it is handed on replayed — or None
-    once the request has been answered.
-    """
-    chunks: list[bytes] = []
-    while True:
-        message = await receive()
-        if message["type"] != "http.request":
-            # A disconnect before the body ended: nothing to answer.
-            return None
-        chunks.append(message.get("body", b""))
-        if not message.get("more_body"):
-            break
-    body = b"".join(chunks)
-    try:
-        request = json.loads(body) if body.strip() else None
-    except ValueError:
-        request = None
-    if isinstance(request, dict) and request.get("method") == "server/discover":
-        reply = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": request.get("id"),
-                "error": {"code": -32601, "message": "Method not found: server/discover"},
-            }
-        ).encode()
-        await send(
-            {
-                "type": "http.response.start",
-                "status": 200,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(reply)).encode()),
-                ],
-            }
-        )
-        await send({"type": "http.response.body", "body": reply})
-        return None
-
-    replayed = False
-
-    async def replay() -> Any:
-        nonlocal replayed
-        if not replayed:
-            replayed = True
-            return {"type": "http.request", "body": body, "more_body": False}
-        return await receive()
-
-    return replay
 
 
 class _ScopeMiddleware:
@@ -213,6 +98,11 @@ class _ScopeMiddleware:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
+        if scope["method"] != "POST":
+            # Nothing is pushed from a namespace, so there is no stream to open:
+            # one held open would keep a release waiting for it.
+            await JSONResponse({"detail": "POST only"}, 405, {"Allow": "POST"})(scope, receive, send)
+            return
         bearer: str | None = None
         headers = dict(scope.get("headers") or [])
         raw = headers.get(b"authorization", b"").decode("latin-1")
@@ -223,46 +113,26 @@ class _ScopeMiddleware:
         # tool call rather than when it finishes (multi-tenancy-gaps.md H5).
         from .deps import verified_scope
 
-        if scope.get("method") == "POST" and b"mcp-session-id" not in headers:
-            replayed = await refuse_discover(receive, send)
-            if replayed is None:
-                return
-            receive = replayed
         resolved = await verified_scope(bearer)
         if resolved is None:
             logger.warning("mcp/%s: call carried no verifiable scope", self.name)
         token = set_current_scope(resolved)
         try:
-            await self.app(scope, receive, self._log_bad_request(scope, headers, send))
+            await self.app(scope, receive, send)
         finally:
             reset_current_scope(token)
 
-    def _log_bad_request(self, scope: Scope, headers: dict[bytes, bytes], send: Send) -> Send:
-        """Log why the SDK answered 400, then pass the response through.
 
-        Every CLI start draws one 400 per namespace immediately before a
-        request that succeeds, and the Monitor records only the status; the
-        SDK's reason lives in the body. Logging it with the two headers the
-        SDK's 400 branches check is what tells those branches apart.
-        """
-        status = 0
+def _served(server: Any) -> Any:
+    """The namespace's ASGI app. Stateless: every request carries the bearer
+    that says whose it is, so there is no session to keep — nor one for the SDK
+    to close after 30 idle minutes under a turn that may run for two hours.
 
-        async def wrapped(message: Any) -> None:
-            nonlocal status
-            if message["type"] == "http.response.start":
-                status = message["status"]
-            elif message["type"] == "http.response.body" and status == 400:
-                logger.info(
-                    "mcp/%s: %s -> 400 %s (mcp-session-id=%s, mcp-protocol-version=%s)",
-                    self.name,
-                    scope.get("method"),
-                    message.get("body", b"")[:300].decode("utf-8", "replace"),
-                    "present" if b"mcp-session-id" in headers else "absent",
-                    headers.get(b"mcp-protocol-version", b"-").decode("latin-1"),
-                )
-            await send(message)
-
-        return wrapped
+    The tool bodies are sync and call back into this same process, so they must
+    not run on the event loop (each call would then wait for a reply the loop
+    cannot serve). The SDK gives a sync tool a worker thread of its own accord
+    since 2.0, with the caller's context, which is where the scope is."""
+    return server.streamable_http_app(stateless_http=True)
 
 
 @contextlib.asynccontextmanager
@@ -271,7 +141,7 @@ async def lifespan(
 ) -> AsyncIterator[None]:
     """Run every mounted namespace's session manager.
 
-    Each `FastMCP` owns a session manager that must be running before it will
+    Each `MCPServer` owns a session manager that must be running before it will
     serve, and mounting alone does not start it — the sub-app's own lifespan is
     not run by the parent. An exit stack starts them together and unwinds them
     in reverse on shutdown.
@@ -291,6 +161,6 @@ def mount_all(app: FastAPI, servers: dict[str, Any] | None = None) -> list[str]:
     """Mount every namespace. Returns the paths, for logging and for tests."""
     mounted: list[str] = []
     for name, server in (servers or build_servers()).items():
-        app.mount(mount_path(name), _ScopeMiddleware(server.streamable_http_app(), name))
+        app.mount(mount_path(name), _ScopeMiddleware(_served(server), name))
         mounted.append(mount_path(name))
     return mounted

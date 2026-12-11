@@ -298,7 +298,7 @@ def _state_in(module) -> list[str]:
             continue
         if name == "annotations" and type(value).__name__ == "_Feature":
             continue
-        if name == "mcp" and any(c.__name__ == "FastMCP" for c in type(value).__mro__):
+        if name == "mcp" and any(c.__name__ == "MCPServer" for c in type(value).__mro__):
             # The server itself: registered tools, no per-call data. A
             # subclass counts (`apps` lists an app's tools per call, holding
             # nothing between calls).
