@@ -1,6 +1,6 @@
 # Channels: what can connect to Octopus Agents
 
-> **Status:** in-progress — People reach their Agents from Claude, Gemini, Telegram and Slack through one Channel layer: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
+> **Status:** in-progress — People reach their Agents from Claude, Gemini and Slack through one Channel layer: one contract, one outbox, one conformance suite, and an adapter per tool that does nothing but translate.
 
 **A Channel is what connects something outside to Octopus Agents. A Plugin is
 what enriches the Octopus session interface** ([`plugins.md`](plugins.md)).
@@ -10,16 +10,16 @@ Everything below is arranged around that.
 
 **The Channel is the thing; MCP is one way to connect to it.** To Claude or
 Gemini, Octopus looks like any MCP server. Behind that server is a Channel,
-and the same Channel can have a Telegram bot, a Slack app, or any other bot
+and the same Channel can have a Slack app or any other bot
 on it, whether or not there is a model at the other end. All of them send
 messages to the Agents, and all of them get the answers.
 
 ```
  Claude ──┐  MCP
  Gemini ──┤
- Telegram ┼──▶  CHANNEL  ◀──▶  Agents
- Slack ───┤     which Agents,
- any bot ─┘     the conversations
+ Slack ───┼──▶  CHANNEL  ◀──▶  Agents
+ any bot ─┘     which Agents,
+                the conversations
 ```
 
 ## 1. What exists, and what is wrong with it
@@ -38,8 +38,8 @@ asked an Agent which then delegated, or asked the person a question, got "I've
 asked Pete" as its answer, because `AppAgentManager._on_broadcast` ended at the
 first `result`. Delegation had the same bug twice and fixed it twice
 (`agent-collaboration.md` §5.5). Step 1 reproduced it and removed both
-listeners. A Telegram bot, a Slack app and an MCP server written
-the same way would be three more listeners, each with that bug to find.
+listeners. A Slack app and an MCP server written
+the same way would be two more listeners, each with that bug to find.
 
 The Telegram bridge removed in September was one such island: its own table,
 its own mapping, its own formatting.
@@ -62,7 +62,7 @@ an Agent's past work may be read is the Agent's own setting (§6). A connection 
 account starts with one Channel, and most people will never need a second;
 somebody who wants Slack to reach fewer Agents than Claude does makes one.
 Because conversations belong to the Channel, one begun in Claude can be
-continued from Gemini or Telegram. An answer goes to the connection that asked.
+continued from Gemini or Slack. An answer goes to the connection that asked.
 
 Three words, kept apart: the **Channel** is the object, a **connection** is one
 tool attached to it, an **adapter** is the code for one kind of tool and never
@@ -72,10 +72,10 @@ things, and one per tool is the design this replaces.
 
 **The outbox.** Whatever an Agent says back is a row in `channel_messages`
 first. Messages come *in* the same way from everyone: Claude's is a call to
-`ask_agent`, Telegram's is a chat message, and both are an `Inbound`. Only how
+`ask_agent`, Slack's is a chat message, and both are an `Inbound`. Only how
 an answer gets *back* differs, and that is a single trait:
 
-- `pushed` (Telegram, Slack): the core hands each undelivered row to the
+- `pushed` (Slack): the core hands each undelivered row to the
   adapter's `deliver`, and retries until it is accepted.
 - `fetched` (MCP): an MCP server cannot start a message to its client. The
   answer is what the call returns, or the next call if the Agent needs longer,
@@ -103,7 +103,7 @@ knows a tool.
 ```python
 @dataclass(frozen=True)
 class ChannelKind:                 # a value, like RuntimeProfile
-    kind: str                      # 'mcp' | 'telegram' | 'slack'
+    kind: str                      # 'mcp' | 'slack'
     display: str
     delivery: Literal["pushed", "fetched"]
     sign_in: Literal["oauth", "pairing"]      # §5
@@ -170,7 +170,7 @@ Four rules keep it one system. Each is a test, not a convention:
 3. **Every adapter passes one conformance suite** (§9), as every Runtime
    provider does. The suite is the contract; the type hints are not.
 4. **The UI draws every connection from its `ChannelKind`.** One page, one
-   setup form, one connection card. There is no Telegram component.
+   setup form, one connection card. There is no Slack component.
 
 ## 4. What the core does
 
@@ -236,7 +236,7 @@ Three consequences worth stating:
   Whether it was answered is asked of the outbox, not of the exchange's state:
   a process killed between the two writes must not deliver an answer and then
   say "please send it again".
-  A **passive** copy starts no adapter at all. Two pollers on one Telegram
+  A **passive** copy starts no adapter at all. Two copies on one bot's
   token would steal each other's messages.
 
 ### Questions
@@ -299,7 +299,7 @@ ships:
   at.
 - It needs an account, so an install before `bootstrap` has no MCP channel.
 
-**`pairing` (Telegram, Slack).** Setup takes the bot's tokens, checks them
+**`pairing` (Slack).** Setup takes the bot's tokens, checks them
 (`verify`), and shows a one-time link or code, good for ten minutes. Whoever
 opens it from inside the tool becomes the connection's person.
 
@@ -377,7 +377,7 @@ on only in some of Claude's chats, is not in the Python SDK, and Gemini stops
 at 2025-11-25. The outbox is already the store a task would poll (§11).
 
 **Files and images, in.** Every channel carries them: `Inbound.files` is part of
-the contract, and Telegram and Slack hand over what was attached. An MCP client
+the contract, and Slack hands over what was attached. An MCP client
 does not, and that is the client's rule, not ours (read 2026-12-10):
 
 - **Claude** has file transfers in beta, for connectors from Anthropic's
@@ -424,22 +424,14 @@ Both call from their own servers, so the address must be public and whatever
 stands in front of it must not challenge them as bots. Only a deploy can show
 that, so it is checked on staging with both apps, before production.
 
-## 8. Telegram and Slack
-
-**Telegram.** Long polling (`getUpdates`), so no public address is needed. A
-thread is a topic where the bot has topics in private chats on, and otherwise
-the chat, with `/new` starting another. Pairing is the bot's `?start=<code>`
-link, which carries up to 64 characters. One bot serves every allowed Agent,
-and its buttons choose one. A person who would rather have a bot per Agent
-makes a Channel with that one Agent; nothing is added for it.
-4,096 characters a message. Telegram keeps undelivered updates for 24 hours.
+## 8. Slack
 
 **Slack.** Socket Mode, again no public address: an app-level token opens the
 socket and a bot token speaks. A mention starts a thread and the Agent answers
 in it; a direct message works the same. An event is acknowledged after it is
 stored. Slack's event id is the `event_id`.
 
-Neither section names a core behaviour, which is the test of §3.
+Nothing here names a core behaviour, which is the test of §3.
 
 ## 9. Conformance
 
@@ -512,7 +504,7 @@ server/channels/desk.py         the Desk an adapter is handed (§3)
 server/channels/web.py          /channels/<kind>, the drop page, a file's link
 server/channels/links.py        the addresses that open one thing unsigned-in
 server/channels/describe.py     a Channel as the page and `octox` show it
-server/channels/adapters/       mcp.py, telegram.py, slack.py
+server/channels/adapters/       mcp.py, slack.py
 server/oauth_server.py          §5
 server/routers/channels.py      /api/channels, the person's only
 web/src/components/ChannelsPage.tsx, AllowPage.tsx
@@ -527,6 +519,13 @@ channel sit under their Agent like any others.
 
 ## 11. What this defers
 
+- **Telegram** (Archer, 2026-12-10: not for now). Nothing in the core waits for
+  it. The design, for when it is wanted: long polling (`getUpdates`), so no
+  public address is needed. A thread is a topic where the bot has topics in
+  private chats on, and otherwise the chat, with `/new` starting another.
+  Pairing is the bot's `?start=<code>` link, which carries up to 64 characters.
+  One bot serves every allowed Agent, and its buttons choose one. 4,096
+  characters a message. Telegram keeps undelivered updates for 24 hours.
 - **Teammates.** An Agent somebody else may ask needs a runtime without the
   owner's shell, files and accounts. That is its own plan; the role column is
   what this one leaves for it.
@@ -536,9 +535,9 @@ channel sit under their Agent like any others.
   tried. The link works everywhere, so it comes first.
 - **MCP Tasks**, until the Python SDK has them and a client we use offers them
   in ordinary chats.
-- **Notifiers as a channel.** "Tell me on Telegram when a session needs me" is
+- **Notifiers as a channel.** "Tell me on Slack when a session needs me" is
   a `notice` on a pushed connection. The webhook notifier would then be one
-  more `pushed` kind. It is worth doing once Telegram is in use.
+  more `pushed` kind. It is worth doing once Slack is in use.
 - **The A2A protocol.** No consumer app found speaks it. If an outside Agent
   that does turns up, it is a `fetched` adapter.
 - **A Router.** Not deferred: dropped (2026-12-07). The person names the Agent.
@@ -559,7 +558,6 @@ channel sit under their Agent like any others.
    *Done when* a task given to an Agent from the
    Claude app and from the Gemini app comes back there with its result, and a photo
    from a phone reaches the Agent from each.
-4. **Telegram.** *Done when* it passes the suite with no change to the core.
+4. **Slack.** *Done when* it passes the suite with no change to the core.
    If the core has to change, the contract was wrong and is fixed there.
-5. **Slack**, held to the same.
-6. Docs, the A2A announcement to every Agent, counts in `CLAUDE.md`.
+5. Docs, the A2A announcement to every Agent, counts in `CLAUDE.md`.

@@ -162,7 +162,7 @@ each.
 
 ## 6. Where there is no Octopus page
 
-A conversation that comes through a Channel may be read in Telegram. There, a
+A conversation that comes through a Channel may be read in Slack. There, a
 card is written out: title, status, rows, a link, and its `send` actions as
 buttons if the Channel has them. A Plugin becomes its card if the tool has
 one, else its tool's text, and the link.

@@ -107,9 +107,10 @@ in with an API key or ADC is deferred (plan §10).
 Plan: [`plans/channels.md`](plans/channels.md). Added by Archer on 2026-12-09.
 
 A Channel reaches some of your Agents and holds the conversations with them.
-Tools connect to it: Claude and Gemini over MCP first, then a Telegram bot, then
-Slack, then any other bot. The core is one, and an adapter only translates. The
-person names the Agent; there is no Router. Only the owner is answered.
+Tools connect to it: Claude and Gemini over MCP first, then Slack, then any
+other bot. Telegram is not supported for now (Archer, 2026-12-10). The core is
+one, and an adapter only translates. The person names the Agent; there is no
+Router. Only the owner is answered.
 
 1. `TurnWatch`: one answer to "is the reply final", shared with delegation and
    Applications.
@@ -117,8 +118,7 @@ person names the Agent; there is no Router. Only the owner is answered.
 3. The MCP adapter, OAuth sign-in and the Channels page.
    *Done when* a real task given to an Agent from the Claude app and from the
    Gemini app comes back there with its result.
-4. Telegram, with no change to the core.
-5. Slack, held to the same.
+4. Slack, with no change to the core.
 
 ## 4. Plugins — what enriches the Octopus session interface
 
