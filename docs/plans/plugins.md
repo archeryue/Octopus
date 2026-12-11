@@ -141,7 +141,7 @@ always), and your own Application's do not.
 ## 5. What Plugins and App Cards share
 
 Built once, used by both. Today most of it is inside `DataCard`, `AppLinkCard`,
-`ArtifactCard` and `AppPanel`; step 1 takes it out.
+`ArtifactCard` and `AppPanel`; step 4 takes it out.
 
 **The frame.** `SessionFrame` holds everything that appears in a session beside
 the words:
@@ -236,17 +236,20 @@ back there. Connectors takes the plug icon and Channels the bolt
 
 ## 10. Order of work
 
-1. **Take out what is shared**: `SessionFrame` and the action function, with
-   the cards and the panel moved onto them. Nothing looks different, which is
-   how it is judged.
+1. **The `mcp` SDK from 1.26 to 2.x.** Nothing looks different: the built-in
+   Connectors and the Channel's server answer every client as before. 1.x stops
+   at revision 2025-11-25, and 2.x brings client-id metadata and the MCP Apps
+   extension.
 2. **Custom Connectors** (§2; `mcp-apps-host.md` §3, §4), in place of the old
-   kind. Useful with no page at all. It wants the `mcp` SDK moved from 1.26 to
-   2.x, since 1.x stops at revision 2025-11-25.
+   kind, with the two icons exchanged. Useful with no page at all.
    *Done when* EspHub is added by its address alone, and an Agent on each of the
    three engines uses a tool of it.
 3. **The sandbox origin** (§4).
-4. **The Plugin host**, with Connectors as its first provider.
+4. **Take out what is shared**: `SessionFrame` and the action function, with
+   the cards and the panel moved onto them. Nothing looks different, which is
+   how it is judged.
+5. **The Plugin host**, with Connectors as its first provider.
    *Done when* a published MCP App works in a session after adding its address.
-5. **Applications as the second provider.** *Done when* it passes the suite with
+6. **Applications as the second provider.** *Done when* it passes the suite with
    no change to the host, and Sapphire has a Plugin that earns its place.
-6. Every tier; docs; the A2A announcement to every Agent.
+7. Every tier; docs; the A2A announcement to every Agent.

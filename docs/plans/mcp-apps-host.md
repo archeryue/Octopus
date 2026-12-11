@@ -65,14 +65,26 @@ addresses are allowed is `plugins.md` §2; underneath:
   Claude) and nothing else. The name comes from the server. Installed per account,
   like every connector.
 - **Auth** follows the MCP authorization spec: protected-resource metadata, then
-  the authorization server's metadata, then dynamic client registration, then
-  PKCE. A server without registration gets a client-id metadata document when
-  Octopus has a public address, and otherwise asks for a client id in the same
-  form. It is driven by the existing redirect
-  login manager (`connectors/oauth.py`), with a provider built from discovery
-  instead of a fixed table. Tokens are stored as every connector secret is,
-  encrypted under the account's key, and refreshed by the connector manager's
-  existing lifecycle. Servers that need no auth skip all of this.
+  the authorization server's metadata, then PKCE, with the `resource` named. How
+  Octopus introduces itself is whichever the server takes, in the spec's order:
+
+  1. A **client-id metadata document**: a public page at Octopus's own address
+     (`/oauth/client.json`) whose URL *is* the client id. It needs
+     `public_url` to be `https`, and it holds nothing about an account.
+  2. **Dynamic registration.** The registered client is kept with the
+     installation.
+  3. Otherwise the form asks for a **client id** (and secret) made by hand, and
+     shows the redirect address to register.
+
+  EspHub is the first case and only that one: its authorization server (Clerk)
+  has no registration endpoint (checked 2026-12-10). It also accepts an API key
+  as the bearer, and some servers accept nothing else, so the form has **Use a
+  key instead**. The redirect is driven by the existing login manager
+  (`connectors/oauth.py`), with a provider built from discovery instead of a
+  fixed table. Tokens are stored as every connector secret is, encrypted under
+  the account's key, and refreshed by the connector manager's existing lifecycle.
+  Whether a server has a sign-in is decided by its metadata, not by its first
+  answer: EspHub introduces itself and lists its tools to anyone.
 - **Agents** attach it like any connector, so it appears in an agent's form,
   and a turn assembles it through `assembly` like the others.
 
@@ -101,8 +113,7 @@ client to the remote server on the other.
   `resourceUri` for the tools that have a view.
 - **`tools/call`** is forwarded, and its whole `CallToolResult`
   (`content`, `structuredContent`, `_meta`) is recorded against the turn's
-  tool-use id. The CLI gets the result as it would have, so the model reads
-  `content` and nothing changes for it.
+  tool-use id.
 - **Tokens stay in Octopus.** The CLI holds the session bearer only, so no
   third-party credential is ever in a CLI's config, environment or process
   list. This is the same rule the runtime keeps for server variables
@@ -110,12 +121,27 @@ client to the remote server on the other.
 - **Harness-neutral.** Every CLI speaks streamable-HTTP MCP, so no
   profile learns anything new. The tool-use id the CLI reports is how the
   transcript row finds its recorded result.
-- **Linking a call to its view.** The proxy sees the request but not the CLI's
-  tool-use id. It records `(session, tool, arguments hash, sequence)`, and the
-  transcript matches the `tool_use` event to it in order. The plan's first
-  step proves this on every CLI before anything is built on it. If a CLI
-  passes its call id in `_meta` (Claude Code passes `progressToken`), that id
-  is used instead.
+- **Linking a call to its view.** The proxy stamps every result it returns
+  with a call id of its own, `_meta["octopus/call"]`, and the profile says how
+  that meets the CLI's tool-use id. Measured on all three on 2026-12-10, with
+  three identical calls asked for at once:
+
+  | CLI | What ties them | Exact? |
+  |---|---|---|
+  | Claude Code 2.1.332 | The request's `_meta["claudecode/toolUseId"]` *is* the tool-use id | Yes |
+  | Codex 0.164.0 | The result's `_meta` comes back whole on the `mcp_tool_call` item, stamp included. (The request's `callId` appears nowhere in its stream) | Yes |
+  | agy 1.5.27 | Nothing. It drops the result's `_meta` and sends no call id | By order: it starts one MCP call only when the last has ended |
+
+  So the rule lives on `RuntimeProfile`, and matching by order (same session,
+  same server, same tool, same arguments, oldest unmatched first) is the
+  fallback for a CLI that offers neither.
+- **What the model reads is settled here, not by the CLI.** Claude Code, given a
+  result with both, shows the model `structuredContent` and drops `content`;
+  Codex and agy show `content`. The extension says `structuredContent` is for the
+  view and is not added to the model's context. So for a tool that has a view the
+  proxy records the whole result, and passes the CLI `content` alone, with
+  `outputSchema` left out of that tool's listing so nothing waits for the rest.
+  Every other tool passes through untouched.
 
 ## 5. The sandbox origin
 
@@ -262,7 +288,7 @@ of `app-tools-and-cards.md` stays for what a card can say.
 ## 11. Order of work
 
 1. Prove call ↔ tool-use linking through a proxy on every CLI (§4); write the
-   result into this plan.
+   result into this plan. **Done** (2026-12-10).
 2. Custom Connectors with discovery-based OAuth, in place of the old kind, and
    the two icons exchanged (§3).
 3. The proxy.
