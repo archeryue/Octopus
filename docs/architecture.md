@@ -590,7 +590,7 @@ provisioned on agent create, kept on archive, removed on hard delete.
   [`plans/session-fork.md`](plans/session-fork.md).
 - **Per-turn safety net.** Every harness turn runs with a configurable idle
   timeout (`turn_idle_timeout_seconds`, default 300 s) and an overall cap
-  (`turn_max_seconds`, default 1800 s). The child subprocess is spawned in its
+  (`turn_max_seconds`, default 7200 s). The child subprocess is spawned in its
   own process group (`start_new_session=True`) so `stop()` kills the whole
   group, not just the direct child. A timed-out turn surfaces a `turn_timeout`
   error and never enters premature-exit recovery or transient retry. Design:

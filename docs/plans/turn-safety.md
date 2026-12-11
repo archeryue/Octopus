@@ -53,7 +53,8 @@ In `_run_backend`, around the `async for event in backend.stream()`:
 
 Config (settings, 0 = disabled): `turn_idle_timeout_seconds` (default 300 —
 generous: a single web sub-turn can legitimately take tens of seconds) and
-`turn_max_seconds` (default 1800). These bound *any* turn, not just research.
+`turn_max_seconds` (default 7200; it was 1800 until 2026-12-11, which stopped
+long turns that were still working). These bound *any* turn, not just research.
 
 ## 4. Interaction with existing paths
 

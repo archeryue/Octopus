@@ -193,7 +193,7 @@ class Settings(BaseSettings):
     # hanging forever (the deep-research wedge). Idle is generous — a single web
     # sub-turn can legitimately take tens of seconds. 0 disables that check.
     turn_idle_timeout_seconds: int = 300
-    turn_max_seconds: int = 1800
+    turn_max_seconds: int = 7200
 
     # How long an MCP scope bearer is good for (multi-tenancy-gaps.md §7.3).
     # It sits in a CLI's argv or environment for as long as the process lives,
