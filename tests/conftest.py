@@ -213,14 +213,38 @@ def _hermetic_tests_start_no_cli(request, monkeypatch):
     task, an Application script alike — so that is the one seam held: here it
     refuses a model CLI, and the test fails even if the code under test
     swallowed the refusal.
+
+    Reaching that seam takes a turn a moment, so a test that begins one and
+    ends first passes on a quick machine and fails on a loaded one (it stopped
+    a release build on 2026-12-10). So a turn with nothing stubbed on its way to
+    the CLI is refused where it begins, which does not depend on timing.
     """
     if request.node.get_closest_marker("real") is not None:
         yield
         return
     from server.runtime.local import LocalRuntime
+    from server.session_manager import SessionManager
 
     attempts: list[tuple[str, ...]] = []
     real_exec = LocalRuntime.exec
+    real_drive = SessionManager._drive_messages
+    on_the_way = {
+        name: getattr(SessionManager, name)
+        for name in ("_consume_message", "send_message", "_run_backend")
+    }
+
+    async def no_turn():
+        pass
+
+    # Not `async`: it answers when the turn is begun, not when its task first runs.
+    def drive(self, session_id, initial):
+        if all(
+            getattr(getattr(self, name), "__func__", None) is real
+            for name, real in on_the_way.items()
+        ):
+            attempts.append(("a turn", initial.prompt[:60]))
+            return no_turn()
+        return real_drive(self, session_id, initial)
 
     async def guarded(self, spec):
         # A model CLI by its executable's name. The engine's own tests start
@@ -232,9 +256,10 @@ def _hermetic_tests_start_no_cli(request, monkeypatch):
         return await real_exec(self, spec)
 
     monkeypatch.setattr(LocalRuntime, "exec", guarded)
+    monkeypatch.setattr(SessionManager, "_drive_messages", drive)
     yield
     assert attempts == [], (
-        f"a hermetic test started a model CLI {attempts} — stub the turn "
+        f"a hermetic test started a model {attempts} — stub the turn "
         "(start_message / _run_backend) or mark the test `real`"
     )
 

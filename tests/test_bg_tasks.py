@@ -417,9 +417,17 @@ def test_render_delivery_prompt_handles_truncation_and_stderr():
 
 
 @pytest.fixture
-async def api_client(tmp_path):
+async def api_client(tmp_path, monkeypatch):
     """In-memory DB + ASGI client + a manager wired in the same shape
-    as production's lifespan. Mirrors test_attachments.client."""
+    as production's lifespan. Mirrors test_attachments.client.
+
+    A task that ends hands its result to a turn, which has no model here."""
+
+    async def no_backend(session, prompt):
+        if False:
+            yield {}
+
+    monkeypatch.setattr(session_manager, "_run_backend", no_backend)
     db = Database(":memory:")
     await db.initialize()
     session_manager.sessions.clear()
@@ -566,21 +574,16 @@ async def test_rest_session_required(api_client):
 # ---------------------------------------------------------------------------
 
 
-async def test_deliver_bg_result_starts_a_new_session_turn(api_client, monkeypatch):
+async def test_deliver_bg_result_starts_a_new_session_turn(api_client):
     """End-to-end: a completed bg task's deliver_cb runs, calls
     session_manager.deliver_bg_result → start_message → broadcasts a
-    user_message with the [bg-task-result] marker. The backend is a stub:
-    this said "we don't run a real claude (no API key)", which stopped being
+    user_message with the [bg-task-result] marker. The backend is the
+    fixture's stub: this said "we don't run a real claude (no API key)", which stopped being
     true on any box where `claude` is installed and signed in — it made a
     real model call on every run. The user_message broadcast happens before
     the backend turn, which is what we're checking."""
     client, wd = api_client
 
-    async def no_backend(session, prompt):
-        if False:
-            yield {}
-
-    monkeypatch.setattr(session_manager, "_run_backend", no_backend)
     sess = await session_manager.create_session(
         (await session_manager.db.get_system_agent(user_id=None))["id"], name="delivery", working_dir=str(wd)
     )

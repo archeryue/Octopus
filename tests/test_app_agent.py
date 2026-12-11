@@ -257,7 +257,7 @@ async def test_agent_is_addressed_by_name_and_defaults_to_the_apps_own(
 
 
 @pytest.mark.asyncio
-async def test_listing_agents_says_who_can_be_addressed(aam, am, db):
+async def test_listing_agents_says_who_can_be_addressed(aam, am, db, turns):
     await _make_app(am, db)
     await AgentManager(db).create_agent(name="Vera", description="researcher", user_id=None)
     listed = await aam.list_agents(user_id=None)
@@ -466,16 +466,17 @@ async def _delegating_app(aam, am, db, mgr, monkeypatch):
     DelegationManager and a harness that only records the turns it is given."""
     from server.delegations import DelegationManager
 
-    row = await _make_app(am, db)
-    await AgentManager(db).create_agent(name="Pete", user_id=None)
-    dm = DelegationManager()
-    dm.bind(session_mgr=mgr, db=db)
     started: list[tuple[str, str]] = []
 
     async def start_message(sid, prompt, attachment_ids=None, **kw):
         started.append((sid, prompt))
 
     monkeypatch.setattr(mgr, "start_message", start_message)
+    row = await _make_app(am, db)
+    started.clear()  # the app's own build turn
+    await AgentManager(db).create_agent(name="Pete", user_id=None)
+    dm = DelegationManager()
+    dm.bind(session_mgr=mgr, db=db)
     return row, dm, started
 
 
