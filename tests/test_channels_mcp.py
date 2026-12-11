@@ -242,9 +242,43 @@ async def test_only_the_channels_agents_that_allow_it_are_read(bench, ledger):  
         assert await app.call("read_conversation", conversation=mine[hidden]) == missing
         assert (await app.call("read_artifact", artifact=artifacts[mine[hidden]]))["isError"]
 
-    assert re.search(r"Pete: .*private", await app.text("list_agents"))
+    assert re.search(r"Pete: .*\n  Past work: private", await app.text("list_agents"))
     await db.update_agent(bench.agents["Pete"], channels_may_read=1)
     assert mine["Pete"] in await app.text("find_work", query="migrate"), "the setting was not asked again"
+
+
+async def test_the_app_is_told_what_each_agent_is_for_and_can_reach(bench):  # noqa: F811
+    db, agents = bench.db, bench.agents
+    await db.update_agent(agents["Vera"], description="Reads mail\nand plans the week")
+    await db.update_agent(agents["Pete"], description="", channels_may_read=0)
+    at = datetime.now(UTC).isoformat()
+
+    async def connect(kind: str, account: str, **fields) -> str:
+        id = f"{kind}-{account}"
+        await db.save_connector_installation(
+            installation_id=id, kind=kind, label=account, external_account_id=account,
+            auth_type="oauth", secret_encrypted="x", created_at=at, user_id=bench.me,
+        )
+        if fields:
+            await db.update_connector_installation(id, **fields)
+        return id
+
+    both = [await connect("github", "a@secret.example"), await connect("github", "b@secret.example")]
+    lapsed = await connect("gmail", "c@secret.example", needs_reconnect=True)
+    for id in (*both, lapsed):
+        await db.set_agent_connector(agents["Vera"], id, True)
+
+    said = await bench.apps[0].text("list_agents")
+    vera, pete = re.split(r"\n(?=- )", said)
+    assert vera == (
+        "- Vera: Reads mail and plans the week\n  Connected to: GitHub\n  Past work: can be read"
+    )
+    assert "secret.example" not in said, "the account behind a connector was named"
+    assert "Ask the person" in pete and "find_work" not in pete and "Past work: private" in pete
+    assert "Connected to" not in pete
+
+    await db.update_agent(agents["Pete"], channels_may_read=1)
+    assert "`find_work` with agent Pete" in await bench.apps[0].text("list_agents")
 
 
 async def test_a_channel_reads_its_own_conversations_whatever_the_setting(bench, ledger):  # noqa: F811

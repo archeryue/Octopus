@@ -21,10 +21,12 @@ from pydantic import BaseModel, Field
 from starlette.types import ASGIApp
 
 from ..contract import (
+    AgentCard,
     ChannelKind,
     ChannelMessage,
     ConversationState,
     Desk,
+    Guide,
     Inbound,
     InboundFile,
     NotThere,
@@ -45,6 +47,7 @@ INSTRUCTIONS = """\
 Octopus runs the person's own AI Agents, on their own machine. Use these tools to give an Agent \
 a task, follow it, and look up what Agents have done.
 
+- `list_agents` says what each Agent is for. Choose by that, and say which one you asked.
 - `ask_agent` starts a conversation and gives its id. Pass the id back to say more in the same one.
 - An Agent can work for minutes or hours. When an answer says it is still working, call `check`, \
 or tell the person they can ask you later.
@@ -179,18 +182,29 @@ def _person(desk: Desk) -> str:
 
 
 async def list_agents(ctx: Ctx) -> CallToolResult:
-    """The person's Agents that can be reached from here: what each is for, and
-    whether its past work can be read."""
+    """The person's Agents that can be reached from here: what each is for, the
+    services it is connected to, and whether its past work can be read. Call it
+    before `ask_agent` unless the person named the Agent."""
     agents = await _desk(ctx).agents()
     if not agents:
         return _plain("No Agents yet. The person chooses them on this Channel's page in Octopus.")
-    return _plain(
-        "\n".join(
-            f"- {a.name}: {a.description or 'no description'}"
-            f" ({'past work can be read' if a.readable else 'past work is private'})"
-            for a in agents
-        )
-    )
+    return _plain("\n".join(_about(a) for a in agents))
+
+
+def _about(agent: AgentCard) -> str:
+    if agent.description:
+        lines = [f"- {agent.name}: {agent.description}"]
+    elif agent.readable:
+        lines = [
+            f"- {agent.name}: nobody has written what it is for. `find_work` with agent "
+            f"{agent.name} shows what it has been doing"
+        ]
+    else:
+        lines = [f"- {agent.name}: nobody has written what it is for. Ask the person"]
+    if agent.connectors:
+        lines.append(f"  Connected to: {', '.join(agent.connectors)}")
+    lines.append(f"  Past work: {'can be read' if agent.readable else 'private'}")
+    return "\n".join(lines)
 
 
 async def list_conversations(ctx: Ctx) -> CallToolResult:
@@ -400,11 +414,24 @@ class McpAdapter:
         display="Claude, Gemini or another AI app",
         delivery="fetched",
         sign_in="oauth",
+        guides=(
+            Guide("Claude", (
+                "Open Customize, then Connectors.",
+                "Add a custom connector and paste the address.",
+            )),
+            Guide("Gemini on the web", (
+                "Open Settings, then Connected Apps.",
+                "Add a custom app and paste the address.",
+            )),
+            Guide("Another AI app", (
+                "Find where it adds a remote MCP server.",
+                "Paste the address.",
+            )),
+        ),
         steps=(
-            "In Claude, open Customize, then Connectors, and add a custom connector. "
-            "In Gemini on the web, open Settings, then Connected Apps, and add a custom app.",
-            "Paste the address.",
-            "Sign in to Octopus when it asks, and choose a Channel.",
+            "Sign in to Octopus when the app sends you here.",
+            "Choose a Channel, or make one, and press Allow.",
+            "Back in the app, ask “Which Agents do I have in Octopus?”",
         ),
         relayed=True,
     )

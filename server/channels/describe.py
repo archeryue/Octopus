@@ -10,6 +10,7 @@ from ..models import (
     ChannelAgent,
     ChannelConnectionInfo,
     ChannelField,
+    ChannelGuide,
     ChannelInfo,
     ChannelKindInfo,
 )
@@ -49,7 +50,10 @@ async def channels_of(db: Database, user_id: str | None) -> list[ChannelInfo]:
             name=row["name"],
             agents=[
                 ChannelAgent(
-                    id=i, name=agents[i]["name"], may_read=bool(agents[i]["channels_may_read"])
+                    id=i,
+                    name=agents[i]["name"],
+                    description=agents[i]["description"] or "",
+                    may_read=bool(agents[i]["channels_may_read"]),
                 )
                 for i in row["agents"]
                 if i in agents
@@ -72,6 +76,7 @@ def kinds(origin: str) -> list[ChannelKindInfo]:
                 ChannelField(name=f.name, label=f.label, secret=f.secret, help=f.help)
                 for f in k.fields
             ],
+            guides=[ChannelGuide(app=g.app, steps=list(g.steps)) for g in k.guides],
             steps=list(k.steps),
             address=f"{origin}/channels/{k.kind}" if k.sign_in == "oauth" else None,
         )

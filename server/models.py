@@ -935,6 +935,13 @@ class ChannelField(BaseModel):
     help: str | None = None
 
 
+class ChannelGuide(BaseModel):
+    """Where to begin in one of the apps a kind of tool covers."""
+
+    app: str
+    steps: list[str]
+
+
 class ChannelKindInfo(BaseModel):
     """A kind of tool that can be connected, as the page draws it."""
 
@@ -944,6 +951,7 @@ class ChannelKindInfo(BaseModel):
     # pairing: setup takes `fields`, then the person sends a one-time code.
     sign_in: Literal["oauth", "pairing"]
     fields: list[ChannelField] = []
+    guides: list[ChannelGuide] = []
     steps: list[str] = []
     address: str | None = None
 
@@ -951,6 +959,8 @@ class ChannelKindInfo(BaseModel):
 class ChannelAgent(BaseModel):
     id: str
     name: str
+    # What a connected app is told it is for. Empty when nobody has written it.
+    description: str
     # Whether the Channel may read this agent's other work, which is set on the
     # agent's own page.
     may_read: bool

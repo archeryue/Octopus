@@ -30,6 +30,14 @@ class Field:
 
 
 @dataclass(frozen=True)
+class Guide:
+    """Where to begin in one app."""
+
+    app: str
+    steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ChannelKind:
     """One kind of tool, as a value. A difference between tools is a trait
     here, or it does not exist: nothing outside an adapter compares `kind`."""
@@ -41,7 +49,10 @@ class ChannelKind:
     # How a person proves whose connection this is (§5).
     sign_in: Literal["oauth", "pairing"]
     fields: tuple[Field, ...] = ()
-    # What the person does in the tool itself, in order.
+    # What the person does in the tool itself, in order. When one kind is
+    # several apps, `guides` says where each begins and `steps` is the rest,
+    # the same in all of them.
+    guides: tuple[Guide, ...] = ()
     steps: tuple[str, ...] = ()
     # Characters in one message; None is no limit.
     text_limit: int | None = None
@@ -165,6 +176,8 @@ class NotThere(Exception):
 class AgentCard:
     name: str
     description: str
+    # The services it is connected to, by name: "GitHub", "Gmail".
+    connectors: tuple[str, ...]
     # Whether its other work may be read from here.
     readable: bool
 

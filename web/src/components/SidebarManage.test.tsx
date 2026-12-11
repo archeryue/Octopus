@@ -5,9 +5,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { SidebarManage } from "./SidebarManage";
+import { refreshChannels } from "../lib/refreshChannels";
 import {
   useSessionStore,
   type ConnectorInstallationInfo,
@@ -91,7 +92,7 @@ describe("SidebarManage", () => {
     expect(useSessionStore.getState().mainView).toBe("harness");
   });
 
-  it("says from anywhere that a Channel's connection stopped working", async () => {
+  it("says from anywhere whether a Channel's connections work", async () => {
     const of = (state: string) => ({
       channels: [
         { id: "c1", name: "Personal", agents: [], created_at: "", connections: [{ id: "x", state }] },
@@ -105,17 +106,21 @@ describe("SidebarManage", () => {
         new Response(JSON.stringify(String(url).endsWith("/api/channels") ? now : []))
       )
     );
-    const { container, unmount } = render(<SidebarManage />);
+    const { container } = render(<SidebarManage />);
     const summary = () => container.querySelector(".btn-manage-channels .manage-summary");
     await waitFor(() => expect(summary()?.textContent).toBe("1"));
-    unmount();
+    expect(summary()?.querySelector(".bg-success")).not.toBeNull();
+
+    now = of("signed_out");
+    await act(refreshChannels);
+    expect(summary()?.textContent).toBe("1");
+    expect(summary()?.querySelector(".rounded-full"), "a dot with nothing connected").toBeNull();
+
     now = of("error");
-    const again = render(<SidebarManage />);
-    await waitFor(() =>
-      expect(
-        again.container.querySelector(".btn-manage-channels .manage-summary")?.textContent
-      ).toBe("not working")
-    );
+    await act(refreshChannels);
+    expect(summary()?.textContent).toBe("not working");
+    expect(summary()?.querySelector(".bg-warn")).not.toBeNull();
+    expect(summary()?.querySelector(".bg-success")).toBeNull();
   });
 
   it("shows the next fire time next to the schedule count", () => {

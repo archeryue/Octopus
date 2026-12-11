@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ChannelsPage } from "./ChannelsPage";
+import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore, type Agent } from "../stores/sessionStore";
 import type { ChannelConnectionInfo, ChannelInfo, ChannelKindInfo } from "../api";
 
@@ -16,7 +17,11 @@ const signsIn: ChannelKindInfo = {
   display: "Farspeaker",
   sign_in: "oauth",
   fields: [],
-  steps: ["Open Farspeaker.", "Paste the address."],
+  guides: [
+    { app: "Farspeaker", steps: ["Open Friends.", "Paste the address."] },
+    { app: "Nearspeaker", steps: ["Open Neighbours."] },
+  ],
+  steps: ["Sign in here."],
   address: "https://octo.example/channels/far",
 };
 const pairs: ChannelKindInfo = {
@@ -24,6 +29,7 @@ const pairs: ChannelKindInfo = {
   display: "Pigeon",
   sign_in: "pairing",
   fields: [{ name: "token", label: "Loft token", secret: true, help: "From the loft." }],
+  guides: [],
   steps: ["Make a loft."],
   address: null,
 };
@@ -43,7 +49,7 @@ const connection = (o: Partial<ChannelConnectionInfo> = {}): ChannelConnectionIn
 const channel = (o: Partial<ChannelInfo> = {}): ChannelInfo => ({
   id: "c1",
   name: "Personal",
-  agents: [{ id: "a1", name: "Octo", may_read: true }],
+  agents: [{ id: "a1", name: "Octo", description: "Runs Octopus", may_read: true }],
   connections: [],
   created_at: "2026-12-01T00:00:00Z",
   ...o,
@@ -79,6 +85,14 @@ beforeEach(() => {
           link: "https://pigeon.example/?start=coo-coo",
           expires_at: "2026-12-10T10:00:00Z",
         });
+      if (method === "PATCH") {
+        const { description } = JSON.parse(String(init?.body));
+        channels = channels.map((c) => ({
+          ...c,
+          agents: c.agents.map((a) => ({ ...a, description })),
+        }));
+        return respond({ ...agent("a1", "Octo", true), description });
+      }
       return respond(channel());
     })
   );
@@ -135,6 +149,30 @@ describe("ChannelsPage", () => {
     );
   });
 
+  it("says when an app cannot tell what an Agent is for, and takes the words there", async () => {
+    channels = [channel({ agents: [{ id: "a1", name: "Octo", description: "", may_read: true }] })];
+    show();
+    expect(await screen.findByText(/No description, so a connected app cannot tell/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Describe Octo" }));
+    fireEvent.change(screen.getByLabelText("What Octo is for"), {
+      target: { value: "  Builds and runs Octopus " },
+    });
+    refuse = "Octopus is being updated.";
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(refuse);
+
+    refuse = null;
+    calls = [];
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Builds and runs Octopus")).toBeTruthy();
+    expect(calls).toEqual([
+      { path: "/api/agents/a1", method: "PATCH", body: { description: "Builds and runs Octopus" } },
+    ]);
+    expect(screen.queryByText(/No description/)).toBeNull();
+    expect(useSessionStore.getState().agents[0].description).toBe("Builds and runs Octopus");
+    expect(screen.getByRole("button", { name: "Change what Octo is for" })).toBeTruthy();
+  });
+
   it("keeps the form and says why when the server refuses", async () => {
     channels = [channel()];
     refuse = "There is already a Channel called Personal.";
@@ -145,14 +183,34 @@ describe("ChannelsPage", () => {
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("gives the address and the steps of a tool that signs in from its own side", async () => {
-    channels = [channel()];
+  it("says in the open how a tool that signs in from its own side is connected", async () => {
+    // Before there is any Channel: one can be made at sign-in.
     show();
-    fireEvent.click(await screen.findByRole("button", { name: "Farspeaker" }));
-    const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByLabelText("Address").textContent).toBe("https://octo.example/channels/far");
-    expect(dialog.getAllByRole("listitem").map((li) => li.textContent)).toEqual(signsIn.steps);
-    expect(dialog.queryByRole("button", { name: "Connect" })).toBeNull();
+    const how = within(await screen.findByRole("region", { name: "Connect Farspeaker" }));
+    expect(how.getByLabelText("Address").textContent).toBe("https://octo.example/channels/far");
+    expect(how.getByRole("heading", { name: "Nearspeaker" })).toBeTruthy();
+    expect(how.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Open Friends.",
+      "Paste the address.",
+      "Open Neighbours.",
+      "Sign in here.",
+    ]);
+    expect(screen.queryByRole("region", { name: "Connect Pigeon" })).toBeNull();
+
+    // Once, not on every Channel; a tool that is paired is connected from its card.
+    channels = [channel(), channel({ id: "c2", name: "Work" })];
+    await act(refreshChannels);
+    expect(screen.getAllByLabelText("Address")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Farspeaker" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Pigeon" })).toHaveLength(2);
+
+    // Connected: the steps fold away, the address stays.
+    channels = [channel({ connections: [connection({ kind: "far", label: "Far" })] })];
+    await act(refreshChannels);
+    expect(how.queryByRole("listitem")).toBeNull();
+    expect(how.getByLabelText("Address")).toBeTruthy();
+    fireEvent.click(how.getByRole("button", { name: "How to connect" }));
+    expect(how.getAllByRole("listitem")).toHaveLength(4);
   });
 
   it("asks for a tool's fields, then pairs, and says when the code has been used", async () => {

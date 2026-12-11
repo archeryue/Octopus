@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { AccountPage } from "./components/AccountPage";
 import { AllowPage } from "./components/AllowPage";
+import { StandaloneFrame } from "./components/StandalonePage";
 import { AgentFormPage } from "./components/AgentFormPage";
 import { ApplicationFormPage } from "./components/ApplicationFormPage";
 import { ApplicationView } from "./components/ApplicationView";
@@ -38,16 +39,20 @@ function App() {
 
   if (!token)
     return (
-      <>
-        <ServerBanner />
+      <StandaloneFrame>
         <SignIn onSignedIn={setToken} />
-      </>
+      </StandaloneFrame>
     );
 
   // An outside app asking to be let in is a page of its own, behind the same
   // sign-in (channels.md §5).
   const asking = pageLink("allow");
-  if (asking) return <AllowPage requestId={asking} />;
+  if (asking)
+    return (
+      <StandaloneFrame>
+        <AllowPage requestId={asking} />
+      </StandaloneFrame>
+    );
 
   return <AuthenticatedApp />;
 }

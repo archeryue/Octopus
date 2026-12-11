@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 
 from ..api_v1.caller import Caller, channel_caller
+from ..connectors.custom import resolve_connector
 from ..scoping import UNSCOPED
 from ..users import token_digest
 from . import registry
@@ -82,9 +83,26 @@ class ConnectionDesk:
 
     async def agents(self) -> list[AgentCard]:
         return [
-            AgentCard(a["name"], a.get("description") or "", bool(a["channels_may_read"]))
+            AgentCard(
+                name=a["name"],
+                description=" ".join((a["description"] or "").split()),
+                connectors=await self._connectors_of(a["id"]),
+                readable=bool(a["channels_may_read"]),
+            )
             for a in await self._manager._agents_of(await self._row())
         ]
+
+    async def _connectors_of(self, agent_id: str) -> tuple[str, ...]:
+        """The services, never the accounts on them: which address or login it
+        is belongs in Octopus. One that has to be reconnected does nothing."""
+        db = self._manager._db
+        kinds = dict.fromkeys(
+            c["kind"]
+            for c in await db.get_enabled_connectors_for_agent(agent_id)
+            if not c["needs_reconnect"]
+        )
+        found = [await resolve_connector(db, kind) for kind in kinds]
+        return tuple(c.display_name for c in found if c is not None)
 
     async def conversations(self) -> list[ConversationCard]:
         row = await self._row()

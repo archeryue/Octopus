@@ -11,7 +11,7 @@ import {
 import { formatWhen } from "../lib/formatWhen";
 import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore } from "../stores/sessionStore";
-import { ChannelAgentPicker } from "./ChannelAgents";
+import { ChannelAgentPicker, ChannelAgentRow } from "./ChannelAgents";
 import { CopyField } from "./CopyField";
 import { PageHeader } from "./PageHeader";
 import { Button } from "./ui/button";
@@ -86,13 +86,22 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
             {error}
           </p>
         )}
+        {kinds
+          .filter((k) => k.address)
+          .map((k) => (
+            <HowToConnect
+              key={k.kind}
+              tool={k}
+              connected={channels.some((c) => c.connections.some((x) => x.kind === k.kind))}
+            />
+          ))}
         {channels.length === 0 ? (
           <div className="channels-empty card px-6 py-12 text-center">
             <IconPlugConnected size={22} className="mx-auto mb-3 text-gray-600" />
             <p className="text-sm text-gray-900">Nothing outside Octopus reaches your Agents yet.</p>
             <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
-              A Channel lets you talk to the Agents you choose from another app. Make one, then
-              connect the app to it.
+              A Channel lets you talk to the Agents you choose from another app. Make one here, or
+              when an app asks you to choose.
             </p>
             <Button className="btn-channel-add-first mt-5" size="sm" onClick={add}>
               New Channel
@@ -145,6 +154,66 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
   );
 }
 
+/** How an app that signs in from its own side is connected. Said once and in the
+ * open: the address is the same for every Channel, because the Channel is chosen
+ * at sign-in. The steps fold away once an app is connected, when what is
+ * connected matters more than how; the address stays. */
+function HowToConnect({ tool, connected }: { tool: ChannelKindInfo; connected: boolean }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? !connected;
+  const guides = tool.guides ?? [];
+  const steps = tool.steps ?? [];
+  return (
+    <section
+      className="channel-how card mb-4 grid gap-4 px-5 py-4"
+      data-kind={tool.kind}
+      aria-label={`Connect ${tool.display}`}
+    >
+      <div className="grid gap-2">
+        <h2 className="text-[15px] font-semibold text-gray-950">Connect {tool.display}</h2>
+        <p className="text-[13px] text-gray-800">Give the app this address:</p>
+        <CopyField value={tool.address ?? ""} label="Address" />
+        {connected && (
+          <button
+            type="button"
+            className="btn-how justify-self-start text-[13px] font-medium text-primary underline-offset-2 hover:underline"
+            aria-expanded={open}
+            onClick={() => setChosen(!open)}
+          >
+            {open ? "Hide the steps" : "How to connect"}
+          </button>
+        )}
+      </div>
+      {open && guides.length > 0 && (
+        <div className="channel-guides grid gap-x-8 gap-y-4 md:grid-cols-3">
+          {guides.map((g) => (
+            <div key={g.app}>
+              <h3 className="text-[13px] font-medium text-gray-950">{g.app}</h3>
+              <Steps steps={g.steps} />
+            </div>
+          ))}
+        </div>
+      )}
+      {open && steps.length > 0 && (
+        <div>
+          {guides.length > 0 && <h3 className="text-[13px] font-medium text-gray-950">Then</h3>}
+          <Steps steps={steps} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Steps({ steps }: { steps: string[] }) {
+  return (
+    <ol className="connect-steps mt-1 list-decimal space-y-1 pl-5 text-[13px] leading-relaxed text-gray-900">
+      {steps.map((step) => (
+        <li key={step}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
 type Removal = { title: string; words: string; button: string; act: () => Promise<void> };
 
 function ChannelCard({
@@ -169,17 +238,12 @@ function ChannelCard({
       <div className="flex items-start gap-3 px-5 py-4">
         <div className="min-w-0 flex-1">
           <h2 className="channel-name text-[15px] font-semibold text-gray-950">{channel.name}</h2>
-          <ul className="channel-agents mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-gray-900">
+          <ul className="channel-agents mt-2 grid gap-3">
             {channel.agents.map((a) => (
-              <li key={a.id}>
-                {a.name}
-                <span className="text-gray-700">
-                  {a.may_read ? " · past work can be read" : " · past work is private"}
-                </span>
-              </li>
+              <ChannelAgentRow key={a.id} agent={a} />
             ))}
             {channel.agents.length === 0 && (
-              <li className="text-warn-foreground">It reaches no Agent. Edit it to choose one.</li>
+              <li className="text-[13px] text-warn-foreground">It reaches no Agent. Edit it to choose one.</li>
             )}
           </ul>
         </div>
@@ -279,10 +343,10 @@ function ChannelCard({
         </ul>
       )}
 
-      {kinds.length > 0 && (
+      {kinds.some((k) => k.sign_in === "pairing") && (
         <div className="channel-connect flex flex-wrap items-center gap-2 border-t border-gray-300 px-5 py-3">
           <span className="text-[13px] text-gray-700">Connect</span>
-          {kinds.map((k) => (
+          {kinds.filter((k) => k.sign_in === "pairing").map((k) => (
             <Button
               key={k.kind}
               size="sm"
@@ -429,25 +493,16 @@ function ConnectTool({
       className="connect-tool grid gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (tool.sign_in === "pairing" && ready && !busy) void connect();
+        if (ready && !busy) void connect();
       }}
     >
       <DialogHeader>
         <DialogTitle>Connect {tool.display}</DialogTitle>
         <DialogDescription>
-          {tool.address
-            ? `The app asks you to sign in, and which Channel to join: choose ${channel.name}.`
-            : `To ${channel.name}. Anything secret is stored encrypted and never shown again.`}
+          To {channel.name}. Anything secret is stored encrypted and never shown again.
         </DialogDescription>
       </DialogHeader>
-      {(tool.steps ?? []).length > 0 && (
-        <ol className="connect-steps list-decimal space-y-1.5 pl-5 text-[13.5px] leading-relaxed text-gray-900">
-          {(tool.steps ?? []).map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      )}
-      {tool.address && <CopyField value={tool.address} label="Address" />}
+      {(tool.steps ?? []).length > 0 && <Steps steps={tool.steps ?? []} />}
       {fields.map((f) => (
         <div key={f.name} className="space-y-1.5">
           <Label htmlFor={`channel-field-${f.name}`}>{f.label}</Label>
@@ -466,11 +521,9 @@ function ConnectTool({
           {error}
         </p>
       )}
-      {tool.sign_in === "pairing" && (
-        <Button type="submit" className="btn-connect-save justify-self-end" disabled={!ready || busy}>
-          {busy ? "Connecting…" : "Connect"}
-        </Button>
-      )}
+      <Button type="submit" className="btn-connect-save justify-self-end" disabled={!ready || busy}>
+        {busy ? "Connecting…" : "Connect"}
+      </Button>
     </form>
   );
 }

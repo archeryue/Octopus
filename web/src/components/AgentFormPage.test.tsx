@@ -291,7 +291,7 @@ describe("AgentFormPage", () => {
       "review code"
     );
 
-    fireEvent.change(screen.getByLabelText("One-line role"), {
+    fireEvent.change(screen.getByLabelText("What it is for"), {
       target: { value: "reviewer" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));

@@ -14,7 +14,7 @@ import type { ChannelInfo } from "../api";
 const channel = (id: string, name: string, may_read = true): ChannelInfo => ({
   id,
   name,
-  agents: [{ id: "a1", name: "Octo", may_read }],
+  agents: [{ id: "a1", name: "Octo", description: "", may_read }],
   connections: [],
   created_at: "2026-12-01T00:00:00Z",
 });

@@ -11,6 +11,7 @@ import { loadIdentity } from "../lib/loadIdentity";
 import { refreshChannels } from "../lib/refreshChannels";
 import { useSessionStore, type Agent } from "../stores/sessionStore";
 import { ChannelAgentPicker } from "./ChannelAgents";
+import { StandalonePage } from "./StandalonePage";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -113,8 +114,7 @@ export function AllowPage({
   const ready = choice === NEW ? name.trim() !== "" && chosen.length > 0 : choice !== null;
 
   return (
-    <div className="allow-page flex min-h-dvh items-start justify-center overflow-y-auto bg-gray-50 p-4 sm:items-center sm:p-6">
-      <main className="w-full max-w-md rounded-2xl border border-gray-300 bg-card p-6 sm:p-8">
+    <StandalonePage className="allow-page" card="main" cardClassName="max-w-md p-6 sm:p-8">
         {gone ? (
           <div className="allow-gone">
             <h1 className="text-xl font-bold text-gray-950">This request is over</h1>
@@ -250,8 +250,7 @@ export function AllowPage({
             </div>
           </form>
         )}
-      </main>
-    </div>
+    </StandalonePage>
   );
 }
 

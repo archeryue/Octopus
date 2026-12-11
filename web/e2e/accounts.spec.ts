@@ -1,4 +1,4 @@
-import { devices, test, expect, type Page } from "@playwright/test";
+import { devices, test, expect, type Locator, type Page } from "@playwright/test";
 
 import {
   E2E_ACCOUNTS_PORT,
@@ -275,10 +275,48 @@ test.describe("Channels", () => {
     await expect(row).toContainText("Claude");
     await expect(row).toContainText("connected");
 
-    await card.locator('.btn-channel-connect[data-kind="mcp"]').click();
-    await expect(page.locator(".copy-field")).toHaveText(
+    const how = page.locator('.channel-how[data-kind="mcp"]');
+    await expect(how.locator(".copy-field")).toHaveText(
       `http://localhost:${E2E_ACCOUNTS_WEB_PORT}/channels/mcp`
     );
+    await how.getByRole("button", { name: "How to connect" }).click();
+    await expect(how.getByRole("heading", { name: "Gemini on the web" })).toBeVisible();
+    await expect(page.locator(".btn-manage-channels .bg-success")).toBeVisible();
+  });
+
+  test("what an Agent is for is written there, and the app is told", async ({ page }) => {
+    await signIn(page, OWNER);
+    await openChannels(page);
+    const octo = page.locator('.channel-agent[data-agent="Octo"]');
+    await octo.locator(".btn-describe").click();
+    await octo.getByRole("textbox").fill("Builds and runs Octopus");
+    await octo.getByRole("button", { name: "Save" }).click();
+    await expect(octo.locator(".agent-about")).toHaveText("Builds and runs Octopus");
+    expect(await app.call("list_agents")).toContain("- Octo: Builds and runs Octopus");
+  });
+
+  // By the wheel, as a person does it: `scrollIntoView` also moves what a
+  // person cannot, so it passed while Allow was out of reach.
+  test("both sign-in pages scroll in a window shorter than they are", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 300 });
+    await page.goto(app.authorizeUrl());
+    const scrollTo = async (button: Locator, heading: Locator) => {
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      await expect(button).not.toBeInViewport({ ratio: 1 });
+      await page.mouse.move(550, 150);
+      await page.mouse.wheel(0, 2000);
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await page.mouse.wheel(0, -2000);
+      await expect(heading).toBeInViewport({ ratio: 1 });
+    };
+    await scrollTo(page.locator("button.btn-login"), page.getByRole("heading"));
+    await page.locator("#username").fill(OWNER.username);
+    await page.locator("#password").fill(OWNER.password);
+    await page.locator("button.btn-login").click();
+    await page.getByRole("radio", { name: /A new Channel/ }).check();
+    await page.mouse.move(550, 150);
+    await page.mouse.wheel(0, -2000);
+    await scrollTo(page.getByRole("button", { name: "Allow" }), page.getByRole("heading"));
   });
 
   test("a refusal is sent back to the app, which gets nothing", async ({ page }) => {
@@ -336,8 +374,9 @@ test.describe("Channels", () => {
     await page.locator("button.btn-login").click();
     await page.getByRole("radio", { name: /A new Channel/ }).check();
     const allow = page.getByRole("button", { name: "Allow" });
-    await allow.scrollIntoViewIfNeeded();
-    await expect(allow).toBeInViewport();
+    await page.mouse.move(195, 300);
+    await page.mouse.wheel(0, 3000);
+    await expect(allow).toBeInViewport({ ratio: 1 });
     expect(await fits()).toBe(true);
 
     await page.goto("/");

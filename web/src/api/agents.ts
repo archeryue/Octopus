@@ -37,6 +37,22 @@ export async function setAgentPinned(
   );
 }
 
+/** Write what an agent is for, which is what other agents and the apps
+ * connected through a Channel choose it by. */
+export async function describeAgent(
+  token: string,
+  id: string,
+  description: string
+): Promise<AgentRead> {
+  return json(
+    await fetch(`${API}/${id}`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: JSON.stringify({ description }),
+    })
+  );
+}
+
 /** The sidebar order of the pinned agents, top first. Returns every live
  * agent in its new state. */
 export async function reorderAgentPins(

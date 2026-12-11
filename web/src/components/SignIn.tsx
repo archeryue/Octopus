@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import type { AuthStateResponse, LoginResponse } from "../api";
+import { StandalonePage } from "./StandalonePage";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -107,8 +108,10 @@ export function SignIn({
   };
 
   return (
-    <div className="login-screen flex min-h-screen items-center justify-center bg-gray-50 p-6">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-300 bg-card p-8 shadow-[0_24px_60px_-28px_rgba(28,44,72,0.28)]">
+    <StandalonePage
+      className="login-screen"
+      cardClassName="max-w-sm p-8 shadow-[0_24px_60px_-28px_rgba(28,44,72,0.28)]"
+    >
         <h1 className="mb-6 text-2xl font-bold tracking-tight text-gray-950">
           Octopus
         </h1>
@@ -232,8 +235,7 @@ export function SignIn({
         {error && (
           <p className="signin-error mt-4 text-xs text-destructive">{error}</p>
         )}
-      </div>
-    </div>
+    </StandalonePage>
   );
 }
 

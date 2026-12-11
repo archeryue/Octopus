@@ -113,6 +113,7 @@ class ChannelKind:                 # a value, like RuntimeProfile
     audience: Literal["owner", "room"]        # who can read a reply (§6)
     choices: bool                             # can it show buttons
     relayed: bool                             # an assistant writes and reads for the person
+    guides: tuple[Guide, ...]                 # where each app begins, when one kind is several
     steps: tuple[str, ...]                    # what the person does in the tool itself
 
 @dataclass(frozen=True)
@@ -344,7 +345,7 @@ namespaces (`/mcp/<kind>`), whose bearers belong to sessions.
 
 | Tool | Does | Hint |
 |---|---|---|
-| `list_agents` | The Channel's Agents | read-only |
+| `list_agents` | The Channel's Agents: what each is for, the services it is connected to (never which account), and whether its past work can be read | read-only |
 | `list_conversations` | The Channel's conversations and their state | read-only |
 | `ask_agent(message, agent?, conversation?, documents?, attach?)` | Without `conversation`, a new one; with it, a follow-up in the same one. `agent` is needed only for a new one when there are several. Files below | write, open-world |
 | `check(conversation, wait?)` | The rows after the last ones seen | read-only |
@@ -510,7 +511,13 @@ server/routers/channels.py      /api/channels, the person's only
 web/src/components/ChannelsPage.tsx, AllowPage.tsx
 ```
 
-**Channels** is a row in the sidebar's Manage group and one page: each
+**Channels** is a row in the sidebar's Manage group and one page. At its top,
+open, is how an app that signs in from its own side is connected: the address,
+where to paste it in each app, and what happens then. It is the same for every
+Channel, which is chosen at sign-in, so it is said once, before any Channel
+exists. The steps fold away once an app is connected; the address stays. (It was
+behind a button on each Channel at first, and nobody found it.)
+A tool that is paired is connected from its Channel's card. Below it: each
 Channel with its Agents, and under it its connections, each with its state, its
 person, its last message, and Disconnect. Whether an Agent's work may be read is
 on the Agent's page, and the Channels page says which of its Agents allow it.

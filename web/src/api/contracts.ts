@@ -4427,6 +4427,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Description */
+            description: string;
             /** May Read */
             may_read: boolean;
         };
@@ -4484,6 +4486,16 @@ export interface components {
             /** Help */
             help?: string | null;
         };
+        /**
+         * ChannelGuide
+         * @description Where to begin in one of the apps a kind of tool covers.
+         */
+        ChannelGuide: {
+            /** App */
+            app: string;
+            /** Steps */
+            steps: string[];
+        };
         /** ChannelInfo */
         ChannelInfo: {
             /** Id */
@@ -4516,6 +4528,11 @@ export interface components {
              * @default []
              */
             fields: components["schemas"]["ChannelField"][];
+            /**
+             * Guides
+             * @default []
+             */
+            guides: components["schemas"]["ChannelGuide"][];
             /**
              * Steps
              * @default []

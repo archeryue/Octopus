@@ -390,14 +390,18 @@ export function AgentFormPage({
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="agent-role">One-line role</Label>
+                    <Label htmlFor="agent-role">What it is for</Label>
                     <Input
                       id="agent-role"
                       className="agent-role-input"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       placeholder="Production stability triage & release checkup"
+                      aria-describedby="agent-role-help"
                     />
+                    <p id="agent-role-help" className="text-[12px] text-gray-700">
+                      Your other Agents, and apps connected through a Channel, choose it by this.
+                    </p>
                   </div>
                 </div>
               </div>

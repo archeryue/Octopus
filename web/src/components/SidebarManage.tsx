@@ -66,7 +66,11 @@ export function SidebarManage() {
   const credentialError = credentials.some(
     (c) => c.needs_reconnect
   );
-  const channelError = channels.some((c) => c.connections.some((x) => x.state === "error"));
+  const connectionStates = channels.flatMap((c) => c.connections.map((x) => x.state));
+  const channelError = connectionStates.includes("error");
+  // Green only once something can reach an Agent: a Channel with nothing on it,
+  // or with an app that has been signed out, is not working and not broken.
+  const channelConnected = connectionStates.includes("active");
   const next = nextRunLabel(schedules);
 
   return (
@@ -116,14 +120,20 @@ export function SidebarManage() {
           active={mainView === "channels"}
           onClick={() => openManage("channels")}
           summary={
-            channelError ? (
-              <>
+            <>
+              {channelError ? (
                 <span className="text-warn-foreground">not working</span>
-                <span className="inline-block size-1.5 rounded-full bg-warn" />
-              </>
-            ) : (
-              channels.length
-            )
+              ) : (
+                channels.length
+              )}
+              {(channelError || channelConnected) && (
+                <span
+                  className={`inline-block size-1.5 rounded-full ${
+                    channelError ? "bg-warn" : "bg-success"
+                  }`}
+                />
+              )}
+            </>
           }
         />
         <ManageRow
