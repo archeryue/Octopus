@@ -207,6 +207,10 @@ class Settings(BaseSettings):
     # Unset → the one a request came to, which behind a tunnel is the right one;
     # set it when Octopus is reached at several and only one is public.
     public_base_url: str | None = None
+    # The origin the pages of Connectors and Applications run on (pages.py): a
+    # second name for this same server, never the one people use. Unset → no
+    # page is shown, and a tool that has one is read as its text.
+    pages_origin: str | None = None
 
     # Connectors (connectors.md §7). Per-kind client credentials gate availability
     # in the catalog: a kind is only installable once both its id and secret are

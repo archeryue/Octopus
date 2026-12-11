@@ -149,13 +149,20 @@ client to the remote server on the other.
 A view never runs on Octopus's origin. A second origin serves the spec's
 double iframe:
 
-- **Where.** `OCTOPUS_SANDBOX_ORIGIN` is a setting. Given a wildcard domain
-  (`*.octo-sandbox.example`), each connector gets its own subdomain,
-  `<sha256(url)[:32]>.<domain>`, the way Claude derives
-  `*.claudemcpcontent.com`, so no two connectors share storage. Without one,
-  Octopus listens on a second port (a different port is a different origin)
-  and every view shares that origin; the Harness page says so as a weaker
-  isolation. A deployment behind EndlexAPI configures the domain.
+- **Where.** `OCTOPUS_PAGES_ORIGIN` (`settings.pages_origin`): a second name
+  for this same server, such as `https://octo-pages.endlex.ai`, never the one
+  people use. `server/pages.py` answers every request for that name before
+  anything of Octopus's sees it, and serves one thing there: the outer frame.
+  Without it no page is shown, and a tool that has one is read as its text.
+  Every page shares that one origin; a wildcard domain giving each Connector
+  a name of its own, as Claude does, is what a second name for each would
+  need, and one origin per Octopus is what the tunnel gives today.
+- **Only to an address Octopus signed.** The SPA asks Octopus for a frame's
+  address, which carries the page's declared domains and the origin allowed to
+  show it, signed with the master key and good for a day. The response's own
+  headers are built from it: the CSP, and `frame-ancestors` naming Octopus. So
+  neither the page nor a site that found the address can widen them, and the
+  name serves nothing to anyone else.
 - **The outer frame** is a static proxy page on that origin
   (`allow-scripts allow-same-origin`). It announces
   `ui/notifications/sandbox-proxy-ready`, receives
@@ -163,8 +170,9 @@ double iframe:
   iframe. It forwards every message except the `sandbox-*` ones, in both
   directions.
 - **CSP** comes from the resource's `_meta.ui.csp` (`connectDomains`,
-  `resourceDomains`, `frameDomains`, `baseUriDomains`) and is set on the
-  inner document. With none declared, the spec's restrictive default applies.
+  `resourceDomains`, `frameDomains`, `baseUriDomains`) and is set on the outer
+  frame's response; the page is a `srcdoc` frame inside it, which takes that
+  policy. With none declared, the spec's restrictive default applies.
   An undeclared domain is never allowed. Entries without a scheme are dropped.
 - **Permissions** (`camera`, `microphone`, `geolocation`, `clipboardWrite`)
   map to the iframe's `allow` attribute only after the user grants them for

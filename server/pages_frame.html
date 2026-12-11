@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Octopus</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: transparent; }
+      iframe { display: block; width: 100%; height: 100%; border: 0; }
+    </style>
+  </head>
+  <body>
+    <script>
+      // The outer frame of MCP Apps' double iframe: it holds the page and passes
+      // its messages on. Only the Octopus that asked for this frame is answered,
+      // and the two sides' own sandbox messages never cross.
+      (() => {
+        const OCTOPUS = "PARENT";
+        const OURS = "ui/notifications/sandbox-";
+        let page = null;
+        const own = (m) => typeof m?.method === "string" && m.method.startsWith(OURS);
+        addEventListener("message", (e) => {
+          if (e.source === parent && e.origin === OCTOPUS) {
+            if (own(e.data)) {
+              if (page || e.data.method !== OURS + "resource-ready") return;
+              const { html, allow } = e.data.params;
+              page = document.createElement("iframe");
+              page.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+              if (allow) page.setAttribute("allow", allow);
+              page.srcdoc = html;
+              document.body.append(page);
+            } else {
+              page?.contentWindow.postMessage(e.data, "*");
+            }
+          } else if (page && e.source === page.contentWindow && !own(e.data)) {
+            parent.postMessage(e.data, OCTOPUS);
+          }
+        });
+        parent.postMessage({ jsonrpc: "2.0", method: OURS + "proxy-ready", params: {} }, OCTOPUS);
+      })();
+    </script>
+  </body>
+</html>

@@ -49,6 +49,7 @@ from .monitor import sampler as metrics_sampler
 from .notifiers import notifier_manager
 from .oauth_server import oauth_server
 from .oauth_server import router as oauth_router
+from .pages import PagesHost
 from .routers import admin as admin_router
 from .routers import (
     agents,
@@ -494,6 +495,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Last added is outermost: nothing of Octopus's sees a request for the pages origin.
+app.add_middleware(PagesHost)
 
 app.include_router(agents.router)
 app.include_router(monitor_router.router)
