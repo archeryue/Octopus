@@ -33,7 +33,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from .applications import AppFileSource, is_safe_relative_path, resolve_within
-from .models import AppLinkTemplate, AppManifest, AppToolSpec
+from .models import AppLinkTemplate, AppManifest, AppToolSpec, AppToolView
 from .runtime import TenantId, get_runtime
 
 logger = logging.getLogger(__name__)
@@ -150,8 +150,34 @@ def parse_tool(entry: Any) -> AppToolSpec:
     except InvalidTarget as e:
         raise ValueError(str(e)) from None
     return AppToolSpec(
-        name=name, description=description.strip(), input_schema=schema, endpoint=endpoint
+        name=name,
+        description=description.strip(),
+        input_schema=schema,
+        endpoint=endpoint,
+        view=parse_view(entry.get("view")),
     )
+
+
+def parse_view(raw: Any) -> AppToolView | None:
+    """A tool's `view` (plugins.md §3): `{"page": "plugins/pick.html"}`, a page
+    of the app's own, optionally with the `csp` an MCP App declares."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("view must be an object with a page")
+    page = raw.get("page")
+    if not isinstance(page, str):
+        raise ValueError("view needs a page, a file of the app's own")
+    try:
+        page = normalize_target(page)
+    except InvalidTarget as e:
+        raise ValueError(f"view page: {e}") from None
+    if not page.lower().endswith((".html", ".htm")) or "?" in page or "#" in page:
+        raise ValueError("view page must be an .html file of the app's own")
+    csp = raw.get("csp")
+    if csp is not None and not isinstance(csp, dict):
+        raise ValueError("view csp must be an object, as an MCP App declares it")
+    return AppToolView(page=page, csp=csp)
 
 
 def parse_manifest(raw: Any, *, where: str = "") -> AppManifest:

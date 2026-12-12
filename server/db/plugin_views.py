@@ -9,7 +9,7 @@ from .base import DatabaseBase
 
 _COLS = (
     "id, session_id, user_id, installation_id, tool_name, tool, resource_uri, arguments, "
-    "result, tool_use_id, height, model_context, context_sent, created_at"
+    "result, tool_use_id, height, model_context, context_sent, created_at, provider, provider_id"
 )
 
 
@@ -29,6 +29,10 @@ def _row(r: Any) -> dict[str, Any]:
         "model_context": json.loads(r[11]) if r[11] else None,
         "context_sent": bool(r[12]),
         "created_at": r[13],
+        # Who brings the page (plugins.md §3). A row from before providers is
+        # a Connector's, whose id is its installation.
+        "provider": r[14] or "connector",
+        "provider_id": r[15] or r[3],
     }
 
 
@@ -36,12 +40,16 @@ class PluginViewsMixin(DatabaseBase):
     async def save_plugin_view(self, view: dict[str, Any]) -> None:
         await self._ensure_connected()
         await self.conn.execute(
-            f"INSERT INTO plugin_views ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?)",
+            f"INSERT INTO plugin_views ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?, ?)",
             (
-                view["id"], view["session_id"], view["user_id"], view["installation_id"],
+                # `installation_id` is the column the release before providers
+                # reads: a Connector's id, and '' for any other provider, which
+                # that release finds gone and keeps as a place.
+                view["id"], view["session_id"], view["user_id"],
+                view["provider_id"] if view["provider"] == "connector" else "",
                 view["tool_name"], view["tool"], view["resource_uri"],
                 json.dumps(view["arguments"]), json.dumps(view["result"]),
-                view["tool_use_id"], view["created_at"],
+                view["tool_use_id"], view["created_at"], view["provider"], view["provider_id"],
             ),
         )
         await self.conn.commit()

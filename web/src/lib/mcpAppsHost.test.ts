@@ -6,7 +6,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AppBridge, PageRefused, PROTOCOL, linkHost, type HostHandlers } from "./mcpAppsHost";
+import { AppBridge, PageRefused, PROTOCOL, type HostHandlers } from "./mcpAppsHost";
+import { linkHost } from "./sessionAction";
 
 const ORIGIN = "https://pages.test";
 let posted: { message: Record<string, unknown>; origin: string }[];

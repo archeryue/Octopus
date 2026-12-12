@@ -2367,6 +2367,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/views/{view_id}/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set View Trust
+         * @description What the pages of this view's provider may do unasked, set from one of
+         *     its pages: the browser does not know or ask whose they are.
+         */
+        put: operations["set_view_trust_api_views__view_id__trust_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agent_id}/connectors": {
         parameters: {
             query?: never;
@@ -4059,12 +4080,15 @@ export interface components {
             /** Text */
             text: string;
             card?: components["schemas"]["AppCardRecord"] | null;
+            /** View */
+            view?: string | null;
         };
         /**
          * AppToolSpec
          * @description One tool an application declares in its `octopus.json`
          *     (app-tools-and-cards.md §3): the agent calls it by name, and the app's
-         *     backend answers at `endpoint`, which is always under `api/`.
+         *     backend answers at `endpoint`, which is always under `api/`. A tool may
+         *     also name a page (`view`), shown under the call (plugins.md §3).
          */
         AppToolSpec: {
             /** Name */
@@ -4077,6 +4101,7 @@ export interface components {
             };
             /** Endpoint */
             endpoint: string;
+            view?: components["schemas"]["AppToolView"] | null;
         };
         /**
          * AppToolSummary
@@ -4095,6 +4120,20 @@ export interface components {
             input_schema: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * AppToolView
+         * @description The page a tool comes with (plugins.md §3): a file of the app's own,
+         *     an MCP App drawn under the call, and the sources it may reach (an MCP Apps
+         *     `csp`: `connectDomains`, `resourceDomains`, …).
+         */
+        AppToolView: {
+            /** Page */
+            page: string;
+            /** Csp */
+            csp?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ApplicationBackend
@@ -11478,6 +11517,43 @@ export interface operations {
             header?: never;
             path: {
                 installation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Trust"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trust"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_view_trust_api_views__view_id__trust_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                view_id: string;
             };
             cookie?: never;
         };

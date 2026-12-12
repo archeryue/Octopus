@@ -283,10 +283,13 @@ class AppToolManager:
             now=_now(),
         )
         try:
-            text, raw_card = await self._post(tool, arguments, card_id=card_id, session_id=session_id)
+            text, raw_card, structured = await self._post(
+                tool.app, tool.spec, arguments, card_id=card_id, session_id=session_id
+            )
         except AppToolError:
             await self._settle_failed(card_id)
             raise
+        view = await self._keep_page(tool, arguments, text, structured, session_id, user_id)
 
         current = await db.get_app_card(card_id)
         card_note = ""
@@ -304,13 +307,62 @@ class AppToolManager:
                 current = await self._write(current, card, state="ready")
         if current is None or current["version"] == 0:
             await self._drop_if_unwritten(card_id)
-            return AppToolCallResult(text=text + card_note, card=None)
-        return AppToolCallResult(text=text + card_note, card=record(current))
+            return AppToolCallResult(text=text + card_note, card=None, view=view)
+        return AppToolCallResult(text=text + card_note, card=record(current), view=view)
+
+    async def _keep_page(
+        self,
+        tool: OfferedTool,
+        arguments: dict[str, Any],
+        text: str,
+        structured: dict[str, Any] | None,
+        session_id: str,
+        user_id: str | None,
+    ) -> str | None:
+        """The page this call came with, when its tool names one (plugins.md
+        §3), kept as a view. Never the call's undoing: a page that cannot be
+        kept is logged, and the call's answer stands."""
+        if tool.spec.view is None:
+            return None
+        from .plugin_views import get_views
+
+        views = get_views()
+        if views is None:
+            return None
+        result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
+        if structured is not None:
+            result["structuredContent"] = structured
+        try:
+            return await views.record_app(
+                tool.app, tool.spec, arguments, result, session_id=session_id, user_id=user_id
+            )
+        except Exception:
+            logger.exception("app %s tool %s: its page was not kept", tool.app["id"], tool.spec.name)
+            return None
+
+    async def call_for_page(
+        self, app: dict[str, Any], spec: AppToolSpec, arguments: dict[str, Any], *, session_id: str
+    ) -> tuple[str, dict[str, Any] | None]:
+        """A tool called by one of the app's own pages (plugins.md §3): the same
+        backend call as the Agent's, checked against the same schema. A page's
+        call draws no card and keeps no page; it is the page's to show."""
+        problem = _first_schema_error(spec.input_schema, arguments)
+        if problem is not None:
+            raise AppToolError(
+                f"arguments don't match {spec.name}'s input_schema — {problem}", status_code=422
+            )
+        text, _card, structured = await self._post(app, spec, arguments, card_id="", session_id=session_id)
+        return text, structured
 
     async def _post(
-        self, tool: OfferedTool, arguments: dict[str, Any], *, card_id: str, session_id: str
-    ) -> tuple[str, Any]:
-        app = tool.app
+        self,
+        app: dict[str, Any],
+        spec: AppToolSpec,
+        arguments: dict[str, Any],
+        *,
+        card_id: str,
+        session_id: str,
+    ) -> tuple[str, Any, dict[str, Any] | None]:
         files = app_files(app)
         state = await backend_supervisor.ensure_running(app["id"], files.root, tenant=files.tenant)
         if state.state != RUNNING or not state.dial:
@@ -319,12 +371,12 @@ class AppToolManager:
                 status_code=503,
             )
         body = {
-            "tool": tool.spec.name,
+            "tool": spec.name,
             "arguments": arguments,
             "card_id": card_id,
             "session_id": session_id,
         }
-        url = f"http://{state.dial}/{tool.spec.endpoint}"
+        url = f"http://{state.dial}/{spec.endpoint}"
         try:
             async with httpx.AsyncClient(timeout=CALL_TIMEOUT) as client:
                 resp = await client.post(
@@ -333,14 +385,14 @@ class AppToolManager:
         except httpx.TimeoutException:
             raise AppToolError(
                 f"{app['name']} took longer than {int(CALL_TIMEOUT.read or 0)} s to answer "
-                f"{tool.spec.name}",
+                f"{spec.name}",
                 status_code=504,
             ) from None
         except httpx.HTTPError as e:
             raise AppToolError(f"{app['name']} did not answer: {e}", status_code=502) from None
         if resp.status_code >= 400:
             raise AppToolError(
-                f"{app['name']} answered {tool.spec.name} with {resp.status_code}: "
+                f"{app['name']} answered {spec.name} with {resp.status_code}: "
                 f"{resp.text[:300]}",
                 status_code=502,
             )
@@ -348,18 +400,19 @@ class AppToolManager:
             answer = resp.json()
         except ValueError:
             raise AppToolError(
-                f"{app['name']} answered {tool.spec.name} with something that isn't JSON",
+                f"{app['name']} answered {spec.name} with something that isn't JSON",
                 status_code=502,
             ) from None
         if not isinstance(answer, dict) or not isinstance(answer.get("text"), str):
             raise AppToolError(
-                f'{app["name"]} answered {tool.spec.name} without a "text" string',
+                f'{app["name"]} answered {spec.name} without a "text" string',
                 status_code=502,
             )
         text = answer["text"]
         if len(text) > MAX_TEXT_CHARS:
             text = text[:MAX_TEXT_CHARS] + f"\n\n[cut at {MAX_TEXT_CHARS} characters]"
-        return text, answer.get("card")
+        structured = answer.get("structuredContent")
+        return text, answer.get("card"), structured if isinstance(structured, dict) else None
 
     async def _drop_if_unwritten(self, card_id: str) -> None:
         """A card nothing was ever drawn on goes: there is nothing to show."""

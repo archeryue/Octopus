@@ -1184,15 +1184,26 @@ class AppLinkTemplate(BaseModel):
     describe: str = ""
 
 
+class AppToolView(BaseModel):
+    """The page a tool comes with (plugins.md §3): a file of the app's own,
+    an MCP App drawn under the call, and the sources it may reach (an MCP Apps
+    `csp`: `connectDomains`, `resourceDomains`, …)."""
+
+    page: str
+    csp: dict[str, Any] | None = None
+
+
 class AppToolSpec(BaseModel):
     """One tool an application declares in its `octopus.json`
     (app-tools-and-cards.md §3): the agent calls it by name, and the app's
-    backend answers at `endpoint`, which is always under `api/`."""
+    backend answers at `endpoint`, which is always under `api/`. A tool may
+    also name a page (`view`), shown under the call (plugins.md §3)."""
 
     name: str
     description: str
     input_schema: dict[str, Any]
     endpoint: str
+    view: AppToolView | None = None
 
 
 class AppManifest(BaseModel):
@@ -1360,6 +1371,9 @@ class AppToolCallResult(BaseModel):
 
     text: str
     card: AppCardRecord | None = None
+    # The page this call came with, when its tool names one (plugins.md §3):
+    # the conversation draws it under the call whose result names it.
+    view: str | None = None
 
 
 class AppCardUpdate(BaseModel):

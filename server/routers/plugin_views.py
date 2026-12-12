@@ -128,3 +128,13 @@ async def set_trust(
         return Trust(**await _views(caller).trust(installation_id, user_id, req.model_dump()))
     except ConnectorError as e:
         raise HTTPException(404, str(e)) from e
+
+
+@router.put("/api/views/{view_id}/trust", response_model=Trust)
+async def set_view_trust(
+    view_id: str, req: Trust, caller: CallerScope,
+    user_id: ScopeUser = None, _: str = Depends(verify_token),
+) -> Trust:
+    """What the pages of this view's provider may do unasked, set from one of
+    its pages: the browser does not know or ask whose they are."""
+    return Trust(**await _do(_views(caller).set_trust(view_id, user_id, req.model_dump())))

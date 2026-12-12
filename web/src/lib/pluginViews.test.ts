@@ -6,8 +6,8 @@ import { viewsByCall } from "./pluginViews";
 
 const view = (id: string, args: Record<string, unknown>, at: string, toolUseId: string | null = null): PluginViewInfo => ({
   id,
-  installation_id: "i1",
-  connector: "Lamp House",
+  source: "connector:i1",
+  from: "Lamp House",
   tool: "pick",
   tool_name: "mcp__lamp_i1__pick",
   arguments: args,
@@ -44,6 +44,25 @@ describe("which call a page belongs to", () => {
   it("does not care how the arguments' keys are ordered", () => {
     const v = view("v", { b: 2, a: { y: 1, x: 2 } }, "1");
     expect(viewsByCall([call("t", { a: { x: 2, y: 1 }, b: 2 })], [v]).get("t")).toBe(v);
+  });
+
+  it("puts an Application's page under the call whose answer names it", () => {
+    // `octox apps call` is a shell command: its tool is the CLI's shell, and
+    // only its answer says which page it came with.
+    const v = { ...view("0123456789abcdef", { n: 1 }, "1"), tool_name: "apps:notes:pick", source: "application:a1" };
+    const shell = (id: string): Message => call(id, { command: "octox apps call notes pick" }, "Bash");
+    const result = (id: string, content: string): Message => ({ role: "user", type: "tool_result", tool_use_id: id, content });
+    const placed = viewsByCall(
+      [
+        shell("s1"),
+        result("s1", '{"text": "other call", "card": null, "view": null}'),
+        shell("s2"),
+        result("s2", '{"text": "picked", "card": null, "view": "0123456789abcdef"}'),
+      ],
+      [v]
+    );
+    expect(placed.get("s2")).toBe(v);
+    expect(placed.has("s1")).toBe(false);
   });
 
   it("leaves a call with no page alone, and a page with no call unplaced", () => {

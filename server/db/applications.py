@@ -8,6 +8,7 @@ changed.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .base import DatabaseBase
@@ -92,6 +93,27 @@ class ApplicationsMixin(DatabaseBase):
         )
         rows = await cursor.fetchall()
         return [self._row_to_application(r) for r in rows]
+
+    async def get_application_page_trust(self, app_id: str) -> dict[str, bool]:
+        """What an app's pages may do without asking (plugins.md §4)."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT page_trust FROM applications WHERE id = ?", (app_id,)
+        )
+        row = await cursor.fetchone()
+        try:
+            raw = json.loads(row[0]) if row and row[0] else {}
+        except ValueError:
+            raw = {}
+        return {k: bool(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    async def set_application_page_trust(self, app_id: str, trust: dict[str, bool]) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE applications SET page_trust = ? WHERE id = ?",
+            (json.dumps(trust, sort_keys=True), app_id),
+        )
+        await self.conn.commit()
 
     async def get_application(
         self, app_id: str, user_id: str | None

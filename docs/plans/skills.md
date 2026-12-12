@@ -83,16 +83,23 @@ versions, rewritten when they change (`RuntimeProfile.skills` says how the
 engine is pointed at it). An Agent that changes engine keeps its skills, because
 the directory is the Agent's, not the engine's.
 
-| Engine | How it is pointed at the Agent's skills | To confirm on a real turn (step 1) |
-|---|---|---|
-| Claude Code | `--plugin-dir <dir>`, the directory laid out as a plugin (`.claude-plugin/plugin.json` + `skills/`) | that a plugin's skills appear under their own names and are used in `-p` / stream-json; that it adds to, not replaces, the user's own |
-| Codex | not `$CODEX_HOME/skills`: one `CODEX_HOME` is shared by every Agent on the same sign-in. Candidates: `skills/extraRoots/set` (app-server), a `-c` key for extra roots, or a plugin in a per-turn plugin root | which of these `codex exec` honours |
-| Antigravity | not `~/.gemini/config/skills`: shared by the sign-in, like Codex. Candidates: an ACP `session/new` parameter, or a customization root | which of these agy honours over ACP |
+Confirmed on real runs (step 1, 2026-12-12; each asked for a word only a skill
+held — `ctr/scripts/skills-probe*.sh`):
 
-If an engine offers no per-run way, its profile says `skills = None`, the
-Agent's config says "This engine cannot be given skills" for that engine, and
-nothing is written into a shared home or a working directory: a skill one Agent
-was given must never reach another.
+| Engine | How it is given the Agent's skills | What was seen |
+|---|---|---|
+| Claude Code | `--plugin-dir <dir>`, the directory laid out as a plugin (`.claude-plugin/plugin.json` + `skills/<name>/SKILL.md`) | Used by description, unprompted; nothing without it. Listing the skills in the system prompt instead does not work: it will not read a file outside its working directory. |
+| Codex | Listed in `developer_instructions` (the run's system prompt): each skill's name, description and the absolute path of its `SKILL.md`, with the rule "read it first when it applies" | 3 of 3 runs, as the harness runs Codex (`--dangerously-bypass-approvals-and-sandbox`, `-C`): read the file, answered. Its own skills are read only from `$CODEX_HOME/skills`, shared by every Agent on the sign-in, and only when named (`$name`); `-c skills.config`, `skills.extra_roots`/`roots`/`paths`/`dirs`, `--add-dir`, `$HOME/.agents/skills` and `<cwd>/.agents/skills` did nothing. |
+| Antigravity | Listed the same way, in the system-prompt append (`_meta.antigravity.systemPrompt.append`) | Read the file, answered. Its own skills are read from `<gemini dir>/config/skills` (shared by the sign-in) and `<cwd>/.agents/skills` (the person's), so neither is used. |
+
+Listing is how skills work natively anyway: the model sees a name and a
+description, and reads the rest only when it applies. So `RuntimeProfile.skills`
+is `plugin_dir` (Claude Code) or `listed` (Codex, Antigravity), and both point at
+the same per-Agent directory.
+
+Nothing is written into a shared home or a working directory: a skill one
+Agent was given must never reach another. A future engine with neither way
+has `skills = None`, and the Agent's config says it cannot be given skills.
 
 What is already there (§2.3) is read by each profile too: `listed_skills(home,
 working_dir)` returns the engine's own and the working directory's, by source.

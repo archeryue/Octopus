@@ -216,13 +216,3 @@ export class AppBridge {
     }
   }
 }
-
-/** Only http and https open in a new tab; anything else is not a link. */
-export function linkHost(url: string): string | null {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.host : null;
-  } catch {
-    return null;
-  }
-}

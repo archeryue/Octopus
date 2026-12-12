@@ -13,34 +13,34 @@
  * and before a link opens.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { IconAlertTriangle, IconArrowsDiagonal, IconPlugConnected } from "@tabler/icons-react";
+import { IconAlertTriangle } from "@tabler/icons-react";
 
 import {
   callViewTool,
   openView,
   readViewResource,
   sendViewMessage,
-  setConnectorTrust,
+  setViewTrust,
   tellView,
   ViewRefused,
   type OpenedView,
   type PluginViewInfo,
 } from "../api/views";
-import { AppBridge, PageRefused, linkHost, type DisplayMode, type HostContext } from "../lib/mcpAppsHost";
+import { AppBridge, PageRefused, type DisplayMode, type HostContext } from "../lib/mcpAppsHost";
+import { act, Declined, type Asking, type By } from "../lib/sessionAction";
 import { cn } from "../lib/utils";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useViewStore } from "../stores/viewStore";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { SessionFrame } from "./SessionFrame";
 import { Button } from "./ui/button";
 
 export const FIRST_HEIGHT = 240;
 export const INLINE_MAX = 480;
 const MIN_HEIGHT = 48;
-// A page may take itself beside the chat only just after the person used it.
-const GESTURE_MS = 5000;
 
 type Ask = { text: ReactNode; choices: { label: string; value: string; primary?: boolean }[] };
 
@@ -49,9 +49,9 @@ export function InlinePluginView({ sessionId, view }: { sessionId: string; view:
   const inPanel = usePanelStore((s) => s.panels[sessionId]?.at(-1)?.view === view.id);
   if (inPanel) {
     return (
-      <Frame view={view}>
+      <SessionFrame className={PAGE_FRAME} from={fromLine(view)} data={{ "data-view": view.id }}>
         <p className="px-3 py-2.5 text-[13px] text-muted-foreground">Shown beside the chat.</p>
-      </Frame>
+      </SessionFrame>
     );
   }
   return <PluginView sessionId={sessionId} view={view} mode="inline" />;
@@ -70,7 +70,7 @@ export function PluginView(props: { sessionId: string; view: PluginViewInfo; mod
           <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
             <IconAlertTriangle size={15} className="shrink-0 text-warn-foreground" />
             <p className="min-w-0 flex-1 text-[13px] text-gray-900">
-              {view.connector ?? "This Connector"}'s page could not be shown.
+              {view.from ?? "This"}'s page could not be shown.
             </p>
             <Button size="sm" variant="secondary" className="btn-page-retry" onClick={retry}>
               Try again
@@ -80,7 +80,9 @@ export function PluginView(props: { sessionId: string; view: PluginViewInfo; mod
         return mode === "fullscreen" ? (
           <div className="plugin-view-panel absolute inset-0">{note}</div>
         ) : (
-          <Frame view={view}>{note}</Frame>
+          <SessionFrame className={PAGE_FRAME} from={fromLine(view)} data={{ "data-view": view.id }}>
+            {note}
+          </SessionFrame>
         );
       }}
     >
@@ -99,12 +101,12 @@ function PageBody({
   mode: DisplayMode;
 }) {
   const token = useSessionStore((s) => s.token);
-  const shownOnce = useViewStore((s) => !!s.shownOnce[view.installation_id]);
-  const box = useRef<HTMLDivElement>(null);
+  const shownOnce = useViewStore((s) => !!s.shownOnce[view.source]);
   const frame = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<AppBridge | null>(null);
-  const held = useRef<number | null>(null);
   const usedAt = useRef(0);
+  // Mounted only near the screen (a long conversation must not hold forty
+  // pages); beside the chat it is always in sight.
   const [near, setNear] = useState(mode === "fullscreen");
   const [opened, setOpened] = useState<OpenedView | null>(null);
   const [failed, setFailed] = useState<{ text: string; gone: boolean } | null>(null);
@@ -113,27 +115,6 @@ function PageBody({
   const [trusted, setTrusted] = useState(false);
   // A page that says it is only ever shown whole is a card that opens the panel.
   const [wholeOnly, setWholeOnly] = useState(false);
-
-  // Mounted only near the screen (a long conversation must not hold forty pages).
-  useEffect(() => {
-    if (mode === "fullscreen" || !box.current) return;
-    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: "100% 0px" });
-    io.observe(box.current);
-    return () => io.disconnect();
-  }, [mode]);
-
-  // A height the page asked for while above the screen, applied once in sight.
-  useEffect(() => {
-    if (mode === "fullscreen" || !box.current) return;
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && held.current !== null) {
-        setHeight(held.current);
-        held.current = null;
-      }
-    });
-    io.observe(box.current);
-    return () => io.disconnect();
-  }, [mode]);
 
   useEffect(() => {
     if (!near || opened || failed) return;
@@ -152,15 +133,38 @@ function PageBody({
     };
   }, [near, opened, failed, token, view.id]);
 
-  const openBeside = () => showBeside(sessionId, view);
+  const openBeside = () => void act(besideAction(sessionId, view), { by: "person" });
 
-  const askPerson = (a: Ask) => new Promise<string>((done) => setAsk({ ...a, done }));
+  // What the page may cause goes through the one action function, as a
+  // page's: its person is asked here, in the page's own dialog.
+  const asPage = useCallback(
+    (): By => ({
+      by: "page",
+      usedAt: usedAt.current,
+      sendTrusted: !!opened?.trust.send,
+      ask: (q: Asking) => new Promise<string>((done) => setAsk({ ...question(q), done })),
+      trustSend: async () => {
+        if (opened) opened.trust = await setViewTrust(token, view.id, { pages: true, send: true });
+      },
+    }),
+    [opened, token, view.id]
+  );
+  const asked = async <T,>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (e) {
+      if (e instanceof Declined) throw new PageRefused(e.message);
+      throw e;
+    }
+  };
   const answer = (value: string) => {
     ask?.done(value);
     setAsk(null);
   };
 
-  const allowed = trusted || shownOnce;
+  // Shown at once when its provider's pages are the person's own, or they let
+  // this provider's pages show, always or for this tab.
+  const allowed = trusted || shownOnce || (opened !== null && !opened.asks_first);
   const live = near && opened !== null && allowed && !(wholeOnly && mode === "inline");
 
   useEffect(() => {
@@ -185,83 +189,49 @@ function PageBody({
         sandbox: opened.sandbox,
         toolInput: opened.arguments,
         toolResult: opened.result,
-        context: hostContext(opened, mode, box.current?.clientWidth),
+        context: hostContext(opened, mode, frame.current.parentElement?.clientWidth),
       },
       {
-        callTool: async (name, args) => {
-          try {
-            return await callViewTool(token, view.id, name, args);
-          } catch (e) {
-            throw new PageRefused(e instanceof Error ? e.message : "It could not be done.");
-          }
-        },
+        callTool: (name, args) =>
+          asked(
+            act(
+              {
+                do: "call",
+                run: () =>
+                  callViewTool(token, view.id, name, args).catch((e: unknown) => {
+                    throw new Declined(e instanceof Error ? e.message : "It could not be done.");
+                  }),
+              },
+              asPage()
+            )
+          ),
         readResource: (uri) => readViewResource(token, view.id, uri),
         openLink: async (url) => {
-          const host = linkHost(url);
-          if (!host) throw new PageRefused("That is not a web address.");
-          const go = await askPerson({
-            text: (
-              <>
-                Open <b>{host}</b> in a new tab?
-              </>
-            ),
-            choices: [
-              { label: "Cancel", value: "no" },
-              { label: "Open", value: "yes", primary: true },
-            ],
-          });
-          if (go !== "yes") throw new PageRefused("Its person did not open it.");
-          window.open(url, "_blank", "noopener,noreferrer");
+          await asked(act({ do: "link", url }, asPage()));
         },
         message: async (content) => {
           const text = content
             .map((b) => (b && typeof b === "object" && "text" in b ? String((b as { text: unknown }).text) : ""))
-            .join("\n")
-            .trim();
-          if (!text) throw new PageRefused("The message is empty.");
-          if (!opened.trust.send) {
-            const go = await askPerson({
-              text: (
-                <>
-                  Send this as you?
-                  <span className="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap rounded-md bg-gray-100 px-2 py-1 text-[12.5px] text-gray-900">
-                    {text}
-                  </span>
-                </>
-              ),
-              choices: [
-                { label: "Cancel", value: "no" },
-                { label: "Always send", value: "always" },
-                { label: "Send", value: "yes", primary: true },
-              ],
-            });
-            if (go === "no") throw new PageRefused("Its person did not send it.");
-            if (go === "always") {
-              opened.trust = await setConnectorTrust(token, view.installation_id, { pages: true, send: true });
-            }
-          }
-          await sendViewMessage(token, view.id, content);
+            .join("\n");
+          await asked(act({ do: "send", text, deliver: () => sendViewMessage(token, view.id, content) }, asPage()));
         },
         requestDisplayMode: async (wanted) => {
           if (wanted === mode) return mode;
           if (wanted === "fullscreen") {
-            if (Date.now() - usedAt.current > GESTURE_MS) return mode;
-            showBeside(sessionId, view);
-            return "fullscreen";
+            return (await act(besideAction(sessionId, view), asPage())) ? "fullscreen" : mode;
           }
-          usePanelStore.getState().close(sessionId);
+          await act({ do: "close", sessionId }, asPage());
           return "inline";
         },
-        updateModelContext: (context) => tellView(token, view.id, { model_context: context }),
+        updateModelContext: (context) =>
+          asked(act({ do: "tell", deliver: () => tellView(token, view.id, { model_context: context }) }, asPage())) as Promise<void>,
         pageModes: (modes) => {
           if (mode === "inline" && modes.length > 0 && !modes.includes("inline")) setWholeOnly(true);
         },
         sizeChanged: (h) => {
           if (mode === "fullscreen") return;
-          const next = clampInline(h);
-          const above = (box.current?.getBoundingClientRect().bottom ?? 1) < 0;
-          if (above) held.current = next;
-          else setHeight(next);
+          // The frame applies it, and holds it while the page is above the reader.
+          setHeight(clampInline(h));
           void tellView(token, view.id, { height: h }).catch(() => {});
         },
       }
@@ -272,14 +242,14 @@ function PageBody({
       bridge.current = null;
       void b.stop();
     };
-  }, [live, opened, mode, sessionId, token, view]);
+  }, [live, opened, mode, sessionId, token, view, asPage]);
 
   if (failed && !failed.text) return null;
 
   const body = failed ? (
     <p className="flex items-center gap-2 px-3 py-2.5 text-[13px] text-muted-foreground">
       <IconAlertTriangle size={15} className="shrink-0 text-warn-foreground" />
-      {failed.gone ? "Its Connector is gone, so its page cannot be shown." : failed.text}
+      {failed.gone ? `${failed.text.replace(/\.$/, "")}, so its page cannot be shown.` : failed.text}
     </p>
   ) : wholeOnly && mode === "inline" ? (
     <div className="flex items-center gap-2 px-3 py-2.5">
@@ -291,17 +261,17 @@ function PageBody({
   ) : opened && !allowed ? (
     <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
       <p className="min-w-0 flex-1 text-[13px] text-gray-900">
-        Show {view.connector ?? "this Connector"}'s page here? It runs apart from Octopus and can use only
+        Show {view.from ?? "this Connector"}'s page here? It runs apart from Octopus and can use only
         its own tools.
       </p>
-      <Button size="sm" variant="secondary" onClick={() => useViewStore.getState().allowOnce(view.installation_id)}>
+      <Button size="sm" variant="secondary" onClick={() => useViewStore.getState().allowOnce(view.source)}>
         Allow once
       </Button>
       <Button
         size="sm"
         className="btn-page-always"
         onClick={() =>
-          void setConnectorTrust(token, view.installation_id, { pages: true, send: !!opened.trust.send }).then(
+          void setViewTrust(token, view.id, { pages: true, send: !!opened.trust.send }).then(
             () => setTrusted(true)
           )
         }
@@ -310,15 +280,12 @@ function PageBody({
       </Button>
     </div>
   ) : (
-    <div
-      className="relative bg-white"
-      style={mode === "fullscreen" ? { position: "absolute", inset: 0 } : { height }}
-    >
+    <div className={mode === "fullscreen" ? "absolute inset-0 bg-white" : "relative h-full bg-white"}>
       {live && opened && (
         <iframe
           ref={frame}
           src={opened.frame_url}
-          title={`${view.connector ?? "Connector"}: ${view.tool}`}
+          title={`${view.from ?? "Page"}: ${view.tool}`}
           className="plugin-page absolute inset-0 h-full w-full border-0"
           // The outer frame needs its own origin (allow-same-origin) to hold
           // the page; it can never take the tab, open a window or a form.
@@ -345,62 +312,66 @@ function PageBody({
   );
 
   if (mode === "fullscreen") return <div className="plugin-view-panel absolute inset-0">{body}</div>;
+  // A note (failed, open beside, allow) takes its own height; the page, the
+  // height it asked for.
+  const sized = !failed && !(wholeOnly && mode === "inline") && !(opened && !allowed);
   return (
-    <Frame view={view} border={opened?.prefers_border !== false} innerRef={box} onExpand={openBeside}>
-      {body}
-    </Frame>
-  );
-}
-
-/** Who a page is from, drawn by Octopus so no page can pass for another. */
-function Frame({
-  view,
-  children,
-  border = true,
-  innerRef,
-  onExpand,
-}: {
-  view: PluginViewInfo;
-  children: ReactNode;
-  border?: boolean;
-  innerRef?: React.Ref<HTMLDivElement>;
-  onExpand?: () => void;
-}) {
-  return (
-    <div
-      ref={innerRef}
-      className={cn("plugin-view overflow-hidden rounded-lg", border ? "border border-gray-300" : "")}
-      data-view={view.id}
+    <SessionFrame
+      onNear={setNear}
+      className={cn(PAGE_FRAME, opened?.prefers_border === false && "border-0")}
+      height={sized ? height : undefined}
+      from={{ ...fromLine(view), onLarger: openBeside }}
+      data={{ "data-view": view.id }}
     >
-      <div className="flex h-8 items-center gap-1.5 border-b border-gray-300 bg-gray-50 px-2.5 text-[12px] text-gray-700">
-        <IconPlugConnected size={13} className="shrink-0 text-primary" />
-        <span className="min-w-0 truncate">
-          <span className="font-medium text-gray-900">{view.connector ?? "A Connector"}</span> · {view.tool}
-        </span>
-        {onExpand && (
-          <button
-            type="button"
-            className="btn-page-expand ml-auto inline-flex size-6 items-center justify-center rounded-md hover:bg-gray-200"
-            title="Show beside the chat"
-            aria-label="Show beside the chat"
-            onClick={onExpand}
-          >
-            <IconArrowsDiagonal size={13} />
-          </button>
-        )}
-      </div>
-      {children}
-    </div>
+      {body}
+    </SessionFrame>
   );
 }
 
-function showBeside(sessionId: string, view: PluginViewInfo): void {
-  usePanelStore.getState().open(sessionId, {
-    app: "",
-    target: "",
-    title: `${view.connector ?? "Connector"} · ${view.tool}`,
-    view: view.id,
-  });
+const PAGE_FRAME = "plugin-view overflow-hidden rounded-lg border border-gray-300";
+
+function fromLine(view: PluginViewInfo) {
+  return { name: view.from ?? "A page", what: view.tool };
+}
+
+function besideAction(sessionId: string, view: PluginViewInfo) {
+  return {
+    do: "open" as const,
+    sessionId,
+    entry: { app: "", target: "", title: `${view.from ?? "Page"} · ${view.tool}`, view: view.id },
+  };
+}
+
+/** What the page's dialog says for one thing a page asks. */
+function question(q: Asking): Ask {
+  if (q.kind === "link") {
+    return {
+      text: (
+        <>
+          Open <b>{q.subject}</b> in a new tab?
+        </>
+      ),
+      choices: [
+        { label: "Cancel", value: "no" },
+        { label: "Open", value: "yes", primary: true },
+      ],
+    };
+  }
+  return {
+    text: (
+      <>
+        Send this as you?
+        <span className="mt-1 block max-h-20 overflow-y-auto whitespace-pre-wrap rounded-md bg-gray-100 px-2 py-1 text-[12.5px] text-gray-900">
+          {q.subject}
+        </span>
+      </>
+    ),
+    choices: [
+      { label: "Cancel", value: "no" },
+      { label: "Always send", value: "always" },
+      { label: "Send", value: "yes", primary: true },
+    ],
+  };
 }
 
 function clampInline(h: number): number {

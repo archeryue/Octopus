@@ -14,7 +14,7 @@ interface ViewStore {
   shownOnce: Record<string, true>;
   setViews: (sessionId: string, views: PluginViewInfo[]) => void;
   upsertView: (sessionId: string, view: PluginViewInfo) => void;
-  allowOnce: (installationId: string) => void;
+  allowOnce: (source: string) => void;
 }
 
 export const useViewStore = create<ViewStore>((set) => ({
@@ -27,5 +27,5 @@ export const useViewStore = create<ViewStore>((set) => ({
       const others = have.filter((v) => v.id !== view.id);
       return { views: { ...s.views, [sessionId]: [...others, view] } };
     }),
-  allowOnce: (installationId) => set((s) => ({ shownOnce: { ...s.shownOnce, [installationId]: true } })),
+  allowOnce: (source) => set((s) => ({ shownOnce: { ...s.shownOnce, [source]: true } })),
 }));

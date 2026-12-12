@@ -15,6 +15,16 @@ const LIBRARY = readFileSync(
   createRequire(import.meta.url).resolve("@modelcontextprotocol/ext-apps/app-with-deps")
 ).toString("base64");
 
+/** An MCP App page built on that library: `body` is its markup, `script` its
+ * module code, run with `App` and `PostMessageTransport` in scope. */
+export const libraryPage = (body: string, script: string) => `<!doctype html><meta charset=utf-8><body style="font:14px sans-serif;margin:12px">
+${body}
+<script type=module>
+const bytes = Uint8Array.from(atob("${LIBRARY}"), (c) => c.charCodeAt(0));
+const { App, PostMessageTransport } = await import(URL.createObjectURL(new Blob([bytes], { type: "text/javascript" })));
+${script}
+</script>`;
+
 /** The page `pick` comes with: an MCP App built on that library, saying in
  * its own text what it was given and what it could reach of `octopus`. */
 export const page = (octopus: string) => `<!doctype html><meta charset=utf-8><body style="font:14px sans-serif;margin:12px">

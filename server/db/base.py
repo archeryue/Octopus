@@ -307,6 +307,15 @@ class DatabaseBase:
         # (mcp-apps-host.md §5): added after its table shipped (2026-12-11).
         ("connector_mcp_servers", "trust",
          "ALTER TABLE connector_mcp_servers ADD COLUMN trust TEXT NOT NULL DEFAULT '{}'"),
+        # Who brings a page (plugins.md §3): an Application as well as a
+        # Connector (2026-12-12). A row from before is a Connector's.
+        ("plugin_views", "provider",
+         "ALTER TABLE plugin_views ADD COLUMN provider TEXT NOT NULL DEFAULT 'connector'"),
+        ("plugin_views", "provider_id", "ALTER TABLE plugin_views ADD COLUMN provider_id TEXT"),
+        # What an Application's pages may do unasked: send (being shown is
+        # always allowed for one's own app).
+        ("applications", "page_trust",
+         "ALTER TABLE applications ADD COLUMN page_trust TEXT NOT NULL DEFAULT '{}'"),
         # deploy-pipeline.md §7.3 — a fire that came due while the install was
         # draining for a release. Set instead of running it; the next process
         # (or the end of the drain) runs it once and clears it. NULL on every

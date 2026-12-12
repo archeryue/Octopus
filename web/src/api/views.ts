@@ -6,8 +6,11 @@ const API = window.location.origin;
 /** Where a page belongs: placed under the call it came with. */
 export interface PluginViewInfo {
   id: string;
-  installation_id: string;
-  connector: string | null;
+  /** Whose pages these are, opaque: what a once-only consent is kept against.
+   * Nothing here asks which kind of provider it is (plugins.md §6). */
+  source: string;
+  /** Its provider's name, drawn by Octopus above the page. */
+  from: string | null;
   tool: string;
   tool_name: string;
   arguments: Record<string, unknown>;
@@ -26,6 +29,8 @@ export interface OpenedView extends PluginViewInfo {
   sandbox: PageSandbox;
   prefers_border: boolean;
   result: Record<string, unknown>;
+  /** Whether its person is asked before a page of this provider first shows. */
+  asks_first: boolean;
   tool_info: { name: string; title?: string | null; description?: string | null; inputSchema: unknown };
   trust: { pages?: boolean; send?: boolean };
 }
@@ -117,13 +122,15 @@ export async function sendViewMessage(token: string, id: string, content: unknow
   );
 }
 
-export async function setConnectorTrust(
+/** What this view's provider's pages may do unasked: set from one of them, and
+ * kept by the provider for all of its pages. */
+export async function setViewTrust(
   token: string,
-  installationId: string,
+  id: string,
   trust: { pages: boolean; send: boolean }
 ): Promise<{ pages: boolean; send: boolean }> {
   return answer(
-    await fetch(`${API}/api/connectors/${installationId}/mcp/trust`, {
+    await fetch(`${API}/api/views/${id}/trust`, {
       method: "PUT",
       headers: headers(token),
       body: JSON.stringify(trust),

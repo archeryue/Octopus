@@ -15,8 +15,8 @@ import { InlinePluginView } from "./PluginView";
 
 const view: PluginViewInfo = {
   id: "v1",
-  installation_id: "i1",
-  connector: "Higgsfield",
+  source: "connector:i1",
+  from: "Higgsfield",
   tool: "generate_image",
   tool_name: "mcp__higgsfield_i1__generate_image",
   arguments: { prompt: "a lamp" },
@@ -41,6 +41,7 @@ beforeEach(() => {
       prefers_border: true,
       result: { content: [] },
       tool_info: { name: "generate_image", inputSchema: {} },
+      asks_first: true,
       trust: {},
     },
   };
@@ -62,7 +63,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url: unknown, init?: RequestInit) => {
       calls.push({ url: String(url), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (String(url).endsWith("/mcp/trust")) return new Response(JSON.stringify({ pages: true, send: false }));
+      if (String(url).endsWith("/trust")) return new Response(JSON.stringify({ pages: true, send: false }));
       return new Response(JSON.stringify(answer.body), { status: answer.status });
     })
   );
@@ -83,12 +84,12 @@ describe("a Connector's page", () => {
     expect(document.querySelector("iframe")).toBeNull();
     fireEvent.click(screen.getByText("Always allow"));
     await waitFor(() => expect(document.querySelector("iframe.plugin-page")).toBeTruthy());
-    expect(calls.find((c) => c.url.endsWith("/api/connectors/i1/mcp/trust"))?.body).toEqual({ pages: true, send: false });
+    expect(calls.find((c) => c.url.endsWith("/api/views/v1/trust"))?.body).toEqual({ pages: true, send: false });
     const frame = document.querySelector("iframe.plugin-page")!;
     expect(frame.getAttribute("src")).toBe("https://pages.test/?page=x");
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms");
     // Its height before anything loads: the last it asked for.
-    expect((frame.parentElement as HTMLElement).style.height).toBe("300px");
+    expect((frame.closest('[style*="height"]') as HTMLElement).style.height).toBe("300px");
     expect(screen.getByText("Higgsfield")).toBeTruthy();
   });
 
@@ -96,8 +97,8 @@ describe("a Connector's page", () => {
     render(<InlinePluginView sessionId="s1" view={view} />);
     fireEvent.click(await screen.findByText("Allow once"));
     await waitFor(() => expect(document.querySelector("iframe.plugin-page")).toBeTruthy());
-    expect(calls.some((c) => c.url.endsWith("/mcp/trust"))).toBe(false);
-    expect(useViewStore.getState().shownOnce).toEqual({ i1: true });
+    expect(calls.some((c) => c.url.endsWith("/trust"))).toBe(false);
+    expect(useViewStore.getState().shownOnce).toEqual({ "connector:i1": true });
   });
 
   it("is not drawn at all where pages are not set up", async () => {
@@ -131,6 +132,18 @@ describe("a Connector's page", () => {
     answer = { status: 200, body: { ...rest, frame_url: "https://pages.test/?page=x", trust: { pages: true } } };
     fireEvent.click(screen.getByText("Try again"));
     await waitFor(() => expect(document.querySelector("iframe.plugin-page")).toBeTruthy());
+  });
+
+  it("an Application's own page shows at once, without asking", async () => {
+    answer = {
+      status: 200,
+      body: { ...(answer.body as object), source: "application:a1", from: "Notes", asks_first: false },
+    };
+    render(<InlinePluginView sessionId="s1" view={{ ...view, source: "application:a1", from: "Notes" }} />);
+    await waitFor(() => expect(document.querySelector("iframe.plugin-page")).toBeTruthy());
+    expect(screen.queryByText(/page here\?/)).toBeNull();
+    expect(screen.getByText("Notes")).toBeTruthy();
+    expect(calls.some((c) => c.url.endsWith("/trust"))).toBe(false);
   });
 
   it("says where it is while it is beside the chat", () => {

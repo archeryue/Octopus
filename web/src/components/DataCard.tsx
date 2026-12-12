@@ -23,10 +23,11 @@ import {
   type AppCardRecord,
   type AppCardShape,
 } from "../lib/appCard";
+import { act } from "../lib/sessionAction";
 import { cn } from "../lib/utils";
-import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore, type Application, type Message } from "../stores/sessionStore";
 import { AppIcon } from "./AppIcon";
+import { SessionFrame } from "./SessionFrame";
 
 /** One body row: a list item, a field, the progress bar's line. */
 export const ROW_PX = 28;
@@ -277,21 +278,26 @@ export function DataCard({
   const openTarget = (target: string, title: string, e?: MouseEvent) => {
     if (gone || !app) return;
     if (e && (e.metaKey || e.ctrlKey)) {
-      useSessionStore.getState().openApplication(app.id, target);
+      void act({ do: "full", app: app.id, target }, { by: "person" });
       return;
     }
-    usePanelStore.getState().open(sessionId, { app: app.id, target, title, subtitle: app.name });
+    void act(
+      { do: "open", sessionId, entry: { app: app.id, target, title, subtitle: app.name } },
+      { by: "person" }
+    );
   };
 
   return (
-    <div
+    <SessionFrame
       className={cn(FRAME, gone ? "border-gray-300 opacity-70" : "border-gray-300")}
-      style={{ height: cardHeight(shape) ?? undefined }}
-      data-testid="app-data-card"
-      data-card-id={current.id}
-      data-version={current.version}
-      data-layout={shape.layout}
-      aria-disabled={gone || undefined}
+      height={cardHeight(shape) ?? undefined}
+      testId="app-data-card"
+      data={{
+        "data-card-id": current.id,
+        "data-version": current.version,
+        "data-layout": shape.layout,
+        "aria-disabled": gone || undefined,
+      }}
     >
       <Header
         app={app}
@@ -299,7 +305,13 @@ export function DataCard({
         subtitle={gone ? "This application is no longer available." : card.subtitle ?? ""}
         status={status}
       />
-      <Body card={card} shape={shape} app={gone ? null : app} onItem={(t, title, e) => openTarget(t, title, e)} onSend={onSend} />
+      <Body
+        card={card}
+        shape={shape}
+        app={gone ? null : app}
+        onItem={(t, title, e) => openTarget(t, title, e)}
+        onSend={onSend && ((text) => void act({ do: "send", text, deliver: onSend }, { by: "person" }))}
+      />
       {shape.actions && (
         <div className="flex h-[41px] items-center gap-1.5 border-t border-gray-200 px-2" data-testid="card-actions">
           {(card.actions ?? []).map((a, i) => {
@@ -319,8 +331,8 @@ export function DataCard({
                 title={title}
                 data-testid="card-action"
                 onClick={(e) => {
-                  if (a.send != null) onSend?.(a.send);
-                  else if (a.full != null && app) useSessionStore.getState().openApplication(app.id, a.full);
+                  if (a.send != null && onSend) void act({ do: "send", text: a.send, deliver: onSend }, { by: "person" });
+                  else if (a.full != null && app) void act({ do: "full", app: app.id, target: a.full }, { by: "person" });
                   else if (a.open != null) openTarget(a.open, card.title, e);
                 }}
               >
@@ -331,7 +343,7 @@ export function DataCard({
           })}
         </div>
       )}
-    </div>
+    </SessionFrame>
   );
 }
 

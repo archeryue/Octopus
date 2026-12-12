@@ -14,11 +14,12 @@ import type { MouseEvent } from "react";
 import { IconAlertTriangle, IconAppWindow, IconFileText, IconMaximize } from "@tabler/icons-react";
 
 import { appLinkOutcome, artifactOutcome, type AppLink } from "../lib/appLink";
+import { act } from "../lib/sessionAction";
 import { cn } from "../lib/utils";
-import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore, type Message } from "../stores/sessionStore";
 import { AppIcon } from "./AppIcon";
 import { ArtifactCard } from "./ArtifactCard";
+import { SessionFrame } from "./SessionFrame";
 
 const CARD = "app-link-card flex h-16 w-full max-w-md items-center gap-3 rounded-xl border px-3";
 
@@ -123,29 +124,33 @@ export function AppLinkCard({
 
   if (!app || app.archived) {
     return (
-      <div className={cn(CARD, "border-gray-300 bg-gray-50 text-muted-foreground")} data-testid="app-link-card" aria-disabled="true">
+      <SessionFrame
+        className={cn(CARD, "border-gray-300 bg-gray-50 text-muted-foreground")}
+        testId="app-link-card"
+        data={{ "aria-disabled": "true" }}
+      >
         <IconAppWindow size={20} className="shrink-0" />
         <div className="min-w-0 text-[12.5px] leading-snug">
           <div className="truncate font-medium">{link.title}</div>
           <div>This application is no longer available.</div>
         </div>
-      </div>
+      </SessionFrame>
     );
   }
 
-  const openFull = () => useSessionStore.getState().openApplication(app.id, target);
+  const openFull = () => void act({ do: "full", app: app.id, target }, { by: "person" });
   const open = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey) {
       openFull();
       return;
     }
-    usePanelStore.getState().open(sessionId, { ...link, target });
+    void act({ do: "open", sessionId, entry: { ...link, target } }, { by: "person" });
   };
 
   return (
-    <div
+    <SessionFrame
       className={cn(CARD, "group border-gray-300 bg-card transition-colors hover:border-primary/60")}
-      data-testid="app-link-card"
+      testId="app-link-card"
     >
       <button
         type="button"
@@ -192,6 +197,6 @@ export function AppLinkCard({
       >
         <IconMaximize size={15} />
       </button>
-    </div>
+    </SessionFrame>
   );
 }

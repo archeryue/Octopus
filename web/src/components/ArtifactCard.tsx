@@ -45,9 +45,10 @@ import {
   type ArtifactState,
 } from "../lib/artifactPreview";
 import { renderFirstPage } from "../lib/pdfjs";
+import { act } from "../lib/sessionAction";
 import { cn } from "../lib/utils";
-import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
+import { SessionFrame } from "./SessionFrame";
 
 const API = window.location.origin;
 const FRAME = "artifact-card w-full max-w-md overflow-hidden rounded-xl border border-gray-300 bg-card";
@@ -339,10 +340,10 @@ export function ArtifactCard({
   const open = (e: MouseEvent) => {
     if (!link || !openable) return;
     if (e.metaKey || e.ctrlKey) {
-      useSessionStore.getState().openApplication(link.app, link.target ?? "");
+      void act({ do: "full", app: link.app, target: link.target ?? "" }, { by: "person" });
       return;
     }
-    usePanelStore.getState().open(sessionId, { ...link, target: link.target ?? "" });
+    void act({ do: "open", sessionId, entry: { ...link, target: link.target ?? "" } }, { by: "person" });
   };
 
   const download = async () => {
@@ -375,11 +376,10 @@ export function ArtifactCard({
   );
 
   return (
-    <div
+    <SessionFrame
       className={cn(FRAME, openable && "transition-colors hover:border-primary/60")}
-      data-testid="artifact-card"
-      data-kind={a.kind}
-      data-state={state}
+      testId="artifact-card"
+      data={{ "data-kind": a.kind, "data-state": state }}
     >
       <div className="flex h-14 items-center gap-3 px-3">
         {openable ? (
@@ -423,6 +423,6 @@ export function ArtifactCard({
       <div onClick={openable ? open : undefined} className={cn(openable && "cursor-pointer")} title={openable ? openTitle : undefined}>
         <PreviewBox a={a} preview={preview} state={state} />
       </div>
-    </div>
+    </SessionFrame>
   );
 }

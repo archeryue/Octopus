@@ -250,6 +250,12 @@ back there. Connectors takes the plug icon and Channels the bolt
 4. **Take out what is shared**: `SessionFrame` and the action function, with
    the cards and the panel moved onto them. Nothing looks different, which is
    how it is judged.
+   **Built 2026-12-12.** `web/src/components/SessionFrame.tsx` is the frame (a
+   height set on its own element before paint and held while it is above the
+   reader, `onNear` for mounting, the Octopus-drawn from line);
+   `web/src/lib/sessionAction.ts` is `act()`, the one way out with the policy
+   of §5. An app's card, an app link, an artifact and a page draw in it and go
+   out through it; `SessionFrame.test.tsx` holds the four files to rules 2 and 3.
 5. **The Plugin host**, with Connectors as its first provider.
    *Done when* a published MCP App works in a session after adding its address.
    Built 2026-12-11 against a page written to the standard; Higgsfield's are
@@ -257,4 +263,20 @@ back there. Connectors takes the plug icon and Channels the bolt
    is taken out with step 6, when the second provider makes both shapes real.
 6. **Applications as the second provider.** *Done when* it passes the suite with
    no change to the host, and Sapphire has a Plugin that earns its place.
+   **Built 2026-12-12.** `server/plugin_views.py` asks a provider for a view's
+   `Source` (`ConnectorPages`, `ApplicationPages`) and nothing after that asks
+   which it was; `plugin_views.provider` / `provider_id` say whose, and
+   `installation_id` stays the column the release before reads ('' for an
+   app's, which that release keeps as a place). A tool names its page in
+   `octopus.json` (`"view": {"page": …, "csp": …}`); `octox apps call` answers
+   with the view's id, and the conversation places the page under the shell
+   call whose result names it. An app's own pages show without asking; `send`
+   still asks, kept per app (`applications.page_trust`). The browser sets trust
+   through the view (`PUT /api/views/{id}/trust`) and never names a provider.
+   Sapphire's Plugin is `pick_notes`: every note of the vault, by folder, with
+   search and checkboxes, sent back as the person's next message — what a card
+   of five rows cannot hold. It is an install of its own
+   (`pick_notes` in `octopus.json`, its backend function, `plugins/pick.html`
+   with the MCP Apps library inlined), applied to the live app with the release
+   that can show it, since an app's files are live the moment they change.
 7. Every tier; docs; the A2A announcement to every Agent.

@@ -430,7 +430,9 @@ CREATE TABLE IF NOT EXISTS applications (
     -- A bundled application's slug (apps-in-the-conversation.md §7): its files
     -- are the install's `apps/<slug>/`, not a directory of the account's, and
     -- it has no build session. NULL for an ordinary, agent-built app.
-    bundled TEXT
+    bundled TEXT,
+    -- JSON: what its pages may do unasked (plugins.md §4) — send.
+    page_trust TEXT NOT NULL DEFAULT '{}'
 );
 
 -- APPLICATION-scoped connector enablement (endlexapi-connector.md §6): a row
@@ -517,7 +519,7 @@ CREATE TABLE IF NOT EXISTS plugin_views (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     user_id TEXT,                          -- the session's owner
-    installation_id TEXT NOT NULL,         -- whose page: gone with it, kept as a place
+    installation_id TEXT NOT NULL,         -- a Connector's page: its installation; '' otherwise
     tool_name TEXT NOT NULL,               -- as the CLI knows it: mcp__<key>__<tool>
     tool TEXT NOT NULL,                    -- as the server does
     resource_uri TEXT NOT NULL,
@@ -527,7 +529,9 @@ CREATE TABLE IF NOT EXISTS plugin_views (
     height INTEGER,                        -- the last it asked for, in px
     model_context TEXT,                    -- JSON, the last it gave the Agent
     context_sent INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'connector',  -- who brings it: connector | application
+    provider_id TEXT                       -- its installation or application id
 );
 
 CREATE INDEX IF NOT EXISTS idx_plugin_views_session ON plugin_views(session_id, created_at);

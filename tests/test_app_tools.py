@@ -614,7 +614,7 @@ async def test_a_card_written_while_its_call_failed_stays_marked_failed(client, 
     notes = await _create(client, "Notes")
     real_post = app_tool_manager._post
 
-    async def post_then_fail(tool, arguments, *, card_id, session_id):
+    async def post_then_fail(app, spec, arguments, *, card_id, session_id):
         progress = {"layout": "progress", "title": "Pulling", "progress": {"value": 0.3, "label": "30%"}}
         await app_tool_manager.update(card_id, notes["id"], progress, 1, owner=None, any_owner=True)
         raise app_tools.AppToolError("Notes did not answer: connection reset", status_code=502)

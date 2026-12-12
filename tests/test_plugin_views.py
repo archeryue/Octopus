@@ -72,7 +72,9 @@ async def test_a_call_with_a_page_is_kept_and_the_browser_told(bench, pages, mon
     [told] = [m for m in turn.said if m["type"] == "plugin_view"]
     assert told["session_id"] == turn.session_id
     assert told["view"]["id"] == view_id and told["view"]["tool_use_id"] == "toolu_1"
-    assert told["view"]["tool_name"].endswith("__pick") and told["view"]["connector"] == "Lamp House"
+    assert told["view"]["tool_name"].endswith("__pick") and told["view"]["from"] == "Lamp House"
+    # Whose it is, for a once-only consent, without saying which kind it is.
+    assert told["view"]["source"] == f"connector:{turn.iid}"
     listed = await bench.http.get(f"/api/sessions/{turn.session_id}/views", headers=HEADERS)
     assert [v["id"] for v in listed.json()] == [view_id]
 
@@ -184,7 +186,15 @@ async def test_trust_is_kept_per_connector(bench, pages, monkeypatch):
         )
         assert r.json() == {"pages": True, "send": False}
         opened = (await bench.http.get(f"/api/views/{view_id}", headers=HEADERS)).json()
-    assert opened["trust"] == {"pages": True}
+        assert opened["trust"] == {"pages": True} and opened["asks_first"] is True
+        # The same, set from one of its pages: the browser names the view, and
+        # the view's provider keeps it for all of its pages.
+        r = await bench.http.put(
+            f"/api/views/{view_id}/trust", json={"pages": True, "send": True}, headers=HEADERS
+        )
+        assert r.json() == {"pages": True, "send": True}
+        opened = (await bench.http.get(f"/api/views/{view_id}", headers=HEADERS)).json()
+    assert opened["trust"] == {"pages": True, "send": True}
 
 
 async def test_an_agent_cannot_reach_a_page(bench, pages, monkeypatch):
@@ -197,6 +207,7 @@ async def test_an_agent_cannot_reach_a_page(bench, pages, monkeypatch):
         ("POST", f"/api/views/{view_id}/tools", {"name": "page_only"}),
         ("POST", f"/api/views/{view_id}/message", {"content": [{"type": "text", "text": "x"}]}),
         ("PUT", f"/api/connectors/{turn.iid}/mcp/trust", {"pages": True}),
+        ("PUT", f"/api/views/{view_id}/trust", {"pages": True}),
         ("GET", f"/api/sessions/{turn.session_id}/views", None),
     ):
         r = await bench.http.request(method, path, json=body, headers=agent)

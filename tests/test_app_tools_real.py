@@ -18,6 +18,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -28,8 +29,11 @@ from server.app_backends import backend_supervisor
 from server.app_tools import app_tool_manager
 from server.applications import application_manager
 from server.config import settings
+from server.connector_manager import ConnectorManager
 from server.database import Database
+from server.plugin_views import PluginViews, set_views
 from server.routers import applications as applications_routes
+from server.routers import connectors as connectors_routes
 from server.session_manager import session_manager
 from tests.callback_api import start_callback_api
 
@@ -52,6 +56,9 @@ MANIFEST = {
             "description": "Look up the access code stored in the Keyring app. Returns the code.",
             "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             "endpoint": "api/tools",
+            # And a page (plugins.md §3): kept as a view, named in the answer,
+            # which is how the conversation finds the shell call to put it under.
+            "view": {"page": "plugins/code.html"},
         }
     ]
 }
@@ -96,10 +103,13 @@ async def _bootstrap(tmp_path, monkeypatch):
     application_manager.bind(session_mgr=session_manager, db=db)
     applications_routes.set_manager(application_manager)
     app_tool_manager.bind(db=db, session_mgr=session_manager)
+    set_views(PluginViews(connectors_routes.set_manager(ConnectorManager(db)), session_manager))
 
     app_dir = tmp_path / "apps" / "keyring"
     app_dir.mkdir(parents=True)
     (app_dir / "index.html").write_text("<h1>Keyring</h1>")
+    (app_dir / "plugins").mkdir()
+    (app_dir / "plugins" / "code.html").write_text("<p>The code</p>")
     (app_dir / "octopus.json").write_text(json.dumps(MANIFEST))
     runtime = Path(str(app_dir) + ".runtime")
     runtime.mkdir()
@@ -124,6 +134,7 @@ async def _bootstrap(tmp_path, monkeypatch):
     os.makedirs(wd, exist_ok=True)
 
     async def teardown() -> None:
+        set_views(None)
         await backend_supervisor.stop_all()
         await api.stop()
         await session_manager.stop_all_held_processes()
@@ -137,6 +148,12 @@ async def _bootstrap(tmp_path, monkeypatch):
 async def _turn(session_id: str, prompt: str) -> None:
     async for _event in session_manager.send_message(session_id, prompt):
         pass
+
+
+def _text_of(content) -> str:
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if isinstance(b, dict))
+    return content if isinstance(content, str) else json.dumps(content)
 
 
 def _printed(content) -> dict | None:
@@ -189,6 +206,17 @@ async def _check(db, session_id: str) -> None:
     assert [c["id"] for c in await db.list_app_cards(session_id)] == [card["id"]]
     said = " ".join(m.get("content") or "" for m in messages if m.get("type") == "text" and m.get("role") == "assistant")
     assert SECRET in said
+    # The page the tool comes with: kept, named in the answer, and found in the
+    # call's own result as the conversation reads it (`lib/pluginViews.ts`).
+    [view] = await db.list_plugin_views(session_id)
+    assert answer["view"] == view["id"] and view["provider"] == "application"
+    named = [
+        m["tool_use_id"]
+        for m in messages
+        if m.get("type") == "tool_result" and m.get("tool_use_id") in calls
+        and view["id"] in re.findall(r'"view":\s*"([0-9a-f]{16})"', _text_of(m["content"]))
+    ]
+    assert named, "no `octox apps call` result names its page"
 
 
 @pytest.mark.real_claude
@@ -219,6 +247,28 @@ async def test_real_codex_calls_an_apps_own_tool(tmp_path, monkeypatch):
         agent = await AgentManager(db).create_agent(name="Codexy", backend="codex", user_id=None)
         session = await session_manager.create_session(
             agent_id=agent["id"], name="tools", working_dir=wd, backend="codex"
+        )
+        await _turn(
+            session.id,
+            "What is the access code in my Keyring app? Use its tool, then tell me "
+            "the code. Don't read or write any files.",
+        )
+        await _check(db, session.id)
+    finally:
+        await teardown()
+
+
+@pytest.mark.real_agy
+@pytest.mark.asyncio
+async def test_real_agy_calls_an_apps_own_tool(tmp_path, monkeypatch):
+    """And on Antigravity: its shell call's result names the page too."""
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        from tests.test_backend_antigravity_real import agy_agent
+
+        agent = await agy_agent(db, monkeypatch)
+        session = await session_manager.create_session(
+            agent_id=agent["id"], name="tools", working_dir=wd, backend="antigravity"
         )
         await _turn(
             session.id,
