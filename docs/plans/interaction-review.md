@@ -1,6 +1,6 @@
 # Interaction review: buttons, menus and dialogs, on a desk and a phone
 
-> **Status:** planned — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
+> **Status:** planned — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
 
 Asked for by Archer on 2026-12-11. Every page, menu and dialog was screenshotted
 at a desk (1280×860) and on a phone (iPhone 13, touch), with a real Claude turn
@@ -11,9 +11,42 @@ from that commit and will move; the component names will not.
 Roadmap item 6. Each group is done when its screenshots, at a desk and on a
 phone, show the fix, and a test fails without it.
 
-## 1. First: invisible, dangerous on a phone, or broken
+## 1. First: what loses work, is invisible, dangerous on a phone, or broken
 
-1. **A Connector is disconnected by one tap on a blank spot of a phone.**
+1. **On a weak network, a message is lost with everything typed in it.**
+   Reported by Archer on 2026-12-11: a long message, Send, and both the message
+   and the text are gone. `useWebSocket`'s `send` drops a frame whenever the
+   socket is not `OPEN`, saying nothing, and `ChatView` empties the composer
+   and the attachments right after calling it, whatever happened. A socket
+   that still reads `OPEN` on a dead network loses the frame the same way, and
+   no bubble is drawn until the server's `user_message` comes back, so nothing
+   on screen says a message was ever sent.
+   - **The message is shown at once, and says how it is doing.** Send draws the
+     person's bubble straight away, carrying a `client_id` the browser made:
+     faint while sending, normal when the server's `user_message` comes back
+     with that `client_id`, and failed — a red "!" and "Not sent · Tap to
+     retry" — when the socket is closed or no answer comes within 10 s.
+   - **A failed message keeps everything.** Its text and its attachment ids stay
+     on the bubble; its menu is Retry, Edit (back into the composer, put back
+     as it was) and Delete. Nothing is lost by a reload: unsent messages and the
+     composer's draft are kept per conversation in the browser (`localStorage`)
+     until the server has the message.
+   - **While offline, Send still works.** Messages wait as "Waiting for the
+     network" and go, in order, when the socket reconnects; the header says
+     "Offline — messages will be sent when you're back" while it is down.
+   - **A retry is never sent twice.** The server takes `client_id` on
+     `send_message`, keeps the ids it has seen per session, and answers a
+     repeat with the same `user_message` instead of starting a second turn, so
+     a message whose answer was lost, not the message itself, is safe to send
+     again. `routers/ws.py` (`send_message`), `sessions/turns.py` (the
+     `user_message` broadcast), `hooks/useWebSocket.ts`, `ChatView.tsx`,
+     `MessageBubble.tsx`.
+   - **Tested on a network that fails**: vitest for the states and the
+     storage; an e2e test that sends with the network off (Playwright
+     `context.setOffline`), sees "!" and the text, reconnects, retries, and
+     sees one turn; one that reloads while a message waits; and a backend test
+     that a repeated `client_id` starts no second turn.
+2. **A Connector is disconnected by one tap on a blank spot of a phone.**
    Disconnect and Replace credentials on a Connector's card appear only on
    hover, so on a phone they are invisible and still tappable; Disconnect acts
    at once, with no confirmation, at a desk too. `ConnectorsPage.tsx` (the card's
@@ -21,22 +54,22 @@ phone, show the fix, and a test fails without it.
    them the shared `btn-delete` class the touch rules reveal, ask before
    disconnecting ("Disconnect Lamp House? Its Agents lose its tools, and it has
    to be signed in to again"), and show an error that happens.
-2. **An answer nobody gave is shown as the person's.** When a question expires,
+3. **An answer nobody gave is shown as the person's.** When a question expires,
    `AUTO_ANSWER_TEXT` (`server/sessions/base.py`) is drawn as a blue "You"
    bubble of ten lines, a whole phone screen. The server broadcasts `auto` but
    does not keep it on the message (`server/sessions/questions.py`), so after a
    reload it cannot be told apart. Keep it on the message, and draw it as one
    line, "No one answered in time, so Octo chose", with the text folded away.
    The question form should also say when it expires (30 minutes by default).
-3. **On a phone, Settings and Archived sessions open under the drawer.** They
+4. **On a phone, Settings and Archived sessions open under the drawer.** They
    only set state in `App.tsx`, and the drawer (z-100) stays open over the
    dialog (z-50). Close the drawer in the same step, or make both store actions
    as the Manage pages are, so a new menu item cannot forget.
-4. **On a phone, names break one letter to a line.** `overflow-wrap: anywhere`
+5. **On a phone, names break one letter to a line.** `overflow-wrap: anywhere`
    on the page body (`index.css`) lets a flex or grid column shrink to one
    character: "Cla / ude / Cod / e" on Harness, "Antigrav / ity" in the Agent
    form. Use `overflow-wrap: break-word`, and let the Harness rows wrap.
-5. **The home screen points at a "+" that is not there.** "Start a new one with
+6. **The home screen points at a "+" that is not there.** "Start a new one with
    + on an agent", but that "+" shows only on hover and never on a phone, while
    the "+" that is always shown, by AGENTS, makes a new Agent. Session rows are
    `div`s, so they cannot be reached by keyboard. `SidebarAgents.tsx`,
@@ -46,7 +79,7 @@ phone, show the fix, and a test fails without it.
 
 ## 2. Next: Octopus's own words, and what is hard to find
 
-6. **What a person reads is Octopus's wiring.** A question is framed by its raw
+7. **What a person reads is Octopus's wiring.** A question is framed by its raw
    `octox ask …` command and a JSON result; a Connector's tool is shown as
    `mcp__lamp_house_61f866__pick` and its result as `[{"type":"text"…`; Monitor
    shows `engine_pss_mb` and suggests `sqlite3`; the Agent form shows
@@ -56,41 +89,41 @@ phone, show the fix, and a test fails without it.
    `ConnectorsPage.tsx`. A card for `ask` that stands in for its call, a
    Connector's tool as "Lamp House · pick", a result unwrapped and drawn with
    its call, plain labels, and operators' tips behind "For operators".
-7. **The engine chip is not what it looks like.** "Claude Code · host default ▾"
+8. **The engine chip is not what it looks like.** "Claude Code · host default ▾"
    reads as an engine switch and opens a list of sign-ins, and its dot is always
    the warning colour beside a green "Connected" (`CredentialPicker.tsx`). On a
    phone it is hidden and nothing takes its place (`index.css`), so a
    conversation's engine can be neither seen nor changed there. Call it
    "Sign-in", keep the warning colour for one that needs reconnecting, and show
    the engine on a phone as a small chip that opens the picker as a sheet.
-8. **`/model` and `/rewind` need Enter twice.** The first only completes the
+9. **`/model` and `/rewind` need Enter twice.** The first only completes the
    command (`ChatView.tsx`, `completeSlash`). A command that needs no argument,
    or one whose empty argument opens a picker, runs on the first Enter.
-9. **Two pages have nothing to start with.** Schedules says to type `/schedule`
+10. **Two pages have nothing to start with.** Schedules says to type `/schedule`
    and offers "Back to chat →" (`SchedulesPage.tsx`); Channels says "Connect an
    app" with nothing to tap when the server lists no tool that can connect
    (`ChannelsPage.tsx`). A "New schedule" button; and on Channels, why nothing
    can connect and where to change that.
-10. **An Agent's settings are hard to find.** A double-click on its row, which
+11. **An Agent's settings are hard to find.** A double-click on its row, which
     nothing says, or "Agent settings" in the account menu, which edits whichever
     Agent is open. The account menu has Account, Settings and Agent settings, and
     the Settings dialog shows the whole token in the clear (`SidebarAgents.tsx`,
     `SidebarAccount.tsx`, `SettingsDialog.tsx`). The three-dots menu of roadmap
     item 5 is the way in; the Agent's name in the chat header opens it too;
     Settings joins the Account page; the token is behind "Show".
-11. **An Agent's form shows example text as if it were the Agent's own.** The
+12. **An Agent's form shows example text as if it were the Agent's own.** The
     grey "Production stability triage…" and a long SRE prompt read as Octo's
     real description and prompt; Octo's greyed-out name says no reason; "Denied
     tools" wants names a person cannot know (`AgentFormPage.tsx`). "e.g." hints
     under the fields, "Octo's name is fixed", and the tool lists under Advanced.
-12. **Grey text is too faint.** `--muted-foreground` (`#7f8ba0`, about 3.4:1 on
+13. **Grey text is too faint.** `--muted-foreground` (`#7f8ba0`, about 3.4:1 on
     white) and gray-600 (`#9aa6ba`, about 2.5:1) carry 10–12 px labels, hints
     and option descriptions (`styles/tokens.css`). At least `#667085` for text.
-13. **On a phone, a page's title goes before its count.** The header's meta is
+14. **On a phone, a page's title goes before its count.** The header's meta is
     `shrink-0` (`PageHeader.tsx`), so titles read "Harn…", "Agen…", "M"; Monitor's
     window buttons are about 20 px tall (`MonitorPage.tsx`). The meta gives way
     first, and Monitor's picker moves into the page.
-14. **On a phone, an Agent's Save is likely off the screen.** Inferred, not seen:
+15. **On a phone, an Agent's Save is likely off the screen.** Inferred, not seen:
     for any Agent but Octo the header also has "Archive agent", and the actions,
     all `shrink-0`, need about 450 px of a 390 px screen (`AgentFormPage.tsx`).
     Checked with Weber open; the tabs and Archive move into the page on a phone.

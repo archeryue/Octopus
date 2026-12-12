@@ -13,8 +13,8 @@ the plan that holds its design; this page is the list, not the design.
    becomes an MCP server's address, and its interactive pages (MCP Apps) show in
    the session, as an Application's can.
 5. Skills: a person sees and manages the skills of their Agents.
-6. The interaction review: what is invisible, dangerous on a phone or said in
-   Octopus's own words, fixed in the order it was found.
+6. The interaction review: what loses the person's work, what is invisible,
+   dangerous on a phone or said in Octopus's own words, fixed in that order.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -191,7 +191,7 @@ Every page, menu and dialog was screenshotted at a desk and on a phone, with a
 real turn in the conversation, and each finding checked against the code. In
 the order to fix them:
 
-1. **First** (§1): a Connector disconnected by one stray tap on a phone; an
+1. **First** (§1): a message sent on a weak network lost with all its text (shown at once instead, with "!" and Retry, kept across a reload, sent when the network is back, never twice); a Connector disconnected by one stray tap on a phone; an
    answer nobody gave shown as the person's; Settings opening under the
    phone's drawer; names broken one letter to a line on a phone; a "+" the home
    screen points at that is not there.
@@ -202,5 +202,5 @@ the order to fix them:
    an Agent's own; grey text too faint to read; phone headers that cut titles.
 3. **Smaller** (§3), and what works and stays (§4).
 
-Item 5's three-dots menu is also the fix for §2.10, so the two are done together.
+Item 5's three-dots menu is also the fix for §2.11, so the two are done together.
 

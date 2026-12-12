@@ -77,7 +77,7 @@ fails if it has drifted. The hand-written version of this list had reached 13 of
 | [What a failed turn is, and what the user is told](plans/harness-errors.md) | shipped | A turn is judged by its terminal event, every failure carries the provider's words, a credential that works again is unflagged, and each harness CLI's install is checked. |
 | [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | superseded | Dropped by Archer on 2026-12-07 (no Router, Agent Chat, Channels, Watchdog or Ontology); its Ledger and Board live on in the plan `ledger-and-agentboard.md`. Kept as the record of the design. |
 | [Octopus-native deep research](plans/native-deep-research.md) | removed | Shipped, then removed on 2026-12-04: both harnesses research the web natively now; kept as the record of the design and why it went. |
-| [Interaction review: buttons, menus and dialogs, on a desk and a phone](plans/interaction-review.md) | planned | What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what is invisible, dangerous on a phone or said in Octopus's own words, then the rest. |
+| [Interaction review: buttons, menus and dialogs, on a desk and a phone](plans/interaction-review.md) | planned | What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest. |
 
 <!-- END plans-index -->
 
