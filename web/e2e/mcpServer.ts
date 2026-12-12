@@ -1,43 +1,51 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+
+/** The MCP Apps library pages are built with (`@modelcontextprotocol/ext-apps`,
+ * the bundle that carries its own dependencies), so the page below is checked
+ * by the same validation a real one is: Higgsfield's refused Octopus's
+ * introduction where a page written by hand had not. It travels inside the
+ * page, as base64, and is imported from a blob, because a page reaches nothing
+ * its server did not declare and this server's loopback address is not a
+ * source a policy may name. */
+const LIBRARY = readFileSync(
+  createRequire(import.meta.url).resolve("@modelcontextprotocol/ext-apps/app-with-deps")
+).toString("base64");
+
+/** The page `pick` comes with: an MCP App built on that library, saying in
+ * its own text what it was given and what it could reach of `octopus`. */
+export const page = (octopus: string) => `<!doctype html><meta charset=utf-8><body style="font:14px sans-serif;margin:12px">
+<p id=input>waiting</p><p id=result></p><p id=reach></p><p id=called></p>
+<button id=call>Ask the lamp</button> <button id=send>Send to the Agent</button>
+<button id=big>Show bigger</button> <a id=out href="#">More about lamps</a>
+<script type=module>
+const bytes = Uint8Array.from(atob("${LIBRARY}"), (c) => c.charCodeAt(0));
+const { App, PostMessageTransport } = await import(URL.createObjectURL(new Blob([bytes], { type: "text/javascript" })));
+const app = new App({ name: "lamp", version: "1" }, {}, { autoResize: false });
+app.ontoolinput = (p) => { input.textContent = "colour: " + p.arguments.color; };
+app.ontoolresult = (r) => { result.textContent = r.structuredContent.shown; };
+app.onteardown = async () => ({});
+await app.connect(new PostMessageTransport(window.parent, window.parent));
+await app.sendSizeChanged({ width: 300, height: 300 });
+let cookies = "none"; try { cookies = document.cookie || "none"; } catch (e) { cookies = "unreadable"; }
+let api = "reached"; try { await fetch(${JSON.stringify(octopus)} + "/api/sessions", { mode: "no-cors" }); } catch (e) { api = "blocked"; }
+reach.textContent = "cookies " + cookies + ", octopus " + api + ", host " + app.getHostVersion().name;
+call.onclick = async () => {
+  try { const r = await app.callServerTool({ name: "page_only", arguments: {} }); called.textContent = r.content[0].text; }
+  catch (e) { called.textContent = "refused: " + e.message; }
+};
+send.onclick = () => app.sendMessage({ role: "user", content: [{ type: "text", text: "Make it blue" }] });
+big.onclick = () => app.requestDisplayMode({ mode: "fullscreen" });
+out.onclick = (e) => { e.preventDefault(); app.openLink({ url: "https://lamps.example/about" }); };
+</script>`;
 
 /** An MCP server of somebody else's, with a sign-in page a person clicks
  * through: enough of both protocols for a custom Connector to be added to it
  * in a real browser. (The backend's own tests use a fuller one,
  * tests/remote_mcp.py.) */
-/** The page `pick` comes with: an MCP App, written to the standard (it talks
- * to whatever host shows it, by JSON-RPC over postMessage), and saying in its
- * own text what it was given and what it could reach of `octopus`. */
-export const page = (octopus: string) => `<!doctype html><meta charset=utf-8><body style="font:14px sans-serif;margin:12px">
-<p id=input>waiting</p><p id=result></p><p id=reach></p><p id=called></p>
-<button id=call>Ask the lamp</button> <button id=send>Send to the Agent</button>
-<button id=big>Show bigger</button> <a id=out href="#">More about lamps</a>
-<script>
-let n = 0; const wait = {};
-const rpc = (method, params) => new Promise((r) => { const id = ++n; wait[id] = r;
-  parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*"); });
-const note = (method, params) => parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
-addEventListener("message", (e) => { const m = e.data || {};
-  if (m.id && wait[m.id]) { wait[m.id](m.result ?? m.error); delete wait[m.id]; return; }
-  if (m.method === "ui/notifications/tool-input") input.textContent = "colour: " + m.params.arguments.color;
-  if (m.method === "ui/notifications/tool-result") result.textContent = m.params.structuredContent.shown;
-  if (m.method === "ui/resource-teardown") parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
-});
-(async () => {
-  const hello = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "lamp" }, appCapabilities: {} });
-  note("ui/notifications/initialized", {});
-  note("ui/notifications/size-changed", { width: 300, height: 300 });
-  let cookies = "none"; try { cookies = document.cookie || "none"; } catch (e) { cookies = "unreadable"; }
-  let api = "reached"; try { await fetch(${JSON.stringify(octopus)} + "/api/sessions", { mode: "no-cors" }); } catch (e) { api = "blocked"; }
-  reach.textContent = "cookies " + cookies + ", octopus " + api + ", host " + hello.hostInfo.name;
-})();
-call.onclick = async () => { const r = await rpc("tools/call", { name: "page_only", arguments: {} }); called.textContent = r.content ? r.content[0].text : "refused: " + r.message; };
-send.onclick = () => rpc("ui/message", { role: "user", content: [{ type: "text", text: "Make it blue" }] });
-big.onclick = () => rpc("ui/request-display-mode", { mode: "fullscreen" });
-out.onclick = (e) => { e.preventDefault(); rpc("ui/open-link", { url: "https://lamps.example/about" }); };
-</script>`;
-
 export class LampServer {
   /** With no sign-in, its tools open to anyone. */
   open = false;

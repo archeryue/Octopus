@@ -181,20 +181,33 @@ class PluginViews:
         if len(html.encode()) > MAX_PAGE_BYTES:
             raise ViewError(f"{inst['label']}'s page is too large to show.", 502)
         ui = ((content.meta or {}).get("ui") or {}) if content.meta else {}
-        asked = ui.get("permissions") if isinstance(ui.get("permissions"), dict) else {}
+        declared = ui.get("permissions")
+        asked: dict[str, Any] = declared if isinstance(declared, dict) else {}
+        allowed = [k for k in _PERMISSIONS if k in asked]
         tool = next((t for t in connector.server["tools"] if t["name"] == view["tool"]), None)
         return {
             **public(view, inst["label"]),
             "frame_url": pages.frame_url(ui.get("csp"), origin),
             "html": html,
-            "permissions": [_PERMISSIONS[k] for k in asked if k in _PERMISSIONS],
+            # The frame's Permissions Policy, and the same grant as the page is
+            # told it in `ui/initialize` (`McpUiHostCapabilities.sandbox`).
+            "allow": "; ".join(_PERMISSIONS[k] for k in allowed),
+            "sandbox": {
+                "permissions": {k: {} for k in allowed},
+                "csp": pages.granted(ui.get("csp")),
+            },
             "prefers_border": ui.get("prefersBorder") is not False,
             "result": view["result"],
+            # An MCP `Tool`, as the page is told it (`hostContext.toolInfo.tool`):
+            # what the server did not say is left out, since the standard takes
+            # a string or nothing, never null.
             "tool_info": {
-                "name": view["tool"],
-                "title": (tool or {}).get("title"),
-                "description": (tool or {}).get("description"),
-                "inputSchema": (tool or {}).get("inputSchema") or {"type": "object"},
+                k: v for k, v in {
+                    "name": view["tool"],
+                    "title": (tool or {}).get("title"),
+                    "description": (tool or {}).get("description"),
+                    "inputSchema": (tool or {}).get("inputSchema") or {"type": "object"},
+                }.items() if v is not None
             },
             "trust": connector.server["trust"],
         }

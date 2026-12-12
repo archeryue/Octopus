@@ -191,6 +191,17 @@ frame it mounted, as `AppPanel` does today.
 `serverResources`, `logging`, `sandbox`) and `hostContext`. Octopus sends
 nothing until `ui/notifications/initialized`.
 
+`sandbox` is what the page's frame was actually given, in the standard's own
+shape: `permissions` keyed by name (`{camera: {}}`), and `csp`, the declared
+sources a policy can carry (`pages.granted`, the same value the frame's policy
+is signed with). A tool told without a title or description has neither key in
+`toolInfo.tool`, never a null. Pages are built on the MCP Apps library
+(`@modelcontextprotocol/ext-apps`), whose `App` validates every answer and
+notification and refuses the whole page on one wrong field: Higgsfield's first
+page, on 2026-12-12, refused `ui/initialize` because `sandbox.permissions` was
+a list. So the host is tested against that library, not against our reading
+of the spec (§10).
+
 **Host context:**
 - `theme` and `styles.variables`, mapped from `tokens.css` onto the spec's
   `--color-*`, `--font-*`, `--border-radius-*` and `--shadow-*` names.
@@ -280,9 +291,15 @@ of `app-tools-and-cards.md` stays for what a card can say.
   - the auth discovery chain against fakes;
   - the per-account connector rows, and tenant isolation of `/mcp/remote/*`.
 - **Frontend unit:** the host protocol module, message by message; the
-  context mapping; the height and lazy-mount rules.
-- **E2E:** a fixture MCP App (the ext-apps reference examples) rendered
-  inline:
+  context mapping; the height and lazy-mount rules. And the host against the
+  library pages are built with (`mcpAppsHost.conformance.test.ts`): the
+  library's own `App` connects to `AppBridge`, takes its input and result, hears
+  a change of context, asks for each thing a page may ask, and is torn down;
+  and the context `PluginView` builds passes the library's
+  `McpUiHostContextSchema` at a desk, full screen and on a phone. The library
+  is pinned (`2.0.4`), so moving it is a change that runs these tests.
+- **E2E:** a fixture MCP App built on that library (its self-contained bundle,
+  carried in the page and imported from a blob) rendered inline:
   - handshake, input and result;
   - a `tools/call` from the view;
   - expanding to the panel;

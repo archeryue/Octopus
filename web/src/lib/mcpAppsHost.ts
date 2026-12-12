@@ -8,6 +8,8 @@
  * and Octopus, which decides whether to do it.
  */
 
+import type { PageSandbox } from "../api/views";
+
 export const PROTOCOL = "2026-01-26";
 const SANDBOX = "ui/notifications/sandbox-";
 
@@ -42,6 +44,8 @@ export interface PageLoad {
   html: string;
   /** The page frame's `allow` attribute: what its person let it use. */
   allow: string;
+  /** The same grant, as the page is told it in `ui/initialize`. */
+  sandbox: PageSandbox;
   toolInput: Record<string, unknown>;
   toolResult: Record<string, unknown>;
   context: HostContext;
@@ -180,7 +184,7 @@ export class AppBridge {
             logging: {},
             updateModelContext: { text: {}, structuredContent: {} },
             message: { text: {} },
-            sandbox: { permissions: this.load.allow ? this.load.allow.split(";").map((s) => s.trim()) : [] },
+            sandbox: this.load.sandbox,
           },
           hostContext: this.load.context,
         };

@@ -94,15 +94,24 @@ def _sign(payload: str) -> str:
     return hmac.new(master_key().encode(), f"page:{payload}".encode(), hashlib.sha256).hexdigest()
 
 
-def frame_url(csp: Any, parent: str) -> str:
-    """The address of an outer frame for a page that declared `csp`, to be shown
-    by Octopus at `parent` and by nothing else."""
+def granted(csp: Any) -> dict[str, list[str]]:
+    """What of a page's declared `csp` its frame is given: each list kept to the
+    sources a policy can carry. The page is told this (`hostCapabilities.sandbox
+    .csp`), so what it is told and what its frame enforces are one value."""
+    if not isinstance(csp, dict):
+        return {}
     kept = {
         k: sources(csp.get(k)) for k in
         ("resourceDomains", "connectDomains", "frameDomains", "baseUriDomains")
-    } if isinstance(csp, dict) else {}
+    }
+    return {k: v for k, v in kept.items() if v}
+
+
+def frame_url(csp: Any, parent: str) -> str:
+    """The address of an outer frame for a page that declared `csp`, to be shown
+    by Octopus at `parent` and by nothing else."""
     body = json.dumps(
-        {"csp": kept, "parent": parent, "until": int(time.time()) + FRAME_SECONDS},
+        {"csp": granted(csp), "parent": parent, "until": int(time.time()) + FRAME_SECONDS},
         separators=(",", ":"), sort_keys=True,
     )
     payload = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")

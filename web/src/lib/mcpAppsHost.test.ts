@@ -48,6 +48,7 @@ beforeEach(() => {
     {
       html: "<p>page</p>",
       allow: "camera",
+      sandbox: { permissions: { camera: {} }, csp: { connectDomains: ["https://api.lamp.test"] } },
       toolInput: { color: "red" },
       toolResult: { content: [{ type: "text", text: "done" }], structuredContent: { c: 1 } },
       context: {

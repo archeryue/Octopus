@@ -314,6 +314,9 @@ class HarnessRun:
         self._acp_opening_failed = False
         self._acp_replaying = False
         self._acp_prompts = 0
+        # Set the moment the turn's last prompt is answered, before the turn's
+        # end is even handled: from then on a steer belongs to the next turn.
+        self._acp_settled = False
         self._acp_last: dict[str, Any] | None = None
         self._acp_error: acp.AcpError | None = None
         self._acp_tasks: set[asyncio.Task[Any]] = set()
@@ -570,6 +573,7 @@ class HarnessRun:
         if self._profile.stdin_mode is StdinMode.ACP:
             self._acp_last = None
             self._acp_error = None
+            self._acp_settled = False
             await self._acp_send_prompt(prompt)
             return
         self._initial_uuid = await self.send_user_frame(prompt)
@@ -837,9 +841,10 @@ class HarnessRun:
         answer, not the first.
         """
         assert self._acp is not None
-        if self._stream_closed and self._acp_prompts == 0:
-            # The turn already ended: a frame now would start a new one that
-            # nobody is reading. The caller queues it instead.
+        if (self._stream_closed or self._acp_settled) and self._acp_prompts == 0:
+            # The turn has ended, or its last answer is in and its end is
+            # being handled: a prompt now would start an agent turn whose
+            # answer nobody reads. The caller queues it as the next turn.
             raise RuntimeError("the turn has ended")
         # A steer can arrive while the session is still opening. `_acp_ready`
         # is set when it opens *or* fails to, so it never waits on nothing.
@@ -867,6 +872,9 @@ class HarnessRun:
             self._acp_prompts -= 1
         if self._acp_prompts > 0:
             return
+        # Settled before anything is awaited, so no steer slips in between the
+        # last answer and the turn's end and goes unread.
+        self._acp_settled = True
         if self._acp_error is not None:
             await self._acp_fail(self._acp_error)
         else:

@@ -804,6 +804,35 @@ async def test_a_frame_after_the_turn_ended_is_refused(fake_agy, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_steer_while_the_turns_end_is_handled_goes_to_the_next_turn(fake_agy, tmp_path):
+    # The last answer is in and the turn's end is being handled, but the stream
+    # is not closed yet. A prompt written now would start an agy turn whose
+    # answer nobody reads, so the person's message would get no reply: it is
+    # refused instead, and the session queues it as the next turn.
+    from server.harness import acp
+
+    run = _run()
+    await run.start("p", str(tmp_path))
+    handle = run._handle_obj
+    refused: list[str] = []
+
+    async def steer_during_the_end(obj):
+        if obj.get("method") == acp.TURN_END:
+            try:
+                await run.send_user_frame("just as it ended")
+            except RuntimeError as e:
+                refused.append(str(e))
+        await handle(obj)
+
+    run._handle_obj = steer_during_the_end
+    events = await _turn(run)
+    await run.stop()
+    assert refused == ["the turn has ended"]
+    assert [p["params"]["prompt"][0]["text"] for p in fake_agy.received("session/prompt")] == ["p"]
+    assert [e.type for e in events].count("result") == 1
+
+
+@pytest.mark.asyncio
 async def test_interrupt_asks_agy_to_cancel_first(fake_agy, tmp_path):
     fake_agy.set({"prompts": [[
         {"update": _command("c1", "sleep 100")},

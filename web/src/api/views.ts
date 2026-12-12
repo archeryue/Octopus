@@ -20,11 +20,21 @@ export interface PluginViewInfo {
 export interface OpenedView extends PluginViewInfo {
   frame_url: string;
   html: string;
-  permissions: string[];
+  /** The frame's Permissions Policy (its `allow` attribute). */
+  allow: string;
+  /** The same grant as the page is told it (`McpUiHostCapabilities.sandbox`). */
+  sandbox: PageSandbox;
   prefers_border: boolean;
   result: Record<string, unknown>;
   tool_info: { name: string; title?: string | null; description?: string | null; inputSchema: unknown };
   trust: { pages?: boolean; send?: boolean };
+}
+
+/** What a page's frame was given, in the standard's shape: permissions keyed
+ * by name (`{ camera: {} }`), and the CSP sources it may reach. */
+export interface PageSandbox {
+  permissions: Partial<Record<"camera" | "microphone" | "geolocation" | "clipboardWrite", Record<string, never>>>;
+  csp: Partial<Record<"connectDomains" | "resourceDomains" | "frameDomains" | "baseUriDomains", string[]>>;
 }
 
 export class ViewRefused extends Error {

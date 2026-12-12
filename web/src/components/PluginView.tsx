@@ -148,7 +148,8 @@ export function PluginView({
       origin,
       {
         html: opened.html,
-        allow: opened.permissions.join("; "),
+        allow: opened.allow,
+        sandbox: opened.sandbox,
         toolInput: opened.arguments,
         toolResult: opened.result,
         context: hostContext(opened, mode, box.current?.clientWidth),
@@ -289,7 +290,7 @@ export function PluginView({
           // The outer frame needs its own origin (allow-same-origin) to hold
           // the page; it can never take the tab, open a window or a form.
           sandbox="allow-scripts allow-same-origin allow-forms"
-          allow={opened.permissions.join("; ")}
+          allow={opened.allow}
           referrerPolicy="no-referrer"
         />
       )}
@@ -373,7 +374,7 @@ function clampInline(h: number): number {
   return Math.min(Math.max(Math.round(h), MIN_HEIGHT), INLINE_MAX);
 }
 
-function hostContext(opened: OpenedView, mode: DisplayMode, width?: number): HostContext {
+export function hostContext(opened: OpenedView, mode: DisplayMode, width?: number): HostContext {
   const css = getComputedStyle(document.body);
   return {
     theme: "light",

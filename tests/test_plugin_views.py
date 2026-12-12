@@ -85,7 +85,16 @@ async def test_the_page_is_opened_with_what_it_is_to_be_given(bench, pages, monk
     opened = r.json()
     assert r.status_code == 200 and opened["html"] == PAGE
     assert opened["result"]["structuredContent"] == {"for_the_page": ["red", "green"]}
-    assert opened["permissions"] == ["camera"] and opened["tool_info"]["name"] == "pick"
+    assert opened["tool_info"]["name"] == "pick"
+    # A tool told without a title has none, rather than a null the standard refuses.
+    assert "title" not in opened["tool_info"]
+    # The frame is allowed what the page asked for, and the page is told the same
+    # grant in the standard's own shape: permissions keyed by name, not a list.
+    assert opened["allow"] == "camera"
+    assert opened["sandbox"] == {
+        "permissions": {"camera": {}},
+        "csp": {"connectDomains": ["https://api.lamp.example"]},
+    }
     assert opened["frame_url"].startswith("https://pages.test/?page=")
     from tests.test_pages import _parts
 
