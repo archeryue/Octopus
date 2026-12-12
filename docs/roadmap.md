@@ -13,6 +13,8 @@ the plan that holds its design; this page is the list, not the design.
    becomes an MCP server's address, and its interactive pages (MCP Apps) show in
    the session, as an Application's can.
 5. Skills: a person sees and manages the skills of their Agents.
+6. The interaction review: what is invisible, dangerous on a phone or said in
+   Octopus's own words, fixed in the order it was found.
 
 Devices ([`plans/devices.md`](plans/devices.md)) are off the list for now, by
 Archer's call on 2026-12-05. The plan stays as written.
@@ -179,3 +181,26 @@ The menu takes the place of the pin and "+" icons that appear on hover and of
 the double-click. It stays while the Agent is running, when the "+" is gone
 today. On a touch screen the button always shows, as nothing hovers there. The
 system Agent cannot be unpinned, so its menu leaves that out.
+
+## 6. The interaction review — buttons, menus and dialogs, at a desk and on a phone
+
+Plan: [`plans/interaction-review.md`](plans/interaction-review.md). Added by
+Archer on 2026-12-11, last on the list.
+
+Every page, menu and dialog was screenshotted at a desk and on a phone, with a
+real turn in the conversation, and each finding checked against the code. In
+the order to fix them:
+
+1. **First** (§1): a Connector disconnected by one stray tap on a phone; an
+   answer nobody gave shown as the person's; Settings opening under the
+   phone's drawer; names broken one letter to a line on a phone; a "+" the home
+   screen points at that is not there.
+2. **Next** (§2): Octopus's wiring shown as words (raw commands, JSON, internal
+   names); an engine chip that is a sign-in picker and is missing on a phone;
+   slash commands that need Enter twice; Schedules and Channels with nothing to
+   start; an Agent's settings that are hard to find; example text that reads as
+   an Agent's own; grey text too faint to read; phone headers that cut titles.
+3. **Smaller** (§3), and what works and stays (§4).
+
+Item 5's three-dots menu is also the fix for §2.10, so the two are done together.
+
