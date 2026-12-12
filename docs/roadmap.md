@@ -145,7 +145,7 @@ the frame, the actions and the side panel.
 
 ## 5. Skills — what an Agent knows how to do, in its person's hands
 
-Added by Archer on 2026-12-10. No plan yet; it is written when this item starts.
+Plan: [`plans/skills.md`](plans/skills.md). Added by Archer on 2026-12-10.
 
 Skills were treated as an implementation detail users would not care about. That
 is no longer so: most of them know the word now. So a person sees which skills

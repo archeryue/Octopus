@@ -107,11 +107,22 @@ test.describe("A Connector's page @llm", () => {
     await page.reload();
     await octo.click();
     await page.locator(".session-item .session-name", { hasText: name }).click();
-    // Mounted only near the screen, and the Agent's answer to the page's
-    // message may have pushed it far up: brought into sight, as by its person.
-    const again = page.locator(".plugin-view").first();
-    await expect(again).toBeAttached({ timeout: 30_000 });
-    await again.scrollIntoViewIfNeeded();
+    // The first call's page, by its own id: the Agent may answer the page's
+    // message with another call of the tool, and the list is virtual, so
+    // "the first page on screen" can be a different one.
+    const listed = await request.get(`${API}/sessions/${sessionId}/views`, { headers: HEADERS });
+    const [first] = (await listed.json()) as { id: string }[];
+    const again = page.locator(`.plugin-view[data-view="${first.id}"]`);
+    // Mounted only near the screen, and the answer to the page's message may
+    // have pushed it far up: scrolled to as its person would, with the wheel.
+    // (A scroll by script is not a reader's gesture, so the chat would keep
+    // itself at the bottom while a later page grows, and this one would never
+    // come near the screen.)
+    await page.locator(".msg-row").last().hover();
+    await expect(async () => {
+      await page.mouse.wheel(0, -400);
+      await expect(again).toBeInViewport({ ratio: 0.5, timeout: 500 });
+    }).toPass({ timeout: 30_000 });
     await expect(
       again.frameLocator("iframe.plugin-page").frameLocator("iframe").locator("#result")
     ).toHaveText("shown: green", { timeout: 30_000 });

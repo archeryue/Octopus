@@ -33,6 +33,7 @@ import { cn } from "../lib/utils";
 import { usePanelStore } from "../stores/panelStore";
 import { useSessionStore } from "../stores/sessionStore";
 import { useViewStore } from "../stores/viewStore";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Button } from "./ui/button";
 
 export const FIRST_HEIGHT = 240;
@@ -56,7 +57,39 @@ export function InlinePluginView({ sessionId, view }: { sessionId: string; view:
   return <PluginView sessionId={sessionId} view={view} mode="inline" />;
 }
 
-export function PluginView({
+/** A Connector's page, kept to its own place: whatever goes wrong drawing it is
+ * said where it would have been, and the conversation around it carries on. */
+export function PluginView(props: { sessionId: string; view: PluginViewInfo; mode: DisplayMode }) {
+  const { view, mode } = props;
+  return (
+    <ErrorBoundary
+      label={`page ${view.id}`}
+      resetKey={view.id}
+      fallback={(_, retry) => {
+        const note = (
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+            <IconAlertTriangle size={15} className="shrink-0 text-warn-foreground" />
+            <p className="min-w-0 flex-1 text-[13px] text-gray-900">
+              {view.connector ?? "This Connector"}'s page could not be shown.
+            </p>
+            <Button size="sm" variant="secondary" className="btn-page-retry" onClick={retry}>
+              Try again
+            </Button>
+          </div>
+        );
+        return mode === "fullscreen" ? (
+          <div className="plugin-view-panel absolute inset-0">{note}</div>
+        ) : (
+          <Frame view={view}>{note}</Frame>
+        );
+      }}
+    >
+      <PageBody {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function PageBody({
   sessionId,
   view,
   mode,

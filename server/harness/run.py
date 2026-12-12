@@ -60,6 +60,11 @@ _STDOUT_LINE_LIMIT_BYTES = 4 * 1024 * 1024
 # How long an interrupted ACP turn may take to settle after `session/cancel`
 # before the process is stopped regardless.
 _ACP_CANCEL_GRACE_S = 3.0
+# A prompt refused because the running one waits on our answer is sent again
+# once we have answered; agy needs a moment to take the answer in, so each
+# try waits this long after it, up to this many tries.
+_ACP_BUSY_PAUSE_S = 0.1
+_ACP_BUSY_TRIES = 50
 
 
 def _fallback_path_dirs() -> list[str]:
@@ -320,6 +325,11 @@ class HarnessRun:
         self._acp_last: dict[str, Any] | None = None
         self._acp_error: acp.AcpError | None = None
         self._acp_tasks: set[asyncio.Task[Any]] = set()
+        # The agent's own requests (permissions) still being answered: a
+        # prompt the agent refuses while one is open is sent again after.
+        self._acp_owed = 0
+        self._acp_owed_none = asyncio.Event()
+        self._acp_owed_none.set()
 
     @property
     def profile(self) -> RuntimeProfile:
@@ -861,13 +871,45 @@ class HarnessRun:
         except BaseException:
             self._acp_prompts -= 1
             raise
-        self._acp_track(self._acp_await_prompt(pending))
+        self._acp_track(self._acp_await_prompt(pending, session_id, text))
 
-    async def _acp_await_prompt(self, pending: asyncio.Future[Any]) -> None:
+    async def _acp_await_prompt(self, pending: asyncio.Future[Any], session_id: str, text: str) -> None:
+        """Wait for one prompt's answer; settle the turn if it was the last.
+
+        A prompt the agent refuses only because the running one waits on an
+        answer of ours (a steer that lands while a permission is being
+        answered) is sent again once that answer is given, and stays counted
+        meanwhile, so the turn waits for it rather than losing it."""
+        binding = self._profile.acp
+        tries = 0
         try:
-            self._acp_last = await pending
-        except acp.AcpError as e:
-            self._acp_error = e
+            while True:
+                try:
+                    self._acp_last = await pending
+                    break
+                except acp.AcpError as e:
+                    if (
+                        binding is None
+                        or not binding.busy_refusal(e.code, e.message)
+                        or tries >= _ACP_BUSY_TRIES
+                        or self._acp is None
+                    ):
+                        self._acp_error = e
+                        break
+                tries += 1
+                await self._acp_owed_none.wait()
+                await asyncio.sleep(_ACP_BUSY_PAUSE_S)
+                try:
+                    pending = await self._acp.start_request(
+                        "session/prompt",
+                        {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]},
+                    )
+                except (acp.AcpError, RuntimeError, OSError) as e:
+                    self._acp_error = (
+                        e if isinstance(e, acp.AcpError)
+                        else acp.AcpError("session/prompt", acp.CONNECTION_CLOSED, str(e))
+                    )
+                    break
         finally:
             self._acp_prompts -= 1
         if self._acp_prompts > 0:
@@ -894,6 +936,8 @@ class HarnessRun:
         elif kind == "request":
             # Answered off the reader: an answer is a write, and the reader
             # must keep reading while it happens.
+            self._acp_owed += 1
+            self._acp_owed_none.clear()
             self._acp_track(self._acp_answer(obj))
         elif kind == "notification":
             if self._acp_replaying and obj.get("method") == "session/update":
@@ -934,6 +978,10 @@ class HarnessRun:
                 )
         except (RuntimeError, OSError) as e:
             logger.info("acp: could not answer %s: %s", method, e)
+        finally:
+            self._acp_owed -= 1
+            if self._acp_owed == 0:
+                self._acp_owed_none.set()
 
     async def _acp_channel_closed(self) -> None:
         """The agent's stdout closed. Whatever it still owed is failed now,

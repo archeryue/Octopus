@@ -161,6 +161,10 @@ class AcpBinding:
 
     turn: Callable[[TurnContext], Any]
     tool_identity: Callable[[dict[str, Any]], tuple[str, str | None]]
+    # Whether a refused `session/prompt` was refused only because the running
+    # prompt is waiting on an answer of the client's (a permission): the
+    # prompt is sent again once that answer is given, not lost.
+    busy_refusal: Callable[[int, str], bool] = lambda _code, _message: False
 
 
 def _writes_nothing(_event: Any) -> list[str]:

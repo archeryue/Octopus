@@ -23,7 +23,7 @@ function stubHealth(body: Record<string, unknown>) {
 const NORMAL = { status: "ok", sha: "6d6ba0b", release: "2026-11-28-6d6ba0b", passive: false, draining: false };
 
 beforeEach(() => {
-  useSessionStore.setState({ serverState: null });
+  useSessionStore.setState({ serverState: null, loadedRelease: "" });
 });
 
 afterEach(() => {
@@ -61,14 +61,45 @@ describe("ServerBanner", () => {
     expect(screen.queryByRole("status")).toBeNull();
 
     act(() => {
-      handleWsMessage({ type: "server_state", passive: false, draining: true, release: "r", data_as_of: null });
+      handleWsMessage({ type: "server_state", passive: false, draining: true, release: NORMAL.release, data_as_of: null });
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Octopus is updating");
 
     act(() => {
-      handleWsMessage({ type: "server_state", passive: false, draining: false, release: "r", data_as_of: null });
+      handleWsMessage({ type: "server_state", passive: false, draining: false, release: NORMAL.release, data_as_of: null });
     });
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("asks a tab left open across a release to reload", async () => {
+    stubHealth(NORMAL);
+    render(<ServerBanner />);
+    await waitFor(() => expect(useSessionStore.getState().loadedRelease).toBe(NORMAL.release));
+    // The socket reconnecting to the same release is nothing to say.
+    act(() => {
+      handleWsMessage({ type: "server_state", passive: false, draining: false, release: NORMAL.release, data_as_of: null });
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    // It reconnects after a deploy, to a newer one.
+    act(() => {
+      handleWsMessage({ type: "server_state", passive: false, draining: false, release: "2026-12-12-f26eeaf", data_as_of: null });
+    });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Octopus has been updated");
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    screen.getByRole("button", { name: "Reload" }).click();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("says a drain before it says an update", async () => {
+    stubHealth(NORMAL);
+    render(<ServerBanner />);
+    await waitFor(() => expect(useSessionStore.getState().loadedRelease).toBe(NORMAL.release));
+    act(() => {
+      handleWsMessage({ type: "server_state", passive: false, draining: true, release: "2026-12-12-f26eeaf", data_as_of: null });
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Octopus is updating");
   });
 
   it("stays out of the way when the server does not answer", async () => {

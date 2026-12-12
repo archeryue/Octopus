@@ -373,6 +373,9 @@ interface SessionStore {
   // or draining for a release. From `/health` on load and the socket's
   // `server_state` frame after; null until the first answer.
   serverState: ServerState | null;
+  /** The release this page was loaded from: the first the server named. A
+   * later, different one means the server was updated under an open tab. */
+  loadedRelease: string;
   setServerState: (state: ServerState) => void;
 
   // FileViewerDialog is mounted at the App level and reads this slot.
@@ -863,7 +866,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   setConnected: (c) => set({ connected: c }),
 
   serverState: null,
-  setServerState: (state) => set({ serverState: state }),
+  loadedRelease: "",
+  setServerState: (state) =>
+    set((s) => ({ serverState: state, loadedRelease: s.loadedRelease || state.release })),
 
   viewer: null,
   openViewer: (sessionId, path) =>

@@ -200,6 +200,7 @@ passive 时多一个 `data_as_of`（§7.2）。启动没完成或者已经开始
 - **推迟的 schedule：** 记在 `schedules.deferred_fire_at`（新增的可空列，对回滚兼容）。下一个进程启动时，或者 drain 被解除（部署放弃）时，各补跑一次，跑之前先清标记。一次性 schedule 也保留下来——普通重启会把已过期的一次性 schedule 当作错过而删掉，被 drain 推迟的不算错过。
 - **`active`** 计数正在跑的 turn（包括 schedule 直接驱动 `send_message`、不经过 `_active_task` 的那种）、bg task、还在运行的 delegation。响应里另有 `draining`。（原先还有 research job 一项，随 native deep research 在 2026-12-04 移除，见 [`native-deep-research.md`](native-deep-research.md)。）
 - **横幅：** 广播一条 `server_state` 帧。它不属于任何 session，按账户路由的话谁都收不到，所以走专门的 `broadcast_to_everyone`，发给所有连接；WS 连上时也会先发一条当前状态。
+- **旧标签页（2026-12-12）：** `server_state` 带着 `release`，每次 WS 连上都发，所以一个跨过发布的标签页在重连时就知道服务器换了版本。页面记住自己加载时的 release（第一次听到的那个，`loadedRelease`），之后听到不同的，横幅就说 "Octopus has been updated" 并给一个 Reload。起因：那天正式环境切到 `f26eeaf`，一个切换前打开的标签页还跑着旧前端，读新服务器回答里已经不存在的字段，整个 Octopus 白屏，刷新才好。同时前端加了错误边界（`components/ErrorBoundary.tsx`）：一个 Connector 页面、一条消息出错只在它自己的位置说明，最外层兜底显示 "Octopus ran into a problem" 和 Reload，不再白屏。
 - **测试** `tests/test_drain.py`；`test_route_scoping.py` 给 `/api/admin/*` 开了例外，并在结构上检查这个前缀下每条路由都依赖部署 token。
 
 ### 7.4 被打断的 turn 在重启后给个交代

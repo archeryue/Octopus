@@ -15,6 +15,8 @@ import {
   type PendingQuestion,
   type SessionInfo,
 } from "../stores/sessionStore";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { MessageCrashed } from "./Crashed";
 import { ForkDialog } from "./ForkDialog";
 import { MessageBubble } from "./MessageBubble";
 import { MessageTime } from "./MessageTime";
@@ -381,7 +383,9 @@ export function ChatView({
       if (body === null) return body;
       return (
         <div className="msg-row group/msg relative">
-          {body}
+          <ErrorBoundary label={`message ${index}`} resetKey={msg} fallback={() => <MessageCrashed />}>
+            {body}
+          </ErrorBoundary>
           <MessageTime iso={msg.created_at} />
         </div>
       );

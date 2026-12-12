@@ -113,6 +113,26 @@ describe("a Connector's page", () => {
     expect(await screen.findByText(/Its Connector is gone/)).toBeTruthy();
   });
 
+  it("an answer it cannot draw from is said in its place, and the rest of the page stays", async () => {
+    // A server of another release, whose answer lacks what this page reads:
+    // the page's own error, not a white Octopus.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { frame_url: _gone, ...rest } = answer.body as Record<string, unknown>;
+    answer = { status: 200, body: { ...rest, trust: { pages: true } } };
+    render(
+      <div>
+        <p>the conversation</p>
+        <InlinePluginView sessionId="s1" view={view} />
+      </div>
+    );
+    expect(await screen.findByText("Higgsfield's page could not be shown.")).toBeTruthy();
+    expect(screen.getByText("the conversation")).toBeTruthy();
+    // Trying again, with the server answering properly now, draws the page.
+    answer = { status: 200, body: { ...rest, frame_url: "https://pages.test/?page=x", trust: { pages: true } } };
+    fireEvent.click(screen.getByText("Try again"));
+    await waitFor(() => expect(document.querySelector("iframe.plugin-page")).toBeTruthy());
+  });
+
   it("says where it is while it is beside the chat", () => {
     usePanelStore.getState().open("s1", { app: "", target: "", title: "x", view: "v1" });
     render(<InlinePluginView sessionId="s1" view={view} />);

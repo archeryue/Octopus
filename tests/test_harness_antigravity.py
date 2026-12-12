@@ -804,6 +804,42 @@ async def test_a_frame_after_the_turn_ended_is_refused(fake_agy, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_steer_refused_while_a_permission_is_answered_is_sent_again(fake_agy, tmp_path):
+    # agy refuses a prompt while the running one waits on a permission answer
+    # ("…answer it or send session/cancel, then send this prompt again"). A
+    # steer landing then was lost, its person's message unanswered: it is now
+    # sent again once the answer is given, and the turn carries it.
+    fake_agy.set({"prompts": [
+        [
+            {"update": _command("c1", "sleep 1")},
+            {
+                "permission": _command("c1", "sleep 1", status="pending"),
+                "hold_for_a_prompt": True,
+                "if_allowed": [_command_done("c1", "slept"), {"await_prompt": True}, {"end": "end_turn"}],
+            },
+        ],
+        [_text("steered"), {"end": "end_turn"}],
+    ]})
+    run = _run()
+    await run.start("run it", str(tmp_path))
+    events: list[HarnessEvent] = []
+
+    async def collect() -> None:
+        async for ev in run.stream():
+            events.append(ev)
+            if ev.type == "tool_use":
+                await run.send_user_frame("then say steered")
+
+    await asyncio.wait_for(collect(), timeout=10.0)
+    await run.stop()
+    prompts = [p["params"]["prompt"][0]["text"] for p in fake_agy.received("session/prompt")]
+    assert prompts == ["run it", "then say steered", "then say steered"]
+    assert "steered" in "".join(e.content or "" for e in events if e.type == "text")
+    assert events[-1].type == "result" and not events[-1].is_error
+    assert [e.type for e in events].count("result") == 1
+
+
+@pytest.mark.asyncio
 async def test_a_steer_while_the_turns_end_is_handled_goes_to_the_next_turn(fake_agy, tmp_path):
     # The last answer is in and the turn's end is being handled, but the stream
     # is not closed yet. A prompt written now would start an agy turn whose

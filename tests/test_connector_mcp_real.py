@@ -126,14 +126,20 @@ async def _placed(tmp_path, monkeypatch, backend: str) -> None:
                 session.id, "Call the lamp's pick tool once, with no arguments. Then reply: done."
             ):
                 pass
-        [view] = await db.list_plugin_views(session.id)
+        # A page for every call of the tool, each under its own call: the model
+        # may call it more than once, and placing is what is promised, not how
+        # often it is asked.
+        views = await db.list_plugin_views(session.id)
+        assert views
         calls = [
             m for m in await db.load_messages(session.id)
-            if m.get("type") == "tool_use" and m.get("tool_name") == view["tool_name"]
+            if m.get("type") == "tool_use" and m.get("tool_name") == views[0]["tool_name"]
         ]
-        assert calls and (calls[0].get("tool_input") or {}) == view["arguments"], calls
-        if backend == "claude-code":
-            assert view["tool_use_id"] == calls[0]["tool_use_id"]
+        assert len(calls) == len(views), (calls, views)
+        for call, view in zip(calls, views, strict=True):
+            assert (call.get("tool_input") or {}) == view["arguments"], (call, view)
+            if backend == "claude-code":
+                assert view["tool_use_id"] == call["tool_use_id"]
     finally:
         set_views(None)
         await api.stop()

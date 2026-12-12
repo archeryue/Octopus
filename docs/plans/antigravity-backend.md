@@ -93,6 +93,19 @@ both directions.
 - **Steering** is a second `session/prompt` on the held process (§1); its
   answer is not the turn's end — the first call's is not either. The turn ends
   when the *last* outstanding `session/prompt` answers.
+  Two edges, both found by the real tier on 2026-12-12 and each now a hermetic
+  test against the fake agy:
+  - agy **refuses** a prompt that arrives while the running one waits on an
+    answer of the client's — "the running prompt is waiting for a permission or
+    question answer; answer it or send session/cancel, then send this prompt
+    again" (-32603). A steer landing while Octopus answers a permission got it
+    (1 run in 20) and was lost. It now stays counted, waits until every request
+    of agy's is answered, and is sent again (`AcpBinding.busy_refusal` says
+    which refusal is this one; up to 50 tries, 0.1 s apart).
+  - A steer arriving after the last answer but before the turn's end was
+    handled went to agy as a turn nobody read. The turn is settled the moment
+    its last answer is in, and a steer after that is refused, so the session
+    runs it as the next turn.
 - **Interrupt** is `session/cancel`, given 3 s to settle the turn as
   `cancelled` — agy then records the cancel in its own history, so the next
   `session/load` resumes a conversation that says so — and then the process

@@ -20,7 +20,12 @@ A step is one of:
   {"update": {...}}          a session/update with this `update`
   {"permission": toolCall,   ask session/request_permission; the answer is
    "options": [...]}         logged, and {"if_allowed": [steps],
-                             "if_denied": [steps]} on the step run after it
+                             "if_denied": [steps]} on the step run after it.
+                             "hold_for_a_prompt": true keeps it open until a
+                             prompt has been refused for it (below)
+
+While a permission is open, a session/prompt is refused as agy refuses it
+(-32603, "…waiting for a permission or question answer…") and not counted.
   {"request": method}        any other request to the client (answer logged)
   {"await_prompt": true}     wait until the next session/prompt has arrived
   {"await_cancel": true}     wait for session/cancel; then answer `cancelled`
@@ -55,6 +60,13 @@ _prompts_cond = threading.Condition()
 _cancelled = threading.Event()
 _next_request = 0
 _session = {"id": None}
+_asking = {"open": 0, "refused": 0}
+_asking_cond = threading.Condition()
+BUSY = (
+    "Can't add this prompt to session {sid}: the running prompt is waiting for a "
+    "permission or question answer; answer it or send session/cancel, then send "
+    "this prompt again"
+)
 _prompt_scripts = list(SCENARIO.get("prompts") or [])
 
 
@@ -102,14 +114,25 @@ def run_steps(rid, steps: list, index: int) -> bool:
         if "update" in step:
             update(step["update"])
         elif "permission" in step:
-            answer = ask(
-                "session/request_permission",
-                {
-                    "sessionId": _session["id"],
-                    "toolCall": step["permission"],
-                    "options": step.get("options", OPTIONS),
-                },
-            )
+            with _asking_cond:
+                _asking["open"] += 1
+                refused_before = _asking["refused"]
+            try:
+                answer = ask(
+                    "session/request_permission",
+                    {
+                        "sessionId": _session["id"],
+                        "toolCall": step["permission"],
+                        "options": step.get("options", OPTIONS),
+                    },
+                )
+                if step.get("hold_for_a_prompt"):
+                    with _asking_cond:
+                        while _asking["refused"] == refused_before:
+                            _asking_cond.wait()
+            finally:
+                with _asking_cond:
+                    _asking["open"] -= 1
             outcome = (answer.get("result") or {}).get("outcome") or {}
             allowed = outcome.get("optionId") in ("allow", "allow_always")
             branch = step.get("if_allowed" if allowed else "if_denied") or []
@@ -214,7 +237,15 @@ def main() -> int:
         elif method == "session/set_model":
             answer_or(rid, SCENARIO.get("set_model"), {})
         elif method == "session/prompt":
-            threading.Thread(target=on_prompt, args=(rid,), daemon=True).start()
+            with _asking_cond:
+                busy = _asking["open"] > 0
+                if busy:
+                    _asking["refused"] += 1
+                    _asking_cond.notify_all()
+            if busy:
+                respond(rid, error={"code": -32603, "message": BUSY.format(sid=_session["id"])})
+            else:
+                threading.Thread(target=on_prompt, args=(rid,), daemon=True).start()
         elif method == "session/cancel":
             _cancelled.set()
         elif rid is not None:

@@ -178,6 +178,16 @@ def tool_identity(tool_call: dict[str, Any]) -> tuple[str, str | None]:
     return name, argument if isinstance(argument, str) else None
 
 
+def busy_refusal(code: int, message: str) -> bool:
+    """agy's refusal of a prompt sent while the running one waits on an answer:
+    "Can't add this prompt to session …: the running prompt is waiting for a
+    permission or question answer; answer it or send session/cancel, then send
+    this prompt again" (-32603, agy 1.5.26). A steer that lands while Octopus
+    is answering a permission request gets it; it is sent again once the
+    answer is given (antigravity-backend.md §1)."""
+    return code == -32603 and "waiting for a permission or question answer" in message
+
+
 # `Command exited with code N.\n\nCommand output:\n…` — the wrapper agy puts
 # round every command's output (§1); the transcript shows the output.
 _COMMAND_HEADER = re.compile(r"\ACommand exited with code -?\d+\.\n\n(?:Command output:\n)?")
@@ -726,7 +736,7 @@ ANTIGRAVITY = RuntimeProfile(
     credential_marker=posixpath.join(GEMINI_SUBDIR, "antigravity-cli", "antigravity-oauth-token"),
     premature_exit_recovery=False,
     stdin_mode=StdinMode.ACP,
-    acp=AcpBinding(turn=acp_turn, tool_identity=tool_identity),
+    acp=AcpBinding(turn=acp_turn, tool_identity=tool_identity, busy_refusal=busy_refusal),
     build_turn_argv=build_turn_argv,
     new_event_parser=AntigravityEventParser,
     build_oneshot_argv=build_oneshot_argv,
