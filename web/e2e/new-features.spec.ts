@@ -1572,7 +1572,7 @@ test.describe("AskUserQuestion edge cases (real CLI) @llm", () => {
     page,
     request,
   }) => {
-    await createSessionApi(request, "Q Auto Answer");
+    const { id: autoSession } = await createSessionApi(request, "Q Auto Answer");
 
     await login(page);
     await page
@@ -1588,27 +1588,24 @@ test.describe("AskUserQuestion edge cases (real CLI) @llm", () => {
     await expect(form).toBeVisible({ timeout: 90_000 });
 
     // OCTOPUS_ASK_USER_QUESTION_TIMEOUT_SECONDS is 12s in the e2e env
-    // (see playwright.config.ts). After it elapses the server should
-    // synthesize the autonomy-mode answer and broadcast it as a
-    // question_answer event — which the UI renders as a
-    // .msg-question-answer bubble, same as a human reply.
+    // (see playwright.config.ts). After it elapses the server synthesizes the
+    // autonomy-mode answer and broadcasts it as a question_answer marked
+    // `auto` — drawn as one line, not as the person's bubble
+    // (interaction-review.md §1.3), and the same after a reload.
     //
     // Generous wait budget (30s) to cover the broadcast + render
     // round-trip after the 12s timer fires.
-    await expect(
-      page.locator(".msg-question-answer", {
-        hasText: "No human is available",
-      })
-    ).toBeVisible({ timeout: 30_000 });
+    const auto = page.locator(".msg-auto-answer");
+    await expect(auto).toContainText("No one answered in time", { timeout: 30_000 });
+    await expect(page.locator(".msg-question-answer", { hasText: "No human is available" })).toHaveCount(0);
 
-    // The risky-action language is what keeps the model from doing
-    // dangerous things autonomously; assert the key phrase is there so
-    // a regression in AUTO_ANSWER_TEXT can't silently weaken the prompt.
-    await expect(
-      page.locator(".msg-question-answer", {
-        hasText: "risky or irreversible",
-      })
-    ).toBeVisible();
+    // What the Agent was told is folded under it. The risky-action language is
+    // what keeps the model from doing dangerous things autonomously; assert the
+    // key phrase is there so a regression in AUTO_ANSWER_TEXT can't silently
+    // weaken the prompt.
+    await auto.locator("summary").click();
+    await expect(auto).toContainText("No human is available");
+    await expect(auto).toContainText("risky or irreversible");
 
     // After the auto-answer is delivered, the form goes away and the
     // session continues — eventually emitting a result event for this turn.
@@ -1616,6 +1613,10 @@ test.describe("AskUserQuestion edge cases (real CLI) @llm", () => {
     await expect(page.locator(".result-badge").first()).toBeVisible({
       timeout: 60_000,
     });
+
+    // Read back from history, it is still nobody's answer.
+    await page.goto(`/?session=${autoSession}`);
+    await expect(page.locator(".msg-auto-answer")).toContainText("No one answered in time", { timeout: 15_000 });
   });
 });
 
