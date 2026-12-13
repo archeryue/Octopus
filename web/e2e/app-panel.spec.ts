@@ -197,7 +197,7 @@ test("an app link opens the app beside the chat, and the panel follows it", asyn
   expect(new Set(heights).size).toBe(1);
 
   // Card A → the panel, at A. The app says where it is; the header shows it.
-  await page.getByRole("button", { name: "Open Note A beside the conversation" }).click();
+  await page.getByRole("button", { name: "Open Note A in the side panel" }).click();
   await expect(panel(page)).toBeVisible();
   await expect(frame(page).locator("#where")).toHaveText("#/note/a");
   await expect(panel(page).locator(".app-panel-title")).toHaveText("Page a");
@@ -205,7 +205,7 @@ test("an app link opens the app beside the chat, and the panel follows it", asyn
   const load = await frame(page).locator("#load").textContent();
 
   // Card B → the same document moved by its hash, not reloaded.
-  await page.getByRole("button", { name: "Open Note B beside the conversation" }).click();
+  await page.getByRole("button", { name: "Open Note B in the side panel" }).click();
   await expect(frame(page).locator("#where")).toHaveText("#/note/b");
   await expect(frame(page).locator("#load")).toHaveText(load!);
   await expect(panel(page).locator(".app-panel-title")).toHaveText("Page b");
@@ -246,7 +246,7 @@ test("an app link opens the app beside the chat, and the panel follows it", asyn
 
 test("the handle resizes the panel and the width is remembered", async ({ page }) => {
   await openSession(page);
-  await page.getByRole("button", { name: "Open Note A beside the conversation" }).click();
+  await page.getByRole("button", { name: "Open Note A in the side panel" }).click();
   const before = (await panel(page).boundingBox())!.width;
   const handle = page.getByRole("separator", { name: "Resize the app panel" });
   const box = (await handle.boundingBox())!;
@@ -273,7 +273,7 @@ test("the sidebar and the app view open an app beside the conversation", async (
   await expect(panel(page).locator(".app-panel-title")).toHaveText("Front");
   await panel(page).getByRole("button", { name: "Close the panel" }).click();
   // From the app's own view: back to the chat, with it beside.
-  await page.getByRole("button", { name: "Open Note B beside the conversation" }).click({
+  await page.getByRole("button", { name: "Open Note B in the side panel" }).click({
     modifiers: ["ControlOrMeta"],
   });
   await expect(page.locator(".application-view")).toBeVisible();
@@ -287,7 +287,7 @@ test.describe("on a phone", () => {
 
   test("the panel is a sheet over the chat", async ({ page }) => {
     await openSession(page);
-    await page.getByRole("button", { name: "Open Note A beside the conversation" }).click();
+    await page.getByRole("button", { name: "Open Note A in the side panel" }).click();
     await expect(frame(page).locator("#where")).toHaveText("#/note/a");
     const box = (await panel(page).boundingBox())!;
     expect(Math.round(box.x)).toBe(0);

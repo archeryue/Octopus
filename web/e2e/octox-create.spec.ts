@@ -52,7 +52,7 @@ test.describe("octox apps create @llm", () => {
       await expect(page.locator(".msg-tool-result", { hasText: '"application"' })).toHaveCount(0);
 
       // Opened beside the conversation: the app it wrote.
-      await card.getByTitle(/Open it beside/).click();
+      await card.getByTitle(/Open it in the side panel/).click();
       await expect(page.getByTestId("app-panel")).toBeVisible();
       await expect(page.frameLocator(".app-panel-frame").getByText(`TALLY-${stamp}`)).toBeVisible();
 

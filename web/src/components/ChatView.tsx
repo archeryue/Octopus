@@ -50,7 +50,7 @@ import {
 import { Button } from "./ui/button";
 import { isSessionBusy } from "../lib/deferredFork";
 import { loadOlderMessages } from "../lib/transcript";
-import { prependShift, shownMessages } from "../lib/cardedTools";
+import { shownMessages } from "../lib/cardedTools";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -264,8 +264,11 @@ export function ChatView({
   // Virtuoso does through `firstItemIndex`: the list is addressed from a large
   // start index that decreases by the number of items added in front. It resets
   // per session, because each carries its own window.
+  // The store moves the start back in the same update that prepends the page
+  // (`headShift`), so the list never renders the longer data with the old start.
   const START_INDEX = 1_000_000;
-  const [firstItemIndex, setFirstItemIndex] = useState(START_INDEX);
+  const headShift = useSessionStore((s) => (activeSessionId ? (s.headShift[activeSessionId] ?? 0) : 0));
+  const firstItemIndex = START_INDEX - headShift;
   const [loadingOlder, setLoadingOlder] = useState(false);
   // Whether the list is scrolled to its top, and whether the last automatic
   // load there came back empty (a failed fetch). The second stops a failure
@@ -277,7 +280,6 @@ export function ChatView({
     activeSessionId ? Boolean(s.hasMoreMessages[activeSessionId]) : false
   );
   useEffect(() => {
-    setFirstItemIndex(START_INDEX);
     setLoadingOlder(false);
     setAtTop(false);
     setOlderStalled(false);
@@ -286,16 +288,9 @@ export function ChatView({
     const sid = activeSessionId;
     if (!sid) return;
     setLoadingOlder(true);
-    const before = shownMessages(useSessionStore.getState().messages[sid] || []);
     void loadOlderMessages(sid).then((added) => {
       setLoadingOlder(false);
-      // Exactly how far the shown rows moved, in the same tick the longer
-      // list lands in, or the list jumps by however far the two disagree.
-      // Not `added`: the page can also take a row away (`prependShift`).
-      if (added > 0) {
-        const after = shownMessages(useSessionStore.getState().messages[sid] || []);
-        setFirstItemIndex((i) => i - prependShift(before, after));
-      } else setOlderStalled(true);
+      if (added === 0) setOlderStalled(true);
     });
   }, [activeSessionId]);
 

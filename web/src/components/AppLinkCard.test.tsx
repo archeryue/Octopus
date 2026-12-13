@@ -61,7 +61,7 @@ describe("an app link in the conversation", () => {
     expect(card).toHaveClass("h-16");
     expect(card).toHaveTextContent("Note X");
     expect(card).toHaveTextContent("Sapphire · #/note/x");
-    fireEvent.click(screen.getByRole("button", { name: "Open Note X beside the conversation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Note X in the side panel" }));
     expect(usePanelStore.getState().panels.s1).toEqual([
       expect.objectContaining({ ...LINK, seq: expect.any(Number) }),
     ]);
@@ -70,7 +70,7 @@ describe("an app link in the conversation", () => {
 
   it("opens full width on ⌘/Ctrl-click and from its own button", () => {
     show(answer(JSON.stringify({ link: LINK })));
-    fireEvent.click(screen.getByRole("button", { name: "Open Note X beside the conversation" }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Open Note X in the side panel" }), { ctrlKey: true });
     expect(useSessionStore.getState()).toMatchObject({
       mainView: "application",
       activeApplicationId: "a1",
@@ -148,7 +148,7 @@ describe("an artifact in the conversation", () => {
     expect(card).toHaveTextContent("Q3 memo");
     expect(card).toHaveTextContent("Artifacts · out/q3.md");
     expect(card).not.toHaveTextContent("#/a/x1");
-    fireEvent.click(screen.getByLabelText("Open Q3 memo beside the conversation"));
+    fireEvent.click(screen.getByLabelText("Open Q3 memo in the side panel"));
     expect(usePanelStore.getState().panels.s1?.at(-1)).toMatchObject({
       app: "art",
       target: "#/a/x1",

@@ -143,7 +143,7 @@ function AppPanel({
     <section
       className="app-panel relative flex min-h-0 shrink-0 flex-col border-l border-gray-300 bg-card"
       style={{ width }}
-      aria-label={app ? `${app.name} beside the conversation` : "App panel"}
+      aria-label={app ? `${app.name} in the side panel` : "App panel"}
       data-testid="app-panel"
     >
       <header className="app-panel-header flex h-12 shrink-0 items-center gap-1.5 border-b border-gray-300 px-2">

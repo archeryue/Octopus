@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { prependShift, shownMessages } from "../lib/cardedTools";
 import type {
   AgentRead as ApiAgentRead,
   ApplicationRead as ApiApplicationRead,
@@ -306,6 +307,13 @@ interface SessionStore {
     oldestSeq: number | null,
     hasMore: boolean
   ) => number;
+  /** How far older pages have moved each session's shown rows down, in rows
+   * (chat-scroll.md §4). The chat list's `firstItemIndex` is a start index
+   * less this. It is written in the same update as the rows it accounts for,
+   * so no render can see the longer list without it: set apart, a render
+   * between the two drew the prepended rows as the view's new top and the
+   * reader lost their place by a page. */
+  headShift: Record<string, number>;
 
   // Per-session WS-event dedup baseline. Set when a snapshot is loaded
   // (`/api/sessions/{id}` returns `next_message_seq`); the WS handler
@@ -696,6 +704,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       oldestSeq: { ...s.oldestSeq, [sessionId]: oldestSeq },
       hasMoreMessages: { ...s.hasMoreMessages, [sessionId]: hasMore },
     })),
+  headShift: {},
   prependMessages: (sessionId, msgs, oldestSeq, hasMore) => {
     // A page that overlaps what we hold is dropped rather than merged: two
     // copies of one message is the failure this whole path is most likely to
@@ -716,17 +725,25 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     // The tail is read inside the updater, not captured before it: a message
     // can land from the WebSocket while the page is in flight, and prepending
     // to a stale copy would lose it.
-    set((cur) => ({
+    set((cur) => {
+      const held = cur.messages[sessionId] || [];
+      const next = [...fresh, ...held];
+      // Shown rows, not messages: a page can bring the call of a result that
+      // until then showed as a row of its own, and that row leaves with it.
+      const shift = prependShift(shownMessages(held), shownMessages(next));
+      return {
       messages: {
         ...cur.messages,
-        [sessionId]: [...fresh, ...(cur.messages[sessionId] || [])],
+        [sessionId]: next,
       },
+      headShift: { ...cur.headShift, [sessionId]: (cur.headShift[sessionId] ?? 0) + shift },
       oldestSeq: {
         ...cur.oldestSeq,
         [sessionId]: oldestSeq ?? fresh[0].seq ?? null,
       },
       hasMoreMessages: { ...cur.hasMoreMessages, [sessionId]: hasMore },
-    }));
+      };
+    });
     return fresh.length;
   },
 

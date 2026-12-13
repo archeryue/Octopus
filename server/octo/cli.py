@@ -1165,7 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
         v,
         "open",
         cmd_apps_open,
-        "Show the user a link card to a page in an app; their click opens it beside the chat",
+        "Show the user a link card to a page in an app; their click opens it in the side panel",
     )
     p.add_argument("app", help="An id or the app's name")
     p.add_argument("target", nargs="?", default="", help="The page, e.g. '#/note/inbox%%2Ftoday.md'; empty for the front page")

@@ -127,8 +127,9 @@ propose <dir>`:
 ## 7. The way into an Agent's config
 
 As the roadmap says (Archer, 2026-12-10): each Agent row in the sidebar gets one
-three-dots button at its right, opening **New chat**, **Unpin** (**Pin** on a row
-shown only because it needs you; absent for the system Agent) and **Config**. It
+three-dots button at its right, opening **New chat**, **Config** and **Unpin**
+(**Pin** on a row shown only because it needs you; absent for the system Agent):
+most used first (Archer, 2026-12-13). It
 replaces the hover pin and "+" and the double-click, stays while the Agent runs,
 and always shows on a touch screen. Config opens the Agent's form, where its
 **Skills** are (§3). This is also the interaction review's §2.11.
@@ -189,7 +190,7 @@ and always shows on a touch screen. Config opens the Agent's form, where its
   (`SkillView.tsx`, the Agent in its breadcrumb). The card an Agent's write or
   proposal draws (Undo archives a new skill or restores the version before;
   Review and Open go to the Agent's config). Each Agent row's three-dots menu
-  (New chat, Pin/Unpin, Config) replaced the hover icons and the double-click.
+  (New chat, Config, Pin/Unpin) replaced the hover icons and the double-click.
 - **Tests:** `tests/test_skills.py` (with the move from the library build), the
   visibility sweep in `tests/test_ledger_api.py`, `tests/test_skills_real.py`
   (each engine uses a skill of its own; an Agent keeps one and uses it next

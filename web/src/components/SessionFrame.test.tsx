@@ -84,7 +84,7 @@ describe("SessionFrame", () => {
       </SessionFrame>
     );
     expect(screen.getByText("Higgsfield")).toBeTruthy();
-    screen.getByLabelText("Show beside the chat").click();
+    screen.getByLabelText("Show in the side panel").click();
     expect(larger).toHaveBeenCalledOnce();
   });
 });

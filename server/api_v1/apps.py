@@ -107,7 +107,7 @@ async def open_app(
     )
     return AppOpened(
         link=link.model_dump(mode="json"),
-        note="The user now sees this as a card; clicking it opens the app beside the chat.",
+        note="The user now sees this as a card; clicking it opens the app in the side panel.",
     )
 
 

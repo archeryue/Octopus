@@ -240,7 +240,7 @@ describe("SidebarApplications", () => {
       expect(container.querySelector(".btn-application-beside, .btn-application-pin, .btn-application-unpin")).toBeNull();
       openMenu(row);
       const items = (await screen.findAllByRole("menuitem")).map((i) => i.textContent);
-      expect(items).toEqual(["Open beside the conversation", "Open in a new tab", "Unpin"]);
+      expect(items).toEqual(["Open in side panel", "Open in a new tab", "Unpin"]);
       expect(screen.getByRole("menuitem", { name: "Open in a new tab" }).getAttribute("href")).toContain("/apps/a1/");
     });
 

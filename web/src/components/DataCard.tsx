@@ -167,7 +167,7 @@ function Body({
                   type="button"
                   className="flex h-full w-full items-center gap-2 px-3 text-left hover:bg-gray-50 focus-visible:bg-gray-50 focus:outline-none"
                   onClick={(e) => onItem(item.target ?? "", item.title, e)}
-                  title={`Open ${item.title} beside the conversation (⌘/Ctrl-click: full width)`}
+                  title={`Open ${item.title} in the side panel (⌘/Ctrl-click: full width)`}
                 >
                   {line}
                 </button>
@@ -321,7 +321,7 @@ export function DataCard({
                 ? `Sends: ${a.send}`
                 : a.full != null
                   ? `Open ${a.label} full width`
-                  : `Open ${a.label} beside the conversation`;
+                  : `Open ${a.label} in the side panel`;
             return (
               <button
                 key={i}

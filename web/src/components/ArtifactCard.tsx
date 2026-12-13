@@ -360,7 +360,7 @@ export function ArtifactCard({
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
-  const openTitle = `Open ${a.title} in Artifacts beside the conversation (⌘/Ctrl-click: full width)`;
+  const openTitle = `Open ${a.title} in Artifacts in the side panel (⌘/Ctrl-click: full width)`;
   const identity = (
     <>
       <span className="tile tile-plain shrink-0 text-gray-700">{GLYPH[a.kind] ?? <IconFile size={18} />}</span>
@@ -388,7 +388,7 @@ export function ArtifactCard({
             onClick={open}
             className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left focus:outline-none focus-visible:underline"
             title={openTitle}
-            aria-label={`Open ${a.title} beside the conversation`}
+            aria-label={`Open ${a.title} in the side panel`}
             data-testid="artifact-open"
           >
             {identity}

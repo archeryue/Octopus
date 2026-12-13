@@ -330,9 +330,11 @@ test.describe("Chat scroll", () => {
   });
 
   test("selecting text pauses following until the selection is let go", async ({ page, request }) => {
-    await importSession(request, "Scroll Selecting", transcript("sel", 30));
+    // A name of its own per run, so a repeated run opens its own conversation.
+    const name = `Scroll Selecting ${Date.now()}`;
+    await importSession(request, name, transcript("sel", 30));
     await login(page);
-    await open(page, "Scroll Selecting");
+    await open(page, name);
     await expectAtBottom(page);
     const scroller = page.locator(".chat-messages");
     await page.evaluate(() => {

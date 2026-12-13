@@ -149,7 +149,7 @@ describe("a Connector's page", () => {
   it("says where it is while it is beside the chat", () => {
     usePanelStore.getState().open("s1", { app: "", target: "", title: "x", view: "v1" });
     render(<InlinePluginView sessionId="s1" view={view} />);
-    expect(screen.getByText("Shown beside the chat.")).toBeTruthy();
+    expect(screen.getByText("Shown in the side panel.")).toBeTruthy();
     expect(calls).toEqual([]);
   });
 });

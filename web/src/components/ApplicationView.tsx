@@ -319,7 +319,7 @@ export function ApplicationView({
                   {activeSessionId && app.status === "ready" && (
                     <DropdownMenuItem className="menu-application-beside" onClick={openBeside}>
                       <IconLayoutSidebarRight size={15} />
-                      Open beside the conversation
+                      Open in side panel
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem asChild>
@@ -348,8 +348,8 @@ export function ApplicationView({
               <button
                 className="btn-application-beside inline-flex size-8 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-950"
                 onClick={openBeside}
-                title="Open beside the conversation"
-                aria-label="Open beside the conversation"
+                title="Open in side panel"
+                aria-label="Open in side panel"
               >
                 <IconLayoutSidebarRight size={16} />
               </button>

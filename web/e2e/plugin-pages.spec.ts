@@ -105,7 +105,7 @@ test.describe("A Connector's page @llm", () => {
     await expect(panel).toContainText("Lamp House · pick");
     const shown = panel.frameLocator("iframe.plugin-page").frameLocator("iframe");
     await expect(shown.locator("#input")).toHaveText("colour: green");
-    await expect(view).toContainText("Shown beside the chat.");
+    await expect(view).toContainText("Shown in the side panel.");
 
     // After a reload it is drawn again from what was kept, without asking.
     await page.getByRole("button", { name: "Close the panel" }).click();

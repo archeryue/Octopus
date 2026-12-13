@@ -94,7 +94,42 @@ describe("loadOlderMessages", () => {
       oldestSeq: { s1: 10 },
       hasMoreMessages: { s1: true },
       lastAppliedSeq: {},
+      headShift: {},
     });
+  });
+
+  it("moves the list's start in the very update that prepends, never after", async () => {
+    // The chat list renders whatever state it is handed; a state holding the
+    // longer list with the old start draws the new page as the view's top
+    // (the reader loses their place by a page). So no state may exist where
+    // the rows grew and the shift did not.
+    const seen: { rows: number; shift: number }[] = [];
+    const stop = useSessionStore.subscribe((st) =>
+      seen.push({ rows: st.messages.s1?.length ?? 0, shift: st.headShift.s1 ?? 0 })
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ messages: [msg(7), msg(8), msg(9)], oldest_loaded_seq: 7, has_more_messages: true }),
+      }))
+    );
+    expect(await loadOlderMessages("s1")).toBe(3);
+    stop();
+    vi.unstubAllGlobals();
+    expect(seen.filter((x) => x.rows === 5)).not.toHaveLength(0);
+    expect(seen.every((x) => (x.rows === 5 ? x.shift === 3 : x.shift === 0))).toBe(true);
+    // A second page adds to it.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ messages: [msg(6)], oldest_loaded_seq: 6, has_more_messages: false }),
+      }))
+    );
+    expect(await loadOlderMessages("s1")).toBe(1);
+    vi.unstubAllGlobals();
+    expect(useSessionStore.getState().headShift.s1).toBe(4);
   });
 
   it("asks for the page before what it holds and prepends it", async () => {

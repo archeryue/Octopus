@@ -50,7 +50,7 @@ export function InlinePluginView({ sessionId, view }: { sessionId: string; view:
   if (inPanel) {
     return (
       <SessionFrame className={PAGE_FRAME} from={fromLine(view)} data={{ "data-view": view.id }}>
-        <p className="px-3 py-2.5 text-[13px] text-muted-foreground">Shown beside the chat.</p>
+        <p className="px-3 py-2.5 text-[13px] text-muted-foreground">Shown in the side panel.</p>
       </SessionFrame>
     );
   }
@@ -253,7 +253,7 @@ function PageBody({
     </p>
   ) : wholeOnly && mode === "inline" ? (
     <div className="flex items-center gap-2 px-3 py-2.5">
-      <p className="min-w-0 flex-1 text-[13px] text-gray-900">This page is shown beside the chat.</p>
+      <p className="min-w-0 flex-1 text-[13px] text-gray-900">This page is shown in the side panel.</p>
       <Button size="sm" className="btn-page-open" onClick={() => openBeside()}>
         Open
       </Button>

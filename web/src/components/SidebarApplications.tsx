@@ -131,7 +131,7 @@ export function SidebarApplications() {
                 app.status === "ready" ? "ml-auto" : ""
               }`}
               onClick={(e) => e.stopPropagation()}
-              title={`${app.name}: open beside, new tab, pin`}
+              title={`${app.name}: side panel, new tab, pin`}
               aria-label={`${app.name} menu`}
             >
               <IconDots size={14} />
@@ -140,7 +140,7 @@ export function SidebarApplications() {
           <DropdownMenuContent align="end" className="application-menu" onClick={(e) => e.stopPropagation()}>
             {activeSessionId && app.status === "ready" && (
               <DropdownMenuItem className="menu-application-beside" onSelect={() => openBeside(app)}>
-                Open beside the conversation
+                Open in side panel
               </DropdownMenuItem>
             )}
             {app.status === "ready" && (

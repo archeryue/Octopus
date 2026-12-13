@@ -156,8 +156,8 @@ export function AppLinkCard({
         type="button"
         onClick={open}
         className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left focus:outline-none"
-        title={`Open ${link.title} beside the conversation (⌘/Ctrl-click: full width)`}
-        aria-label={`Open ${link.title} beside the conversation`}
+        title={`Open ${link.title} in the side panel (⌘/Ctrl-click: full width)`}
+        aria-label={`Open ${link.title} in the side panel`}
       >
         <AppIcon app={app} className="shrink-0" />
         <span className="min-w-0 flex-1 leading-snug">

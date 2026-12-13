@@ -131,7 +131,7 @@ Applications — the web apps the user keeps in Octopus (a notes vault, a \
 board, a dashboard). `octox apps list` shows each, with the pages its \
 `octopus.json` declares (e.g. `#/note/{path}`: fill the placeholder, \
 URL-encoded) and the tools it offers. `octox apps open <app> [<page>] [--title \
-…]` shows the user a link card; their click opens the app beside the chat at \
+…]` shows the user a link card; their click opens the app in the side panel at \
 that page — it never moves their screen itself. Use it when the answer lives \
 in an app ("open my note on X", "show me that in Sapphire"), or after you \
 changed something an app displays. An app's own tools run on the app: `octox \

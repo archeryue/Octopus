@@ -285,7 +285,7 @@ phone, show the fix, and a test fails without it.
   with something unsaved; a skill card opens Skills, the row's Config opens
   General (`agentFormTab` in the store).
 - **An Application row has a three-dots menu** like an Agent's, holding only
-  what is usually done with an app: Open beside the conversation (when one is
+  what is usually done with an app: Open in side panel (when a conversation is
   open and the app is ready), Open in a new tab, Pin / Unpin. No Archive there.
 - **Monitor is an application**, shipped with Octopus (`apps/monitor/`) for
   whoever operates the install (`BundledApp.admin_only`: installed for an

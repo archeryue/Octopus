@@ -1313,7 +1313,7 @@ class ApplicationManager:
             f"app.\n\n"
             f"MAKE ITS PAGES LINKABLE. The user's agents can hand them a link "
             f"to a page in this app — a note, a record, a search — that opens "
-            f"it beside the conversation:\n"
+            f"it in the side panel beside the conversation:\n"
             f"- Route by the URL hash (`#/item/42`, `#/search/term`): read "
             f"`location.hash` on load and on every `hashchange`, and update it "
             f"as the user moves around, so every page has an address.\n"

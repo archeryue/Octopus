@@ -35,7 +35,7 @@ def _note(published: dict) -> str:
     if published.get("link"):
         return (
             f"Published{kept}. The user now sees this as a card; clicking it opens "
-            "the artifact beside the chat."
+            "the artifact in the side panel."
         )
     return (
         f"Published{kept}. The user's Artifacts app is archived, so there is no card "

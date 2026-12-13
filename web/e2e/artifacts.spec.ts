@@ -136,7 +136,7 @@ test("an upload is an artifact, and the app lists it with its conversation", asy
   await expect(panel(page).locator(".app-panel-title")).toContainText(UPLOAD);
 });
 
-test("Save as artifact from the viewer opens it in Artifacts beside the conversation", async ({ page }) => {
+test("Save as artifact from the viewer opens it in Artifacts in the side panel", async ({ page }) => {
   await openSession(page);
   const viewer = await showme(page, REPORT);
   const save = viewer.getByTestId("save-artifact");

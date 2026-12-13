@@ -107,11 +107,11 @@ describe("the card", () => {
     });
     render(<CreatedForToolUse sessionId="s1" message={call("apps create Shape")} what="app" />);
     expect(screen.getByTestId("created-card-building")).toBeTruthy();
-    expect((screen.getByTitle(/Open it beside/) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTitle(/Open it in the side panel/) as HTMLButtonElement).disabled).toBe(true);
     useSessionStore.setState({ applications: [{ id: "ap9", name: "Shape", status: "ready", archived: false } as never] });
     return waitFor(() => {
       expect(screen.queryByTestId("created-card-building")).toBeNull();
-      expect((screen.getByTitle(/Open it beside/) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByTitle(/Open it in the side panel/) as HTMLButtonElement).disabled).toBe(false);
     });
   });
 

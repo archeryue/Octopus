@@ -233,11 +233,11 @@ function openMenu(row: HTMLElement) {
 }
 
 describe("the Agent menu (skills.md §7)", () => {
-  it("is New chat, Unpin and Config, and leaves out Unpin for the system Agent", async () => {
+  it("is New chat, Config and Unpin, most used first, and leaves out Unpin for the system Agent", async () => {
     mount();
     await waitFor(() => expect(screen.getByText("Researcher")).toBeTruthy());
     openMenu(screen.getByText("Researcher").closest(".agent-item") as HTMLElement);
-    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["New chat", "Unpin", "Config"]);
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["New chat", "Config", "Unpin"]);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     openMenu(screen.getByText("Octo").closest(".agent-item") as HTMLElement);

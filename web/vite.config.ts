@@ -77,8 +77,27 @@ function pdfjsVendor(): Plugin {
 }
 
 // https://vite.dev/config/
+/**
+ * The self-hosted fonts (`@fontsource/*`, imported in main.tsx) list every
+ * face as woff2 *and* woff. Every browser Octopus supports takes woff2, so
+ * the woff copies are never fetched — but each one is still emitted into the
+ * build, and each `url()` makes the stylesheet every page loads longer. Drop
+ * the woff fallback from those stylesheets before they are bundled.
+ */
+function woff2Only(): Plugin {
+  const fallback = /,\s*url\([^)]*\.woff\)\s*format\(['"]woff['"]\)/g
+  return {
+    name: 'octopus-woff2-only',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes('/@fontsource/') || !id.endsWith('.css')) return null
+      return { code: code.replace(fallback, ''), map: null }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), pdfjsVendor()],
+  plugins: [woff2Only(), react(), tailwindcss(), pdfjsVendor()],
   // Two dev servers run at once during e2e (playwright.config.ts: one proxying
   // to the shared backend, one to the accounts backend). They share this
   // project, so they share `node_modules/.vite` — and each one's dependency

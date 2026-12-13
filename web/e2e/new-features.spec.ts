@@ -19,7 +19,6 @@ const OWNED_NAMES = new Set([
   "Waiting Hint Yes",
   "Waiting Hint No",
   "Virtuoso Long Session",
-  "Windowed Transcript",
   "Queue Test",
   "Interrupt Test",
   "Asked Question",
@@ -44,6 +43,9 @@ const OWNED_NAMES = new Set([
   "Bg Spill Pipeline",
   "Bg Idle Watchdog",
 ]);
+// Names a test makes its own per run (`<prefix> <timestamp>`), so a repeated
+// run opens its own conversation; swept by prefix.
+const OWNED_PREFIXES = ["Windowed Transcript "];
 
 test.afterAll(async ({ request }) => {
   try {
@@ -54,7 +56,7 @@ test.afterAll(async ({ request }) => {
     if (res.ok()) {
       const sessions: { id: string; name: string }[] = await res.json();
       for (const s of sessions) {
-        if (!OWNED_NAMES.has(s.name)) continue;
+        if (!OWNED_NAMES.has(s.name) && !OWNED_PREFIXES.some((p) => s.name.startsWith(p))) continue;
         await request
           .delete(`${API}/sessions/${s.id}`, {
             headers: { Authorization: `Bearer ${TOKEN}` },
@@ -277,9 +279,11 @@ test.describe("Windowed transcript", () => {
     page,
     request,
   }) => {
+    // A name of its own per run, so a repeated run opens its own conversation.
+    const name = `Windowed Transcript ${Date.now()}`;
     await importSessionApi(
       request,
-      "Windowed Transcript",
+      name,
       Array.from({ length: TOTAL }, (_, i) => ({
         role: "user",
         type: "text",
@@ -288,11 +292,9 @@ test.describe("Windowed transcript", () => {
     );
     await login(page);
     await page
-      .locator(".session-item .session-name", { hasText: "Windowed Transcript" })
+      .locator(".session-item .session-name", { hasText: name })
       .click();
-    await expect(page.locator(".chat-header .crumb-current")).toHaveText(
-      "Windowed Transcript"
-    );
+    await expect(page.locator(".chat-header .crumb-current")).toHaveText(name);
 
     // It opens where the conversation left off, not at its beginning — at
     // the bottom, not merely with the last message somewhere on screen.

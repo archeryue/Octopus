@@ -115,8 +115,8 @@ export function SessionFrame({
             <button
               type="button"
               className="btn-page-expand ml-auto inline-flex size-6 items-center justify-center rounded-md hover:bg-gray-200"
-              title="Show beside the chat"
-              aria-label="Show beside the chat"
+              title="Show in the side panel"
+              aria-label="Show in the side panel"
               onClick={from.onLarger}
             >
               <IconArrowsDiagonal size={13} />

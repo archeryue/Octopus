@@ -360,7 +360,7 @@ export function SidebarAgents() {
                 }`}
                 onClick={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
-                title={`${a.name}: new chat, pin, config`}
+                title={`${a.name}: new chat, config, pin`}
                 aria-label={`${a.name} menu`}
               >
                 <IconDots size={14} />
@@ -370,6 +370,10 @@ export function SidebarAgents() {
               <DropdownMenuItem className="menu-agent-new-chat" onSelect={() => openCreateRow(a.id)}>
                 New chat
               </DropdownMenuItem>
+              {/* By how often each is used: Pin/Unpin last (Archer, 2026-12-13). */}
+              <DropdownMenuItem className="menu-agent-config" onSelect={() => openAgentForm(a.id)}>
+                Config
+              </DropdownMenuItem>
               {!a.is_system && (
                 <DropdownMenuItem
                   className={a.pinned === false ? "menu-agent-pin" : "menu-agent-unpin"}
@@ -378,9 +382,6 @@ export function SidebarAgents() {
                   {a.pinned === false ? "Pin" : "Unpin"}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem className="menu-agent-config" onSelect={() => openAgentForm(a.id)}>
-                Config
-              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

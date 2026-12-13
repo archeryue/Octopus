@@ -135,7 +135,7 @@ export function CreatedForToolUse({
         title={
           outcome.kind === "agent"
             ? "Open its settings"
-            : "Open it beside the conversation (⌘/Ctrl-click: full width)"
+            : "Open it in the side panel (⌘/Ctrl-click: full width)"
         }
       >
         {outcome.kind === "app" && liveApp ? (
