@@ -1,28 +1,24 @@
-/** Typed fetch wrappers for /api/skills and an Agent's skills (skills.md §3). */
+/** Typed fetch wrappers for an Agent's skills (skills.md §3): each skill is one
+ * Agent's, managed in that Agent's config (Archer, 2026-12-13), so every route
+ * is under `/api/agents/{agent}/skills`. */
 
 const API = window.location.origin;
 
 export interface SkillInfo {
   id: string;
+  /** The Agent whose skill it is. */
+  agent_id: string;
   name: string;
   description: string;
   origin: "person" | "agent" | "import";
   /** The Agent's id that wrote it, or the address it was imported from. */
   origin_detail: string | null;
   version: number;
+  /** Off: kept with the Agent, not given to its engine. */
+  enabled: boolean;
   archived: boolean;
   created_at: string;
   updated_at: string;
-}
-
-export interface SkillAgent {
-  id: string;
-  name: string;
-  enabled: boolean;
-}
-
-export interface SkillListed extends SkillInfo {
-  agents: SkillAgent[];
 }
 
 export interface SkillFile {
@@ -46,7 +42,6 @@ export interface SkillDetail extends SkillInfo {
   skill_md: string;
   files: SkillFile[];
   versions: SkillVersion[];
-  agents: SkillAgent[];
 }
 
 /** What is read before a skill from outside, or an Agent's proposal, is added. */
@@ -80,18 +75,19 @@ export interface SkillProposalDetail extends SkillReview {
   current: Record<string, string | null> | null;
 }
 
-export interface GivenSkill extends SkillInfo {
-  enabled: boolean;
-}
-
 export interface EngineSkill {
   name: string;
   description: string;
   source: string;
 }
 
+/** Everything an Agent's config shows of its skills. */
 export interface AgentSkills {
-  given: GivenSkill[];
+  skills: SkillInfo[];
+  archived: SkillInfo[];
+  /** What the Agent proposed for its skills, open for its person to decide. */
+  proposals: SkillProposal[];
+  /** The skills its engine has of its own: shown, not managed (§2.3). */
   engine: { skills: EngineSkill[]; workdir: string };
 }
 
@@ -125,38 +121,42 @@ async function call<T>(token: string, path: string, method = "GET", body?: unkno
 }
 
 const at = (id: string) => encodeURIComponent(id);
+const of = (agentId: string) => `/api/agents/${at(agentId)}/skills`;
 
-export const listSkills = (token: string, archived = false) =>
-  call<SkillListed[]>(token, `/api/skills${archived ? "?archived=true" : ""}`);
+export const agentSkills = (token: string, agentId: string) => call<AgentSkills>(token, of(agentId));
 
-export const readSkill = (token: string, id: string, version?: number) =>
-  call<SkillDetail>(token, `/api/skills/${at(id)}${version ? `?version=${version}` : ""}`);
+export const readSkill = (token: string, agentId: string, id: string, version?: number) =>
+  call<SkillDetail>(token, `${of(agentId)}/${at(id)}${version ? `?version=${version}` : ""}`);
 
 /** A skill's files, `{path: text}`, SKILL.md among them. */
-export const createSkill = (token: string, files: Record<string, string>) =>
-  call<SkillDetail>(token, "/api/skills", "POST", { files });
+export const createSkill = (token: string, agentId: string, files: Record<string, string>) =>
+  call<SkillDetail>(token, of(agentId), "POST", { files });
 
-export const saveSkill = (token: string, id: string, files: Record<string, string>) =>
-  call<SkillDetail>(token, `/api/skills/${at(id)}`, "PUT", { files });
+export const saveSkill = (token: string, agentId: string, id: string, files: Record<string, string>) =>
+  call<SkillDetail>(token, `${of(agentId)}/${at(id)}`, "PUT", { files });
 
-export const restoreSkill = (token: string, id: string, version: number) =>
-  call<SkillDetail>(token, `/api/skills/${at(id)}/versions/${version}/restore`, "POST");
+/** On or off for its Agent. */
+export const switchSkill = (token: string, agentId: string, id: string, enabled: boolean) =>
+  call<SkillInfo>(token, `${of(agentId)}/${at(id)}`, "PATCH", { enabled });
 
-export const archiveSkill = (token: string, id: string) =>
-  call<SkillInfo>(token, `/api/skills/${at(id)}/archive`, "POST");
+export const restoreSkill = (token: string, agentId: string, id: string, version: number) =>
+  call<SkillDetail>(token, `${of(agentId)}/${at(id)}/versions/${version}/restore`, "POST");
 
-export const unarchiveSkill = (token: string, id: string) =>
-  call<SkillInfo>(token, `/api/skills/${at(id)}/unarchive`, "POST");
+export const archiveSkill = (token: string, agentId: string, id: string) =>
+  call<SkillInfo>(token, `${of(agentId)}/${at(id)}/archive`, "POST");
 
-export const previewImport = (token: string, url: string) =>
-  call<SkillReview>(token, "/api/skills/import", "POST", { url });
+export const unarchiveSkill = (token: string, agentId: string, id: string) =>
+  call<SkillInfo>(token, `${of(agentId)}/${at(id)}/unarchive`, "POST");
 
-export async function previewUpload(token: string, file: File): Promise<SkillReview> {
+export const previewImport = (token: string, agentId: string, url: string) =>
+  call<SkillReview>(token, `${of(agentId)}/import`, "POST", { url });
+
+export async function previewUpload(token: string, agentId: string, file: File): Promise<SkillReview> {
   const form = new FormData();
   form.append("file", file);
   let res: Response;
   try {
-    res = await fetch(`${API}/api/skills/import/upload`, {
+    res = await fetch(`${API}${of(agentId)}/import/upload`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: form,
@@ -171,19 +171,11 @@ export async function previewUpload(token: string, file: File): Promise<SkillRev
   return (await res.json()) as SkillReview;
 }
 
-export const addImport = (token: string, draft: string) =>
-  call<SkillDetail>(token, `/api/skills/import/${at(draft)}`, "POST");
+export const addImport = (token: string, agentId: string, draft: string) =>
+  call<SkillDetail>(token, `${of(agentId)}/import/${at(draft)}`, "POST");
 
-export const listProposals = (token: string) => call<SkillProposal[]>(token, "/api/skills/proposals");
+export const readProposal = (token: string, agentId: string, id: string) =>
+  call<SkillProposalDetail>(token, `${of(agentId)}/proposals/${at(id)}`);
 
-export const readProposal = (token: string, id: string) =>
-  call<SkillProposalDetail>(token, `/api/skills/proposals/${at(id)}`);
-
-export const decideProposal = (token: string, id: string, accept: boolean) =>
-  call<{ state: string; skill?: SkillInfo }>(token, `/api/skills/proposals/${at(id)}`, "POST", { accept });
-
-export const agentSkills = (token: string, agentId: string) =>
-  call<AgentSkills>(token, `/api/agents/${at(agentId)}/skills`);
-
-export const giveSkill = (token: string, agentId: string, skillId: string, given: boolean, enabled = true) =>
-  call<AgentSkills>(token, `/api/agents/${at(agentId)}/skills/${at(skillId)}`, "PUT", { given, enabled });
+export const decideProposal = (token: string, agentId: string, id: string, accept: boolean) =>
+  call<{ state: string; skill?: SkillInfo }>(token, `${of(agentId)}/proposals/${at(id)}`, "POST", { accept });

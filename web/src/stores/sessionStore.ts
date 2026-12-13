@@ -164,7 +164,6 @@ export type MainView =
   | "schedules"
   | "connectors"
   | "channels"
-  | "skills"
   | "harness"
   | "monitor"
   | "account";
@@ -236,7 +235,7 @@ interface SessionStore {
   unseenFailedApplications: string[];
   noteApplicationFailed: (id: string) => void;
   openManage: (
-    view: "schedules" | "connectors" | "channels" | "skills" | "harness" | "monitor" | "account"
+    view: "schedules" | "connectors" | "channels" | "harness" | "monitor" | "account"
   ) => void;
   showChat: () => void;
 
@@ -326,16 +325,11 @@ interface SessionStore {
   /** An app could sign in, once this install has an account. */
   channelsNeedAccount: boolean;
   setChannels: (r: ChannelsResponse) => void;
-  /** The skills library at a glance, for its Manage row (skills.md §3). */
-  skillCounts: { count: number; proposed: number };
-  setSkillCounts: (counts: { count: number; proposed: number }) => void;
-  /** What the Skills page opens at, once: a skill, or an Agent's proposal —
-   * from a card in a conversation. */
-  skillTarget: { skill?: string; proposal?: string } | null;
-  /** Moved on each time Skills is opened from Manage: the page starts at its
-   * library again, wherever it was left. */
-  skillsVisit: number;
-  openSkills: (target: { skill?: string; proposal?: string } | null) => void;
+  /** One of an Agent's skills, or a proposal of its, opened in that Agent's
+   * config (skills.md §3: a skill is the Agent's own). Set by the Agent's
+   * Skills section, and by a card in a conversation; null shows the form. */
+  agentSkill: { agentId: string; skill?: string; proposal?: string } | null;
+  openAgentSkill: (agentId: string, target: { skill?: string; proposal?: string } | null) => void;
 
   connectorInstallations: ConnectorInstallationInfo[];
   setConnectorInstallations: (c: ConnectorInstallationInfo[]) => void;
@@ -594,6 +588,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     set((s) => ({
       mainView: "agent-form",
       editingAgentId: agentId,
+      agentSkill: null,
       agentFormSeq: s.agentFormSeq + 1,
       pageTab: "form",
       activeApplicationId: null,
@@ -607,12 +602,11 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         : { unseenFailedApplications: [...s.unseenFailedApplications, id] }
     ),
   openManage: (view) =>
-    set((s) => ({
+    set({
       mainView: view,
       activeApplicationId: null,
       sidebarOpen: false,
-      skillsVisit: view === "skills" ? s.skillsVisit + 1 : s.skillsVisit,
-    })),
+    }),
   showChat: () =>
     set({ mainView: "chat", activeApplicationId: null, sidebarOpen: false }),
 
@@ -791,12 +785,18 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   channelsNeedAccount: false,
   setChannels: ({ channels, kinds, needs_account }) =>
     set({ channels, channelKinds: kinds, channelsNeedAccount: !!needs_account }),
-  skillCounts: { count: 0, proposed: 0 },
-  setSkillCounts: (skillCounts) => set({ skillCounts }),
-  skillTarget: null,
-  skillsVisit: 0,
-  openSkills: (skillTarget) =>
-    set({ skillTarget, mainView: "skills", activeApplicationId: null, sidebarOpen: false }),
+  agentSkill: null,
+  openAgentSkill: (agentId, target) =>
+    set((s) => ({
+      agentSkill: target ? { agentId, ...target } : null,
+      mainView: "agent-form",
+      editingAgentId: agentId,
+      // The same form, not a new visit to it, when it is this Agent's already.
+      agentFormSeq: s.mainView === "agent-form" && s.editingAgentId === agentId ? s.agentFormSeq : s.agentFormSeq + 1,
+      pageTab: "form",
+      activeApplicationId: null,
+      sidebarOpen: false,
+    })),
 
   connectorInstallations: [],
   setConnectorInstallations: (connectorInstallations) =>

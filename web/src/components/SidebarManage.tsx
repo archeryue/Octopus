@@ -1,8 +1,7 @@
 import { useCallback, useEffect } from "react";
-import { IconActivity, IconBolt, IconBook2, IconClock, IconPlugConnected, IconSettings } from "@tabler/icons-react";
+import { IconActivity, IconBolt, IconClock, IconPlugConnected, IconSettings } from "@tabler/icons-react";
 import { useSessionStore, type CredentialInfo, type Schedule } from "../stores/sessionStore";
 import { refreshChannels } from "../lib/refreshChannels";
-import { refreshSkills } from "../lib/refreshSkills";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 
 const API = window.location.origin;
@@ -42,7 +41,6 @@ export function SidebarManage() {
   const installations = useSessionStore((s) => s.connectorInstallations);
   const channels = useSessionStore((s) => s.channels);
   const identity = useSessionStore((s) => s.identity);
-  const skills = useSessionStore((s) => s.skillCounts);
 
   const load = useCallback(async () => {
     const headers = { Authorization: `Bearer ${token}` };
@@ -62,7 +60,6 @@ export function SidebarManage() {
     if (!token) return;
     void load();
     void refreshChannels();
-    void refreshSkills();
   }, [token, load]);
 
   const connectorError = installations.some((i) => i.needs_reconnect);
@@ -134,21 +131,6 @@ export function SidebarManage() {
                     channelError ? "bg-warn" : "bg-success"
                   }`}
                 />
-              )}
-            </>
-          }
-        />
-        <ManageRow
-          icon={<IconBook2 size={14} />}
-          label="Skills"
-          className="btn-manage-skills"
-          active={mainView === "skills"}
-          onClick={() => openManage("skills")}
-          summary={
-            <>
-              {skills.count}
-              {skills.proposed > 0 && (
-                <span className="text-warn-foreground"> · {skills.proposed} proposed</span>
               )}
             </>
           }

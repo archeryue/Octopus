@@ -627,6 +627,23 @@ class SessionManagerBase:
         from ..skills import SkillManager
 
         self.skill_library = SkillManager(db)
+        # Skills from the build where they were an account library become each
+        # its Agent's (skills.md §4). Stamped only when it completes, so one
+        # that fails — a runtime not up yet — is tried again at the next start.
+        try:
+            moved = await self.skill_library.migrate_per_agent()
+            if any(moved.values()):
+                logger.info("skills: moved to their Agents: %s", moved)
+        except Exception:
+            logger.exception("skills: moving the library's skills to their Agents failed; will retry")
+        # And what each Agent's engine already gave it from its own place
+        # becomes the Agent's own, so nothing it used before is lost. Once.
+        try:
+            adopted = await self.skill_library.adopt_engine_skills()
+            if any(adopted.values()):
+                logger.info("skills: brought in from the engines' own places: %s", adopted)
+        except Exception:
+            logger.exception("skills: bringing in the engines' own skills failed; will retry")
         # Turns in flight unwind before this connection does (see
         # `drain_turns`). Registered here rather than in the lifespan so a test
         # that builds its own manager gets it too — which is where the hang it

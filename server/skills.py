@@ -1,21 +1,21 @@
 """Skills: what an Agent knows how to do, in its person's hands (docs/plans/skills.md).
 
-An account's skills are one library. A skill is a directory with a `SKILL.md`
-(front matter `name` and `description`, then instructions) and any files it
-names. Every change is a version, kept whole in the account's runtime at
-`<skills>/<skill id>/v<n>/`; the newest is what Agents get.
+A skill belongs to one Agent and is managed in that Agent's config (Archer,
+2026-12-13): there is no account library. A skill is a directory with a
+`SKILL.md` (front matter `name` and `description`, then instructions) and any
+files it names. Every change is a version, kept whole in the account's runtime
+at `<skills>/<skill id>/v<n>/`; the newest is what the Agent gets, unless its
+person turned the skill off.
 
-An Agent is given skills from the library, and each can be turned off for it.
 Before a turn, the Agent's enabled skills are laid out in one directory of its
 own (`<agent state>/skills/`, shaped as a Claude Code plugin), rewritten only
 when what it holds changed; each engine is pointed at it the way §5 found it
 takes one (`RuntimeProfile.skills`). Nothing goes into a sign-in's shared home
-or the person's working directory, so a skill one Agent was given never
-reaches another.
+or the person's working directory, so one Agent's skill never reaches another.
 
-An Agent with the `skills` capability writes skills through `octox skills`:
-a new one is given to it alone, and it may change only a skill given to it
-that an Agent wrote; any other it proposes, and its person decides.
+An Agent with the `skills` capability writes its own skills through `octox
+skills`, and may change only those an Agent wrote; one its person wrote or
+brought in it proposes, and its person decides.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ import yaml
 
 from .agent_memory import agent_state_dir
 from .runtime import get_runtime
+from .scoping import UNSCOPED
 from .workspace import paths_for
 
 logger = logging.getLogger(__name__)
@@ -289,7 +290,7 @@ def review(files: dict[str, bytes]) -> dict[str, Any]:
 class SkillManager:
     def __init__(self, db: Any) -> None:
         self.db = db
-        self._drafts: dict[str, tuple[float, str | None, str, dict[str, bytes]]] = {}
+        self._drafts: dict[str, tuple[float, str | None, str, str, dict[str, bytes]]] = {}
         self._laying: dict[str, asyncio.Lock] = {}
 
     # --- where files are
@@ -315,22 +316,23 @@ class SkillManager:
         root = self._version_dir(user_id, skill_id, version)
         return {f["path"]: await rt.read_file(user_id, posixpath.join(root, f["path"])) for f in row["files"]}
 
-    # --- the library
+    # --- an Agent's skills
 
-    async def _own(self, skill_id: str, user_id: str | None) -> dict[str, Any]:
+    async def _own(self, skill_id: str, user_id: str | None, agent_id: str | None = None) -> dict[str, Any]:
+        """A skill of this account's — and, given an Agent, of that Agent's:
+        any other answers as not found."""
         skill = await self.db.get_skill(skill_id, user_id)
-        if skill is None:
+        if skill is None or (agent_id is not None and skill["agent_id"] != agent_id):
             raise SkillError("Not found", 404)
         return skill
 
-    async def listing(self, user_id: str | None, *, archived: bool = False) -> list[dict[str, Any]]:
-        out = []
-        for s in await self.db.list_skills(user_id, archived=archived):
-            out.append({**_public(s), "agents": await self.db.skill_agent_rows(s["id"])})
-        return out
+    async def listing(self, agent_id: str, *, archived: bool = False) -> list[dict[str, Any]]:
+        return [_public(s) for s in await self.db.list_agent_skills(agent_id, archived=archived)]
 
-    async def detail(self, skill_id: str, user_id: str | None, version: int | None = None) -> dict[str, Any]:
-        skill = await self._own(skill_id, user_id)
+    async def detail(
+        self, skill_id: str, user_id: str | None, agent_id: str | None = None, version: int | None = None
+    ) -> dict[str, Any]:
+        skill = await self._own(skill_id, user_id, agent_id)
         n = version or skill["version"]
         files = await self.read_version(user_id, skill_id, n)
         return {
@@ -345,11 +347,11 @@ class SkillManager:
                 {k: v[k] for k in ("version", "author", "note", "created_at")}
                 for v in await self.db.list_skill_versions(skill_id)
             ],
-            "agents": await self.db.skill_agent_rows(skill_id),
         }
 
     async def create(
         self,
+        agent_id: str,
         user_id: str | None,
         files: dict[str, bytes],
         *,
@@ -359,14 +361,14 @@ class SkillManager:
         note: str = "written",
     ) -> dict[str, Any]:
         parsed, clean = check(files)
-        if await self.db.get_skill_by_name(parsed.name, user_id):
-            raise SkillError(f"There is already a skill named {parsed.name}", 409)
+        if await self.db.get_agent_skill_by_name(agent_id, parsed.name):
+            raise SkillError(f"This Agent already has a skill named {parsed.name}", 409)
         skill_id = uuid.uuid4().hex[:12]
         await self._write_version(user_id, skill_id, 1, clean)
         await self.db.create_skill(
-            skill_id=skill_id, user_id=user_id, name=parsed.name, description=parsed.description,
-            origin=origin, origin_detail=origin_detail, author=author, files=manifest(clean),
-            note=note, now=_now(),
+            skill_id=skill_id, user_id=user_id, agent_id=agent_id, name=parsed.name,
+            description=parsed.description, origin=origin, origin_detail=origin_detail, author=author,
+            files=manifest(clean), note=note, now=_now(),
         )
         return await self._own(skill_id, user_id)
 
@@ -376,16 +378,17 @@ class SkillManager:
         user_id: str | None,
         files: dict[str, bytes],
         *,
+        agent_id: str | None = None,
         author: str = "person",
         note: str = "written",
     ) -> dict[str, Any]:
-        skill = await self._own(skill_id, user_id)
+        skill = await self._own(skill_id, user_id, agent_id)
         if skill["archived"]:
             raise SkillError("Restore it first: it is archived", 409)
         parsed, clean = check(files)
-        other = await self.db.get_skill_by_name(parsed.name, user_id)
+        other = await self.db.get_agent_skill_by_name(skill["agent_id"], parsed.name)
         if other and other["id"] != skill_id:
-            raise SkillError(f"There is already a skill named {parsed.name}", 409)
+            raise SkillError(f"This Agent already has a skill named {parsed.name}", 409)
         current = await self.read_version(user_id, skill_id, skill["version"])
         if current == clean:
             return skill
@@ -397,86 +400,81 @@ class SkillManager:
         )
         return await self._own(skill_id, user_id)
 
-    async def restore(self, skill_id: str, user_id: str | None, version: int, *, author: str = "person") -> dict[str, Any]:
+    async def restore(
+        self, skill_id: str, user_id: str | None, version: int, *, agent_id: str | None = None, author: str = "person"
+    ) -> dict[str, Any]:
         """A version written back as the newest: kept as a new version, so the
         restore can be undone the same way."""
-        await self._own(skill_id, user_id)
+        await self._own(skill_id, user_id, agent_id)
         files = await self.read_version(user_id, skill_id, version)
         return await self.update(skill_id, user_id, files, author=author, note=f"restored from v{version}")
 
-    async def archive(self, skill_id: str, user_id: str | None) -> dict[str, Any]:
-        await self._own(skill_id, user_id)
+    async def set_enabled(self, skill_id: str, user_id: str | None, agent_id: str, enabled: bool) -> dict[str, Any]:
+        """Off: kept with the Agent, not given to its engine."""
+        await self._own(skill_id, user_id, agent_id)
+        await self.db.set_skill_enabled(skill_id, enabled, _now())
+        return await self._own(skill_id, user_id)
+
+    async def archive(self, skill_id: str, user_id: str | None, agent_id: str | None = None) -> dict[str, Any]:
+        await self._own(skill_id, user_id, agent_id)
         await self.db.set_skill_archived(skill_id, True, _now())
         return await self._own(skill_id, user_id)
 
-    async def unarchive(self, skill_id: str, user_id: str | None) -> dict[str, Any]:
-        skill = await self._own(skill_id, user_id)
-        if await self.db.get_skill_by_name(skill["name"], user_id):
-            raise SkillError(f"Another live skill is named {skill['name']}", 409)
+    async def unarchive(self, skill_id: str, user_id: str | None, agent_id: str | None = None) -> dict[str, Any]:
+        skill = await self._own(skill_id, user_id, agent_id)
+        if await self.db.get_agent_skill_by_name(skill["agent_id"], skill["name"]):
+            raise SkillError(f"This Agent has another live skill named {skill['name']}", 409)
         await self.db.set_skill_archived(skill_id, False, _now())
         return await self._own(skill_id, user_id)
 
     # --- import, through a review
 
-    def _keep_draft(self, user_id: str | None, source: str, files: dict[str, bytes]) -> str:
+    def _keep_draft(self, user_id: str | None, agent_id: str, source: str, files: dict[str, bytes]) -> str:
         now = time.monotonic()
         self._drafts = {k: v for k, v in self._drafts.items() if now - v[0] < DRAFT_SECONDS}
         draft = uuid.uuid4().hex
-        self._drafts[draft] = (now, user_id, source, files)
+        self._drafts[draft] = (now, user_id, agent_id, source, files)
         return draft
 
-    async def preview_url(self, user_id: str | None, url: str, *, inside: bool = False) -> dict[str, Any]:
+    async def preview_url(self, agent_id: str, user_id: str | None, url: str, *, inside: bool = False) -> dict[str, Any]:
         files, source = await files_from_url(url, inside=inside)
         shown = review(files)
-        return {**shown, "source": source, "draft": self._keep_draft(user_id, source, files)}
+        return {**shown, "source": source, "draft": self._keep_draft(user_id, agent_id, source, files)}
 
-    def preview_zip(self, user_id: str | None, data: bytes, filename: str) -> dict[str, Any]:
+    def preview_zip(self, agent_id: str, user_id: str | None, data: bytes, filename: str) -> dict[str, Any]:
         files = files_from_zip(data)
         shown = review(files)
-        return {**shown, "source": filename, "draft": self._keep_draft(user_id, filename, files)}
+        return {**shown, "source": filename, "draft": self._keep_draft(user_id, agent_id, filename, files)}
 
-    async def add_draft(self, user_id: str | None, draft: str) -> dict[str, Any]:
+    async def add_draft(self, agent_id: str, user_id: str | None, draft: str) -> dict[str, Any]:
         kept = self._drafts.get(draft)
-        if kept is None or kept[1] != user_id or time.monotonic() - kept[0] >= DRAFT_SECONDS:
+        if (
+            kept is None
+            or kept[1] != user_id
+            or kept[2] != agent_id
+            or time.monotonic() - kept[0] >= DRAFT_SECONDS
+        ):
             raise SkillError("That review has expired; import it again", 410)
-        _, _, source, files = self._drafts.pop(draft)
-        return await self.create(user_id, files, origin="import", origin_detail=source, note=f"imported from {source}")
-
-    # --- who has them
-
-    async def agent_skills(self, agent_id: str, user_id: str | None) -> list[dict[str, Any]]:
-        """The skills an Agent has from the library. An archived one is out of
-        use, so not among them; restoring it gives it back to the Agents that
-        had it."""
-        return [
-            _public(s) | {"enabled": s["enabled"]}
-            for s in await self.db.agent_skill_rows(agent_id)
-            if not s["archived"]
-        ]
-
-    async def give(self, agent: dict[str, Any], skill_id: str, user_id: str | None, *, given: bool, enabled: bool = True) -> None:
-        skill = await self._own(skill_id, user_id)
-        if given and skill["archived"]:
-            raise SkillError("An archived skill cannot be given", 409)
-        await self.db.set_agent_skill(agent["id"], skill_id, given=given, enabled=enabled)
+        _, _, _, source, files = self._drafts.pop(draft)
+        return await self.create(
+            agent_id, user_id, files, origin="import", origin_detail=source, note=f"imported from {source}"
+        )
 
     # --- an Agent's own writing (§6)
 
     @staticmethod
-    def agent_may_change(skill: dict[str, Any], agent_id: str, given_ids: set[str]) -> bool:
-        """An Agent changes only a skill given to it that an Agent wrote: what
-        its person wrote or brought in, it proposes."""
-        return skill["id"] in given_ids and skill["origin"] == "agent"
+    def agent_may_change(skill: dict[str, Any], agent_id: str) -> bool:
+        """An Agent changes only its own skills an Agent wrote: what its person
+        wrote or brought in, it proposes."""
+        return skill["agent_id"] == agent_id and skill["origin"] == "agent"
 
     async def agent_write(self, agent_id: str, user_id: str | None, files: dict[str, bytes]) -> dict[str, Any]:
         parsed, clean = check(files)
-        existing = await self.db.get_skill_by_name(parsed.name, user_id)
-        given = {s["id"] for s in await self.db.agent_skill_rows(agent_id)}
+        existing = await self.db.get_agent_skill_by_name(agent_id, parsed.name)
         if existing is None:
-            skill = await self.create(user_id, clean, origin="agent", origin_detail=agent_id, author=agent_id)
-            await self.db.set_agent_skill(agent_id, skill["id"], given=True, enabled=True)
+            skill = await self.create(agent_id, user_id, clean, origin="agent", origin_detail=agent_id, author=agent_id)
             return {"skill": _public(skill), "change": "new", "version": 1, "previous": None}
-        if not self.agent_may_change(existing, agent_id, given):
+        if not self.agent_may_change(existing, agent_id):
             raise SkillError(
                 f"{parsed.name} is not yours to change: propose it instead (`octox skills propose`)", 403
             )
@@ -493,7 +491,7 @@ class SkillManager:
         self, agent_id: str, session_id: str | None, user_id: str | None, files: dict[str, bytes]
     ) -> dict[str, Any]:
         parsed, clean = check(files)
-        existing = await self.db.get_skill_by_name(parsed.name, user_id)
+        existing = await self.db.get_agent_skill_by_name(agent_id, parsed.name)
         proposal = {
             "id": uuid.uuid4().hex[:12],
             "user_id": user_id,
@@ -507,10 +505,20 @@ class SkillManager:
         await self.db.save_skill_proposal(proposal)
         return {"proposal": proposal["id"], "name": parsed.name, "change": "changed" if existing else "new"}
 
-    async def proposal(self, proposal_id: str, user_id: str | None) -> dict[str, Any]:
+    async def proposals(self, agent_id: str) -> list[dict[str, Any]]:
+        return [
+            {k: p[k] for k in ("id", "skill_id", "agent_id", "session_id", "name", "state", "created_at")}
+            for p in await self.db.list_skill_proposals(agent_id)
+        ]
+
+    async def _proposal_row(self, proposal_id: str, user_id: str | None, agent_id: str | None) -> dict[str, Any]:
         p = await self.db.get_skill_proposal(proposal_id, user_id)
-        if p is None:
+        if p is None or (agent_id is not None and p["agent_id"] != agent_id):
             raise SkillError("Not found", 404)
+        return p
+
+    async def proposal(self, proposal_id: str, user_id: str | None, agent_id: str | None = None) -> dict[str, Any]:
+        p = await self._proposal_row(proposal_id, user_id, agent_id)
         files = {k: base64.b64decode(v) for k, v in p["files"].items()}
         shown = review(files)
         current = None
@@ -521,27 +529,147 @@ class SkillManager:
                 current = {path: text_or_none(d) for path, d in cur.items()}
         return {**{k: p[k] for k in ("id", "skill_id", "agent_id", "session_id", "state", "created_at")}, **shown, "current": current}
 
-    async def decide(self, proposal_id: str, user_id: str | None, accept: bool) -> dict[str, Any]:
-        p = await self.db.get_skill_proposal(proposal_id, user_id)
-        if p is None:
-            raise SkillError("Not found", 404)
+    async def decide(
+        self, proposal_id: str, user_id: str | None, accept: bool, agent_id: str | None = None
+    ) -> dict[str, Any]:
+        p = await self._proposal_row(proposal_id, user_id, agent_id)
         if p["state"] != "open":
             raise SkillError(f"It was already {p['state']}", 409)
         result: dict[str, Any] = {"state": "declined"}
         if accept:
             files = {k: base64.b64decode(v) for k, v in p["files"].items()}
             target = await self.db.get_skill(p["skill_id"], user_id) if p["skill_id"] else None
-            if target and not target["archived"]:
+            if target and not target["archived"] and target["agent_id"] == p["agent_id"]:
                 skill = await self.update(target["id"], user_id, files, author=p["agent_id"], note="proposed, accepted")
             else:
                 skill = await self.create(
-                    user_id, files, origin="agent", origin_detail=p["agent_id"], author=p["agent_id"],
-                    note="proposed, accepted",
+                    p["agent_id"], user_id, files, origin="agent", origin_detail=p["agent_id"],
+                    author=p["agent_id"], note="proposed, accepted",
                 )
-                await self.db.set_agent_skill(p["agent_id"], skill["id"], given=True, enabled=True)
             result = {"state": "accepted", "skill": _public(skill)}
         await self.db.set_skill_proposal_state(proposal_id, result["state"])
         return result
+
+    # --- from the account-library build
+
+    async def migrate_per_agent(self) -> dict[str, int]:
+        """Once, on a database from the build where skills were an account
+        library given to Agents: each skill becomes the Agent's it was given to
+        — copied, files and all, for each further Agent — and one given to
+        nobody is archived, since there is no library to keep it in."""
+        moved = {"claimed": 0, "copied": 0, "archived": 0}
+        if await self.db.skills_migration_done():
+            return moved
+        rt = get_runtime()
+        for skill in await self.db.legacy_skill_holders():
+            holders = skill["holders"]
+            if not holders:
+                await self.db.set_skill_archived(skill["id"], True, _now())
+                moved["archived"] += 1
+                continue
+            first, *rest = holders
+            await self.db.claim_skill(skill["id"], first["agent_id"], first["enabled"])
+            moved["claimed"] += 1
+            user_id = skill["user_id"]
+            for holder in rest:
+                new_id = uuid.uuid4().hex[:12]
+                for v in await self.db.list_skill_versions(skill["id"]):
+                    await rt.copy(
+                        user_id,
+                        self._version_dir(user_id, skill["id"], v["version"]),
+                        self._version_dir(user_id, new_id, v["version"]),
+                    )
+                await self.db.copy_skill_rows(skill["id"], new_id, holder["agent_id"], holder["enabled"])
+                moved["copied"] += 1
+        await self.db.mark_skills_migration_done()
+        return moved
+
+    # --- what Agents already had, in their engine's own place
+
+    async def _engine_skill_dirs(self, agent: dict[str, Any]) -> list[tuple[str, str]]:
+        """Each skill directory the Agent's engine reads by itself from its
+        sign-in's home (`RuntimeProfile.own_skill_dirs`), with where it is: the
+        skills it has today without Octopus giving them. A directory whose name
+        starts with a dot is the engine's own (Codex's `.system`), not one of
+        its person's."""
+        from .harness.registry import get_harness
+
+        user_id = agent.get("user_id")
+        try:
+            profile = get_harness(agent.get("backend") or "claude-code").profile
+        except Exception:
+            return []
+        home: str | None = None
+        cred = agent.get("credential_id")
+        if cred and profile.credential_home is not None:
+            home = profile.credential_home(user_id, cred)
+        rt = get_runtime()
+        found: list[tuple[str, str]] = []
+        for _source, directory in profile.own_skill_dirs(home):
+            if directory.startswith("~/"):
+                directory = posixpath.join(await rt.home(user_id), directory[2:])
+            try:
+                entries = await rt.list_dir(user_id, directory)
+            except OSError:
+                continue
+            for e in sorted(entries, key=lambda e: e.name):
+                if e.kind == "dir" and not e.name.startswith("."):
+                    found.append((e.name, posixpath.join(directory, e.name)))
+        return found
+
+    async def _read_tree(self, user_id: str | None, root: str) -> dict[str, bytes]:
+        """A skill directory's files, by path under it; dotfiles left out, as an
+        Agent's own write leaves them. Stops past MAX_FILES, which `check`
+        then refuses."""
+        rt = get_runtime()
+        out: dict[str, bytes] = {}
+
+        async def walk(rel: str) -> None:
+            for e in sorted(await rt.list_dir(user_id, posixpath.join(root, rel)), key=lambda e: e.name):
+                if e.name.startswith(".") or len(out) > MAX_FILES:
+                    continue
+                path = posixpath.join(rel, e.name) if rel else e.name
+                if e.kind == "dir":
+                    await walk(path)
+                elif e.kind == "file":
+                    out[path] = await rt.read_file(user_id, posixpath.join(root, path))
+
+        await walk("")
+        return out
+
+    async def adopt_engine_skills(self) -> dict[str, int]:
+        """Once per install: what each Agent's engine already gave it from its
+        own place — a skill in Claude Code's `~/.claude/skills`, a Codex or
+        Antigravity sign-in's — becomes a skill of that Agent's, so nothing an
+        Agent used before skills were its own is lost (Archer, 2026-12-13). Each
+        is copied whole, marked as brought in from where it was; the original is
+        not touched, since it is the engine's and may be shared. One the Agent
+        already has by name is left as it is; one that is not a skill
+        (`check`) is passed by, and logged."""
+        done = {"adopted": 0, "kept": 0, "refused": 0}
+        if await self.db.engine_skills_adopted():
+            return done
+        agents = await self.db.load_agents(user_id=UNSCOPED)  # unscoped: once at boot, every account's Agents
+        for agent in agents:
+            for _name, directory in await self._engine_skill_dirs(agent):
+                user_id = agent.get("user_id")
+                try:
+                    files = await self._read_tree(user_id, directory)
+                    parsed, clean = check(files)
+                except (OSError, SkillError) as e:
+                    logger.warning("skills: %s for %s is not a skill to adopt: %s", directory, agent["id"], e)
+                    done["refused"] += 1
+                    continue
+                if await self.db.get_agent_skill_by_name(agent["id"], parsed.name):
+                    done["kept"] += 1
+                    continue
+                await self.create(
+                    agent["id"], user_id, clean, origin="import", origin_detail=directory,
+                    note=f"brought in from {directory}",
+                )
+                done["adopted"] += 1
+        await self.db.mark_engine_skills_adopted()
+        return done
 
     async def engine_skills(self, agent: dict[str, Any], user_id: str | None) -> dict[str, Any]:
         """The skills an Agent's engine has of its own (§2.3), read only: what
@@ -584,7 +712,7 @@ class SkillManager:
         directory (None when the Agent has no skills) and, per skill, its name,
         description and the path of its SKILL.md — what an engine that is told
         its skills reads."""
-        rows = [s for s in await self.db.agent_skill_rows(agent_id) if s["enabled"] and not s["archived"]]
+        rows = [s for s in await self.db.list_agent_skills(agent_id) if s["enabled"]]
         root = str(agent_state_dir(agent_id, user_id) / "skills")
         lock = self._laying.setdefault(agent_id, asyncio.Lock())
         async with lock:
@@ -628,7 +756,13 @@ class SkillManager:
 
 
 def _public(skill: dict[str, Any]) -> dict[str, Any]:
-    return {k: skill[k] for k in ("id", "name", "description", "origin", "origin_detail", "version", "archived", "created_at", "updated_at")}
+    return {
+        k: skill[k]
+        for k in (
+            "id", "agent_id", "name", "description", "origin", "origin_detail", "version",
+            "enabled", "archived", "created_at", "updated_at",
+        )
+    }
 
 
 def files_from_json(raw: dict[str, Any]) -> dict[str, bytes]:

@@ -6,11 +6,10 @@
  * itself kept as a version.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { IconAlertTriangle, IconBook2 } from "@tabler/icons-react";
 
 import { archiveSkill, restoreSkill } from "../api/skills";
-import { refreshSkills } from "../lib/refreshSkills";
 import { skillOutcome } from "../lib/skillOutcome";
 import { cn } from "../lib/utils";
 import { useSessionStore, type Message } from "../stores/sessionStore";
@@ -21,19 +20,18 @@ import { Button } from "./ui/button";
 const CARD = "skill-card flex h-16 w-full max-w-md items-center gap-3 rounded-xl border border-gray-300 bg-card px-3";
 
 export function SkillForToolUse({ sessionId, message }: { sessionId: string; message: Message }) {
-  // The page a skill opens on is not the conversation's, so nothing here goes
-  // beside the chat: Open and Review move to the Skills page.
+  // A skill is its Agent's (skills.md §3), and the one written here is this
+  // conversation's Agent's: Open and Review go to that Agent's config.
   const outcome = skillOutcome(useResultOf(sessionId, message));
   const token = useSessionStore((s) => s.token);
-  const openSkills = useSessionStore((s) => s.openSkills);
+  const openAgentSkill = useSessionStore((s) => s.openAgentSkill);
+  const agentId = useSessionStore(
+    (s) =>
+      (s.sessions.find((x) => x.id === sessionId) ?? s.archivedSessions.find((x) => x.id === sessionId))?.agent_id ??
+      null
+  );
   const [undone, setUndone] = useState<string | null>(null);
   const [error, setError] = useState("");
-
-  // A skill kept or proposed changes what the Skills row counts.
-  const settled = outcome.kind === "written" || outcome.kind === "proposed";
-  useEffect(() => {
-    if (settled) void refreshSkills();
-  }, [settled]);
 
   if (outcome.kind === "pending") {
     return (
@@ -66,7 +64,12 @@ export function SkillForToolUse({ sessionId, message }: { sessionId: string; mes
           </div>
           <div className="text-muted-foreground">Nothing changes until you accept it.</div>
         </div>
-        <Button size="sm" className="btn-skill-review" onClick={() => openSkills({ proposal: outcome.proposal })}>
+        <Button
+          size="sm"
+          className="btn-skill-review"
+          disabled={!agentId}
+          onClick={() => agentId && openAgentSkill(agentId, { proposal: outcome.proposal })}
+        >
           Review
         </Button>
       </SessionFrame>
@@ -75,16 +78,16 @@ export function SkillForToolUse({ sessionId, message }: { sessionId: string; mes
 
   const { skill, change, version, previous } = outcome;
   const undo = async () => {
+    if (!agentId) return;
     setError("");
     try {
       if (change === "new") {
-        await archiveSkill(token, skill.id);
-        setUndone("Archived; restore it from the Skills page.");
+        await archiveSkill(token, agentId, skill.id);
+        setUndone("Archived; restore it from the Agent's skills.");
       } else if (previous) {
-        const back = await restoreSkill(token, skill.id, previous);
+        const back = await restoreSkill(token, agentId, skill.id, previous);
         setUndone(`Back to v${previous}, kept as v${back.version}.`);
       }
-      void refreshSkills();
     } catch (e) {
       setError(e instanceof Error ? e.message : "It could not be undone.");
     }
@@ -96,15 +99,15 @@ export function SkillForToolUse({ sessionId, message }: { sessionId: string; mes
       <button
         type="button"
         className="min-w-0 flex-1 text-left text-[12.5px] leading-snug"
-        onClick={() => openSkills({ skill: skill.id })}
-        title="Open it on the Skills page"
+        onClick={() => agentId && openAgentSkill(agentId, { skill: skill.id })}
+        title="Open it in the Agent's skills"
       >
         <div className="truncate font-medium text-foreground">
           {change === "new" ? "Kept a new skill" : change === "changed" ? `Changed to v${version}` : "Already this"}:{" "}
           <span className="font-mono">{skill.name}</span>
         </div>
         <div className="truncate text-muted-foreground">
-          {error || undone || (change === "new" ? "Given to this Agent alone." : "Loaded from its next turn.")}
+          {error || undone || (change === "new" ? "One of this Agent's skills now." : "Loaded from its next turn.")}
         </div>
       </button>
       {change !== "unchanged" && !undone && (

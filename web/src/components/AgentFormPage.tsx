@@ -12,7 +12,7 @@ import {
   type PageTab,
   type SubagentDefinition,
 } from "../stores/sessionStore";
-import { AgentSkills } from "./AgentSkills";
+import { AgentSkillPage, AgentSkills } from "./AgentSkills";
 import { EmojiPicker } from "./EmojiPicker";
 import { ItemLibrary, type LibraryItem } from "./ItemLibrary";
 import { PageHeader } from "./PageHeader";
@@ -58,6 +58,7 @@ export function AgentFormPage({
   const upsertAgent = useSessionStore((s) => s.upsertAgent);
   const removeAgent = useSessionStore((s) => s.removeAgent);
   const editingAgentId = useSessionStore((s) => s.editingAgentId);
+  const agentSkill = useSessionStore((s) => s.agentSkill);
   const credentials = useSessionStore((s) => s.credentials);
   const installations = useSessionStore((s) => s.connectorInstallations);
   const availableBackends = useSessionStore((s) => s.availableBackends);
@@ -321,6 +322,12 @@ export function AgentFormPage({
       )}
     </>
   );
+
+  // One of its skills, opened from its Skills section or a card: a page of the
+  // Agent's config. The form stays mounted, so nothing typed into it is lost.
+  if (editing && agentSkill?.agentId === editing.id && agentSkill.skill) {
+    return <AgentSkillPage agentId={editing.id} skillId={agentSkill.skill} onToggleSidebar={onToggleSidebar} />;
+  }
 
   return (
     <div className="agent-form-page agent-settings flex min-h-0 flex-1 flex-col">

@@ -1,8 +1,9 @@
-"""Skills — an account's library, its versions, and who has them (skills.md §4).
+"""Skills — each one an Agent's own, and its versions (skills.md §4).
 
-The files of a version live in the account's runtime (`server/skills.py`);
-these rows say which skills and versions exist, which Agents have which, and
-what an Agent proposed for its person to decide.
+A skill belongs to one Agent and is managed in that Agent's config (Archer,
+2026-12-13). The files of a version live in the account's runtime
+(`server/skills.py`); these rows say which skills and versions an Agent has,
+whether each is on, and what an Agent proposed for its person to decide.
 """
 
 from __future__ import annotations
@@ -13,7 +14,8 @@ from typing import Any
 from .base import DatabaseBase
 
 _SKILL_COLS = (
-    "id, user_id, name, description, origin, origin_detail, version, archived, created_at, updated_at"
+    "id, user_id, name, description, origin, origin_detail, version, archived, created_at, updated_at, "
+    "agent_id, enabled"
 )
 
 
@@ -29,6 +31,8 @@ def _skill(r: Any) -> dict[str, Any]:
         "archived": bool(r[7]),
         "created_at": r[8],
         "updated_at": r[9],
+        "agent_id": r[10],
+        "enabled": bool(r[11]),
     }
 
 
@@ -58,12 +62,12 @@ def _proposal(r: Any) -> dict[str, Any]:
 
 
 class SkillsMixin(DatabaseBase):
-    # ------------------------------------------------------------- the library
+    # ------------------------------------------------------------- an Agent's skills
 
-    async def list_skills(self, user_id: str | None, *, archived: bool | None = False) -> list[dict[str, Any]]:
+    async def list_agent_skills(self, agent_id: str, *, archived: bool | None = False) -> list[dict[str, Any]]:
         await self._ensure_connected()
-        sql = f"SELECT {_SKILL_COLS} FROM skills WHERE user_id IS ?"
-        params: list[Any] = [user_id]
+        sql = f"SELECT {_SKILL_COLS} FROM skills WHERE agent_id = ?"
+        params: list[Any] = [agent_id]
         if archived is not None:
             sql += " AND archived = ?"
             params.append(int(archived))
@@ -78,12 +82,12 @@ class SkillsMixin(DatabaseBase):
         row = await cursor.fetchone()
         return _skill(row) if row else None
 
-    async def get_skill_by_name(self, name: str, user_id: str | None) -> dict[str, Any] | None:
-        """A live skill by its name: one per account."""
+    async def get_agent_skill_by_name(self, agent_id: str, name: str) -> dict[str, Any] | None:
+        """A live skill of this Agent's by its name: one per Agent."""
         await self._ensure_connected()
         cursor = await self.conn.execute(
-            f"SELECT {_SKILL_COLS} FROM skills WHERE name = ? AND user_id IS ? AND archived = 0",
-            (name, user_id),
+            f"SELECT {_SKILL_COLS} FROM skills WHERE agent_id = ? AND name = ? AND archived = 0",
+            (agent_id, name),
         )
         row = await cursor.fetchone()
         return _skill(row) if row else None
@@ -93,6 +97,7 @@ class SkillsMixin(DatabaseBase):
         *,
         skill_id: str,
         user_id: str | None,
+        agent_id: str,
         name: str,
         description: str,
         origin: str,
@@ -104,8 +109,8 @@ class SkillsMixin(DatabaseBase):
     ) -> None:
         await self._ensure_connected()
         await self.conn.execute(
-            f"INSERT INTO skills ({_SKILL_COLS}) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?)",
-            (skill_id, user_id, name, description, origin, origin_detail, now, now),
+            f"INSERT INTO skills ({_SKILL_COLS}) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, 1)",
+            (skill_id, user_id, name, description, origin, origin_detail, now, now, agent_id),
         )
         await self.conn.execute(
             "INSERT INTO skill_versions (skill_id, version, author, files, note, created_at) "
@@ -166,41 +171,73 @@ class SkillsMixin(DatabaseBase):
         )
         await self.conn.commit()
 
-    # ------------------------------------------------------------- who has them
-
-    async def agent_skill_rows(self, agent_id: str) -> list[dict[str, Any]]:
-        """The skills given to an Agent, live or archived, with whether each is on."""
+    async def set_skill_enabled(self, skill_id: str, enabled: bool, now: str) -> None:
         await self._ensure_connected()
-        cols = ", ".join(f"s.{c.strip()}" for c in _SKILL_COLS.split(","))
-        cursor = await self.conn.execute(
-            f"SELECT {cols}, a.enabled FROM agent_skills a JOIN skills s ON s.id = a.skill_id "
-            "WHERE a.agent_id = ? ORDER BY s.name COLLATE NOCASE",
-            (agent_id,),
+        await self.conn.execute(
+            "UPDATE skills SET enabled = ?, updated_at = ? WHERE id = ?", (int(enabled), now, skill_id)
         )
-        return [{**_skill(r[:10]), "enabled": bool(r[10])} for r in await cursor.fetchall()]
+        await self.conn.commit()
 
-    async def skill_agent_rows(self, skill_id: str) -> list[dict[str, Any]]:
-        """The Agents a skill is given to, with whether it is on for each."""
+    # ------------------------------------------------------------- from the library build
+
+    async def legacy_skill_holders(self) -> list[dict[str, Any]]:
+        """Skills of the account-library build not yet any Agent's, with the
+        Agents they were given to (none, one or several), oldest grant first."""
         await self._ensure_connected()
         cursor = await self.conn.execute(
-            "SELECT a.id, a.name, s.enabled FROM agent_skills s JOIN agents a ON a.id = s.agent_id "
-            "WHERE s.skill_id = ? ORDER BY a.name COLLATE NOCASE",
-            (skill_id,),
+            f"SELECT {', '.join('s.' + c.strip() for c in _SKILL_COLS.split(','))}, a.agent_id, a.enabled "
+            "FROM skills s LEFT JOIN agent_skills a ON a.skill_id = s.id "
+            "LEFT JOIN agents g ON g.id = a.agent_id "
+            "WHERE s.agent_id IS NULL ORDER BY s.id, g.created_at"
         )
-        return [{"id": r[0], "name": r[1], "enabled": bool(r[2])} for r in await cursor.fetchall()]
+        out: dict[str, dict[str, Any]] = {}
+        for r in await cursor.fetchall():
+            skill = out.setdefault(r[0], {**_skill(r[:12]), "holders": []})
+            if r[12] is not None:
+                skill["holders"].append({"agent_id": r[12], "enabled": bool(r[13])})
+        return list(out.values())
 
-    async def set_agent_skill(self, agent_id: str, skill_id: str, *, given: bool, enabled: bool) -> None:
+    async def claim_skill(self, skill_id: str, agent_id: str, enabled: bool) -> None:
         await self._ensure_connected()
-        if given:
-            await self.conn.execute(
-                "INSERT INTO agent_skills (agent_id, skill_id, enabled) VALUES (?, ?, ?) "
-                "ON CONFLICT (agent_id, skill_id) DO UPDATE SET enabled = excluded.enabled",
-                (agent_id, skill_id, int(enabled)),
-            )
-        else:
-            await self.conn.execute(
-                "DELETE FROM agent_skills WHERE agent_id = ? AND skill_id = ?", (agent_id, skill_id)
-            )
+        await self.conn.execute(
+            "UPDATE skills SET agent_id = ?, enabled = ? WHERE id = ?", (agent_id, int(enabled), skill_id)
+        )
+        await self.conn.commit()
+
+    async def copy_skill_rows(self, skill_id: str, new_id: str, agent_id: str, enabled: bool) -> None:
+        """A skill and every version row, under a new id for another Agent (its
+        files are copied by the caller)."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "INSERT INTO skills (id, user_id, name, description, origin, origin_detail, version, archived, "
+            "created_at, updated_at, agent_id, enabled) "
+            "SELECT ?, user_id, name, description, origin, origin_detail, version, archived, created_at, "
+            "updated_at, ?, ? FROM skills WHERE id = ?",
+            (new_id, agent_id, int(enabled), skill_id),
+        )
+        await self.conn.execute(
+            "INSERT INTO skill_versions (skill_id, version, author, files, note, created_at) "
+            "SELECT ?, version, author, files, note, created_at FROM skill_versions WHERE skill_id = ?",
+            (new_id, skill_id),
+        )
+        await self.conn.commit()
+
+    async def skills_migration_done(self) -> bool:
+        await self._ensure_connected()
+        return await self._stamped("migrate:skills_per_agent")
+
+    async def engine_skills_adopted(self) -> bool:
+        await self._ensure_connected()
+        return await self._stamped("migrate:adopt_engine_skills")
+
+    async def mark_engine_skills_adopted(self) -> None:
+        await self._ensure_connected()
+        await self._stamp("migrate:adopt_engine_skills")
+        await self.conn.commit()
+
+    async def mark_skills_migration_done(self) -> None:
+        await self._ensure_connected()
+        await self._stamp("migrate:skills_per_agent")
         await self.conn.commit()
 
     # ------------------------------------------------------------- proposals
@@ -217,12 +254,13 @@ class SkillsMixin(DatabaseBase):
         )
         await self.conn.commit()
 
-    async def list_skill_proposals(self, user_id: str | None, *, state: str = "open") -> list[dict[str, Any]]:
+    async def list_skill_proposals(self, agent_id: str, *, state: str = "open") -> list[dict[str, Any]]:
+        """What an Agent proposed for its own skills, for its person to decide."""
         await self._ensure_connected()
         cursor = await self.conn.execute(
             "SELECT id, user_id, skill_id, agent_id, session_id, name, files, state, created_at "
-            "FROM skill_proposals WHERE user_id IS ? AND state = ? ORDER BY created_at",
-            (user_id, state),
+            "FROM skill_proposals WHERE agent_id = ? AND state = ? ORDER BY created_at",
+            (agent_id, state),
         )
         return [_proposal(r) for r in await cursor.fetchall()]
 

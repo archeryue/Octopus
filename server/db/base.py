@@ -291,6 +291,12 @@ class DatabaseBase:
         # `_backfill_owner` fills it in once a user exists; NULL means
         # "belongs to the install", which is what every row is before the
         # upgrade and what no row is after it.
+        # skills.md §4 — a skill belongs to one Agent (Archer, 2026-12-13); a
+        # database from the account-library build gets the columns here, and
+        # its rows their Agent in SkillManager.migrate_per_agent.
+        ("skills", "agent_id",
+         "ALTER TABLE skills ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE"),
+        ("skills", "enabled", "ALTER TABLE skills ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
         ("agents", "user_id", "ALTER TABLE agents ADD COLUMN user_id TEXT"),
         ("sessions", "user_id", "ALTER TABLE sessions ADD COLUMN user_id TEXT"),
         ("applications", "user_id", "ALTER TABLE applications ADD COLUMN user_id TEXT"),
@@ -512,6 +518,13 @@ class DatabaseBase:
 
         for table, column, ddl in self._LATE_COLUMN_MIGRATIONS:
             await self._add_column(table, column, ddl)
+        # A skill's name is one per Agent, not per account: after the columns,
+        # since the index names `agent_id`.
+        await self.conn.execute("DROP INDEX IF EXISTS skills_name_live")
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS skills_name_per_agent "
+            "ON skills(agent_id, name) WHERE archived = 0"
+        )
         await self._migrate_channels_may_read()
         await self._migrate_one_app_per_channel()
 

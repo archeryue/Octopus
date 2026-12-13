@@ -1,9 +1,11 @@
-"""`/api/v1/skills` — an Agent's side of the skills library (skills.md §6).
+"""`/api/v1/skills` — an Agent's own skills, from its side (skills.md §6).
 
-Reads span the account: an Agent sees the library and which skills are its
-own. Writing needs the `skills` capability: `write` makes a new skill, given to
-the writing Agent alone, or a new version of one an Agent wrote that is given
-to it; anything else is `propose`d, and its person decides. Each answer is what
+A skill belongs to one Agent (Archer, 2026-12-13). A session reads its own
+Agent's skills; naming another Agent (`agent=`) reads that Agent's, as its
+work, only through `Caller.may_read_agent`. A person names the Agent. Writing
+needs the `skills` capability and reaches only the writing Agent's own skills:
+`write` makes a new one, or a new version of one an Agent wrote; one its person
+wrote or brought in is `propose`d, and its person decides. Each answer is what
 the conversation draws as a card, read back from the `octox skills` call's own
 output, with the way to undo it.
 """
@@ -12,14 +14,17 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from ..deps import SessionMgr
 from ..skills import SkillError, SkillManager, files_from_json
+from .agents import readable_agent
 from .caller import Caller, require
 
 router = APIRouter(prefix="/skills", tags=["v1"])
+
+AgentRef = Query(None, description="An agent's id or exact name; inside a session, its own by default")
 
 
 class SkillFilesV1(BaseModel):
@@ -28,72 +33,76 @@ class SkillFilesV1(BaseModel):
     files: dict[str, Any] = Field(min_length=1)
 
 
-def _library(session_manager: Any) -> SkillManager:
-    """The library its turns lay skills out from."""
+def _skills(session_manager: Any) -> SkillManager:
+    """The manager its turns lay skills out from."""
     return session_manager.skill_library
 
 
-def _agent(caller: Caller) -> str:
+async def _whose(caller: Caller, agent: str | None) -> str:
+    """The Agent whose skills are read: the one named — as its work, so only one
+    this caller may read — else a session's own."""
+    if agent:
+        return (await readable_agent(agent, caller))["id"]
+    if caller.kind == "session" and caller.agent_id:
+        return caller.agent_id
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, "Name the agent whose skills (`--agent`).")
+
+
+def _writer(caller: Caller) -> str:
     if caller.kind != "session" or not caller.agent_id:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "an agent writes skills from its session; a person uses the Skills page"
+            status.HTTP_403_FORBIDDEN, "an agent writes its skills from its session; a person uses the Agent's config"
         )
     return caller.agent_id
 
 
 @router.get("")
-async def list_skills(session_manager: SessionMgr, caller: Annotated[Caller, require("skills:read")]) -> list[dict[str, Any]]:
-    library = _library(session_manager)
-    mine: dict[str, bool] = {}
-    if caller.agent_id:
-        mine = {s["id"]: s["enabled"] for s in await library.db.agent_skill_rows(caller.agent_id)}
+async def list_skills(
+    session_manager: SessionMgr,
+    caller: Annotated[Caller, require("skills:read")],
+    agent: str | None = AgentRef,
+) -> list[dict[str, Any]]:
+    skills = _skills(session_manager)
+    whose = await _whose(caller, agent)
+    own = caller.kind == "session" and whose == caller.agent_id
     out = []
-    for s in await library.db.list_skills(caller.user_id):
-        if not _readable(caller, s, mine):
-            continue
+    for s in await skills.db.list_agent_skills(whose):
         row = {k: s[k] for k in ("id", "name", "description", "origin", "version", "updated_at")}
+        row["on"] = s["enabled"]
         row["author"] = s["origin_detail"] if s["origin"] == "agent" else None
-        row["yours"] = s["id"] in mine
-        row["on"] = mine.get(s["id"], False)
-        row["you_may_change"] = bool(caller.agent_id) and library.agent_may_change(s, caller.agent_id, set(mine))
+        row["you_may_change"] = own and skills.agent_may_change(s, whose)
         out.append(row)
     return out
 
 
-def _readable(caller: Caller, skill: dict[str, Any], mine: dict[str, bool]) -> bool:
-    """A skill an Agent wrote is that Agent's work (ledger-and-agentboard.md
-    §5): another Agent's session sees it only when it may read that Agent —
-    or when it was given the skill, which it then carries anyway."""
-    if skill["origin"] != "agent" or skill["id"] in mine:
-        return True
-    return caller.may_read_agent(skill["origin_detail"])
-
-
 @router.get("/{name}")
-async def show_skill(name: str, session_manager: SessionMgr, caller: Annotated[Caller, require("skills:read")]) -> dict[str, Any]:
-    library = _library(session_manager)
-    skill = await library.db.get_skill_by_name(name, caller.user_id)
-    mine: dict[str, bool] = {}
-    if caller.agent_id:
-        mine = {s["id"]: s["enabled"] for s in await library.db.agent_skill_rows(caller.agent_id)}
-    if skill is None or not _readable(caller, skill, mine):
+async def show_skill(
+    name: str,
+    session_manager: SessionMgr,
+    caller: Annotated[Caller, require("skills:read")],
+    agent: str | None = AgentRef,
+) -> dict[str, Any]:
+    skills = _skills(session_manager)
+    whose = await _whose(caller, agent)
+    skill = await skills.db.get_agent_skill_by_name(whose, name)
+    if skill is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No skill named {name}")
     try:
-        detail = await library.detail(skill["id"], caller.user_id)
+        detail = await skills.detail(skill["id"], caller.user_id, whose)
     except SkillError as e:
         raise HTTPException(e.status, str(e)) from e
-    return {k: detail[k] for k in ("id", "name", "description", "origin", "version", "skill_md", "files")}
+    return {k: detail[k] for k in ("id", "name", "description", "origin", "version", "enabled", "skill_md", "files")}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def write_skill(
     req: SkillFilesV1, session_manager: SessionMgr, caller: Annotated[Caller, require("skills:write")]
 ) -> dict[str, Any]:
-    agent_id = _agent(caller)
-    library = _library(session_manager)
+    agent_id = _writer(caller)
+    skills = _skills(session_manager)
     try:
         files = files_from_json(req.files)
-        done = await library.agent_write(agent_id, caller.user_id, files)
+        done = await skills.agent_write(agent_id, caller.user_id, files)
     except SkillError as e:
         raise HTTPException(e.status, str(e)) from e
     name = done["skill"]["name"]
@@ -110,11 +119,11 @@ async def write_skill(
 async def propose_skill(
     req: SkillFilesV1, session_manager: SessionMgr, caller: Annotated[Caller, require("skills:write")]
 ) -> dict[str, Any]:
-    agent_id = _agent(caller)
-    library = _library(session_manager)
+    agent_id = _writer(caller)
+    skills = _skills(session_manager)
     try:
         files = files_from_json(req.files)
-        done = await library.propose(agent_id, caller.session_id, caller.user_id, files)
+        done = await skills.propose(agent_id, caller.session_id, caller.user_id, files)
     except SkillError as e:
         raise HTTPException(e.status, str(e)) from e
     return {

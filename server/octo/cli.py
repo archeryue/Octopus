@@ -725,7 +725,7 @@ def cmd_artifacts_show(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
-SKILL_COLS = ("name", "yours", "on", "origin", "version", "description")
+SKILL_COLS = ("name", "on", "origin", "version", "description")
 _SKILL_MAX_FILES = 64
 
 
@@ -759,12 +759,12 @@ def _skill_files(directory: str) -> dict[str, Any]:
 
 
 def cmd_skills_list(args: argparse.Namespace, c: Client, out: Out) -> int:
-    out.emit(c.get("/api/v1/skills"), lambda rows: table(rows, SKILL_COLS))
+    out.emit(c.get("/api/v1/skills", agent=args.agent), lambda rows: table(rows, SKILL_COLS))
     return EXIT_OK
 
 
 def cmd_skills_show(args: argparse.Namespace, c: Client, out: Out) -> int:
-    out.emit(c.get(f"/api/v1/skills/{_q(args.name)}"))
+    out.emit(c.get(f"/api/v1/skills/{_q(args.name)}", agent=args.agent))
     return EXIT_OK
 
 
@@ -1075,23 +1075,25 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(v, "show", cmd_artifacts_show, "One artifact")
     p.add_argument("artifact")
 
-    v = noun("skills", "The user's skills library: instructions for tasks, given to agents")
-    leaf(v, "list", cmd_skills_list, "Every skill, and which are yours")
+    v = noun("skills", "An agent's own skills: instructions for tasks it loads by itself")
+    p = leaf(v, "list", cmd_skills_list, "Your skills (or another agent's, by --agent), each on or off")
+    p.add_argument("--agent", help="Another agent, by id or exact name: its skills, if you may read its work")
     p = leaf(v, "show", cmd_skills_show, "One skill: its SKILL.md and its files")
     p.add_argument("name")
+    p.add_argument("--agent", help="Another agent's, by id or exact name")
     p = leaf(
         v,
         "write",
         cmd_skills_write,
         "Keep a directory with a SKILL.md as a skill of yours: a new one, or a new "
-        "version of one an agent wrote that is yours. The user sees it as a card",
+        "version of one of yours an agent wrote. The user sees it as a card",
     )
     p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
     p = leaf(
         v,
         "propose",
         cmd_skills_propose,
-        "Propose a skill, or a change to one that is not yours to change; the user decides",
+        "Propose a skill, or a change to one of yours the user wrote or brought in; the user decides",
     )
     p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
 

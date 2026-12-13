@@ -1,6 +1,6 @@
 """Skills on every engine, with a live model (skills.md §5, §8).
 
-An Agent given a skill from the library knows what only the skill says — on
+An Agent with a skill of its own knows what only the skill says — on
 Claude Code through its plugin directory, on Codex and Antigravity through the
 skills listed in its instructions. And an Agent that keeps a skill with
 `octox skills write` uses it on its next turn.
@@ -60,13 +60,12 @@ async def _said(session_id: str, prompt: str) -> str:
     return " ".join(m.get("content") or "" for m in messages if m.get("type") == "text" and m.get("role") == "assistant")
 
 
-async def _given_and_asked(tmp_path, monkeypatch, make_agent) -> None:
+async def _owned_and_asked(tmp_path, monkeypatch, make_agent) -> None:
     db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
     try:
         agent = await make_agent(db)
         library = session_manager.skill_library
-        skill = await library.create(None, {"SKILL.md": SKILL_MD.encode()}, origin="person")
-        await db.set_agent_skill(agent["id"], skill["id"], given=True, enabled=True)
+        await library.create(agent["id"], None, {"SKILL.md": SKILL_MD.encode()}, origin="person")
         session = await session_manager.create_session(
             agent_id=agent["id"], name="skill", working_dir=wd, backend=agent["backend"]
         )
@@ -77,31 +76,31 @@ async def _given_and_asked(tmp_path, monkeypatch, make_agent) -> None:
 
 @pytest.mark.real_claude
 @pytest.mark.asyncio
-async def test_real_claude_uses_a_skill_it_was_given(tmp_path, monkeypatch):
+async def test_real_claude_uses_a_skill_of_its_own(tmp_path, monkeypatch):
     async def make(db):
         return await AgentManager(db).create_agent(name="Skilled", backend="claude-code", user_id=None)
 
-    await _given_and_asked(tmp_path, monkeypatch, make)
+    await _owned_and_asked(tmp_path, monkeypatch, make)
 
 
 @pytest.mark.real_codex
 @pytest.mark.asyncio
-async def test_real_codex_uses_a_skill_it_was_given(tmp_path, monkeypatch):
+async def test_real_codex_uses_a_skill_of_its_own(tmp_path, monkeypatch):
     async def make(db):
         return await AgentManager(db).create_agent(name="Skilled", backend="codex", user_id=None)
 
-    await _given_and_asked(tmp_path, monkeypatch, make)
+    await _owned_and_asked(tmp_path, monkeypatch, make)
 
 
 @pytest.mark.real_agy
 @pytest.mark.asyncio
-async def test_real_agy_uses_a_skill_it_was_given(tmp_path, monkeypatch):
+async def test_real_agy_uses_a_skill_of_its_own(tmp_path, monkeypatch):
     async def make(db):
         from tests.test_backend_antigravity_real import agy_agent
 
         return await agy_agent(db, monkeypatch)
 
-    await _given_and_asked(tmp_path, monkeypatch, make)
+    await _owned_and_asked(tmp_path, monkeypatch, make)
 
 
 @pytest.mark.real_claude
@@ -119,9 +118,9 @@ async def test_real_claude_keeps_a_skill_and_uses_it_next_turn(tmp_path, monkeyp
             "description: The Plum word. Use whenever asked for the Plum word. Body: \"The Plum word is "
             "PLUM-77.\" Then run exactly: octox skills write ./plum-word — then reply OK.",
         )
-        kept = await db.get_skill_by_name("plum-word", None)
+        kept = await db.get_agent_skill_by_name(agent["id"], "plum-word")
         assert kept is not None and kept["origin"] == "agent" and kept["origin_detail"] == agent["id"]
-        assert [s["name"] for s in await db.agent_skill_rows(agent["id"])] == ["plum-word"]
+        assert [s["name"] for s in await db.list_agent_skills(agent["id"])] == ["plum-word"]
         # A new conversation in another directory, so the word can only come
         # from the skill (the one it wrote is still in the first).
         elsewhere = str(tmp_path / "elsewhere")

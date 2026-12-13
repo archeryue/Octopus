@@ -1,40 +1,35 @@
 /**
- * The Skills page (skills.md §3): the account's library — what each skill is,
- * which Agents have it, who wrote it and when — and everything a person does
- * with one: read it, write or edit it, import one through a review, give it to
- * Agents or turn it off, look back through its versions and restore one, and
- * decide what an Agent proposed.
+ * One of an Agent's skills, in that Agent's config (skills.md §3; a skill is
+ * the Agent's own — Archer, 2026-12-13): what it says and holds, on or off,
+ * edit, archive and restore, its versions with a diff and Restore — and the
+ * dialogs its Skills section opens: write one, import one through a review,
+ * and decide what the Agent proposed.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { IconAlertTriangle, IconBook2, IconFileCode, IconPlus, IconUpload } from "@tabler/icons-react";
+import { IconAlertTriangle, IconFileCode } from "@tabler/icons-react";
 
 import {
   addImport,
   archiveSkill,
   createSkill,
   decideProposal,
-  giveSkill,
-  listProposals,
-  listSkills,
   previewImport,
   previewUpload,
   readProposal,
   readSkill,
   restoreSkill,
   saveSkill,
+  switchSkill,
   unarchiveSkill,
   type SkillDetail,
-  type SkillListed,
-  type SkillProposal,
   type SkillProposalDetail,
   type SkillReview,
 } from "../api/skills";
 import { formatWhen } from "../lib/formatWhen";
 import { lineDiff } from "../lib/lineDiff";
-import { refreshSkills } from "../lib/refreshSkills";
 import { cn } from "../lib/utils";
 import { useSessionStore } from "../stores/sessionStore";
 import { PageHeader } from "./PageHeader";
@@ -53,219 +48,12 @@ description: What this skill is for, and when an Agent should use it.
 The steps, in order. Name any file of this skill an Agent should read.
 `;
 
-type Open =
+export type SkillOpen =
   | { what: "edit"; skill: SkillDetail | null }
   | { what: "import" }
   | { what: "proposal"; id: string };
 
-export function SkillsPage({ onToggleSidebar }: { onToggleSidebar: () => void }) {
-  const token = useSessionStore((s) => s.token);
-  const agents = useSessionStore((s) => s.agents);
-  const [archived, setArchived] = useState(false);
-  const [skills, setSkills] = useState<SkillListed[]>([]);
-  const [proposals, setProposals] = useState<SkillProposal[]>([]);
-  // A card in a conversation may send the page to one skill or proposal.
-  const target = useSessionStore((s) => s.skillTarget);
-  const [selected, setSelected] = useState<string | null>(target?.skill ?? null);
-  // Moved on by every save, so the skill's page reads it again.
-  const [revision, setRevision] = useState(0);
-  const [open, setOpen] = useState<Open | null>(target?.proposal ? { what: "proposal", id: target.proposal } : null);
-  useEffect(() => {
-    if (target) useSessionStore.getState().openSkills(null);
-  }, [target]);
-  const [error, setError] = useState("");
-
-  const load = useCallback(async () => {
-    if (!token) return;
-    try {
-      setSkills(await listSkills(token, archived));
-      setProposals(await listProposals(token));
-      setError("");
-      void refreshSkills();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "The skills could not be loaded.");
-    }
-  }, [token, archived]);
-
-  useEffect(() => {
-    if (!token) return;
-    let live = true;
-    Promise.all([listSkills(token, archived), listProposals(token)])
-      .then(([s, p]) => {
-        if (!live) return;
-        setSkills(s);
-        setProposals(p);
-        setError("");
-        void refreshSkills();
-      })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "The skills could not be loaded."));
-    return () => {
-      live = false;
-    };
-  }, [token, archived]);
-
-  const agentName = useCallback(
-    (id: string | null) => agents.find((a) => a.id === id)?.name ?? "an Agent",
-    [agents]
-  );
-
-  if (selected) {
-    return (
-      <SkillView
-        key={`${selected}:${revision}`}
-        id={selected}
-        agentName={agentName}
-        onBack={() => {
-          setSelected(null);
-          void load();
-        }}
-        onEdit={(skill) => setOpen({ what: "edit", skill })}
-        onToggleSidebar={onToggleSidebar}
-        dialog={
-          <SkillDialogs
-            open={open}
-            onClose={() => setOpen(null)}
-            onSaved={(id) => {
-              setOpen(null);
-              setSelected(id);
-              setRevision((r) => r + 1);
-            }}
-            agentName={agentName}
-          />
-        }
-      />
-    );
-  }
-
-  return (
-    <div className="skills-page flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        crumbs={["Skills"]}
-        meta={String(skills.length)}
-        onToggleSidebar={onToggleSidebar}
-        actions={
-          <>
-            <Button size="sm" variant="outline" className="btn-skill-import" onClick={() => setOpen({ what: "import" })}>
-              <IconUpload size={15} /> Import
-            </Button>
-            <Button size="sm" className="btn-skill-new" onClick={() => setOpen({ what: "edit", skill: null })}>
-              <IconPlus size={15} /> New skill
-            </Button>
-          </>
-        }
-      />
-      <div className="page-body">
-        {error && (
-          <p role="alert" className="mb-4 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {proposals.length > 0 && (
-          <div className="skill-proposals card mb-4 px-4 py-3" data-testid="skill-proposals">
-            <p className="text-[13.5px] font-semibold text-gray-950">Proposed by your Agents</p>
-            <ul className="mt-2 flex flex-col gap-1.5">
-              {proposals.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 text-[13px]">
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="font-mono">{p.name}</span>
-                    <span className="text-muted-foreground">
-                      {" "}
-                      · {p.skill_id ? "a change" : "a new skill"} from {agentName(p.agent_id)} · {formatWhen(p.created_at)}
-                    </span>
-                  </span>
-                  <Button size="sm" variant="outline" onClick={() => setOpen({ what: "proposal", id: p.id })}>
-                    Review
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div className="mb-4 flex gap-1.5" role="tablist" aria-label="Which skills">
-          {(["Library", "Archived"] as const).map((label) => {
-            const on = (label === "Archived") === archived;
-            return (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                className={cn(
-                  "rounded-full px-3 py-1 text-[13px]",
-                  on ? "bg-primary-50 font-semibold text-gray-950" : "text-gray-700 hover:bg-gray-100"
-                )}
-                onClick={() => setArchived(label === "Archived")}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-        {skills.length === 0 ? (
-          <div className="skills-empty card px-6 py-12 text-center">
-            <IconBook2 size={22} className="mx-auto mb-3 text-gray-600" />
-            <p className="text-sm text-gray-900">
-              {archived ? "No archived skills." : "No skills yet."}
-            </p>
-            {!archived && (
-              <>
-                <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
-                  A skill is instructions for a task, given to the Agents that should know it. Write one, or
-                  import one someone published.
-                </p>
-                <div className="mt-4 flex justify-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setOpen({ what: "import" })}>
-                    Import
-                  </Button>
-                  <Button size="sm" onClick={() => setOpen({ what: "edit", skill: null })}>
-                    New skill
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
-        ) : (
-          <ul className="skills-list flex flex-col gap-2.5">
-            {skills.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className="skill-row card flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:border-primary/60"
-                  data-skill={s.name}
-                  onClick={() => setSelected(s.id)}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono text-[13.5px] font-semibold text-gray-950">{s.name}</span>
-                    <span className="pill pill-neutral">v{s.version}</span>
-                    <span className="ml-auto text-[12px] text-muted-foreground">{origin(s, agentName)}</span>
-                  </span>
-                  <span className="line-clamp-2 text-[13px] text-gray-800">{s.description}</span>
-                  <span className="text-[12px] text-muted-foreground">
-                    {s.agents.length === 0
-                      ? "Not given to any Agent"
-                      : s.agents.map((a) => (a.enabled ? a.name : `${a.name} (off)`)).join(", ")}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <SkillDialogs
-        open={open}
-        onClose={() => setOpen(null)}
-        onSaved={(id) => {
-          setOpen(null);
-          void load();
-          if (id) setSelected(id);
-        }}
-        agentName={agentName}
-      />
-    </div>
-  );
-}
-
-function origin(s: { origin: string; origin_detail: string | null }, agentName: (id: string | null) => string): string {
+export function origin(s: { origin: string; origin_detail: string | null }, agentName: (id: string | null) => string): string {
   if (s.origin === "agent") return `written by ${agentName(s.origin_detail)}`;
   if (s.origin === "import") {
     try {
@@ -278,8 +66,9 @@ function origin(s: { origin: string; origin_detail: string | null }, agentName: 
 }
 
 /** One skill: what it says, its files, its Agents, its history. */
-function SkillView({
+export function SkillView({
   id,
+  agentId,
   agentName,
   onBack,
   onEdit,
@@ -287,14 +76,16 @@ function SkillView({
   dialog,
 }: {
   id: string;
+  /** The Agent whose skill it is. */
+  agentId: string;
   agentName: (id: string | null) => string;
+  /** Back to the Agent's config. */
   onBack: () => void;
   onEdit: (skill: SkillDetail) => void;
   onToggleSidebar: () => void;
   dialog: React.ReactNode;
 }) {
   const token = useSessionStore((s) => s.token);
-  const agents = useSessionStore((s) => s.agents);
   const [skill, setSkill] = useState<SkillDetail | null>(null);
   const [shownVersion, setShownVersion] = useState<number | null>(null);
   const [compare, setCompare] = useState<{ version: number; text: string } | null>(null);
@@ -304,17 +95,17 @@ function SkillView({
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      setSkill(await readSkill(token, id, shownVersion ?? undefined));
+      setSkill(await readSkill(token, agentId, id, shownVersion ?? undefined));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "The skill could not be loaded.");
     }
-  }, [token, id, shownVersion]);
+  }, [token, agentId, id, shownVersion]);
 
   useEffect(() => {
     if (!token) return;
     let live = true;
-    readSkill(token, id, shownVersion ?? undefined)
+    readSkill(token, agentId, id, shownVersion ?? undefined)
       .then((s) => {
         if (!live) return;
         setSkill(s);
@@ -324,7 +115,7 @@ function SkillView({
     return () => {
       live = false;
     };
-  }, [token, id, shownVersion]);
+  }, [token, agentId, id, shownVersion]);
 
   const act = async (work: () => Promise<unknown>) => {
     try {
@@ -338,19 +129,19 @@ function SkillView({
 
   const showCompare = async (version: number) => {
     if (!token || !skill) return;
-    const old = await readSkill(token, id, version);
+    const old = await readSkill(token, agentId, id, version);
     setCompare({ version, text: old.skill_md });
   };
 
-  const live = agents.filter((a) => !a.archived);
   const shownFile = skill?.files.find((f) => f.path === file) ?? null;
 
   return (
     <div className="skill-page flex min-h-0 flex-1 flex-col">
       <PageHeader
         crumbs={[
-          <button key="skills" type="button" className="hover:underline" onClick={onBack}>
-            Skills
+          "Agents",
+          <button key="agent" type="button" className="crumb-agent-back hover:underline" onClick={onBack}>
+            {agentName(agentId)}
           </button>,
           skill?.name ?? "…",
         ]}
@@ -358,13 +149,38 @@ function SkillView({
         actions={
           skill && (
             <>
+              {/* A phone's header drops the leading crumbs, the Agent among
+                  them: the way back is a button of its own there. */}
+              <Button size="sm" variant="ghost" className="btn-skill-back md:hidden" onClick={onBack}>
+                ← {agentName(agentId)}
+              </Button>
               {skill.archived ? (
-                <Button size="sm" variant="outline" onClick={() => void act(() => unarchiveSkill(token, id))}>
+                <Button size="sm" variant="outline" onClick={() => void act(() => unarchiveSkill(token, agentId, id))}>
                   Restore
                 </Button>
               ) : (
                 <>
-                  <Button size="sm" variant="outline" className="btn-skill-archive" onClick={() => void act(() => archiveSkill(token, id))}>
+                  <label className="skill-switch flex items-center gap-1.5 text-[13px] text-gray-800">
+                    <input
+                      type="checkbox"
+                      checked={skill.enabled}
+                      onChange={(e) => {
+                        // Shown at once; put back if the server refuses.
+                        const on = e.target.checked;
+                        const before = skill;
+                        setSkill({ ...skill, enabled: on });
+                        switchSkill(token, agentId, id, on)
+                          .then(() => setError(""))
+                          .catch((err: unknown) => {
+                            setSkill(before);
+                            setError(err instanceof Error ? err.message : "That did not work.");
+                          });
+                      }}
+                      aria-label={`${skill.name} on`}
+                    />
+                    On
+                  </label>
+                  <Button size="sm" variant="outline" className="btn-skill-archive" onClick={() => void act(() => archiveSkill(token, agentId, id))}>
                     Archive
                   </Button>
                   <Button size="sm" className="btn-skill-edit" onClick={() => onEdit(skill)}>
@@ -436,39 +252,6 @@ function SkillView({
             </div>
             <aside className="flex flex-col gap-4">
               <section>
-                <h3 className="mb-2 text-[13px] font-semibold text-gray-950">Agents</h3>
-                <ul className="card divide-y divide-gray-200" data-testid="skill-agents">
-                  {live.map((a) => {
-                    const has = skill.agents.find((x) => x.id === a.id);
-                    return (
-                      <li key={a.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
-                        <span className="min-w-0 flex-1 truncate">{a.name}</span>
-                        {has && (
-                          <label className="flex items-center gap-1 text-[12px] text-muted-foreground">
-                            <input
-                              type="checkbox"
-                              checked={has.enabled}
-                              disabled={skill.archived}
-                              onChange={(e) => void act(() => giveSkill(token, a.id, id, true, e.target.checked))}
-                            />
-                            on
-                          </label>
-                        )}
-                        <Button
-                          size="sm"
-                          variant={has ? "outline" : "secondary"}
-                          disabled={skill.archived}
-                          aria-label={has ? `Take ${skill.name} from ${a.name}` : `Give ${skill.name} to ${a.name}`}
-                          onClick={() => void act(() => giveSkill(token, a.id, id, !has))}
-                        >
-                          {has ? "Take away" : "Give"}
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-              <section>
                 <h3 className="mb-2 text-[13px] font-semibold text-gray-950">History</h3>
                 <ul className="card divide-y divide-gray-200" data-testid="skill-history">
                   {skill.versions.map((v) => (
@@ -489,7 +272,7 @@ function SkillView({
                             Compare
                           </button>
                           {!skill.archived && (
-                            <button type="button" className="underline" onClick={() => void act(() => restoreSkill(token, id, v.version))}>
+                            <button type="button" className="underline" onClick={() => void act(() => restoreSkill(token, agentId, id, v.version))}>
                               Restore
                             </button>
                           )}
@@ -544,13 +327,15 @@ function Diff({ before, after }: { before: string; after: string }) {
 }
 
 /** The editor, the import review and a proposal's review. */
-function SkillDialogs({
+export function SkillDialogs({
+  agentId,
   open,
   onClose,
   onSaved,
   agentName,
 }: {
-  open: Open | null;
+  agentId: string;
+  open: SkillOpen | null;
   onClose: () => void;
   onSaved: (id: string | null) => void;
   agentName: (id: string | null) => string;
@@ -559,16 +344,26 @@ function SkillDialogs({
     <Dialog open={open !== null} onOpenChange={(v) => !v && onClose()}>
       {open && (
         <DialogContent className="skill-dialog max-h-[90dvh] max-w-2xl overflow-y-auto">
-          {open.what === "edit" && <SkillEditor skill={open.skill} onSaved={onSaved} />}
-          {open.what === "import" && <SkillImport onAdded={onSaved} />}
-          {open.what === "proposal" && <ProposalReview id={open.id} agentName={agentName} onDecided={() => onSaved(null)} />}
+          {open.what === "edit" && <SkillEditor agentId={agentId} skill={open.skill} onSaved={onSaved} />}
+          {open.what === "import" && <SkillImport agentId={agentId} onAdded={onSaved} />}
+          {open.what === "proposal" && (
+            <ProposalReview agentId={agentId} id={open.id} agentName={agentName} onDecided={() => onSaved(null)} />
+          )}
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function SkillEditor({ skill, onSaved }: { skill: SkillDetail | null; onSaved: (id: string) => void }) {
+function SkillEditor({
+  agentId,
+  skill,
+  onSaved,
+}: {
+  agentId: string;
+  skill: SkillDetail | null;
+  onSaved: (id: string) => void;
+}) {
   const token = useSessionStore((s) => s.token);
   const [skillMd, setSkillMd] = useState(skill?.skill_md ?? TEMPLATE);
   const [files, setFiles] = useState<{ path: string; text: string }[]>(
@@ -586,7 +381,7 @@ function SkillEditor({ skill, onSaved }: { skill: SkillDetail | null; onSaved: (
     const body: Record<string, string> = { "SKILL.md": skillMd };
     for (const f of files) if (f.path.trim()) body[f.path.trim()] = f.text;
     try {
-      const saved = skill ? await saveSkill(token, skill.id, body) : await createSkill(token, body);
+      const saved = skill ? await saveSkill(token, agentId, skill.id, body) : await createSkill(token, agentId, body);
       onSaved(saved.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "It could not be saved.");
@@ -661,7 +456,7 @@ function SkillEditor({ skill, onSaved }: { skill: SkillDetail | null; onSaved: (
   );
 }
 
-function SkillImport({ onAdded }: { onAdded: (id: string) => void }) {
+function SkillImport({ agentId, onAdded }: { agentId: string; onAdded: (id: string) => void }) {
   const token = useSessionStore((s) => s.token);
   const [url, setUrl] = useState("");
   const [shown, setShown] = useState<SkillReview | null>(null);
@@ -684,7 +479,7 @@ function SkillImport({ onAdded }: { onAdded: (id: string) => void }) {
     if (!shown?.draft) return;
     setBusy(true);
     try {
-      onAdded((await addImport(token, shown.draft)).id);
+      onAdded((await addImport(token, agentId, shown.draft)).id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "It could not be added.");
       setBusy(false);
@@ -709,7 +504,7 @@ function SkillImport({ onAdded }: { onAdded: (id: string) => void }) {
             Back
           </Button>
           <Button className="btn-skill-add" disabled={busy} onClick={() => void add()}>
-            Add to the library
+            Add it
           </Button>
         </div>
       </>
@@ -734,7 +529,7 @@ function SkillImport({ onAdded }: { onAdded: (id: string) => void }) {
               placeholder="https://github.com/owner/repo/tree/main/skills/name"
               onChange={(e) => setUrl(e.target.value)}
             />
-            <Button disabled={busy || !url.trim()} onClick={() => void look(() => previewImport(token, url.trim()))}>
+            <Button disabled={busy || !url.trim()} onClick={() => void look(() => previewImport(token, agentId, url.trim()))}>
               Read
             </Button>
           </div>
@@ -748,7 +543,7 @@ function SkillImport({ onAdded }: { onAdded: (id: string) => void }) {
             className="mt-1 block text-[13px]"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) void look(() => previewUpload(token, f));
+              if (f) void look(() => previewUpload(token, agentId, f));
             }}
           />
         </div>
@@ -804,10 +599,12 @@ function SkillReviewBody({ review, current }: { review: SkillReview; current?: R
 }
 
 function ProposalReview({
+  agentId,
   id,
   agentName,
   onDecided,
 }: {
+  agentId: string;
   id: string;
   agentName: (id: string | null) => string;
   onDecided: () => void;
@@ -817,14 +614,14 @@ function ProposalReview({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    readProposal(token, id)
+    readProposal(token, agentId, id)
       .then(setP)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "It could not be read."));
-  }, [token, id]);
+  }, [token, agentId, id]);
 
   const decide = async (accept: boolean) => {
     try {
-      await decideProposal(token, id, accept);
+      await decideProposal(token, agentId, id, accept);
       onDecided();
     } catch (e) {
       setError(e instanceof Error ? e.message : "That did not work.");

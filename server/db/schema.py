@@ -548,23 +548,25 @@ CREATE TABLE IF NOT EXISTS client_messages (
     PRIMARY KEY (session_id, client_id)
 );
 
--- An account's skills library (skills.md §4). A skill's files live in the
+-- An Agent's skills (skills.md §4): each one belongs to one Agent, set in
+-- that Agent's config (Archer, 2026-12-13). A skill's files live in the
 -- account's runtime, one directory per version; these rows say which exist.
 CREATE TABLE IF NOT EXISTS skills (
     id TEXT PRIMARY KEY,
     user_id TEXT,
-    name TEXT NOT NULL,                    -- its SKILL.md `name`, one per account among live rows
+    name TEXT NOT NULL,                    -- its SKILL.md `name`, one per Agent among live rows
     description TEXT NOT NULL,
     origin TEXT NOT NULL,                  -- person | agent | import
     origin_detail TEXT,                    -- the Agent's id, or where it was imported from
     version INTEGER NOT NULL,              -- the newest, which Agents are given
     archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    -- Added by migration on a database that had the library (base.py), so
+    -- appended here in the same order; the per-Agent name index is made there.
+    agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,  -- whose skill it is
+    enabled INTEGER NOT NULL DEFAULT 1                       -- off: kept, not given to its engine
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS skills_name_live
-  ON skills(COALESCE(user_id, ''), name) WHERE archived = 0;
 
 CREATE TABLE IF NOT EXISTS skill_versions (
     skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
@@ -576,7 +578,9 @@ CREATE TABLE IF NOT EXISTS skill_versions (
     PRIMARY KEY (skill_id, version)
 );
 
--- Which Agents have which skills; turned off is still given (§3).
+-- Legacy: which Agents had which skills of the account library, before a skill
+-- belonged to one Agent. Read once by the migration to per-Agent skills
+-- (SkillManager.migrate_per_agent); never written.
 CREATE TABLE IF NOT EXISTS agent_skills (
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
     skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,

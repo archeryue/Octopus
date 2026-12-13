@@ -87,7 +87,7 @@ async def board(world, monkeypatch):  # noqa: F811
         agents=[vera["bare"]["id"]], kind="mcp", label="Outside", config={}, pairing_link=None,
         origin="http://here.test", secret_encrypted=None, now="2026-12-10T00:00:00+00:00",
     )
-    # A skill the bare agent wrote (skills.md §6): its work, named by its id.
+    # A skill of the bare agent's, which it wrote (skills.md §4, §6): its work.
     skill = await session_manager.skill_library.agent_write(
         vera["bare"]["id"], vera["user"]["id"],
         {"SKILL.md": b"---\nname: bare-word\ndescription: The bare agent's own.\n---\n\nHi.\n"},
@@ -348,6 +348,7 @@ def test_the_sweep_covers_every_v1_read():
         f"{PREFIX}/ledger/{{session_id}}/events",
         f"{PREFIX}/delegations", f"{PREFIX}/delegations/{{delegation_id}}",
         f"{PREFIX}/artifacts", f"{PREFIX}/artifacts/{{artifact_id}}",
+        f"{PREFIX}/skills", f"{PREFIX}/skills/{{name}}",
     } <= reads
 
 
@@ -374,6 +375,9 @@ async def test_no_v1_read_returns_a_private_agents_work(board, private):
         params = {}
         if path in (f"{PREFIX}/bg", f"{PREFIX}/delegations", f"{PREFIX}/artifacts"):
             params = {"session": vera["bare_session"].id}
+        # A skill is its Agent's (skills.md §4): read by naming the Agent.
+        if path in (f"{PREFIX}/skills", f"{PREFIX}/skills/{{name}}"):
+            params = {"agent": vera["bare"]["id"]}
         r = await c.get(url, headers=h, params=params)
         if private and (has_params or params):
             assert r.status_code == 404, f"{path} answered {r.status_code} for a private agent"
@@ -391,7 +395,7 @@ async def test_an_agent_filter_naming_a_private_agent_is_a_404(board):
     c, vera = board["c"], board["vera"]
     await _set(board, "bare", ledger_shared=False)
     h = _as(vera["session_token"])
-    for route in ("sessions", "schedules", "ledger"):
+    for route in ("sessions", "schedules", "ledger", "skills"):
         r = await c.get(f"{PREFIX}/{route}", headers=h, params={"agent": "vera-bare"})
         assert r.status_code == 404, route
 

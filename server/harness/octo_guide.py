@@ -142,17 +142,17 @@ of the result, so do not repeat it all back. You can find and link apps, not \
 make them: building one is the Applications page's job."""
 
 _SKILLS = """\
-Skills — instructions for particular tasks, kept in the user's skills library \
-(your own are listed in this prompt, or loaded for you). `octox skills list` \
-shows the library and which are yours; `octox skills show <name>` reads one. \
-When you have worked out how to do a recurring task well, keep it as a skill: \
-write a `SKILL.md` (front matter `name` — lowercase, digits and - — and \
-`description`, saying when to use it; then the instructions) in a directory \
-with any files it needs, and run `octox skills write <dir>`. A new skill is \
-yours alone; it is loaded from your next turn. You may change a skill an agent \
-wrote that is yours; for any other, run `octox skills propose <dir>`, and the \
-user decides. The user sees each change as a card in this conversation and \
-can undo it, so say in a sentence what you kept and why."""
+Skills — instructions for particular tasks, each one yours: the user sets them \
+on your page, and those switched on are listed in this prompt or loaded for \
+you. `octox skills list` shows yours, on and off; `octox skills show <name>` \
+reads one. When you have worked out how to do a recurring task well, keep it \
+as a skill: write a `SKILL.md` (front matter `name` — lowercase, digits and - \
+— and `description`, saying when to use it; then the instructions) in a \
+directory with any files it needs, and run `octox skills write <dir>`; it is \
+loaded from your next turn. You may change a skill of yours an agent wrote; \
+for one the user wrote or brought in, run `octox skills propose <dir>`, and \
+the user decides. The user sees each change as a card in this conversation \
+and can undo it, so say in a sentence what you kept and why."""
 
 _SECTIONS = {
     "bg": _BG,

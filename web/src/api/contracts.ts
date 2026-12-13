@@ -2411,60 +2411,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/skills": {
+    "/api/agents/{agent_id}/skills": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Skills */
-        get: operations["list_skills_api_skills_get"];
+        /**
+         * List Skills
+         * @description Everything the Agent's config shows: its skills, the archived ones, what
+         *     it proposed, and the skills its engine has of its own, read only (§2.3).
+         */
+        get: operations["list_skills_api_agents__agent_id__skills_get"];
         put?: never;
         /** Create Skill */
-        post: operations["create_skill_api_skills_post"];
+        post: operations["create_skill_api_agents__agent_id__skills_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/skills/proposals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Proposals */
-        get: operations["list_proposals_api_skills_proposals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/skills/proposals/{proposal_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read Proposal */
-        get: operations["read_proposal_api_skills_proposals__proposal_id__get"];
-        put?: never;
-        /** Decide Proposal */
-        post: operations["decide_proposal_api_skills_proposals__proposal_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/skills/import": {
+    "/api/agents/{agent_id}/skills/import": {
         parameters: {
             query?: never;
             header?: never;
@@ -2479,14 +2448,14 @@ export interface paths {
          *     Octopus's own network is reachable for an admin alone, as for a custom
          *     Connector's address.
          */
-        post: operations["import_preview_api_skills_import_post"];
+        post: operations["import_preview_api_agents__agent_id__skills_import_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/skills/import/upload": {
+    "/api/agents/{agent_id}/skills/import/upload": {
         parameters: {
             query?: never;
             header?: never;
@@ -2496,14 +2465,14 @@ export interface paths {
         get?: never;
         put?: never;
         /** Import Upload */
-        post: operations["import_upload_api_skills_import_upload_post"];
+        post: operations["import_upload_api_agents__agent_id__skills_import_upload_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/skills/import/{draft}": {
+    "/api/agents/{agent_id}/skills/import/{draft}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2513,97 +2482,25 @@ export interface paths {
         get?: never;
         put?: never;
         /** Import Add */
-        post: operations["import_add_api_skills_import__draft__post"];
+        post: operations["import_add_api_agents__agent_id__skills_import__draft__post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/skills/{skill_id}": {
+    "/api/agents/{agent_id}/skills/proposals/{proposal_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Read Skill */
-        get: operations["read_skill_api_skills__skill_id__get"];
-        /** Update Skill */
-        put: operations["update_skill_api_skills__skill_id__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/skills/{skill_id}/versions/{version}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
+        /** Read Proposal */
+        get: operations["read_proposal_api_agents__agent_id__skills_proposals__proposal_id__get"];
         put?: never;
-        /** Restore Skill */
-        post: operations["restore_skill_api_skills__skill_id__versions__version__restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/skills/{skill_id}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Archive Skill */
-        post: operations["archive_skill_api_skills__skill_id__archive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/skills/{skill_id}/unarchive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Unarchive Skill */
-        post: operations["unarchive_skill_api_skills__skill_id__unarchive_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/agents/{agent_id}/skills": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agent Skills
-         * @description The skills given to an Agent from the library, and those its engine has
-         *     of its own, read only (§2.3, §3).
-         */
-        get: operations["agent_skills_api_agents__agent_id__skills_get"];
-        put?: never;
-        post?: never;
+        /** Decide Proposal */
+        post: operations["decide_proposal_api_agents__agent_id__skills_proposals__proposal_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2617,10 +2514,66 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /** Give Skill */
-        put: operations["give_skill_api_agents__agent_id__skills__skill_id__put"];
+        /** Read Skill */
+        get: operations["read_skill_api_agents__agent_id__skills__skill_id__get"];
+        /** Update Skill */
+        put: operations["update_skill_api_agents__agent_id__skills__skill_id__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch Skill
+         * @description On or off for its Agent: off keeps it, and its engine is not given it.
+         */
+        patch: operations["switch_skill_api_agents__agent_id__skills__skill_id__patch"];
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/skills/{skill_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Skill */
+        post: operations["restore_skill_api_agents__agent_id__skills__skill_id__versions__version__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/skills/{skill_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Skill */
+        post: operations["archive_skill_api_agents__agent_id__skills__skill_id__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/skills/{skill_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unarchive Skill */
+        post: operations["unarchive_skill_api_agents__agent_id__skills__skill_id__unarchive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4805,8 +4758,8 @@ export interface components {
             /** Completed At */
             completed_at?: string | null;
         };
-        /** Body_import_upload_api_skills_import_upload_post */
-        Body_import_upload_api_skills_import_upload_post: {
+        /** Body_import_upload_api_agents__agent_id__skills_import_upload_post */
+        Body_import_upload_api_agents__agent_id__skills_import_upload_post: {
             /** File */
             file: string;
         };
@@ -5645,19 +5598,6 @@ export interface components {
             revert_files: boolean;
             /** Label */
             label?: string | null;
-        };
-        /** Given */
-        Given: {
-            /**
-             * Given
-             * @default true
-             */
-            given: boolean;
-            /**
-             * Enabled
-             * @default true
-             */
-            enabled: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -6831,6 +6771,11 @@ export interface components {
         SkillImport: {
             /** Url */
             url: string;
+        };
+        /** SkillSwitch */
+        SkillSwitch: {
+            /** Enabled */
+            enabled: boolean;
         };
         /**
          * SkillWrite
@@ -11966,14 +11911,15 @@ export interface operations {
             };
         };
     };
-    list_skills_api_skills_get: {
+    list_skills_api_agents__agent_id__skills_get: {
         parameters: {
             query?: {
-                archived?: boolean;
                 token?: string | null;
             };
             header?: never;
-            path?: never;
+            path: {
+                agent_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -11986,7 +11932,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
-                    }[];
+                    };
                 };
             };
             /** @description Validation Error */
@@ -12000,13 +11946,15 @@ export interface operations {
             };
         };
     };
-    create_skill_api_skills_post: {
+    create_skill_api_agents__agent_id__skills_post: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
-            path?: never;
+            path: {
+                agent_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -12037,16 +11985,22 @@ export interface operations {
             };
         };
     };
-    list_proposals_api_skills_proposals_get: {
+    import_preview_api_agents__agent_id__skills_import_post: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
-            path?: never;
+            path: {
+                agent_id: string;
+            };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillImport"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -12056,7 +12010,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
-                    }[];
+                    };
                 };
             };
             /** @description Validation Error */
@@ -12070,13 +12024,89 @@ export interface operations {
             };
         };
     };
-    read_proposal_api_skills_proposals__proposal_id__get: {
+    import_upload_api_agents__agent_id__skills_import_upload_post: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
             path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_upload_api_agents__agent_id__skills_import_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_add_api_agents__agent_id__skills_import__draft__post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_proposal_api_agents__agent_id__skills_proposals__proposal_id__get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
                 proposal_id: string;
             };
             cookie?: never;
@@ -12105,13 +12135,14 @@ export interface operations {
             };
         };
     };
-    decide_proposal_api_skills_proposals__proposal_id__post: {
+    decide_proposal_api_agents__agent_id__skills_proposals__proposal_id__post: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
             path: {
+                agent_id: string;
                 proposal_id: string;
             };
             cookie?: never;
@@ -12144,116 +12175,7 @@ export interface operations {
             };
         };
     };
-    import_preview_api_skills_import_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SkillImport"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    import_upload_api_skills_import_upload_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_import_upload_api_skills_import_upload_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    import_add_api_skills_import__draft__post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                draft: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    read_skill_api_skills__skill_id__get: {
+    read_skill_api_agents__agent_id__skills__skill_id__get: {
         parameters: {
             query?: {
                 version?: number | null;
@@ -12261,6 +12183,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                agent_id: string;
                 skill_id: string;
             };
             cookie?: never;
@@ -12289,13 +12212,14 @@ export interface operations {
             };
         };
     };
-    update_skill_api_skills__skill_id__put: {
+    update_skill_api_agents__agent_id__skills__skill_id__put: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
             path: {
+                agent_id: string;
                 skill_id: string;
             };
             cookie?: never;
@@ -12328,13 +12252,54 @@ export interface operations {
             };
         };
     };
-    restore_skill_api_skills__skill_id__versions__version__restore_post: {
+    switch_skill_api_agents__agent_id__skills__skill_id__patch: {
         parameters: {
             query?: {
                 token?: string | null;
             };
             header?: never;
             path: {
+                agent_id: string;
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_skill_api_agents__agent_id__skills__skill_id__versions__version__restore_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
                 skill_id: string;
                 version: number;
             };
@@ -12364,112 +12329,7 @@ export interface operations {
             };
         };
     };
-    archive_skill_api_skills__skill_id__archive_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                skill_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    unarchive_skill_api_skills__skill_id__unarchive_post: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                skill_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    agent_skills_api_agents__agent_id__skills_get: {
-        parameters: {
-            query?: {
-                token?: string | null;
-            };
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    give_skill_api_agents__agent_id__skills__skill_id__put: {
+    archive_skill_api_agents__agent_id__skills__skill_id__archive_post: {
         parameters: {
             query?: {
                 token?: string | null;
@@ -12481,11 +12341,43 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Given"];
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
+    };
+    unarchive_skill_api_agents__agent_id__skills__skill_id__unarchive_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -14008,7 +13900,10 @@ export interface operations {
     };
     list_skills_api_v1_skills_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An agent's id or exact name; inside a session, its own by default */
+                agent?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14024,6 +13919,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -14065,7 +13969,10 @@ export interface operations {
     };
     show_skill_api_v1_skills__name__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An agent's id or exact name; inside a session, its own by default */
+                agent?: string | null;
+            };
             header?: never;
             path: {
                 name: string;
