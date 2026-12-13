@@ -12,6 +12,11 @@ system works today; the rest is design history and reference.
 - **[architecture.md](architecture.md)** — the current system design: harness
   layer, agents, sessions, backends, `octox` and capabilities, connectors, the
   WebSocket protocol, the data model, and key decisions. The doc to read first.
+- **[ui-principles.md](ui-principles.md)** — the rules every interface change
+  follows: desk, iPad and phone all first (nothing core missing or unusable on
+  a phone), hover never the only way in, menus by use, one name per thing,
+  measured alignment, the reader's place kept, nothing fetched from another
+  host — and the checklist for a change.
 - **[connectors-setup.md](connectors-setup.md)** — user how-to for setting up
   GitHub, Gmail and custom Connectors (any MCP server) from the browser.
 - **[backup-and-migrate.md](backup-and-migrate.md)** — what state a deployment

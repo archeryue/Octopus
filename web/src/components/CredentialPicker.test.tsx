@@ -71,6 +71,8 @@ beforeEach(() => {
       })
   );
   vi.stubGlobal("fetch", fetchMock);
+  // Engine names are set per test; none carries into the next.
+  useSessionStore.setState({ backendDisplay: {} });
 });
 
 afterEach(() => {
@@ -80,11 +82,12 @@ afterEach(() => {
 });
 
 describe("CredentialPicker", () => {
-  it("shows the host default when nothing is attached", () => {
+  it("names the engine when nothing is attached: the host's own login has no name of its person's", () => {
+    useSessionStore.setState({ backendDisplay: { "claude-code": "Claude Code" } });
     mount(session(), []);
-    expect(screen.getByLabelText(/Change this session.s sign-in/)).toHaveTextContent(
-      "host default"
-    );
+    const chip = screen.getByLabelText(/Change this session.s sign-in/);
+    expect(chip.querySelector(".credential-chip-name")).toHaveTextContent(/^Claude Code$/);
+    expect(chip.getAttribute("title")).toBe("Runs on Claude Code, on the host's own sign-in");
   });
 
   it("shows the agent's credential when the session inherits it", () => {
@@ -154,11 +157,16 @@ describe("CredentialPicker", () => {
     expect(screen.getByText(/No claude-code credentials/)).toBeTruthy();
   });
 
-  it("says it is the sign-in, and is amber only when the sign-in needs reconnecting (interaction-review.md §2.8)", () => {
+  it("shows only the sign-in's name, and is amber only when the sign-in needs reconnecting (interaction-review.md §2.8)", () => {
+    useSessionStore.setState({ backendDisplay: { "claude-code": "Claude Code" } });
     const chip = () => screen.getByLabelText(/Change this session.s sign-in/);
     const dot = () => chip().querySelector(".credential-chip-dot")!.className;
     mount(session({ credential_id: "c1" }), [credential()]);
-    expect(chip().querySelector(".credential-chip-label")?.textContent).toContain("Sign-in: ");
+    // Nothing but the name its person gave it (Archer, 2026-12-13).
+    expect(chip().querySelector(".credential-chip-name")).toHaveTextContent(/^archer-cc$/);
+    expect(chip()).not.toHaveTextContent(/Sign-in:|Claude Code/);
+    // Which engine and whose sign-in are still said, in its title.
+    expect(chip().getAttribute("title")).toBe("Runs on Claude Code, signed in as archer-cc");
     expect(dot()).toContain("bg-success");
     cleanup();
     mount(session({ credential_id: "c1" }), [credential({ needs_reconnect: true })]);
@@ -166,7 +174,8 @@ describe("CredentialPicker", () => {
     cleanup();
     mount(session(), []);
     expect(dot()).toContain("bg-gray-600");
-    expect(chip().querySelector(".credential-chip-label")?.textContent).toContain("Sign-in: host default");
+    // The host's own login has no name of its person's: the engine's.
+    expect(chip().querySelector(".credential-chip-name")).toHaveTextContent(/^Claude Code$/);
   });
 
   it("its menu says what it changes", () => {
@@ -178,7 +187,7 @@ describe("CredentialPicker", () => {
   it("names the engine the conversation runs on", () => {
     useSessionStore.setState({ backendDisplay: { "claude-code": "Claude Code", codex: "Codex" } });
     mount(session({ backend: "codex" }), []);
-    expect(screen.getByLabelText(/Change this session.s sign-in/).querySelector(".credential-chip-engine"))
+    expect(screen.getByLabelText(/Change this session.s sign-in/).querySelector(".credential-chip-name"))
       .toHaveTextContent("Codex");
   });
 
@@ -196,7 +205,6 @@ describe("CredentialPicker", () => {
     );
     const chip = screen.getByLabelText(/Change this session.s sign-in/);
     expect(chip).toHaveTextContent("Codex");
-    expect(chip).toHaveTextContent("host default");
     expect(chip).not.toHaveTextContent("Google");
     openMenu();
     expect(screen.getByText("Host default sign-in")).toBeTruthy();

@@ -361,10 +361,11 @@ test.describe("Touch affordances", () => {
       await openDrawer();
       const octo = page.locator(".agent-item", { hasText: "Octo" });
 
-      // Nothing hovers here, so the Agent's menu always shows (skills.md §7):
-      // folded or unfolded, it is how a new chat, a pin and its config are reached.
+      // An Agent's menu shows once it is chosen — unfolded — and on no folded
+      // Agent: a column of dots down every row is noise (Archer, 2026-12-13).
       await expect(octo).not.toHaveClass(/expanded/);
-      await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
+      await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "0");
+      await expect(octo.locator(".btn-agent-menu")).toHaveCSS("pointer-events", "none");
       await octo.click();
       await expect(octo).toHaveClass(/expanded/);
       await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
@@ -381,6 +382,40 @@ test.describe("Touch affordances", () => {
     } finally {
       for (const id of made) await request.delete(`${API}/${id}`, { headers });
     }
+  });
+
+  test("an application's menu shows on the app you opened, and on no other", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('input[type="password"]').fill(TOKEN);
+    await page.locator("button.btn-login").click();
+    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+    await page.locator(".btn-menu").first().click();
+    await expect(page.locator(".sidebar")).toHaveClass(/open/);
+
+    // Nothing opened yet: no row shows its dots, and none can be tapped.
+    const rows = page.locator(".application-item");
+    await expect(rows.first()).toBeVisible();
+    const count = await rows.count();
+    expect(count).toBeGreaterThan(1);
+    for (let i = 0; i < count; i++) {
+      const dots = rows.nth(i).locator(".btn-application-menu");
+      await expect(dots).toHaveCSS("opacity", "0");
+      await expect(dots).toHaveCSS("pointer-events", "none");
+    }
+
+    // Opened: its row shows them (opening closes the drawer, so reopen it —
+    // from the app's own header now, the chat's being hidden).
+    const chosen = rows.first();
+    const name = (await chosen.locator(".application-name").textContent())!.trim();
+    await chosen.click();
+    await page.locator(".btn-menu:visible").first().click();
+    const opened = page.locator(".application-item", { hasText: name });
+    await expect(opened).toHaveClass(/active/);
+    await expect(opened.locator(".btn-application-menu")).toHaveCSS("opacity", "1");
+    await expect(rows.nth(1).locator(".btn-application-menu")).toHaveCSS("opacity", "0");
+    // And it opens its menu.
+    await opened.locator(".btn-application-menu").click();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
   });
 
   test("names keep their words, and nothing runs off its card (interaction-review.md §1.5)", async ({ page }) => {
@@ -433,8 +468,7 @@ test.describe("Touch affordances", () => {
       await page.locator("button.btn-login").click();
       const chip = page.locator(".chat-header .credential-chip");
       await expect(chip).toBeVisible();
-      await expect(chip.locator(".credential-chip-engine")).not.toHaveText("");
-      await expect(chip.locator(".credential-chip-label")).toBeHidden();
+      await expect(chip.locator(".credential-chip-name")).not.toHaveText("");
       expect(((await chip.boundingBox())!).x + ((await chip.boundingBox())!).width).toBeLessThanOrEqual(390);
       await chip.click();
       const menu = page.getByRole("menu");
@@ -764,5 +798,35 @@ test.describe("Foldable sidebar", () => {
     await agent.click();
     await expect(page.locator(".sidebar")).not.toHaveClass(/collapsed/);
     await expect(agent.locator(".agent-fold")).toHaveClass(/rotate-90/);
+  });
+});
+
+test.describe("Sidebar alignment on an iPad", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true });
+
+  test("each row's dots sit under its section's +", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('input[type="password"]').fill(TOKEN);
+    await page.locator("button.btn-login").click();
+    await expect(page.locator(".agent-list-header h2")).toHaveText("Agents");
+    // An app opened, so its row shows its dots.
+    const app = page.locator(".application-item").first();
+    await app.click();
+    await expect(app).toHaveClass(/active/);
+    // And an Agent unfolded, so its row shows its dots too.
+    const octo = page.locator(".agent-item", { hasText: "Octo" });
+    if (!(await octo.getAttribute("class"))?.includes("expanded")) await octo.click();
+    await expect(octo).toHaveClass(/expanded/);
+    const centre = (sel: string) =>
+      page.locator(sel).first().evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left + r.width / 2;
+      });
+    const appPlus = await centre('[aria-label="New application"]');
+    const appDots = await centre(".application-item.active .btn-application-menu");
+    const agentPlus = await centre('[aria-label="New agent"]');
+    const agentDots = await centre(".agent-item.expanded .btn-agent-menu");
+    expect(Math.abs(appDots - appPlus)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(agentDots - agentPlus)).toBeLessThanOrEqual(0.5);
   });
 });

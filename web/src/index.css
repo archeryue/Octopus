@@ -589,6 +589,18 @@ summary {
     opacity: 0;
   }
 
+  /* An application's and an Agent's menu, the same way: on the row you
+     chose and on none of the others — a column of dots down every row is
+     noise on a phone or an iPad (Archer, 2026-12-13). Choosing an app is
+     opening it; choosing an Agent is unfolding its conversations. Not
+     tappable while hidden, or a tap on a row's right edge would open a menu
+     nobody can see instead of the app or the Agent. Open, it stays. */
+  .application-item:not(.active) .btn-application-menu:not([data-state="open"]),
+  .agent-item:not(.expanded) .btn-agent-menu:not([data-state="open"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
   /* Hit areas. The icons stay 18-20px because the design is dense on
      purpose; the *target* grows past the button's box with a pseudo-element,
      which is invisible and costs no layout. */

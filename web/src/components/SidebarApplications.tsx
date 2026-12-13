@@ -93,10 +93,13 @@ export function SidebarApplications() {
     const isActive =
       mainView === "application" && app.id === activeApplicationId;
     const isPinned = app.pinned !== false;
+    // Right padding 7px: with the row's 1px border (there whether or not it
+    // shows, so selecting a row moves nothing) that puts its dots under the
+    // section's +, where an Agent row's sit.
     return (
       <div
         {...handle}
-        className={`application-item group/app flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-[7px] transition-colors ${
+        className={`application-item group/app flex cursor-pointer items-center gap-2.5 rounded-lg py-[7px] pl-2.5 pr-[7px] transition-colors ${
           isActive
             ? "active bg-primary-50 border border-primary-100 shadow-[0_1px_2px_rgba(37,99,184,0.06)]"
             : "border border-transparent hover:bg-gray-100"

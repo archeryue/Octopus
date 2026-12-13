@@ -77,6 +77,8 @@ hidden menu.
 
 ## 5. Touch targets and hover-only affordances
 
+> The standing rules this section found are in `../ui-principles.md` §3, §7.
+
 Delete buttons and the per-agent "+" are `opacity-0` until hover — invisible on
 a touchscreen, where there is no hover. The first answer here was "then show
 them always", and it was wrong in a way only a phone reveals: a delete button on

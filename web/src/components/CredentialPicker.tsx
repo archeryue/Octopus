@@ -77,7 +77,6 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
     }
   };
 
-  const label = effective?.label ?? "host default";
   const title = effective
     ? `Runs on ${engine}, signed in as ${effective.label}${inherited ? " (the agent's)" : ""}`
     : `Runs on ${engine}, on the host's own sign-in`;
@@ -96,12 +95,12 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
           aria-label={`${title}. Change this session's sign-in`}
         >
           <span className={`credential-chip-dot size-1.5 rounded-sm ${dot}`} />
-          <span className="credential-chip-engine font-medium">{engine}</span>
-          {/* What the menu changes, said on the chip; on a phone only the
-              engine, which is what was missing there. */}
-          <span className="credential-chip-label hidden sm:inline">
-            <span aria-hidden className="opacity-50">· </span>
-            Sign-in: {label}
+          {/* Only the name its person gave the sign-in (Archer, 2026-12-13:
+              engine, dot and "Sign-in:" was too much to read); the host's own
+              login has no name of theirs, so it is the engine's. Which engine,
+              and whose sign-in, are the title and the menu's heading. */}
+          <span className="credential-chip-name max-w-[14rem] truncate font-medium">
+            {effective ? effective.label : engine}
           </span>
           <IconChevronDown size={12} className="opacity-60" />
         </button>

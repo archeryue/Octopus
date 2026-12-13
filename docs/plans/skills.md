@@ -130,8 +130,10 @@ As the roadmap says (Archer, 2026-12-10): each Agent row in the sidebar gets one
 three-dots button at its right, opening **New chat**, **Config** and **Unpin**
 (**Pin** on a row shown only because it needs you; absent for the system Agent):
 most used first (Archer, 2026-12-13). It
-replaces the hover pin and "+" and the double-click, stays while the Agent runs,
-and always shows on a touch screen. Config opens the Agent's form, where its
+replaces the hover pin and "+" and the double-click, and stays while the Agent
+runs. On a touch screen it shows on the Agent that is unfolded and on no folded
+one, as an application row's shows only on the app that is open: a column of
+dots down every row was noise (Archer, 2026-12-13). Config opens the Agent's form, where its
 **Skills** are (§3). This is also the interaction review's §2.11.
 
 ## 8. Tests

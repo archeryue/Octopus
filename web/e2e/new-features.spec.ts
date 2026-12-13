@@ -1130,7 +1130,10 @@ test.describe("Session credential picker", () => {
     // And it can fall back to the agent's credential / host default.
     await chip.click();
     await page.locator(".credential-option-inherit").click();
-    await expect(chip).toContainText("host default");
+    // The host's own login has no name of its person's, so the chip names the
+    // engine, and its title says whose sign-in it is.
+    await expect(chip.locator(".credential-chip-name")).toHaveText("Claude Code");
+    await expect(chip).toHaveAttribute("title", "Runs on Claude Code, on the host's own sign-in");
   });
 
   test("a conversation left on another engine than its agent says so", async ({
@@ -1161,7 +1164,7 @@ test.describe("Session credential picker", () => {
       await login(page);
       await page.locator(".session-item .session-name", { hasText: "Left On Codex" }).click();
       await expect(page.locator(".chat-header .crumb-current")).toHaveText("Left On Codex");
-      await expect(page.locator(".credential-chip .credential-chip-engine")).toHaveText("Codex");
+      await expect(page.locator(".credential-chip .credential-chip-name")).toHaveText("Codex");
       const banner = page.getByTestId("engine-banner");
       await expect(banner).toContainText("This conversation runs on Codex");
       await expect(banner).toContainText("Octo now uses Claude Code");
@@ -1176,7 +1179,7 @@ test.describe("Session credential picker", () => {
       expect(started.backend).toBe("claude-code");
       await expect(page.locator(".chat-header .crumb-current")).toHaveText(started.name);
       await expect(page.getByTestId("engine-banner")).toHaveCount(0);
-      await expect(page.locator(".credential-chip .credential-chip-engine")).toHaveText(
+      await expect(page.locator(".credential-chip .credential-chip-name")).toHaveText(
         "Claude Code"
       );
     } finally {
