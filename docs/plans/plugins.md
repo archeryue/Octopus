@@ -1,6 +1,6 @@
 # Plugins: what enriches the Octopus session interface
 
-> **Status:** in-progress — A custom Connector is an MCP server you add by its address; when it or one of your Applications brings an interactive page (MCP Apps), the session shows it, in the same frame and with the same actions as App Cards.
+> **Status:** shipped — A custom Connector is an MCP server you add by its address; when it or one of your Applications brings an interactive page (MCP Apps), the session shows it, in the same frame and with the same actions as App Cards.
 
 **A Plugin enriches the Octopus session interface. A Channel connects something
 outside to Octopus Agents** ([`channels.md`](channels.md)). Settled with Archer
@@ -273,6 +273,9 @@ back there. Connectors takes the plug icon and Channels the bolt
    call whose result names it. An app's own pages show without asking; `send`
    still asks, kept per app (`applications.page_trust`). The browser sets trust
    through the view (`PUT /api/views/{id}/trust`) and never names a provider.
+   **Live 2026-12-13** in production (`b1dcf67`), with Sapphire's `pick_notes`
+   installed on the live app and its page working in the conversation, and
+   Higgsfield's pages working from its custom Connector (Archer, 2026-12-13).
    Sapphire's Plugin is `pick_notes`: every note of the vault, by folder, with
    search and checkboxes, sent back as the person's next message — what a card
    of five rows cannot hold. It is an install of its own

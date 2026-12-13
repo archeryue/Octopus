@@ -143,6 +143,12 @@ the frame, the actions and the side panel.
 5. Applications as the second, with no change to the host.
 6. Every tier, with a real MCP App end to end.
 
+**Built and live** (2026-12-11 to 12-13; production `b1dcf67`, tag `eco-1.0`):
+all six steps. EspHub and Higgsfield are custom Connectors added by their
+addresses, Higgsfield's pages work in the conversation, and Sapphire's
+`pick_notes` is the first Application page, on the live app (Archer,
+2026-12-13).
+
 ## 5. Skills — what an Agent knows how to do, in its person's hands
 
 Plan: [`plans/skills.md`](plans/skills.md). Added by Archer on 2026-12-10.
@@ -179,13 +185,14 @@ screen says, so skills there would go unseen. Instead each row gets one
 three-dots button at its right, opening a short menu:
 
 - **New chat**
-- **Unpin** (**Pin**, on a row that is there only because it needs you)
 - **Config**
+- **Unpin** (**Pin**, on a row that is there only because it needs you)
 
-The menu takes the place of the pin and "+" icons that appear on hover and of
-the double-click. It stays while the Agent is running, when the "+" is gone
-today. On a touch screen the button always shows, as nothing hovers there. The
-system Agent cannot be unpinned, so its menu leaves that out.
+Most used first (Archer, 2026-12-13). The menu takes the place of the pin and
+"+" icons that appear on hover and of the double-click. It stays while the Agent
+is running, when the "+" is gone today. On a touch screen it shows on the Agent
+that is unfolded and on no folded one (`ui-principles.md` §3). The system Agent
+cannot be unpinned, so its menu leaves that out.
 
 ## 6. The interaction review — buttons, menus and dialogs, at a desk and on a phone
 

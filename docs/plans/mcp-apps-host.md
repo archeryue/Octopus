@@ -1,6 +1,6 @@
 # Octopus as an MCP Apps host
 
-> **Status:** in-progress — Octopus renders MCP Apps (the MCP UI extension, `io.modelcontextprotocol/ui`) the way Claude does: a connector's interactive view inline in the conversation, expandable beside it, on a sandboxed origin of its own.
+> **Status:** shipped — Octopus renders MCP Apps (the MCP UI extension, `io.modelcontextprotocol/ui`) the way Claude does: a connector's interactive view inline in the conversation, expandable beside it, on a sandboxed origin of its own.
 
 Designed 2026-12-05. Since 2026-12-09 it is the second half of
 [`plugins.md`](plugins.md) (roadmap item 4). That plan owns what a view shares
