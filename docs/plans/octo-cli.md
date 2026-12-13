@@ -686,8 +686,9 @@ its page; `agent_created` reaches the sidebar at once.
   the **asking session's working directory**, checked after resolving links
   (`realpath`), so neither a path nor a symlink reaches anything else; at most
   2,000 files and 200 MB. It is **copied** into the account's applications
-  directory, so later edits to the source do not change the app; later changes
-  go through the app's build session, created with it and given no turn. A
+  directory, so later edits to the source do not change the app; a new version
+  goes in with `octox apps update --from` (§8.12), or through the app's build
+  session, created with it and given no turn. A
   `start.sh` makes it an app with a backend, said in the answer. No entry page:
   made, `failed`, and the answer says it cannot be opened.
 - `--brief <text>` (or `--brief-file`) — built exactly as the Applications page
@@ -774,3 +775,49 @@ capabilities, a skill imported from a zip into another Agent's skills, a
 sign-in refused), `test_act_for_you_real.py` (on each engine, an Agent asked in
 plain words gives another Agent a capability through `octox api`),
 `AgentFormPage.test.tsx` (the switch, off for a new Agent).
+
+### 8.12 Changing an application (2026-12-13)
+
+`octox apps create --from` copied an Agent's directory in, and nothing could
+put a second version in after it: the next iteration of Shape (Doctor's weight
+app) sat built and tested in Octo's working directory while the live copy stayed
+the old one, and its emoji — which, set, hides the app's own `icon.svg` — could
+not be cleared. Archer chose a verb over a chore: `octox apps update`.
+
+`octox apps update <app>` (`PATCH /api/v1/apps/{app}`, the `create_apps`
+capability's `applications:write` scope) with any of:
+
+- `--from <dir>` — a new version of the code, from a directory in the asking
+  session's working directory, under the same rules as `create --from` (links
+  resolved, at most 2,000 files / 200 MB), and not overlapping the app's own
+  directories. **Only the code directory changes.** The app's data
+  (`<app_dir>.data`, its `$APP_DATA_DIR`) and installed dependencies
+  (`<app_dir>.runtime`) are siblings the update never opens, and the app
+  directory keeps its path, so `$APP_DATA_DIR` names the same directory after.
+  The new tree is copied beside the old (`<app_dir>.update-<token>`) and
+  swapped in by two renames, so a failed copy changes nothing and a failed swap
+  is put back; the backend is stopped for the swap and, as after a build,
+  restarts — reinstalling — on its next request. Status and the discovered icon
+  are re-read as a build's are (`_evaluate`). Anything the running app wrote
+  into its code directory (not its data directory) goes, as on a rebuild.
+- `--name`, `--description`.
+- `--icon <emoji>`, or `--no-icon`, which sends `icon: null` and clears it, so
+  the app's own icon file shows. (The web app's `PATCH /api/applications/{id}`
+  already clears on an explicit null; the UI shows the emoji whenever one is
+  set.)
+
+**Whose app.** Only the app's own Agent (`agent_id`: the one that made it and
+whose build session changes it) may; another Agent is told whose app it is and
+to ask it. A bundled app is refused (it has no Agent of its own), and so is an
+app whose build turn is running.
+
+**The data, in numbers.** The answer counts the data directory's files and bytes
+before and after a code update and says them (`data`), and the guide tells the
+Agent to tell the user if they differ — so "the update kept the data" is
+something the caller can check, not a promise.
+
+Tests: `tests/test_octox_update.py` (code replaced and data byte-identical, the
+census in the answer, the backend restarted, icon set and cleared, the owner
+rule, bundled and building refused, confinement and overlap, a failed copy
+leaves the app as it was, nothing to change refused), `test_octo_calls.py`
+(the guide's section).

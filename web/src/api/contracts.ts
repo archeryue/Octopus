@@ -3181,6 +3181,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/apps/{app}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update App
+         * @description Change one of the account's applications: its code (from a directory
+         *     the session wrote), name, description or emoji. Only the app's own Agent
+         *     may — whose app it is, as its build session's.
+         */
+        patch: operations["update_app_api_v1_apps__app__patch"];
+        trace?: never;
+    };
     "/api/v1/skills": {
         parameters: {
             query?: never;
@@ -4440,6 +4462,37 @@ export interface components {
             csp?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * AppUpdateV1
+         * @description `octox apps update`: any of a new version of the code (`from`, a
+         *     directory in the session's working directory), a name, a description and
+         *     an emoji. `icon: null` clears the emoji, so the app's own icon file shows;
+         *     leaving `icon` out leaves it as it is.
+         */
+        AppUpdateV1: {
+            /** From */
+            from?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Session */
+            session?: string | null;
+        };
+        /** AppUpdated */
+        AppUpdated: {
+            application: components["schemas"]["ApplicationRead"];
+            /** Changed */
+            changed: string[];
+            /** Data */
+            data?: {
+                [key: string]: number | string;
+            } | null;
+            /** Note */
+            note: string;
         };
         /**
          * ApplicationBackend
@@ -13977,6 +14030,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppToolCallResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_app_api_v1_apps__app__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppUpdateV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppUpdated"];
                 };
             };
             /** @description Validation Error */

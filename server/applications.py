@@ -277,6 +277,35 @@ async def _tree_size(tenant: TenantId, root: str) -> tuple[int, int]:
     return files, size
 
 
+async def _resolve_source(tenant: TenantId, working_dir: str, source: str) -> str:
+    """`source` as a directory an Agent may make or update an app from: it
+    resolves, symlinks followed, inside `working_dir` (the asking session's),
+    is a directory, and is not too large (octo-cli.md §8.10, §8.12)."""
+    rt = get_runtime()
+    try:
+        root = await rt.realpath(tenant, working_dir)
+        given = (source or "").strip()
+        if not given or given.startswith("~") or "\x00" in given:
+            raise ApplicationError("Name a directory in this session's working directory")
+        candidate = given if posixpath.isabs(given) else posixpath.join(root, given)
+        resolved = await rt.realpath(tenant, candidate)
+    except OSError as e:
+        raise ApplicationError(f"Cannot read {source!r}: {e}") from None
+    if not (resolved == root or _contains(root, resolved)):
+        raise ApplicationError(f"{source!r} is outside this session's working directory", status_code=403)
+    st = await rt.stat(tenant, resolved)
+    if st is None or st.kind != "dir":
+        raise ApplicationError(f"{source!r} is not a directory", status_code=404)
+    files, size = await _tree_size(tenant, resolved)
+    if files > REGISTER_MAX_FILES or size > REGISTER_MAX_BYTES:
+        raise ApplicationError(
+            f"{source!r} is too large to be an application ({files} files, {size // (1024 * 1024)} MB; "
+            f"at most {REGISTER_MAX_FILES} files and {REGISTER_MAX_BYTES // (1024 * 1024)} MB)",
+            status_code=413,
+        )
+    return resolved
+
+
 def is_safe_relative_path(rel_path: str) -> bool:
     """True iff `rel_path` is a relative path that can't climb out of its own
     directory. Used to validate a stored `entrypoint` before it ever reaches
@@ -629,27 +658,7 @@ class ApplicationManager:
             raise ApplicationError("entrypoint must be a path inside the app")
 
         rt = get_runtime()
-        try:
-            root = await rt.realpath(owner_id, working_dir)
-            given = source.strip()
-            if not given or given.startswith("~") or "\x00" in given:
-                raise ApplicationError("Name a directory in this session's working directory")
-            candidate = given if posixpath.isabs(given) else posixpath.join(root, given)
-            resolved = await rt.realpath(owner_id, candidate)
-        except OSError as e:
-            raise ApplicationError(f"Cannot read {source!r}: {e}") from None
-        if not (resolved == root or _contains(root, resolved)):
-            raise ApplicationError(f"{source!r} is outside this session's working directory", status_code=403)
-        st = await rt.stat(owner_id, resolved)
-        if st is None or st.kind != "dir":
-            raise ApplicationError(f"{source!r} is not a directory", status_code=404)
-        files, size = await _tree_size(owner_id, resolved)
-        if files > REGISTER_MAX_FILES or size > REGISTER_MAX_BYTES:
-            raise ApplicationError(
-                f"{source!r} is too large to be an application ({files} files, {size // (1024 * 1024)} MB; "
-                f"at most {REGISTER_MAX_FILES} files and {REGISTER_MAX_BYTES // (1024 * 1024)} MB)",
-                status_code=413,
-            )
+        resolved = await _resolve_source(owner_id, working_dir, source)
 
         app_id = uuid.uuid4().hex[:12]
         app_dir = await allocate_app_dir(name, owner_id)
@@ -681,6 +690,90 @@ class ApplicationManager:
         await self._broadcast_application("application_created", row)
         evaluated = await self._evaluate(
             app_id, error=f"{source!r} has no {entrypoint}: it cannot be opened as an application."
+        )
+        assert evaluated is not None
+        return evaluated
+
+    async def require_own_agent(self, row: dict[str, Any], agent_id: str) -> None:
+        """Refuse unless `agent_id` is the app's own Agent — whose app it is,
+        and whose build session changes it (octo-cli.md §8.12)."""
+        if row.get("agent_id") == agent_id:
+            return
+        db = self._require_db()
+        owner = await db.get_agent(row["agent_id"], user_id=row.get("user_id")) if row.get("agent_id") else None
+        who = f"{owner['name']}'s" if owner else "another Agent's"
+        raise ApplicationError(
+            f"{row['name']} is {who} application; only its own Agent changes it. Ask it.",
+            status_code=403,
+        )
+
+    async def update_from(
+        self,
+        app_id: str,
+        *,
+        agent_id: str,
+        working_dir: str,
+        source: str,
+        user_id: str | None,
+    ) -> dict[str, Any]:
+        """Replace an application's code with a directory its Agent wrote
+        (octo-cli.md §8.12) — what a build turn does, without a turn.
+
+        Only the code directory changes. The app's data (`<app_dir>.data`) and
+        installed dependencies (`<app_dir>.runtime`) are siblings that this
+        never opens: the app directory keeps its path, so `$APP_DATA_DIR` still
+        names the same directory afterwards. The new tree is copied beside the
+        old one first and swapped in by rename, so a failed copy changes
+        nothing; the backend is stopped for the swap and restarts (reinstalling
+        its dependencies) on its next request, as after a build.
+
+        The app's own Agent only — whose app it is (`agent_id` on the row):
+        another Agent asks it. Never a bundled app; never while a build turn
+        is writing the same directory."""
+        row = await self.get_application(app_id, user_id)
+        if row.get("bundled"):
+            raise ApplicationError(
+                f"{row['name']} ships with Octopus: its code cannot be replaced — fork it to make a copy you can change",
+                status_code=409,
+            )
+        await self.require_own_agent(row, agent_id)
+        if row.get("status") == STATUS_BUILDING:
+            raise ApplicationError(
+                f"{row['name']} is being built right now; update it when the build has finished.",
+                status_code=409,
+            )
+        tenant = row.get("user_id")
+        rt = get_runtime()
+        app_dir = row["app_dir"].rstrip("/")
+        resolved = await _resolve_source(tenant, working_dir, source)
+        for own in (app_dir, data_dir_for(app_dir), runtime_dir_for(app_dir)):
+            if resolved == own or _contains(own, resolved) or _contains(resolved, own):
+                raise ApplicationError(
+                    f"{source!r} overlaps the application's own directories ({own}); "
+                    "name the directory you wrote the new version in",
+                    status_code=409,
+                )
+
+        from .app_backends import backend_supervisor
+
+        token = uuid.uuid4().hex[:8]
+        incoming, outgoing = f"{app_dir}.update-{token}", f"{app_dir}.replaced-{token}"
+        try:
+            await rt.copy(tenant, resolved, incoming)
+        except OSError as e:
+            await rt.remove(tenant, incoming, recursive=True)
+            raise ApplicationError(f"Could not copy {source!r}: {e}; the application is unchanged") from None
+        await backend_supervisor.stop(app_id)
+        await rt.rename(tenant, app_dir, outgoing)
+        try:
+            await rt.rename(tenant, incoming, app_dir)
+        except OSError as e:
+            await rt.rename(tenant, outgoing, app_dir)
+            await rt.remove(tenant, incoming, recursive=True)
+            raise ApplicationError(f"Could not swap in the new version: {e}; the application is unchanged") from None
+        await rt.remove(tenant, outgoing, recursive=True)
+        evaluated = await self._evaluate(
+            app_id, error=f"{source!r} has no {row['entrypoint']}: it cannot be opened as an application."
         )
         assert evaluated is not None
         return evaluated

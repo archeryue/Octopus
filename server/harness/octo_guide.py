@@ -169,10 +169,15 @@ New applications — `octox apps create <name> --description "<what it is for>" 
 --from <dir>` makes an app of a directory you wrote in this session's working \
 directory: `index.html` at its top, and an executable `start.sh` that serves \
 on 127.0.0.1:$PORT if it has a backend (its state under $APP_DATA_DIR). It is \
-copied, so later changes go through the app's own build session, not that \
-directory. `--brief "<what to build>"` instead has it built in its own \
-session, as the Applications page builds one. The user sees it as a card, \
-opens it and can undo it; name its backend in a sentence if it has one."""
+copied, so changing that directory changes nothing by itself: \
+`octox apps update <app> --from <dir>` puts a new version in, replacing the \
+code and keeping the app's data ($APP_DATA_DIR) — the answer says how many \
+files it held before and after; tell the user if those differ. `--name`, \
+`--description`, `--icon <emoji>` and `--no-icon` (clear the emoji, so the \
+app's own icon file shows) change the rest. Only for an app you made; for \
+another Agent's, ask it. `--brief "<what to build>"` instead has it built in \
+its own session, as the Applications page builds one. The user sees a new app \
+as a card, opens it and can undo it; name its backend in a sentence if it has one."""
 
 _ACT_FOR_YOU = """\
 Acting for the user — you may do in Octopus anything the user can do in its \

@@ -654,6 +654,19 @@ def cmd_apps_create(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+def cmd_apps_update(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body: dict[str, Any] = {
+        k: v for k, v in {"from": args.source, "name": args.name, "description": args.description,
+                          "icon": args.icon, "session": args.session}.items() if v is not None
+    }
+    if args.no_icon:
+        body["icon"] = None          # explicit null: clear the emoji
+    if not set(body) - {"session"}:
+        raise ApiError(0, "Nothing to change: give --from <dir>, --name, --description, --icon or --no-icon.")
+    out.emit(c.call("PATCH", f"/api/v1/apps/{_q(args.app)}", body=body))
+    return EXIT_OK
+
+
 def cmd_channels_list(args: argparse.Namespace, c: Client, out: Out) -> int:
     params = {"limit": args.limit, "cursor": args.cursor}
 
@@ -1248,7 +1261,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--json-file", help="The body, from a JSON file")
         p.add_argument("--file", action="append", metavar="NAME=PATH", help="Upload a file as form field NAME (repeatable)")
         p.add_argument("--query", action="append", metavar="KEY=VALUE", help="A query parameter (repeatable)")
-    v = noun("apps", "The user's Applications: link to a page in one, run one of its tools, or make one")
+    v = noun("apps", "The user's Applications: link to a page in one, run one of its tools, make or change one")
     leaf(v, "list", cmd_apps_list, "Each app, the pages it declares and the tools it offers")
     p = leaf(v, "tools", cmd_apps_tools, "One app's tools, each with its input schema")
     p.add_argument("app", help="An id or the app's name")
@@ -1279,6 +1292,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--brief", help="What to build, for an agent to build it in its own session")
     p.add_argument("--brief-file", help="The brief, from a file")
     p.add_argument("--icon", help="An emoji")
+    p.add_argument("--session", help="Inside a session: its own, the default")
+
+    p = leaf(
+        v,
+        "update",
+        cmd_apps_update,
+        "Change an application you made: its code from a directory you wrote (--from; "
+        "its data is kept), its name, description or emoji",
+    )
+    p.add_argument("app", help="An id or the app's name")
+    p.add_argument("--from", dest="source", help="A directory in this session's working directory: the new version, index.html at its top")
+    p.add_argument("--name", help="A new name, unique among the account's apps")
+    p.add_argument("--description", help="What it is for, in a sentence")
+    icon = p.add_mutually_exclusive_group()
+    icon.add_argument("--icon", help="An emoji, shown instead of the app's own icon file")
+    icon.add_argument("--no-icon", action="store_true", help="Clear the emoji, so the app's own icon file (icon.svg …) shows")
     p.add_argument("--session", help="Inside a session: its own, the default")
 
     v = noun("sessions", "Sessions and their transcripts")

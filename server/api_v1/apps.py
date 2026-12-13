@@ -238,3 +238,129 @@ async def create_app(
         backend=has_backend,
         note=note,
     )
+
+
+class AppUpdateV1(BaseModel):
+    """`octox apps update`: any of a new version of the code (`from`, a
+    directory in the session's working directory), a name, a description and
+    an emoji. `icon: null` clears the emoji, so the app's own icon file shows;
+    leaving `icon` out leaves it as it is."""
+
+    source: str | None = Field(None, alias="from", max_length=1000)
+    name: str | None = Field(None, min_length=1, max_length=80)
+    description: str | None = Field(None, min_length=1, max_length=500)
+    icon: str | None = Field(None, max_length=16)
+    session: str | None = None
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _something(self) -> AppUpdateV1:
+        if not ({"source", "name", "description", "icon"} & self.model_fields_set):
+            raise ValueError("Nothing to change: give `from`, `name`, `description` or `icon`.")
+        if "icon" in self.model_fields_set and self.icon is not None and not self.icon.strip():
+            raise ValueError("`icon` is an emoji, or null to clear it.")
+        return self
+
+
+class AppUpdated(BaseModel):
+    application: ApplicationRead
+    changed: list[str]
+    #: What the app's data directory held before and after: an update never
+    #: touches it, and the answer says so with numbers, not a promise.
+    data: dict[str, int | str] | None = None
+    note: str
+
+
+async def _data_census(row: dict) -> dict[str, int | str] | None:
+    """Files and bytes under an app's data directory, or None if it has none."""
+    from ..applications import app_data_dir
+    from ..runtime import get_runtime
+
+    rt, tenant, root = get_runtime(), row.get("user_id"), app_data_dir(row)
+    st = await rt.stat(tenant, root)
+    if st is None or st.kind != "dir":
+        return None
+    files = size = 0
+    stack = [root]
+    while stack:
+        here = stack.pop()
+        for e in await rt.list_dir(tenant, here):
+            if e.kind == "dir":
+                stack.append(f"{here}/{e.name}")
+            else:
+                files += 1
+                size += e.size
+    return {"files": files, "bytes": size}
+
+
+@router.patch("/{app}", response_model=AppUpdated)
+async def update_app(
+    req: AppUpdateV1,
+    app: str,
+    session_manager: SessionMgr,
+    caller: Annotated[Caller, require("applications:write")],
+) -> AppUpdated:
+    """Change one of the account's applications: its code (from a directory
+    the session wrote), name, description or emoji. Only the app's own Agent
+    may — whose app it is, as its build session's."""
+    session_id = session_for(caller, req.session)
+    own_session_only(caller, session_id)
+    session = session_manager.get_session(session_id, caller.user_id)
+    if session is None or not session.agent_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    row = find_app(await _rows(caller), app)
+    manager = applications_router._get_manager()
+    changed: list[str] = []
+    before = after = None
+    try:
+        if row.get("bundled"):
+            raise ApplicationError(
+                f"{row['name']} ships with Octopus and has no Agent of its own; `octox apps update` changes "
+                "an application an Agent made.", status_code=409,
+            )
+        await manager.require_own_agent(row, session.agent_id)
+        meta = {k: getattr(req, k) for k in ("name", "description", "icon") if k in req.model_fields_set}
+        if req.source is not None:
+            before = await _data_census(row)
+            row = await manager.update_from(
+                row["id"], agent_id=session.agent_id, working_dir=session.working_dir,
+                source=req.source, user_id=caller.user_id,
+            )
+            after = await _data_census(row)
+            changed.append("code")
+        if meta:
+            row = await manager.update_application(row["id"], caller.user_id, **meta)
+            changed += list(meta)
+    except ApplicationError as e:
+        raise HTTPException(e.status_code, str(e)) from None
+    read = await applications_router._read(row)
+    parts = []
+    if "code" in changed:
+        if row["status"] == "ready":
+            parts.append(
+                f"Replaced {row['name']}'s code with {req.source}"
+                + ("; its backend restarts on the next request." if read.backend.state != "absent" else ".")
+            )
+        else:
+            parts.append(f"Replaced {row['name']}'s code, but it cannot be opened: {row.get('error') or 'no entry page'}.")
+        if before is None:
+            parts.append("It has no data directory.")
+        elif before == after:
+            parts.append(f"Its data ($APP_DATA_DIR) was not touched: {after['files']} files, {after['bytes']} bytes, as before.")
+        else:
+            parts.append(f"Its data directory changed during the update (before {before}, after {after}) — check it.")
+    if "icon" in changed:
+        parts.append(
+            "Cleared its emoji: the app's own icon file shows now." if req.icon is None
+            else f"Its emoji is now {req.icon}; it shows instead of the app's own icon file."
+        )
+    for k in ("name", "description"):
+        if k in changed:
+            parts.append(f"Its {k} is now {getattr(req, k)!r}.")
+    data = None
+    if after is not None:
+        data = {"path": "$APP_DATA_DIR", "files_before": before["files"] if before else 0,
+                "files_after": after["files"], "bytes_before": before["bytes"] if before else 0,
+                "bytes_after": after["bytes"]}
+    return AppUpdated(application=read, changed=changed, data=data, note=" ".join(parts))
