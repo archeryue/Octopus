@@ -3,7 +3,7 @@
 Every accessor over owned rows (agents, sessions, credentials, applications,
 connector installations, notifiers, schedules) and every path helper for an
 account's files takes `user_id` with **no default** (multi-tenancy-gaps.md
-§7.1, and the roadmap's audit of "internal helpers still called without a
+§7.1, and its audit of "internal helpers still called without a
 user_id"). A default of None read as "every account's rows", so the cheapest
 call to write was also the one that crossed accounts, and forgetting the
 argument looked exactly like a deliberate background read.

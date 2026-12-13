@@ -1,4 +1,4 @@
-"""Bearers never reach the access log (multi-tenancy-gaps / roadmap item 1).
+"""Bearers never reach the access log (multi-tenancy-gaps.md).
 
 `/ws?token=…`, attachment URLs and application iframes carry a bearer in the
 query string, and uvicorn's access log wrote every one of them to journald in

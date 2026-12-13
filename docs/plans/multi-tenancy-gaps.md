@@ -3,7 +3,7 @@
 > **Status:** shipped — Every gap a read-only review found where accounts could reach each other's work through the Manage surfaces is closed, and each class of gap is structurally impossible.
 
 > **Implementation status: SHIPPED** — every item below is fixed on `main`
-> (the roadmap's multi-tenancy item, closed 2026-11-30). Originally a read-only
+> (closed 2026-11-30). Originally a read-only
 > review of the three Manage surfaces — Connectors, Schedules, Harness — on
 > `origin/main` at `6d6ba0b` (the deployed user-1.0 build), with read-only counts
 > from the deployed database. Every problem marked *reproduced* was run against

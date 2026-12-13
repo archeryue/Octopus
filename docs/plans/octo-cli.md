@@ -1,6 +1,6 @@
 # `octox` — one way in to Octopus's data
 
-> **Status:** in-progress — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octox` replaced the Octopus MCP namespaces), step 3 deferred (§6): a single client, `octox`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** shipped — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octox` replaced the Octopus MCP namespaces; making Agents and apps §8.10; acting for the person in all but signing in §8.11), step 3 and a static binary deferred (§6): a single client, `octox`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
@@ -227,6 +227,9 @@ variables.
   no Application needs Octopus's data from its backend yet. AgentBoard reads
   the Ledger from its page, signed in as the person viewing it. Taken up when
   an app backend has a real need, e.g. a digest that runs with no tab open.
+- Step 5, a static `octox` binary. The client is stdlib Python on every
+  agent's PATH (`server/octo/bin/octox`); a single binary waits until a VM
+  image without Python wants one.
 
 ---
 

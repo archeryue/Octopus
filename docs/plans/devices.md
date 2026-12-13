@@ -1,6 +1,6 @@
 # Devices
 
-> **Status:** in-progress — Design: machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octox device …` and a small outbound-connecting daemon, `octod`.
+> **Status:** paused — Off the list for now, by Archer's call on 2026-12-05; the design stays as written. Machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octox device …` and a small outbound-connecting daemon, `octod`.
 
 > An agent today can act only where its session runs. This plan lets a user
 > connect the machines they own and grant agents the use of them. It is built

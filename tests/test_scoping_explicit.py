@@ -1,5 +1,5 @@
-"""Scoping is never optional by default (multi-tenancy-gaps.md §7.1; the
-roadmap's audit of internal helpers called without a user_id).
+"""Scoping is never optional by default (multi-tenancy-gaps.md §7.1 and its
+audit of internal helpers called without a user_id).
 
 `server/scoping.py` states the rule: every function over owned rows or an
 account's files takes `user_id` with no default, a cross-account read is

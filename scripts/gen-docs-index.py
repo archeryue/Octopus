@@ -15,9 +15,11 @@ and this script renders them into the marked block in `docs/README.md`.
 `scripts/check.sh` runs; a new plan therefore cannot be added without
 appearing in the index.
 
-Statuses: `shipped`, `in-progress`, `superseded by <plan>.md`, `removed` (a
+Statuses: `shipped`, `in-progress`, `paused` (a design set aside by the
+person's call, kept as written), `superseded by <plan>.md`, `removed` (a
 feature that shipped and was taken out; the plan stays as the record of the
-design and of why it went).
+design and of why it went). With `docs/roadmap.md` gone (2026-12-13), this
+table is where "what is being built" is answered.
 """
 
 from __future__ import annotations
@@ -37,14 +39,15 @@ _STATUS_RE = re.compile(r"^> \*\*Status:\*\* (?P<status>[^—]+)—(?P<summary>.
 
 # In-progress first: the question a reader has is "what is live and what is
 # being built", and the answer to the second half is shorter and more urgent.
-# What is no longer live — superseded, then removed — comes last.
-_ORDER = {"in-progress": 0, "shipped": 1, "removed": 3}
+# Then what was set aside (paused), and what is no longer live — superseded,
+# then removed — last.
+_ORDER = {"in-progress": 0, "shipped": 1, "paused": 2, "removed": 4}
 
 
 def _rank(status: str) -> int:
     if status.startswith("superseded"):
-        return 2
-    return _ORDER.get(status, 4)
+        return 3
+    return _ORDER.get(status, 5)
 
 
 def read_plans() -> list[tuple[str, str, str, str]]:

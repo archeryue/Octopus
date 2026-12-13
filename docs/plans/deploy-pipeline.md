@@ -1,6 +1,6 @@
 # Deploy & release pipeline — 由 EndlexAPI 驱动
 
-> **Status:** in-progress — 部署改由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。
+> **Status:** shipped — 部署由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。
 
 > **已定（2026-11-27，第二版）：**
 > ① **部署器不在 Octopus 里。** 发布页面和执行部署的进程都是 [EndlexAPI](https://github.com/archeryue/EndlexAPI)（`docs/design.md`），一个独立的 Go 程序，管这台机器上所有站点。取代第一版的 `octo-deploy` CLI + Deploy Application。

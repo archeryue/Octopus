@@ -1,6 +1,6 @@
 # Applications in the conversation: cards, links and a side panel
 
-> **Status:** in-progress — Proposal: a file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, beside the conversation in a side panel; and the first bundled Application, Artifacts, collects what agents make.
+> **Status:** shipped — A file opens as a preview instead of downloading; an Application can be opened at one of its own pages from a card in the chat, in the side panel beside the conversation; and the first bundled Application, Artifacts, collects what agents make.
 
 > **Since octo step 4 (2026-12-08):** the agent reaches this through `octox`, not MCP tools — `octox apps list|open` and `octox artifacts publish|list` over `/api/v1`; the cards are unchanged. See [`octo-cli.md`](octo-cli.md) §8; what follows records the design as it was built then.
 
@@ -376,7 +376,7 @@ it adds:
 - Content that is *not* an app — an uploaded file, an agent's HTML artifact —
   never runs on the origin (§3.3, §6.4).
 - Real per-app permissions — manifest scopes, a scoped app token instead of the
-  user's bearer — are `octo-cli.md` §2.3 and roadmap item 2, step 3. A
+  user's bearer — are `octo-cli.md` §2.3 and its step 3, deferred (§6). A
   bundled app is shipped with Octopus and trusted as Octopus is; the scoped
   token, when it exists, is what lets an *ordinary* app open in the panel
   without the user's bearer.
@@ -416,15 +416,15 @@ leaves `main` releasable.
 3. **Publishing is explicit** — the tool, the prompt line, the user's button —
    not every written file (§6.3).
 4. **Artifacts is a bundled app, built now**, which brings "bundled
-   Applications" forward from roadmap item 1 step 1 (§7).
+   Applications" forward from `octo-cli.md`'s first step (§7).
 5. **The panel shows one app at a time, with a back stack** (§5.1).
 6. **Agents list and open apps from the conversation**; creating and changing
    apps stays a thing the user starts (§9).
 
 ## 12. What this defers
 
-- **Per-app permissions and a scoped app token** — `octo-cli.md` §2.3, roadmap
-  item 2 step 3; a genuine dependency, not deferred polish (§8).
+- **Per-app permissions and a scoped app token** — `octo-cli.md` §2.3 and its
+  step 3, deferred there (§6); a genuine dependency, not deferred polish (§8).
 - **Apps on their own origin** — what would make the panel safe for apps
   nobody on the account wrote (a template marketplace). The message protocol
   (§4.3) is written so apps need no change when it happens.

@@ -1,6 +1,6 @@
 # Artifacts: a gallery you can see, and versions you can go back to
 
-> **Status:** in-progress — The Artifacts app becomes a thumbnail gallery with a real viewer (images you can zoom and step through, PDFs that render anywhere, pages and documents with a source view), and every publish keeps a version you can open, compare and restore.
+> **Status:** shipped — The Artifacts app is a thumbnail gallery with a real viewer (images you can zoom and step through, PDFs that render anywhere, pages and documents with a source view), and every publish keeps a version you can open, compare and restore.
 
 Builds on [`apps-in-the-conversation.md`](apps-in-the-conversation.md) §6
 (what an artifact is, the record, the app) and

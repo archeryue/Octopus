@@ -177,8 +177,8 @@ phone, show the fix, and a test fails without it.
     nothing says, or "Agent settings" in the account menu, which edits whichever
     Agent is open. The account menu has Account, Settings and Agent settings, and
     the Settings dialog shows the whole token in the clear (`SidebarAgents.tsx`,
-    `SidebarAccount.tsx`, `SettingsDialog.tsx`). The three-dots menu of roadmap
-    item 5 is the way in; the Agent's name in the chat header opens it too;
+    `SidebarAccount.tsx`, `SettingsDialog.tsx`). The three-dots menu of each
+    Agent row (`skills.md` §7) is the way in; the Agent's name in the chat header opens it too;
     Settings joins the Account page; the token is behind "Show".
    **Built (2026-12-13):** the three-dots menu (skills.md §7), and the Agent's
    name and avatar in a conversation's header, open its settings; the account

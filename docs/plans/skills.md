@@ -126,7 +126,7 @@ propose <dir>`:
 
 ## 7. The way into an Agent's config
 
-As the roadmap says (Archer, 2026-12-10): each Agent row in the sidebar gets one
+As Archer set it on 2026-12-10: each Agent row in the sidebar gets one
 three-dots button at its right, opening **New chat**, **Config** and **Unpin**
 (**Pin** on a row shown only because it needs you; absent for the system Agent):
 most used first (Archer, 2026-12-13). It
