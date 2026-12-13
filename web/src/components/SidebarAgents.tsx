@@ -300,7 +300,7 @@ export function SidebarAgents() {
           title={a.description ? `${a.name} — ${a.description}` : a.name}
         >
           <span
-            className={`agent-fold shrink-0 text-[10px] leading-none text-gray-600 transition-transform ${
+            className={`agent-fold shrink-0 text-[10px] leading-none text-gray-700 transition-transform ${
               isExpanded ? "rotate-90" : ""
             }`}
             aria-hidden
@@ -328,7 +328,7 @@ export function SidebarAgents() {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className={`btn-agent-menu inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition${
+                className={`btn-agent-menu inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-700 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition${
                   runningCount > 0 ? "" : " ml-auto"
                 }`}
                 onClick={(e) => e.stopPropagation()}
@@ -496,7 +496,7 @@ export function SidebarAgents() {
                   </span>
                   {s.origin === "delegation" && (
                     <span
-                      className="delegation-marker inline-flex shrink-0 text-gray-600"
+                      className="delegation-marker inline-flex shrink-0 text-gray-700"
                       title="Delegation session"
                       aria-label="Delegation session"
                     >

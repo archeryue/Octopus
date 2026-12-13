@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { agentMenu } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
@@ -23,10 +23,10 @@ async function login(page: Page) {
   await expect(page.locator(".agent-list-header h2")).toHaveText("Agents");
 }
 
-/** Open the active agent's settings via the account menu (no sidebar gear). */
-async function openAgentSettings(page: Page) {
-  await page.locator(".btn-account").click();
-  await page.locator(".menu-agent-settings").click();
+/** Open an agent's settings from its row's three-dots menu (skills.md §7;
+ *  the account menu's "Agent settings" is gone, interaction-review.md §2.11). */
+async function openAgentSettings(page: Page, row: Locator) {
+  await agentMenu(page, row, "config");
   await expect(page.locator(".agent-settings")).toBeVisible();
 }
 
@@ -116,13 +116,13 @@ test.describe("Agents", () => {
     // Make it the active agent, then edit via the account menu (no gear).
     await agentRow.click();
 
-    await openAgentSettings(page);
+    await openAgentSettings(page, agentRow);
     await expect(page.locator("#agent-prompt")).toHaveValue("first prompt");
     await page.locator("#agent-prompt").fill("second prompt — edited");
     await saveAgent(page);
 
     // Reopen again — the edit persisted (proves PATCH + store upsert).
-    await openAgentSettings(page);
+    await openAgentSettings(page, agentRow);
     await expect(page.locator("#agent-prompt")).toHaveValue(
       "second prompt — edited"
     );
@@ -140,8 +140,8 @@ test.describe("Agents", () => {
       page.locator(".agent-item", { hasText: "E2E Rail" })
     ).toBeVisible();
 
-    // The form opens on the active agent — the one we just created.
-    await openAgentSettings(page);
+    // The form opens on the agent whose menu it was — the one we just created.
+    await openAgentSettings(page, page.locator(".agent-item", { hasText: "E2E Rail" }));
     await expect(page.locator("#agent-name")).toHaveValue("E2E Rail");
     // An ordinary agent can be archived from here.
     await expect(page.locator(".btn-agent-archive")).toBeVisible();
@@ -150,7 +150,7 @@ test.describe("Agents", () => {
     // protected agent offers no Archive.
     await page.locator(".btn-agent-cancel").click();
     await page.locator(".agent-item", { hasText: "Octo" }).click();
-    await openAgentSettings(page);
+    await openAgentSettings(page, page.locator(".agent-item", { hasText: "Octo" }));
     await expect(page.locator("#agent-name")).toHaveValue("Octo");
     await expect(page.locator(".btn-agent-archive")).toHaveCount(0);
 
@@ -179,7 +179,7 @@ test.describe("Agents", () => {
     await row.click();
 
     // Reopen settings — the Codex default persisted.
-    await openAgentSettings(page);
+    await openAgentSettings(page, row);
     await expect(page.locator("#agent-name")).toHaveValue("E2E Codex Agent");
     await expect(page.locator(".btn-agent-backend-codex")).toHaveAttribute(
       "aria-checked",
@@ -191,7 +191,7 @@ test.describe("Agents", () => {
     const def = page.locator(".agent-item", { hasText: "Octo" });
     // Select Octo, then open its settings from the account menu.
     await def.click();
-    await openAgentSettings(page);
+    await openAgentSettings(page, def);
     await expect(page.locator(".agent-settings #agent-name")).toHaveValue("Octo");
     // is_system agents expose no "Archive agent" button.
     await expect(page.locator(".btn-agent-archive")).toHaveCount(0);

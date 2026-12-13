@@ -463,8 +463,8 @@ interface SessionStore {
   /** A dialog opened from the sidebar's menus. Opening one puts the drawer
    *  away in the same step, as navigating does, or on a phone it opens
    *  under the drawer (interaction-review.md §1.4). */
-  dialog: "settings" | "archived" | null;
-  openDialog: (dialog: "settings" | "archived" | null) => void;
+  dialog: "archived" | null;
+  openDialog: (dialog: "archived" | null) => void;
   /** "Start a new session with this Agent", asked from outside the sidebar
    *  (the home screen's button): the sidebar opens its form, on a phone with
    *  the drawer open. `seq` makes asking twice two requests. */

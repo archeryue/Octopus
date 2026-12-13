@@ -124,9 +124,13 @@
     --gray-300: 218 42% 92.5%;   /* #e4eaf4 — hairline borders */
     --gray-400: 215 33% 90.0%;   /* #dde4ee — input/card borders */
     --gray-500: 217 23% 78.0%;   /* #bac4d4 */
-    --gray-600: 218 19% 66.7%;   /* #9aa6ba — dots, disabled */
-    --gray-700: 218 15% 56.3%;   /* #7f8ba0 — section labels, meta */
-    --gray-800: 219 15% 43.5%;   /* #5e6a80 — secondary text */
+    /* 600 is for what is not read — dots, icons, disabled: 3:1 on the sidebar,
+     * the floor for those. 700 and up carry text: 700 is 5:1 (4.8:1 on the sidebar), over the 4.5:1 floor for
+     * the 10–13 px labels and hints it is used for (interaction-review.md
+     * §2.13; it was #7f8ba0, 3.4:1, and 600 #9aa6ba, 2.5:1). */
+    --gray-600: 218 15% 57.5%;   /* #828ea3 — dots, icons, disabled */
+    --gray-700: 219 14% 45.5%;   /* #646f84 — section labels, meta, hints */
+    --gray-800: 219 16% 36.0%;   /* #4d576a — secondary text */
     --gray-900: 212 13% 19.4%;   /* #2b3138 — body text */
     --gray-950: 223 9% 15.5%;    /* #24262b — headings */
 

@@ -18,7 +18,6 @@ import { MonitorPage } from "./components/MonitorPage";
 import { OctopusLogo } from "./components/OctopusLogo";
 import { SchedulesPage } from "./components/SchedulesPage";
 import { ServerBanner } from "./components/ServerBanner";
-import { SettingsDialog } from "./components/SettingsDialog";
 import { SidebarAccount } from "./components/SidebarAccount";
 import { SidebarAgents } from "./components/SidebarAgents";
 import { SidebarApplications } from "./components/SidebarApplications";
@@ -165,7 +164,6 @@ function AuthenticatedApp() {
         <div className="sidebar-account-bar shrink-0 border-t border-gray-300 px-3 py-2.5">
           <SidebarAccount
             onSignOut={signOut}
-            onOpenSettings={() => openDialog("settings")}
             onOpenArchivedSessions={() => openDialog("archived")}
           />
         </div>
@@ -236,10 +234,6 @@ function AuthenticatedApp() {
         <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} />
       )}
 
-      <SettingsDialog
-        open={dialog === "settings"}
-        onOpenChange={(open) => openDialog(open ? "settings" : null)}
-      />
       <ArchivedSessionsDialog
         open={dialog === "archived"}
         onOpenChange={(open) => openDialog(open ? "archived" : null)}

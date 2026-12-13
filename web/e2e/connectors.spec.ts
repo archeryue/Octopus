@@ -1,3 +1,4 @@
+import { agentMenu } from "./agentMenu";
 import { test, expect, type Page } from "@playwright/test";
 import { E2E_SERVER } from "../playwright.config";
 import { LampServer } from "./mcpServer";
@@ -164,10 +165,7 @@ test.describe("Connectors", () => {
     page,
   }) => {
     const octo = page.locator(".agent-item", { hasText: "Octo" });
-    await octo.click();
-
-    await page.locator(".btn-account").click();
-    await page.locator(".menu-agent-settings").click();
+    await agentMenu(page, octo, "config");
     await expect(page.locator(".agent-settings")).toBeVisible();
     await expect(page.locator("#agent-name")).toHaveValue("Octo");
     await expect(page.locator(".agent-connectors")).toContainText(

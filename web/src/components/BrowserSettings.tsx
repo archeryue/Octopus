@@ -2,43 +2,33 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconCheck,
   IconCopy,
+  IconEye,
+  IconEyeOff,
   IconKey,
   IconLogout,
   IconPlus,
   IconX,
 } from "@tabler/icons-react";
 import type { NotifierInfo } from "../api";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "./ui/dialog";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { useSessionStore } from "../stores/sessionStore";
 
-interface Props {
-  open: boolean;
-  onOpenChange: (next: boolean) => void;
-}
-
 const API = `${window.location.origin}/api`;
 
-/** Additive settings dialog — sits *alongside* the three-section sidebar,
- * doesn't replace it. Holds the things that don't naturally fit as
- * sidebar sections: connection info, account, notifier targets. */
-export function SettingsDialog({ open, onOpenChange }: Props) {
+/** What was the Settings dialog, as sections of the Account page
+ * (interaction-review.md §2.11): this browser's connection and its token —
+ * hidden until asked for, since a token on screen is one a passer-by can read
+ * — changing the install token while there are no accounts, and where
+ * notifications go. */
+export function BrowserSettings({ installToken }: { installToken: boolean }) {
   const token = useSessionStore((s) => s.token);
   const setToken = useSessionStore((s) => s.setToken);
+  const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const serverUrl =
-    typeof window !== "undefined" ? window.location.origin : "";
-  const appVersion = "0.1.0";
+  const serverUrl = typeof window !== "undefined" ? window.location.origin : "";
 
   const copyToken = () => {
     navigator.clipboard?.writeText(token).catch(() => {});
@@ -48,102 +38,72 @@ export function SettingsDialog({ open, onOpenChange }: Props) {
 
   const signOut = () => {
     setToken("");
-    onOpenChange(false);
     window.location.reload();
   };
 
+  const masked = token ? `${"•".repeat(12)}${token.slice(-4)}` : "";
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>
-            Connection, account, and notification preferences.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Tabs defaultValue="general">
-          <TabsList className="w-full">
-            <TabsTrigger value="general" className="flex-1">
-              General
-            </TabsTrigger>
-            <TabsTrigger value="account" className="flex-1">
-              Account
-            </TabsTrigger>
-            <TabsTrigger value="notifications" className="flex-1">
-              Notifications
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="general" className="space-y-4">
-            <div className="settings-row space-y-1.5">
-              <div className="settings-label text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Server
-              </div>
-              <div className="settings-value text-sm text-foreground font-mono break-all">
-                {serverUrl}
-              </div>
-            </div>
-            <div className="settings-row space-y-1.5">
-              <div className="settings-label text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Version
-              </div>
-              <div className="settings-value text-sm text-foreground font-mono">
-                {appVersion}
-              </div>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="account" className="space-y-4">
-            <div className="settings-row space-y-1.5">
-              <div className="settings-label text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Access token
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex-1 text-sm text-foreground font-mono break-all rounded-lg border-[0.7px] border-gray-400 px-3 py-2 bg-input">
-                  {token || <span className="text-muted-foreground">(none)</span>}
-                </div>
-                <Button
-                  className="btn-copy-token"
-                  variant="outline"
-                  size="sm"
-                  onClick={copyToken}
-                  disabled={!token}
-                >
-                  {copied ? (
-                    <>
-                      <IconCheck size={16} />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <IconCopy size={16} />
-                      Copy
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-            <RotateTokenPanel token={token} />
-
-            <div className="settings-row pt-2 border-t border-border">
+    <>
+      <section className="account-section browser-settings">
+        <h2 className="text-[15px] font-semibold text-gray-950">This browser</h2>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-gray-700">
+          Where it is connected, and the token it signs in with.
+        </p>
+        <dl className="mt-3 grid gap-3 text-sm">
+          <div className="settings-row grid gap-1">
+            <dt className="text-[12px] text-gray-700">Server</dt>
+            <dd className="settings-value break-all font-mono text-[13px] text-foreground">{serverUrl}</dd>
+          </div>
+          <div className="settings-row grid gap-1">
+            <dt className="text-[12px] text-gray-700">Access token</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <code className="token-value min-w-0 flex-1 break-all rounded-lg border-[0.7px] border-gray-400 bg-input px-3 py-2 font-mono text-[13px] text-foreground">
+                {token ? (shown ? token : masked) : <span className="text-muted-foreground">(none)</span>}
+              </code>
               <Button
-                className="btn-signout"
+                className="btn-show-token"
                 variant="outline"
-                onClick={signOut}
+                size="sm"
+                onClick={() => setShown(!shown)}
+                disabled={!token}
+                aria-pressed={shown}
               >
-                <IconLogout size={16} />
-                Sign out
+                {shown ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+                {shown ? "Hide" : "Show"}
               </Button>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="notifications">
-            <NotifierPanel token={token} />
-          </TabsContent>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+              <Button className="btn-copy-token" variant="outline" size="sm" onClick={copyToken} disabled={!token}>
+                {copied ? (
+                  <>
+                    <IconCheck size={16} />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <IconCopy size={16} />
+                    Copy
+                  </>
+                )}
+              </Button>
+            </dd>
+          </div>
+        </dl>
+        {installToken && <RotateTokenPanel token={token} />}
+        <div className="mt-4">
+          <Button className="btn-signout" variant="outline" onClick={signOut}>
+            <IconLogout size={16} />
+            Sign out
+          </Button>
+        </div>
+      </section>
+      <section className="account-section notifications">
+        <h2 className="text-[15px] font-semibold text-gray-950">Notifications</h2>
+        <p className="mb-3 mt-1 text-[12.5px] leading-relaxed text-gray-700">
+          Addresses Octopus calls when a conversation finishes its work.
+        </p>
+        <NotifierPanel token={token} />
+      </section>
+    </>
   );
 }
 
@@ -279,9 +239,12 @@ function NotifierPanel({ token }: { token: string }) {
   const fetchItems = useCallback(async () => {
     try {
       const res = await fetch(`${API}/notifiers`, { headers });
-      if (res.ok) setItems(await res.json());
+      if (!res.ok) return;
+      const body: unknown = await res.json();
+      // Only a list is a list of targets: anything else leaves it as it was.
+      if (Array.isArray(body)) setItems(body as NotifierInfo[]);
     } catch {
-      // ignore
+      // The list stays as it was; the next visit reads it again.
     }
   }, [headers]);
 

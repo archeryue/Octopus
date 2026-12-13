@@ -1,11 +1,4 @@
-import {
-  IconArchive,
-  IconCopy,
-  IconLogout,
-  IconSettings,
-  IconUser,
-  IconUserCog,
-} from "@tabler/icons-react";
+import { IconArchive, IconLogout, IconUser } from "@tabler/icons-react";
 import { useSessionStore } from "../stores/sessionStore";
 import {
   DropdownMenu,
@@ -26,23 +19,17 @@ import {
  * used to be the token, on the reasoning that in single-user mode the token is
  * the identity — but the account row is on screen permanently, so that put the
  * credential in every screenshot, screen share and over-the-shoulder glance.
- * Copying it is still one click; *displaying* it is not something the user ever
- * asked for. Since accounts (multi-tenancy.md §3) the label is the account's
+ * It is shown, behind Show, and copied on the Account page. Since accounts (multi-tenancy.md §3) the label is the account's
  * own username, which is the same field doing the same job on a site with
  * several people on it.
  */
 export function SidebarAccount({
   onSignOut,
-  onOpenSettings,
   onOpenArchivedSessions,
 }: {
   onSignOut: () => void;
-  onOpenSettings: () => void;
   onOpenArchivedSessions: () => void;
 }) {
-  const agents = useSessionStore((s) => s.agents);
-  const activeAgentId = useSessionStore((s) => s.activeAgentId);
-  const openAgentForm = useSessionStore((s) => s.openAgentForm);
   const openManage = useSessionStore((s) => s.openManage);
 
   const token = useSessionStore((s) => s.token);
@@ -53,14 +40,6 @@ export function SidebarAccount({
 
   const handle = token ? label || "signed in" : "not signed in";
   const initial = ((token && label[0]) || "O").toUpperCase();
-
-  const editActiveAgent = () => {
-    const active =
-      agents.find((a) => a.id === activeAgentId) ??
-      agents.find((a) => a.is_system) ??
-      null;
-    openAgentForm(active?.id ?? null);
-  };
 
   return (
     <DropdownMenu>
@@ -77,7 +56,7 @@ export function SidebarAccount({
             <span className="block truncate text-[13px] font-semibold leading-tight text-gray-900">
               Octopus
             </span>
-            <span className="account-handle mt-0.5 block truncate font-mono text-[10px] leading-tight text-gray-600">
+            <span className="account-handle mt-0.5 block truncate font-mono text-[10px] leading-tight text-gray-700">
               {handle}
             </span>
           </span>
@@ -89,27 +68,13 @@ export function SidebarAccount({
           onClick={() => openManage("account")}
         >
           <IconUser size={15} />
-          Account
-        </DropdownMenuItem>
-        <DropdownMenuItem className="menu-settings" onClick={onOpenSettings}>
-          <IconSettings size={15} />
-          Settings
-        </DropdownMenuItem>
-        <DropdownMenuItem className="menu-agent-settings" onClick={editActiveAgent}>
-          <IconUserCog size={15} />
-          Agent settings
+          Account and settings
         </DropdownMenuItem>
         <DropdownMenuItem className="menu-archived-sessions" onClick={onOpenArchivedSessions}>
           <IconArchive size={15} />
           Archived sessions
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => navigator.clipboard?.writeText(token).catch(() => {})}
-        >
-          <IconCopy size={15} />
-          Copy token
-        </DropdownMenuItem>
         <DropdownMenuItem className="menu-sign-out" onClick={onSignOut}>
           <IconLogout size={15} />
           Sign out

@@ -10,6 +10,7 @@
  * and real-CLI suites), so the bucket needs no CLI.
  */
 
+import { agentMenu } from "./agentMenu";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -160,9 +161,7 @@ test("the board follows work as it starts and ends, without a reload", async ({ 
 test("an agent's two Ledger settings persist from the agent page", async ({ context, request }) => {
   let page = await context.newPage();
   await login(page);
-  await page.locator(".agent-item", { hasText: AGENT }).click();
-  await page.locator(".btn-account").click();
-  await page.locator(".menu-agent-settings").click();
+  await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
   await expect(page.locator(".agent-settings")).toBeVisible();
 
   const sees = page.locator("input.agent-ledger-sees");
@@ -180,9 +179,7 @@ test("an agent's two Ledger settings persist from the agent page", async ({ cont
   await page.close();
   page = await context.newPage();
   await login(page);
-  await page.locator(".agent-item", { hasText: AGENT }).click();
-  await page.locator(".btn-account").click();
-  await page.locator(".menu-agent-settings").click();
+  await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
   await expect(page.locator("input.agent-ledger-shared")).not.toBeChecked();
   await expect(page.locator("input.agent-ledger-sees")).toBeChecked();
 });

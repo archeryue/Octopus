@@ -242,7 +242,7 @@ export function SchedulesPage({
                             {sched.last_run_session_id && (
                               <IconArrowRight
                                 size={13}
-                                className="shrink-0 text-gray-600"
+                                className="shrink-0 text-gray-700"
                               />
                             )}
                           </div>

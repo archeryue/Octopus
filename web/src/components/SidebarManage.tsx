@@ -90,7 +90,7 @@ export function SidebarManage() {
           summary={
             <>
               {schedules.length}
-              {next && <span className="text-gray-600"> · {next}</span>}
+              {next && <span className="text-gray-700"> · {next}</span>}
             </>
           }
         />
@@ -187,7 +187,7 @@ export function SidebarManage() {
             className="btn-manage-monitor"
             active={mainView === "monitor"}
             onClick={() => openManage("monitor")}
-            summary={<span className="text-gray-600">30d</span>}
+            summary={<span className="text-gray-700">30d</span>}
           />
         )}
       </div>

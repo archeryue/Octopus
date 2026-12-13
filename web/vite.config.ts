@@ -113,5 +113,8 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/test-setup.ts',
     exclude: ['e2e/**', 'node_modules/**'],
+    // CSS is blanked in tests, `?raw` too; the palette's contrast test reads
+    // tokens.css itself (src/styles/tokens.test.ts).
+    css: { include: [/tokens\.css/] },
   },
 })

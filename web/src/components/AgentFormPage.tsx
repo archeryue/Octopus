@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNarrow } from "../hooks/useNarrow";
 import { IconArchive, IconPlus, IconTrash, IconUsers } from "@tabler/icons-react";
 import { setAgentPinned } from "../api/agents";
 import { fetchAgentConnectors, toggleAgentConnector } from "../api/connectors";
@@ -296,6 +297,30 @@ export function AgentFormPage({
   };
 
   const backendCreds = credentials.filter((c) => c.backend === backend);
+  const narrow = useNarrow();
+
+  // The tabs, and Archive for an Agent that may be archived: in the header at a
+  // desk, at the top of the page on a phone.
+  const headerExtras = (
+    <>
+      <TabSwitch
+        tab={tab}
+        setTab={setTab}
+        allCount={agents.length + archived.length}
+        formLabel={editing ? "Edit" : "Create"}
+      />
+      {tab === "form" && editing && !editing.is_system && (
+        <button
+          type="button"
+          className="btn-agent-archive inline-flex min-h-9 items-center gap-1.5 text-[13.5px] text-gray-800 transition-colors hover:text-warn-foreground"
+          onClick={archive}
+        >
+          <IconArchive size={15} />
+          Archive agent
+        </button>
+      )}
+    </>
+  );
 
   return (
     <div className="agent-form-page agent-settings flex min-h-0 flex-1 flex-col">
@@ -307,24 +332,12 @@ export function AgentFormPage({
         onToggleSidebar={onToggleSidebar}
         actions={
           <>
-            <TabSwitch
-              tab={tab}
-              setTab={setTab}
-              allCount={agents.length + archived.length}
-              formLabel={editing ? "Edit" : "Create"}
-            />
+            {/* On a phone the header keeps only Cancel and Save; the tabs and
+                Archive are at the top of the page (interaction-review.md
+                §2.15), or Save went off the screen. */}
+            {!narrow && headerExtras}
             {tab === "form" && (
               <>
-                {editing && !editing.is_system && (
-                  <button
-                    type="button"
-                    className="btn-agent-archive inline-flex items-center gap-1.5 text-[13.5px] text-gray-800 transition-colors hover:text-warn-foreground"
-                    onClick={archive}
-                  >
-                    <IconArchive size={15} />
-                    Archive agent
-                  </button>
-                )}
                 <button
                   type="button"
                   className="btn-agent-cancel text-[13.5px] text-gray-800 transition-colors hover:text-gray-950"
@@ -348,6 +361,7 @@ export function AgentFormPage({
 
       <div className="page-body">
         <div className="mx-auto w-full max-w-4xl">
+          {narrow && <div className="agent-form-phone-bar mb-4 flex flex-wrap items-center gap-3">{headerExtras}</div>}
           {error && (
             <div className="agent-form-error mb-4 rounded-lg border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[13px] text-destructive">
               {error}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { BrowserSettings } from "./BrowserSettings";
 import {
   IconCopy,
   IconPlus,
@@ -134,6 +135,8 @@ export function AccountPage({ onToggleSidebar }: { onToggleSidebar?: () => void 
           {identity?.user_id && <ChangePassword headers={headers} />}
           {identity?.is_admin && <Invites headers={headers} />}
           {identity?.is_admin && <People headers={headers} me={identity.user_id ?? null} />}
+          {/* What was the Settings dialog (interaction-review.md §2.11). */}
+          <BrowserSettings installToken={accountsExist === false} />
         </div>
       </div>
     </div>
@@ -191,7 +194,7 @@ function IdentityCard({
       }
     >
       {identity?.user_id && (
-        <p className="font-mono text-[11px] text-gray-600">{identity.user_id}</p>
+        <p className="font-mono text-[11px] text-gray-700">{identity.user_id}</p>
       )}
     </Section>
   );
@@ -600,7 +603,7 @@ function Invites({ headers }: { headers: () => HeadersInit }) {
               <code className="invite-code min-w-0 flex-1 truncate font-mono text-[12px] text-gray-900">
                 {invite.code}
               </code>
-              <span className="shrink-0 text-[11.5px] text-gray-600">
+              <span className="shrink-0 text-[11.5px] text-gray-700">
                 {invite.used_count}/{invite.max_uses} used
                 {invite.expires_at
                   ? ` · expires ${invite.expires_at.slice(0, 10)}`
@@ -686,12 +689,12 @@ function People({
               {p.is_admin && (
                 <IconShieldLock
                   size={13}
-                  className="ml-1.5 inline text-gray-600"
+                  className="ml-1.5 inline text-gray-700"
                   aria-label="admin"
                 />
               )}
             </span>
-            <span className="shrink-0 text-[11.5px] text-gray-600">
+            <span className="shrink-0 text-[11.5px] text-gray-700">
               {p.disabled_at ? "disabled" : "active"}
             </span>
             {p.id !== me && (

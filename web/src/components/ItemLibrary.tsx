@@ -107,10 +107,10 @@ export function ItemLibrary({
               <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-gray-700">
                 {s.title}
               </span>
-              <span className="library-count font-mono text-[11px] text-gray-600">
+              <span className="library-count font-mono text-[11px] text-gray-700">
                 {s.rows.length}
               </span>
-              <span className="ml-auto hidden text-[12px] text-gray-600 md:inline">
+              <span className="ml-auto hidden text-[12px] text-gray-700 md:inline">
                 {s.hint}
               </span>
             </h3>
@@ -194,7 +194,7 @@ function PinToggle({
       className={`btn-library-pin inline-flex size-8 items-center justify-center rounded-lg transition-colors ${
         item.pinned
           ? "pinned text-primary hover:bg-primary-50"
-          : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+          : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
       }`}
       onClick={() => onTogglePin(item, !item.pinned)}
       aria-pressed={item.pinned}

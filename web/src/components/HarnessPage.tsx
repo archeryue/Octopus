@@ -108,7 +108,7 @@ export function HarnessPage({
   // new credential and stranding every binding on the dead one.
   const [reauthId, setReauthId] = useState<string | null>(null);
 
-  // Memoized for a stable reference — see the same note in SettingsDialog:
+  // Memoized for a stable reference — see the same note in BrowserSettings:
   // rebuilt per render it could not be a declared dependency without the
   // effect below re-firing every render.
   const headers = useMemo(

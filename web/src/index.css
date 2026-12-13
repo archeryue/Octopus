@@ -749,14 +749,10 @@ summary {
   overflow-wrap: anywhere;
 }
 
-/* The engine-credential chip is a desktop affordance: it names a credential
-   and opens a picker, which needs more width than a phone header has to
-   spare. It stays from 641px up (tablets, landscape), where it fits. */
+/* On a phone the engine-and-sign-in chip shows only the engine (its sign-in
+   label is `sm:inline`), so a conversation's engine can be seen and its
+   sign-in changed there too (interaction-review.md §2.8). */
 @media (max-width: 640px) {
-  .credential-chip {
-    display: none;
-  }
-
   .page-body {
     padding: 16px 14px 32px;
   }

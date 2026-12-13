@@ -149,6 +149,11 @@ phone, show the fix, and a test fails without it.
    conversation's engine can be neither seen nor changed there. Call it
    "Sign-in", keep the warning colour for one that needs reconnecting, and show
    the engine on a phone as a small chip that opens the picker as a sheet.
+   **Built (2026-12-13):** the chip reads "<engine> · Sign-in: <label>" and
+   its menu "Sign-in for this conversation"; its dot is amber only for a
+   sign-in that needs reconnecting (green for one that works, grey for the
+   host's own). On a phone it stays, as the engine alone, and its menu keeps
+   inside the screen (a dropdown held 8 px from the edges, not a sheet: it fits).
 9. **`/model` and `/rewind` need Enter twice.** The first only completes the
    command (`ChatView.tsx`, `completeSlash`). A command that needs no argument,
    or one whose empty argument opens a picker, runs on the first Enter.
@@ -175,6 +180,13 @@ phone, show the fix, and a test fails without it.
     `SidebarAccount.tsx`, `SettingsDialog.tsx`). The three-dots menu of roadmap
     item 5 is the way in; the Agent's name in the chat header opens it too;
     Settings joins the Account page; the token is behind "Show".
+   **Built (2026-12-13):** the three-dots menu (skills.md §7), and the Agent's
+   name and avatar in a conversation's header, open its settings; the account
+   menu is "Account and settings", "Archived sessions" and "Sign out". The
+   Settings dialog is now sections of the Account page (`BrowserSettings.tsx`):
+   the server, the token masked until Show and copied with "Copied", changing
+   the install token only while there are no accounts (the route refuses it
+   after), and notifications.
 12. **An Agent's form shows example text as if it were the Agent's own.** The
     grey "Production stability triage…" and a long SRE prompt read as Octo's
     real description and prompt; Octo's greyed-out name says no reason; "Denied
@@ -187,15 +199,27 @@ phone, show the fix, and a test fails without it.
 13. **Grey text is too faint.** `--muted-foreground` (`#7f8ba0`, about 3.4:1 on
     white) and gray-600 (`#9aa6ba`, about 2.5:1) carry 10–12 px labels, hints
     and option descriptions (`styles/tokens.css`). At least `#667085` for text.
+   **Built (2026-12-13):** `--gray-700` (and so `--muted-foreground`) is
+   `#646f84`, 5:1 on white and 4.8:1 on the sidebar; `--gray-600` is for icons
+   and dots only (3:1), and the 26 places that set text in it use 700.
+   `styles/tokens.test.ts` reads tokens.css and holds every text grey to 4.5:1
+   and 600 to 3:1.
 14. **On a phone, a page's title goes before its count.** The header's meta is
     `shrink-0` (`PageHeader.tsx`), so titles read "Harn…", "Agen…", "M"; Monitor's
     window buttons are about 20 px tall (`MonitorPage.tsx`). The meta gives way
     first, and Monitor's picker moves into the page.
+   **Built (2026-12-13):** the header's meta shrinks a hundred times faster
+   than the title and truncates; Monitor's window picker is in the page, with
+   36 px buttons, leaving Refresh in the header.
 15. **On a phone, an Agent's Save is likely off the screen.** Inferred, not seen:
     for any Agent but Octo the header also has "Archive agent", and the actions,
     all `shrink-0`, need about 450 px of a 390 px screen (`AgentFormPage.tsx`).
     Checked with Weber open; the tabs and Archive move into the page on a phone.
 
+   **Built (2026-12-13):** below `md` the Agent form's tabs and Archive, and
+   the Application form's tabs, are drawn at the top of the page instead of
+   the header (`hooks/useNarrow.ts`, so each control is drawn once), leaving
+   Cancel and Save there; checked on a phone with a non-system Agent.
 ## 3. Smaller
 
 - Copying the token says nothing; archiving a session cannot be undone and

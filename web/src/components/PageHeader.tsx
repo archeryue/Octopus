@@ -71,7 +71,10 @@ export function PageHeader({
         );
       })}
       {meta && (
-        <span className="page-header-meta shrink-0 font-mono text-[11.5px] text-gray-700">
+        /* The count gives way before the title: it shrinks a hundred times
+         * faster, so on a phone "Harness" stays whole and "3 engine
+         * credentials" is what is cut (interaction-review.md §2.14). */
+        <span className="page-header-meta min-w-0 shrink-[100] truncate font-mono text-[11.5px] text-gray-700">
           {meta}
         </span>
       )}

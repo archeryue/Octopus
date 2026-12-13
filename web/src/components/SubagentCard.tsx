@@ -83,7 +83,7 @@ export function SubagentCard({
             {meta.join(" · ")}
           </span>
         )}
-        <span className="shrink-0 text-gray-600">
+        <span className="shrink-0 text-gray-700">
           {open ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
         </span>
       </button>
@@ -125,7 +125,7 @@ export function SubagentCard({
                         : "text-gray-700"
                     }`}
                   >
-                    <span className="shrink-0 font-mono text-[10px] text-gray-600">
+                    <span className="shrink-0 font-mono text-[10px] text-gray-700">
                       {i + 1}
                     </span>
                     <span className="break-words">{step}</span>
@@ -152,7 +152,7 @@ export function SubagentCard({
 /** The small caps label the expanded panel groups by. */
 function Label({ children }: { children: React.ReactNode }) {
   return (
-    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-gray-600">
+    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-gray-700">
       {children}
     </span>
   );

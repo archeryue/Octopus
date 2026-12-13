@@ -55,7 +55,7 @@ export function MessageTime({ iso }: { iso?: string | null }) {
   if (Number.isNaN(at.getTime())) return null;
   return (
     <time
-      className="message-time pointer-events-auto absolute right-2 top-0.5 z-10 rounded bg-white/85 px-1 font-mono text-[10px] leading-4 text-gray-600 opacity-0 transition-opacity group-hover/msg:opacity-100"
+      className="message-time pointer-events-auto absolute right-2 top-0.5 z-10 rounded bg-white/85 px-1 font-mono text-[10px] leading-4 text-gray-700 opacity-0 transition-opacity group-hover/msg:opacity-100"
       dateTime={iso}
       title={at.toLocaleString()}
     >

@@ -84,7 +84,7 @@ export function EmojiPicker({
             maxLength={8}
             aria-label="Custom avatar"
           />
-          <span className="min-w-0 flex-1 truncate text-[11.5px] text-gray-600">
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-gray-700">
             or paste your own
           </span>
           {value && (

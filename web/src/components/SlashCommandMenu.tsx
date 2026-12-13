@@ -175,7 +175,7 @@ export function SlashCommandMenu({
           >
             <cmd.Icon
               size={15}
-              className={cn("shrink-0", active ? "text-primary" : "text-gray-600")}
+              className={cn("shrink-0", active ? "text-primary" : "text-gray-700")}
             />
             <span
               className={cn(
@@ -186,7 +186,7 @@ export function SlashCommandMenu({
               {cmd.name}
             </span>
             {cmd.hint && (
-              <span className="font-mono text-[12px] text-gray-600">
+              <span className="font-mono text-[12px] text-gray-700">
                 {cmd.hint}
               </span>
             )}

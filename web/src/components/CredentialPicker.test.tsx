@@ -12,7 +12,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * keyboard path (Enter on the trigger) is equivalent and is the one a
  * keyboard user takes anyway. */
 function openMenu() {
-  fireEvent.keyDown(screen.getByLabelText(/Change this session/), {
+  fireEvent.keyDown(screen.getByLabelText(/Change this session.s sign-in/), {
     key: "Enter",
   });
 }
@@ -82,14 +82,14 @@ afterEach(() => {
 describe("CredentialPicker", () => {
   it("shows the host default when nothing is attached", () => {
     mount(session(), []);
-    expect(screen.getByLabelText(/Change this session/)).toHaveTextContent(
+    expect(screen.getByLabelText(/Change this session.s sign-in/)).toHaveTextContent(
       "host default"
     );
   });
 
   it("shows the agent's credential when the session inherits it", () => {
     mount(session(), [credential()], [agent({ credential_id: "c1" })]);
-    expect(screen.getByLabelText(/Change this session/)).toHaveTextContent(
+    expect(screen.getByLabelText(/Change this session.s sign-in/)).toHaveTextContent(
       "archer-cc"
     );
   });
@@ -154,10 +154,31 @@ describe("CredentialPicker", () => {
     expect(screen.getByText(/No claude-code credentials/)).toBeTruthy();
   });
 
+  it("says it is the sign-in, and is amber only when the sign-in needs reconnecting (interaction-review.md §2.8)", () => {
+    const chip = () => screen.getByLabelText(/Change this session.s sign-in/);
+    const dot = () => chip().querySelector(".credential-chip-dot")!.className;
+    mount(session({ credential_id: "c1" }), [credential()]);
+    expect(chip().querySelector(".credential-chip-label")?.textContent).toContain("Sign-in: ");
+    expect(dot()).toContain("bg-success");
+    cleanup();
+    mount(session({ credential_id: "c1" }), [credential({ needs_reconnect: true })]);
+    expect(dot()).toContain("bg-warn");
+    cleanup();
+    mount(session(), []);
+    expect(dot()).toContain("bg-gray-600");
+    expect(chip().querySelector(".credential-chip-label")?.textContent).toContain("Sign-in: host default");
+  });
+
+  it("its menu says what it changes", () => {
+    mount(session(), [credential()]);
+    openMenu();
+    expect(screen.getByText(/^Sign-in for this conversation/)).toBeTruthy();
+  });
+
   it("names the engine the conversation runs on", () => {
     useSessionStore.setState({ backendDisplay: { "claude-code": "Claude Code", codex: "Codex" } });
     mount(session({ backend: "codex" }), []);
-    expect(screen.getByLabelText(/Change this session/).querySelector(".credential-chip-engine"))
+    expect(screen.getByLabelText(/Change this session.s sign-in/).querySelector(".credential-chip-engine"))
       .toHaveTextContent("Codex");
   });
 
@@ -173,7 +194,7 @@ describe("CredentialPicker", () => {
       [credential({ id: "g1", label: "Google", backend: "antigravity" })],
       [agent({ name: "Vera", backend: "antigravity", credential_id: "g1" } as Partial<Agent>)]
     );
-    const chip = screen.getByLabelText(/Change this session/);
+    const chip = screen.getByLabelText(/Change this session.s sign-in/);
     expect(chip).toHaveTextContent("Codex");
     expect(chip).toHaveTextContent("host default");
     expect(chip).not.toHaveTextContent("Google");

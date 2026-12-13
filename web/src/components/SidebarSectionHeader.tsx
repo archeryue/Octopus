@@ -32,7 +32,7 @@ export function SidebarSectionHeader({
       {action && (
         <button
           type="button"
-          className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-md text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-900 ${
+          className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-md text-gray-700 transition-colors hover:bg-gray-200 hover:text-gray-900 ${
             action.className ?? ""
           }`}
           onClick={action.onClick}

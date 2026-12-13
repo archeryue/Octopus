@@ -10,19 +10,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { SettingsDialog } from "./SettingsDialog";
+import { BrowserSettings } from "./BrowserSettings";
 import { useSessionStore } from "../stores/sessionStore";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+/** The Account page's settings, on an install that still signs in with its
+ *  token (the only time it can be changed). */
 function openSettings() {
-  const view = render(<SettingsDialog open onOpenChange={() => {}} />);
-  // Radix tabs switch on pointerdown, which jsdom doesn't synthesize.
-  const tab = screen.getByRole("tab", { name: /account/i });
-  fireEvent.pointerDown(tab);
-  fireEvent.mouseDown(tab);
-  fireEvent.click(tab);
-  return view;
+  return render(<BrowserSettings installToken />);
 }
 
 beforeEach(() => {
@@ -126,5 +122,28 @@ describe("rotating the token", () => {
     expect(
       (screen.getByRole("button", { name: /rotate/i }) as HTMLButtonElement).disabled
     ).toBe(true);
+  });
+});
+
+describe("the token on the Account page (interaction-review.md §2.11)", () => {
+  it("is hidden until Show, and Copy says it copied", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<BrowserSettings installToken={false} />);
+    const value = document.querySelector(".token-value")!;
+    expect(value.textContent).not.toContain("old-token-1234");
+    expect(value.textContent).toMatch(/•+1234$/);
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(value.textContent).toBe("old-token-1234");
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(value.textContent).not.toContain("old-token");
+    fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
+    expect(writeText).toHaveBeenCalledWith("old-token-1234");
+    expect(await screen.findByText("Copied")).toBeTruthy();
+  });
+
+  it("offers changing the install token only while the install has no accounts", () => {
+    render(<BrowserSettings installToken={false} />);
+    expect(screen.queryByPlaceholderText(/New token/i)).toBeNull();
   });
 });

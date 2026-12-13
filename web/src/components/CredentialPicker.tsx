@@ -12,6 +12,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
@@ -78,8 +79,12 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
 
   const label = effective?.label ?? "host default";
   const title = effective
-    ? `Runs on ${engine}, credential: ${effective.label}${inherited ? " (from the agent)" : ""}`
-    : `Runs on ${engine}, with no credential — the CLI's own sign-in`;
+    ? `Runs on ${engine}, signed in as ${effective.label}${inherited ? " (the agent's)" : ""}`
+    : `Runs on ${engine}, on the host's own sign-in`;
+  // Amber only for a sign-in that needs reconnecting: next to "Connected", an
+  // always-amber dot said something was wrong when nothing was
+  // (interaction-review.md §2.8).
+  const dot = effective?.needs_reconnect ? "bg-warn" : effective ? "bg-success" : "bg-gray-600";
 
   return (
     <DropdownMenu>
@@ -88,20 +93,23 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
           type="button"
           className="credential-chip pill pill-neutral transition-colors hover:border-primary-100 hover:bg-primary-50"
           title={title}
-          aria-label={`${title}. Change this session's credential`}
+          aria-label={`${title}. Change this session's sign-in`}
         >
-          <span
-            className={`size-1.5 rounded-sm ${
-              effective?.needs_reconnect ? "bg-warn" : "bg-warn/70"
-            }`}
-          />
+          <span className={`credential-chip-dot size-1.5 rounded-sm ${dot}`} />
           <span className="credential-chip-engine font-medium">{engine}</span>
-          <span aria-hidden className="opacity-50">·</span>
-          <span className="credential-chip-label">{label}</span>
+          {/* What the menu changes, said on the chip; on a phone only the
+              engine, which is what was missing there. */}
+          <span className="credential-chip-label hidden sm:inline">
+            <span aria-hidden className="opacity-50">· </span>
+            Sign-in: {label}
+          </span>
           <IconChevronDown size={12} className="opacity-60" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
+      <DropdownMenuContent align="end" collisionPadding={8} className="w-64 max-w-[calc(100vw-16px)]">
+        <DropdownMenuLabel className="text-xs font-medium text-gray-700">
+          Sign-in for this conversation · {engine}
+        </DropdownMenuLabel>
         {usable.map((c) => (
           <DropdownMenuItem
             key={c.id}

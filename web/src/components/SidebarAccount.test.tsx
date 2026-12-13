@@ -23,7 +23,6 @@ function mount() {
   return render(
     <SidebarAccount
       onSignOut={() => {}}
-      onOpenSettings={() => {}}
       onOpenArchivedSessions={() => {}}
     />
   );

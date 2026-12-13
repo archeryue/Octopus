@@ -1770,40 +1770,26 @@ test.describe("slash-command autocomplete", () => {
 // Settings dialog
 // ---------------------------------------------------------------------------
 
-test.describe("Settings dialog", () => {
-  test("opens via account menu, renders General / Account / Notifications tabs", async ({
-    page,
-  }) => {
+test.describe("Settings, on the Account page (interaction-review.md §2.11)", () => {
+  test("the account menu opens it: server, the token behind Show, notifications", async ({ page }) => {
     await login(page);
-
-    // Settings now live in the account dropdown (no sidebar gear).
     await page.locator(".btn-account").click();
-    await page.locator(".menu-settings").click();
-    await expect(page.locator('[role="dialog"]')).toBeVisible();
-    await expect(page.locator('[role="dialog"]')).toContainText("Settings");
+    // One way in; no Settings dialog, no "Agent settings" for whichever Agent was open.
+    await expect(page.locator(".menu-settings, .menu-agent-settings")).toHaveCount(0);
+    await page.locator(".menu-account").click();
 
-    const tabs = await page.locator('[role="tab"]').allInnerTexts();
-    expect(tabs).toEqual(["General", "Account", "Notifications"]);
-
-    // General — shows the current origin + Version. We compare against
-    // window.location.origin from the page itself rather than the test
-    // file's SERVER_URL because Playwright loads the vite dev server
-    // (E2E_WEB) which proxies API/WS to the backend (E2E_SERVER).
-    const general = page.locator('[role="tabpanel"]:visible');
+    const browser = page.locator(".browser-settings");
     const origin = await page.evaluate(() => window.location.origin);
-    await expect(general).toContainText(origin);
-    await expect(general).toContainText("Version");
+    await expect(browser).toContainText(origin);
+    // The token is not on the screen until asked for.
+    await expect(browser.locator(".token-value")).not.toContainText(TOKEN);
+    await browser.getByRole("button", { name: "Show" }).click();
+    await expect(browser.locator(".token-value")).toHaveText(TOKEN);
+    await browser.getByRole("button", { name: "Hide" }).click();
+    await expect(browser.locator(".token-value")).not.toContainText(TOKEN);
+    await expect(browser.locator(".btn-signout")).toBeVisible();
 
-    // Account — shows the full token (no truncation) + Copy / Sign out
-    await page.locator('[role="tab"]', { hasText: "Account" }).click();
-    const account = page.locator('[role="tabpanel"]:visible');
-    await expect(account).toContainText(TOKEN);
-    await expect(account).toContainText("Sign out");
-    await expect(account.locator(".btn-copy-token")).toBeVisible();
-
-    // Notifications — should show the empty-state hint + Add webhook btn
-    await page.locator('[role="tab"]', { hasText: "Notifications" }).click();
-    const notif = page.locator('[role="tabpanel"]:visible');
+    const notif = page.locator(".account-section.notifications");
     await expect(notif).toContainText("Webhook targets");
     await expect(notif.locator(".btn-notifier-add")).toBeVisible();
   });
@@ -1984,15 +1970,13 @@ test.describe("Notifier framework @llm", () => {
     await clearAllNotifiers(request);
   });
 
-  test("add / list / delete a webhook via the Settings dialog", async ({
+  test("add / list / delete a webhook from the Account page", async ({
     page,
     request,
   }) => {
     await login(page);
     await page.locator(".btn-account").click();
-    await page.locator(".menu-settings").click();
-    await page.locator('[role="tab"]', { hasText: "Notifications" }).click();
-    await page.waitForTimeout(200);
+    await page.locator(".menu-account").click();
 
     await page.locator(".btn-notifier-add").click();
     await page.locator("#notifier-label").fill("CRUD probe");

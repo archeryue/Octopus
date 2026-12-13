@@ -86,7 +86,7 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
   if (!rows?.length) {
     return (
       <section className="mb-6">
-        <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-600">
+        <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-700">
           {title}
         </h3>
         <p className="text-sm text-gray-500">Nothing recorded in this window.</p>
@@ -96,7 +96,7 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
   const cols = Object.keys(rows[0]);
   return (
     <section className="mb-6">
-      <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-600">
+      <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-700">
         {title}
       </h3>
       <div className="overflow-x-auto rounded-md border border-gray-200">
@@ -174,33 +174,34 @@ export function MonitorPage({ onToggleSidebar }: { onToggleSidebar?: () => void 
         crumbs={["Monitor"]}
         meta={<>{Number(turnCount).toLocaleString()} turns · last {window_}</>}
         actions={
-          <div className="flex items-center gap-1.5">
-            {WINDOWS.map((w) => (
-              <button
-                key={w}
-                onClick={() => setWindow(w)}
-                className={`rounded px-2 py-0.5 text-xs ${
-                  w === window_
-                    ? "bg-gray-200 font-medium text-gray-900"
-                    : "text-gray-600 hover:bg-gray-100"
-                }`}
-              >
-                {w}
-              </button>
-            ))}
-            <button
-              onClick={() => void load()}
-              aria-label="Refresh"
-              className="rounded p-1 text-gray-600 hover:bg-gray-100"
-            >
-              <IconRefresh size={14} />
-            </button>
-          </div>
+          <button
+            onClick={() => void load()}
+            aria-label="Refresh"
+            className="inline-flex size-9 items-center justify-center rounded-lg text-gray-700 hover:bg-gray-100 md:size-8"
+          >
+            <IconRefresh size={15} />
+          </button>
         }
         onToggleSidebar={onToggleSidebar}
       />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {/* In the page, not the header: on a phone the header has no room for
+            it, and its buttons were 20 px tall (interaction-review.md §2.14). */}
+        <div className="monitor-window mb-4 inline-flex rounded-lg border border-gray-300 p-0.5" role="group" aria-label="Window">
+          {WINDOWS.map((w) => (
+            <button
+              key={w}
+              onClick={() => setWindow(w)}
+              aria-pressed={w === window_}
+              className={`min-h-9 min-w-11 rounded-md px-3 text-[13px] md:min-h-8 ${
+                w === window_ ? "bg-gray-200 font-medium text-gray-900" : "text-gray-700 hover:bg-gray-100"
+              }`}
+            >
+              {w}
+            </button>
+          ))}
+        </div>
         {error && (
           <p className="mb-4 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
             {error}

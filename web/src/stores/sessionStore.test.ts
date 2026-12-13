@@ -329,7 +329,7 @@ describe("sessionStore", () => {
     });
 
     it("closes when a dialog opens from its menu, which then sits on top (interaction-review.md §1.4)", () => {
-      for (const d of ["settings", "archived"] as const) {
+      for (const d of ["archived"] as const) {
         useSessionStore.setState({ sidebarOpen: true, dialog: null });
         useSessionStore.getState().openDialog(d);
         expect(useSessionStore.getState()).toMatchObject({ dialog: d, sidebarOpen: false });

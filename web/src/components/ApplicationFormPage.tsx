@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNarrow } from "../hooks/useNarrow";
 import {
   IconAppWindow,
   IconArchive,
@@ -142,6 +143,8 @@ export function ApplicationFormPage({
     }
   };
 
+  const narrow = useNarrow();
+
   return (
     <div className="application-create flex min-h-0 flex-1 flex-col">
       <PageHeader
@@ -149,11 +152,15 @@ export function ApplicationFormPage({
         onToggleSidebar={onToggleSidebar}
         actions={
           <>
-            <TabSwitch
-              tab={tab}
-              setTab={setTab}
-              allCount={applications.length + archived.length}
-            />
+            {/* On a phone the tabs are at the top of the page, leaving the
+                header its Cancel and Start Build (interaction-review.md §2.15). */}
+            {!narrow && (
+              <TabSwitch
+                tab={tab}
+                setTab={setTab}
+                allCount={applications.length + archived.length}
+              />
+            )}
             {tab === "form" && (
               <button
                 type="button"
@@ -180,6 +187,15 @@ export function ApplicationFormPage({
 
       <div className="page-body">
         <div className="mx-auto w-full max-w-4xl">
+          {narrow && (
+            <div className="mb-4">
+              <TabSwitch
+                tab={tab}
+                setTab={setTab}
+                allCount={applications.length + archived.length}
+              />
+            </div>
+          )}
           {error && (
             <div className="app-create-error mb-4 rounded-lg border border-danger-border bg-danger-bg px-3.5 py-2.5 text-[13px] text-destructive">
               {error}

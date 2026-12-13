@@ -261,6 +261,12 @@ test("the home screen starts a session, and a session row opens from the keyboar
     // Focused, its archive button is there to Tab to.
     await row.focus();
     await expect(row.locator(".btn-session-archive")).toHaveCSS("opacity", "1");
+
+    // The Agent's name in the conversation's header opens its settings
+    // (interaction-review.md §2.11).
+    await page.locator(".chat-header .crumb-agent").click();
+    await expect(page.locator(".agent-settings")).toBeVisible();
+    await expect(page.locator("#agent-name")).toHaveValue("Octo");
   } finally {
     await request.delete(`${API}/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
   }
@@ -414,16 +420,83 @@ test.describe("Touch affordances", () => {
     expect(broken).toEqual([]);
   });
 
-  test("Settings and Archived sessions open on top, the drawer put away (interaction-review.md §1.4)", async ({
+  test("a conversation's engine is shown on a phone, and opens its sign-ins (interaction-review.md §2.8)", async ({
+    page,
+    request,
+  }) => {
+    const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
+    const made = await request.post(API, { headers, data: { name: `Phone Engine ${Date.now()}`, working_dir: "/tmp" } });
+    const id = ((await made.json()) as { id: string }).id;
+    try {
+      await page.goto(`/?session=${id}`);
+      await page.locator('input[type="password"]').fill(TOKEN);
+      await page.locator("button.btn-login").click();
+      const chip = page.locator(".chat-header .credential-chip");
+      await expect(chip).toBeVisible();
+      await expect(chip.locator(".credential-chip-engine")).not.toHaveText("");
+      await expect(chip.locator(".credential-chip-label")).toBeHidden();
+      expect(((await chip.boundingBox())!).x + ((await chip.boundingBox())!).width).toBeLessThanOrEqual(390);
+      await chip.click();
+      const menu = page.getByRole("menu");
+      await expect(menu).toContainText("Sign-in for this conversation");
+      const box = (await menu.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    } finally {
+      await request.delete(`${API}/${id}`, { headers });
+    }
+  });
+
+  test("an Agent's Save is on the screen, and a page's title is whole (interaction-review.md §2.14, §2.15)", async ({
+    page,
+    request,
+  }) => {
+    const headers = { Authorization: `Bearer ${TOKEN}` };
+    const name = `Phone Form ${Date.now()}`;
+    const made = await request.post(`${E2E_SERVER}/api/agents`, { headers, data: { name } });
+    expect(made.ok()).toBeTruthy();
+    const agentId = ((await made.json()) as { id: string }).id;
+    try {
+      await page.goto("/");
+      await page.locator('input[type="password"]').fill(TOKEN);
+      await page.locator("button.btn-login").click();
+      await page.locator(".btn-menu:visible").first().click();
+      await agentMenu(page, page.locator(".agent-item", { hasText: name }), "config");
+      const save = page.locator(".btn-agent-save");
+      await expect(save).toBeVisible();
+      const box = (await save.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      // The tabs and Archive are at the top of the page, not in the header.
+      const bar = page.locator(".agent-form-phone-bar");
+      await expect(bar.locator(".btn-agent-archive")).toBeVisible();
+      await expect(page.locator(".page-header .btn-agent-archive")).toHaveCount(0);
+
+      // A page's title is whole; its count is what gives way.
+      for (const [cls, name] of [
+        [".btn-manage-harness", "Harness"],
+        [".btn-manage-monitor", "Monitor"],
+      ] as const) {
+        await page.locator(".btn-menu:visible").first().click();
+        await page.locator(cls).click();
+        const title = page.locator(".page-header .crumb-current", { hasText: name });
+        await expect(title).toBeVisible();
+        expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      // Monitor's window is chosen in the page, with buttons a finger can hit.
+      const seven = page.locator(".monitor-window").getByRole("button", { name: "7d", exact: true });
+      expect((await seven.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    } finally {
+      await request.post(`${E2E_SERVER}/api/agents/${agentId}/archive`, { headers });
+    }
+  });
+
+  test("Archived sessions open on top, the drawer put away (interaction-review.md §1.4)", async ({
     page,
   }) => {
     await page.goto("/");
     await page.locator('input[type="password"]').fill(TOKEN);
     await page.locator("button.btn-login").click();
-    for (const [item, title] of [
-      [".menu-settings", "Settings"],
-      [".menu-archived-sessions", "Archived"],
-    ] as const) {
+    for (const [item, title] of [[".menu-archived-sessions", "Archived"]] as const) {
       await page.locator(".btn-menu:visible").first().click();
       await expect(page.locator(".sidebar")).toHaveClass(/open/);
       await page.locator(".btn-account").click();

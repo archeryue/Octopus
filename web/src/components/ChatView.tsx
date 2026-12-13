@@ -1243,14 +1243,36 @@ export function ChatView({
       onToggleSidebar={onToggleSidebar}
       icon={
         activeSession && activeAgent ? (
-          <span className="tile tile-plain shrink-0" aria-hidden>
+          /* The Agent's settings from its conversation, by its avatar — the
+             one part of it a phone's header keeps (interaction-review.md §2.11). */
+          <button
+            type="button"
+            className="btn-chat-agent tile tile-plain shrink-0 transition-colors hover:bg-primary-50"
+            onClick={() => useSessionStore.getState().openAgentForm(activeAgent.id)}
+            aria-label={`${activeAgent.name}'s settings`}
+            title={`${activeAgent.name}'s settings`}
+          >
             {activeAgent.avatar || "🐙"}
-          </span>
+          </button>
         ) : undefined
       }
       crumbs={
         activeSession
-          ? [activeAgent?.name ?? "Agent", activeSession.name || "Session"]
+          ? [
+              activeAgent ? (
+                <button
+                  type="button"
+                  className="crumb-agent truncate underline-offset-2 hover:text-primary hover:underline"
+                  onClick={() => useSessionStore.getState().openAgentForm(activeAgent.id)}
+                  title={`${activeAgent.name}'s settings`}
+                >
+                  {activeAgent.name}
+                </button>
+              ) : (
+                "Agent"
+              ),
+              activeSession.name || "Session",
+            ]
           : ["Octopus"]
       }
       meta={activeSession ? renderStatusBadge(activeSession.status) : undefined}
