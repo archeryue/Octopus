@@ -8,6 +8,7 @@ import {
   sessionPutAway,
   sessionInfoFromDetail,
 } from "../lib/hydrateSession";
+import { bindTransport, connectionLost, connectionOpened, heard, sendFromOutbox } from "../lib/outbox";
 import { refreshChannels } from "../lib/refreshChannels";
 import { refreshSchedules } from "../lib/refreshSchedules";
 import { applyTranscript } from "../lib/transcript";
@@ -17,6 +18,7 @@ import {
   useSessionStore,
   type Agent,
   type Application,
+  type AttachmentMetadata,
   type BgTask,
   type Message,
   type OctoCall,
@@ -70,7 +72,28 @@ export function shouldApplyWsEvent(
 /** Exported for tests: the whole switch is a side-effecting reducer over the
  * store, and the token cases are ones a regression would silently sign
  * everyone out (or fail to). */
+/** A conversation's transcript and queue, read again from Octopus. */
+function reloadTranscript(sessionId: string): void {
+  const t = getState().token;
+  if (!t) return;
+  fetch(`${window.location.origin}/api/sessions/${sessionId}`, {
+    headers: { Authorization: `Bearer ${t}` },
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (!data) return;
+      applyTranscript(sessionId, data);
+      getState().setPendingQueue(sessionId, data.pending_queue || []);
+      getState().setPendingQuestions(sessionId, data.pending_questions || []);
+    })
+    .catch(() => {});
+}
+
 export function handleWsMessage(data: Record<string, unknown>) {
+  // A message this browser sent, acknowledged, refused or shown under its own
+  // id (lib/outbox). Before the seq check: one already in the snapshot still
+  // ends its entry.
+  if (heard(data)) return;
   const {
     addMessage: addMessageRaw,
     updateSessionStatus,
@@ -569,6 +592,8 @@ export function useWebSocket() {
       ws.onopen = () => {
         getState().setConnected(true);
         if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+        // What was sent while the connection was down goes now.
+        void connectionOpened(getState().token);
 
         // Re-fetch state after reconnect
         const { activeSessionId, token: t } = getState();
@@ -592,24 +617,7 @@ export function useWebSocket() {
             .catch(() => {});
 
           if (activeSessionId) {
-            fetch(
-              `${window.location.origin}/api/sessions/${activeSessionId}`,
-              { headers: { Authorization: `Bearer ${t}` } }
-            )
-              .then((r) => (r.ok ? r.json() : null))
-              .then((data) => {
-                if (!data) return;
-                applyTranscript(activeSessionId, data);
-                getState().setPendingQueue(
-                  activeSessionId,
-                  data.pending_queue || []
-                );
-                getState().setPendingQuestions(
-                  activeSessionId,
-                  data.pending_questions || []
-                );
-              })
-              .catch(() => {});
+            reloadTranscript(activeSessionId);
             // Bg tasks: same reload, independent endpoint. Chat history
             // contains bg_run tool_use blocks whose chips need the bg
             // task records to render correctly after a reconnect.
@@ -642,6 +650,7 @@ export function useWebSocket() {
 
       ws.onclose = (event) => {
         getState().setConnected(false);
+        connectionLost();
         // 4001 is the server saying this token is not accepted (it was
         // rotated while we were away, or revoked). Reconnecting every three
         // seconds behind a "Disconnected" badge tells the user nothing and
@@ -667,9 +676,19 @@ export function useWebSocket() {
       };
     }
 
+    bindTransport(
+      (frame) => {
+        const ws = wsRef.current;
+        if (ws?.readyState !== WebSocket.OPEN) return false;
+        ws.send(JSON.stringify(frame));
+        return true;
+      },
+      reloadTranscript
+    );
     connect();
 
     return () => {
+      bindTransport(null);
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
       reconnectTimer.current = undefined;
       wsRef.current?.close();
@@ -684,21 +703,17 @@ export function useWebSocket() {
   }, []);
 
   const sendMessage = useCallback(
-    (sessionId: string, content: string, attachmentIds?: string[]) => {
-      // Don't optimistically add to chat — the backend broadcasts a
-      // user_message event whether the prompt fires immediately or after
-      // dequeue, so a single broadcast handler keeps state consistent.
-      const payload: Record<string, unknown> = {
-        type: "send_message",
-        session_id: sessionId,
-        content,
-      };
-      if (attachmentIds && attachmentIds.length > 0) {
-        payload.attachment_ids = attachmentIds;
-      }
-      send(payload);
+    (
+      sessionId: string,
+      content: string,
+      attachmentIds?: string[],
+      attachments?: AttachmentMetadata[]
+    ) => {
+      // Drawn at once from the outbox and sent under its own id; the
+      // transcript takes over when Octopus shows it back (lib/outbox).
+      sendFromOutbox(sessionId, content, attachmentIds, attachments);
     },
-    [send]
+    []
   );
 
   const interrupt = useCallback(

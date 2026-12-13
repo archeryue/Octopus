@@ -26,6 +26,7 @@ from .artifacts import ArtifactsMixin
 from .base import DatabaseBase
 from .bg_tasks import BgTasksMixin
 from .channels import ChannelsMixin
+from .client_messages import ClientMessagesMixin
 from .connectors import ConnectorsMixin
 from .credentials import CredentialsMixin
 from .ledger import LedgerMixin
@@ -56,6 +57,7 @@ class Database(
     NotifiersMixin,
     PreferencesMixin,
     SkillsMixin,
+    ClientMessagesMixin,
     UsersMixin,
     DatabaseBase,
 ):

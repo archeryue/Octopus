@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -12,6 +13,22 @@ from ..sessions import SessionManager
 from ..sessions.turns import QuotaExceeded
 
 logger = logging.getLogger(__name__)
+
+# A browser's id for a message its person sent (interaction-review.md §1.1).
+_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def _client_id(data: dict) -> str | None:
+    """The browser's id for a message its person sent, if it is one."""
+    raw = data.get("client_id")
+    return raw if isinstance(raw, str) and _CLIENT_ID.match(raw) else None
+
+
+def _sent_as(client_id: str | None) -> dict[str, str]:
+    """The id on an answer about that message, when the browser gave one."""
+    return {"client_id": client_id} if client_id else {}
+
+
 router = APIRouter()
 
 Send = Callable[[dict[str, Any]], Awaitable[None]]
@@ -115,11 +132,15 @@ async def handle_client_message(
         await send({"type": "error", "message": "session_id required"})
         return
     if session_manager.get_session(session_id, user_id) is None:
-        await send({"type": "error", "session_id": session_id, "message": "Session not found"})
+        sent_as = _sent_as(_client_id(data)) if msg_type == "send_message" else {}
+        await send({"type": "error", "session_id": session_id, "message": "Session not found", **sent_as})
         return
 
     if msg_type == "send_message":
         content = data.get("content", "")
+        # The browser's id for this message (interaction-review.md §1.1): it
+        # is acknowledged, and a repeat of it starts nothing.
+        client_id = _client_id(data)
         raw_aids = data.get("attachment_ids") or []
         attachment_ids = (
             [a for a in raw_aids if isinstance(a, str)]
@@ -129,7 +150,13 @@ async def handle_client_message(
         # Allow attachment-only turns (no text), but require *some*
         # signal so we don't kick a backend turn off an empty payload.
         if not content and not attachment_ids:
-            await send({"type": "error", "message": "session_id and content required"})
+            await send({"type": "error", "message": "session_id and content required", **_sent_as(client_id)})
+            return
+        received = {"type": "message_received", "session_id": session_id, "client_id": client_id}
+        db = session_manager.db
+        if client_id and not await db.claim_client_message(session_id, client_id):
+            # Sent again because the answer was lost, not the message.
+            await send({**received, "duplicate": True})
             return
         try:
             # The only steerable caller: this is a person typing.
@@ -142,14 +169,21 @@ async def handle_client_message(
                 attachment_ids=attachment_ids,
                 steerable=True,
                 interactive=True,
+                client_id=client_id,
             )
+            if client_id:
+                await send(received)
         except QuotaExceeded as e:
             # Its own branch: this is "you, shortly" rather than
             # "that request was wrong", and the difference is what the
             # person needs to read (multi-tenancy.md §8).
-            await send({"type": "error", "session_id": session_id, "message": str(e)})
+            if client_id:
+                await db.release_client_message(session_id, client_id)
+            await send({"type": "error", "session_id": session_id, "message": str(e), **_sent_as(client_id)})
         except ValueError as e:
-            await send({"type": "error", "session_id": session_id, "message": str(e)})
+            if client_id:
+                await db.release_client_message(session_id, client_id)
+            await send({"type": "error", "session_id": session_id, "message": str(e), **_sent_as(client_id)})
 
     elif msg_type == "interrupt":
         await session_manager.interrupt(session_id)

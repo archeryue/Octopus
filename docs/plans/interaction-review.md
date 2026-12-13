@@ -21,31 +21,46 @@ phone, show the fix, and a test fails without it.
    that still reads `OPEN` on a dead network loses the frame the same way, and
    no bubble is drawn until the server's `user_message` comes back, so nothing
    on screen says a message was ever sent.
-   - **The message is shown at once, and says how it is doing.** Send draws the
-     person's bubble straight away, carrying a `client_id` the browser made:
-     faint while sending, normal when the server's `user_message` comes back
-     with that `client_id`, and failed — a red "!" and "Not sent · Tap to
-     retry" — when the socket is closed or no answer comes within 10 s.
-   - **A failed message keeps everything.** Its text and its attachment ids stay
-     on the bubble; its menu is Retry, Edit (back into the composer, put back
-     as it was) and Delete. Nothing is lost by a reload: unsent messages and the
-     composer's draft are kept per conversation in the browser (`localStorage`)
-     until the server has the message.
-   - **While offline, Send still works.** Messages wait as "Waiting for the
-     network" and go, in order, when the socket reconnects; the header says
-     "Offline — messages will be sent when you're back" while it is down.
-   - **A retry is never sent twice.** The server takes `client_id` on
-     `send_message`, keeps the ids it has seen per session, and answers a
-     repeat with the same `user_message` instead of starting a second turn, so
-     a message whose answer was lost, not the message itself, is safe to send
-     again. `routers/ws.py` (`send_message`), `sessions/turns.py` (the
-     `user_message` broadcast), `hooks/useWebSocket.ts`, `ChatView.tsx`,
-     `MessageBubble.tsx`.
-   - **Tested on a network that fails**: vitest for the states and the
-     storage; an e2e test that sends with the network off (Playwright
-     `context.setOffline`), sees "!" and the text, reconnects, retries, and
-     sees one turn; one that reloads while a message waits; and a backend test
-     that a repeated `client_id` starts no second turn.
+   **Built (2026-12-13):**
+   - **The message is shown at once, and says how it is doing.** Send puts it in
+     the browser's outbox (`stores/outboxStore.ts`, moved by `lib/outbox.ts`)
+     under a `client_id` the browser made, and draws it as the message it will
+     be (`OutboxBubble.tsx`): "Sending…" until Octopus answers
+     `message_received`, then plain; it gives way to the transcript when
+     Octopus shows it back under that id (`user_message`, `queued`, `steered`
+     carry it). With no answer in 10 s it fails: a red "!", "Not sent — Octopus
+     didn't answer." (or Octopus's own reason, which is then not also added to
+     the chat as an error), **Retry** and **Edit**.
+   - **A failed message keeps everything.** Edit puts its text back in the box,
+     ahead of anything typed since, with its files; that is also how one is
+     dropped, so no button throws typed words away. Unacknowledged messages are
+     kept in `localStorage`; after a reload each is asked about
+     (`GET /api/sessions/{id}/client-messages`): one Octopus has is left to the
+     transcript, the rest say "Not sent." and are never fired by themselves. The
+     box's draft is kept per conversation (`lib/drafts.ts`), across a switch
+     and a reload.
+   - **While offline, Send still works.** A message waits ("Waiting for the
+     connection — it goes as soon as you're back online"), waiting is never
+     failing, and the waiting ones go in order when the socket reconnects; one
+     that was on the wire unanswered when the socket dropped goes again. The
+     composer says "Offline — what you send waits here…" while it is down.
+   - **A retry is never taken twice.** `send_message` claims its `client_id` in
+     `client_messages` (per session, kept 7 days, released when Octopus refuses
+     the message so a Retry of a refused one is a new try); a repeat is
+     answered `message_received` with `duplicate: true` and starts nothing. The
+     browser then reads the transcript again, since whatever showed the first
+     may have been lost with its answer.
+   - **Tested on a network that fails:** `tests/test_client_messages.py` (ack,
+     a repeat starts no second turn, a refused one may be retried, the id on
+     every event that shows it, the ids kept a week, the reload question);
+     vitest for every state, the storage and the bubble; and
+     `web/e2e/weak-network.spec.ts`, which stands between the page and Octopus
+     with `page.routeWebSocket` (Playwright's `setOffline` does not touch an open
+     WebSocket): a lost frame fails, survives a reload as "Not sent." and Edit
+     gives it back; with no connection a message waits; drafts per
+     conversation; and, @llm, a message sent offline goes on reconnect and is
+     answered, and one whose every answer is lost fails, is retried, and is
+     shown once with one turn.
 2. **A Connector is disconnected by one tap on a blank spot of a phone.**
    Disconnect and Replace credentials on a Connector's card appear only on
    hover, so on a phone they are invisible and still tappable; Disconnect acts

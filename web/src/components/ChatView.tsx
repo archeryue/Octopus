@@ -19,6 +19,10 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { MessageCrashed } from "./Crashed";
 import { ForkDialog } from "./ForkDialog";
 import { MessageBubble } from "./MessageBubble";
+import { OutboxBubble } from "./OutboxBubble";
+import { entriesFor, useOutboxStore } from "../stores/outboxStore";
+import { retry as retryOutbox, takeBack } from "../lib/outbox";
+import { readDraft, writeDraft } from "../lib/drafts";
 import { MessageTime } from "./MessageTime";
 import { ModelPickerDialog } from "./ModelPickerDialog";
 import { isImeComposing } from "../lib/composerKeys";
@@ -92,7 +96,8 @@ interface Props {
   sendMessage: (
     sessionId: string,
     content: string,
-    attachmentIds?: string[]
+    attachmentIds?: string[],
+    attachments?: AttachmentMetadata[]
   ) => void;
   interrupt: (sessionId: string) => void;
   approveTool: (sessionId: string, toolUseId: string) => void;
@@ -122,7 +127,11 @@ export function ChatView({
   onToggleSidebar,
   onOpenSchedules,
 }: Props) {
-  const [input, setInput] = useState("");
+  // What is in the box, kept per conversation and across a reload
+  // (lib/drafts): a long message is never lost to a switch or a closed tab.
+  const [input, setInputState] = useState(() =>
+    readDraft(useSessionStore.getState().activeSessionId)
+  );
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   // Fork dialog (session-rewind.md §6.1-6.2). `null` = closed; `{}` = the
@@ -142,6 +151,24 @@ export function ChatView({
   const dragCounter = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  // Every change to the box is that conversation's draft. The session is read
+  // at the moment of the change, so the setter stays one stable function.
+  const setInput = useCallback((text: string) => {
+    setInputState(text);
+    writeDraft(useSessionStore.getState().activeSessionId, text);
+  }, []);
+  // Another conversation opened: the box holds its own draft.
+  const [draftSession, setDraftSession] = useState(activeSessionId);
+  if (draftSession !== activeSessionId) {
+    setDraftSession(activeSessionId);
+    setInputState(readDraft(activeSessionId));
+  }
+  // What this person sent here that Octopus hasn't shown back yet.
+  const outboxAll = useOutboxStore((s) => s.entries);
+  const outboxEntries = useMemo(
+    () => entriesFor(outboxAll, activeSessionId),
+    [outboxAll, activeSessionId]
+  );
   const messagesMap = useSessionStore((s) => s.messages);
   const streamingMap = useSessionStore((s) => s.streamingText);
   const messages = activeSessionId ? (messagesMap[activeSessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
@@ -284,7 +311,7 @@ export function ChatView({
       prefilledForRef.current = activeSessionId;
       setInput(prompt);
     }
-  }, [activeSessionId, activeSession?.fork_prefilled_prompt]);
+  }, [activeSessionId, activeSession?.fork_prefilled_prompt, setInput]);
 
   const isRunning = activeSession?.status === "running";
   // Whether a message typed right now goes INTO the running turn or queues
@@ -518,9 +545,10 @@ export function ChatView({
   const hasUploadInFlight = pendingAttachments.some(
     (a) => a.status === "uploading"
   );
-  const readyAttachmentIds = pendingAttachments
+  const readyAttachments = pendingAttachments
     .filter((a) => a.status === "ready" && a.meta)
-    .map((a) => a.meta!.id);
+    .map((a) => a.meta!);
+  const readyAttachmentIds = readyAttachments.map((a) => a.id);
 
   // While a turn runs: the text the model is producing right now, or the
   // loading dots when it hasn't produced any yet (it's thinking, or running a
@@ -570,14 +598,47 @@ export function ChatView({
     return ObservedList;
   }, [listRef]);
 
+  // Edit on a message that wasn't sent: back into the box, ahead of whatever
+  // is being typed there now, with its files.
+  const editUnsent = useCallback(
+    (clientId: string) => {
+      const entry = takeBack(clientId);
+      if (!entry) return;
+      const now = textareaRef.current?.value ?? "";
+      setInput(now.trim() ? `${entry.content}\n\n${now}` : entry.content);
+      if (entry.attachments?.length) {
+        setPendingAttachments((prev) => [
+          ...prev,
+          ...entry.attachments!.map((meta) => ({
+            uid: `${clientId}-${meta.id}`,
+            file: new File([], meta.filename, { type: meta.mime_type }),
+            status: "ready" as const,
+            meta,
+          })),
+        ]);
+      }
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [setInput]
+  );
+
   const footerRef = stick.footerRef;
   const footer = useCallback(() => {
-    // Always rendered, so the anchor can watch it: streamed text grows here,
-    // outside the list's own height.
-    if (!isRunning) return <div ref={footerRef} />;
-    if (streamingText) {
-      return (
-        <div ref={footerRef} className="msg-streaming" data-testid="streaming-text">
+    // Always rendered, so the anchor can watch it: what was just sent and
+    // streamed text grow here, outside the list's own height.
+    const unsent = outboxEntries.map((entry) => (
+      <OutboxBubble
+        key={entry.clientId}
+        entry={entry}
+        sessionId={activeSessionId ?? ""}
+        onRetry={retryOutbox}
+        onEdit={editUnsent}
+      />
+    ));
+    let running: React.ReactNode = null;
+    if (isRunning && streamingText) {
+      running = (
+        <div className="msg-streaming" data-testid="streaming-text">
           <MessageBubble
             message={{ role: "assistant", type: "text", content: streamingText }}
             sessionId={activeSessionId ?? ""}
@@ -587,12 +648,19 @@ export function ChatView({
           />
         </div>
       );
+    } else if (isRunning) {
+      running = (
+        <div className="msg msg-loading flex items-center gap-1.5 px-3 py-2">
+          <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.32s]" />
+          <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.16s]" />
+          <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse" />
+        </div>
+      );
     }
     return (
-      <div ref={footerRef} className="msg msg-loading flex items-center gap-1.5 px-3 py-2">
-        <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.32s]" />
-        <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse [animation-delay:-0.16s]" />
-        <span className="loading-dot inline-block size-2 rounded-full bg-muted-foreground/60 animate-pulse" />
+      <div ref={footerRef}>
+        {running}
+        {unsent}
       </div>
     );
   }, [
@@ -602,6 +670,8 @@ export function ChatView({
     activeAgent?.name,
     activeAgent?.avatar,
     footerRef,
+    outboxEntries,
+    editUnsent,
   ]);
 
   // Slash-command autocomplete state, derived from the current input.
@@ -1003,7 +1073,8 @@ export function ChatView({
     sendMessage(
       activeSessionId,
       trimmed,
-      readyAttachmentIds.length > 0 ? readyAttachmentIds : undefined
+      readyAttachmentIds.length > 0 ? readyAttachmentIds : undefined,
+      readyAttachments.length > 0 ? readyAttachments : undefined
     );
     setInput("");
     setHistory(HISTORY_IDLE);
@@ -1695,6 +1766,15 @@ export function ChatView({
         </div>
       ) : (
         <div className="chat-input-bar shrink-0 bg-background px-6 pb-5 pt-2">
+          {!connected && (
+            <div
+              className="composer-offline mb-2 flex items-center gap-1.5 text-xs text-muted-foreground"
+              role="status"
+            >
+              <span className="inline-block size-1.5 shrink-0 rounded-full bg-[hsl(var(--warn-fg))]" aria-hidden />
+              Offline — what you send waits here and goes as soon as the connection is back.
+            </div>
+          )}
           {/* `relative` anchors the slash-command menu, which floats just
               above the composer (bottom-full) like the Claude Code CLI. */}
           <div className="relative">

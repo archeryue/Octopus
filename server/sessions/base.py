@@ -181,6 +181,10 @@ class QueuedPrompt:
     # already holds a slot (a child agent waiting on this session's answer).
     # Waiting for a slot would wait on the turn that waits for it.
     unblocks: bool = False
+    # The browser's own id for a message its person typed
+    # (interaction-review.md §1.1): echoed on `queued`, `steered` and
+    # `user_message`, so the message it drew at once becomes this one.
+    client_id: str | None = None
 
 
 @dataclass

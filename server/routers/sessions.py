@@ -351,6 +351,23 @@ async def get_session(
     return archived_detail
 
 
+@router.get("/{session_id}/client-messages")
+async def taken_client_messages(
+    session_manager: SessionMgr,
+    session_id: str,
+    id: list[str] = Query(default_factory=list, max_length=100),
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Which of the messages this browser sent, by its own ids, Octopus has
+    (interaction-review.md §1.1). Asked after a reload for the ones it never
+    heard back about: those Octopus has are shown by the transcript; the rest
+    were not sent."""
+    if session_manager.get_session(session_id, user_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Session {session_id} not found")
+    return {"taken": await session_manager.db.taken_client_messages(session_id, id)}
+
+
 @router.get("/{session_id}/messages", response_model=MessagePage)
 async def older_messages(
     session_manager: SessionMgr,

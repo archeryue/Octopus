@@ -538,6 +538,16 @@ CREATE TABLE IF NOT EXISTS plugin_views (
 
 CREATE INDEX IF NOT EXISTS idx_plugin_views_session ON plugin_views(session_id, created_at);
 
+-- The browser's ids for the messages its person sent (interaction-review.md
+-- §1.1): one row each, so a message sent again — its answer lost on a weak
+-- network, not the message — starts no second turn. Kept a week.
+CREATE TABLE IF NOT EXISTS client_messages (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    client_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, client_id)
+);
+
 -- An account's skills library (skills.md §4). A skill's files live in the
 -- account's runtime, one directory per version; these rows say which exist.
 CREATE TABLE IF NOT EXISTS skills (

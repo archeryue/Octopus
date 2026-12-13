@@ -56,6 +56,12 @@ from .base import (
 )
 
 
+def _sent_as(client_id: str | None) -> dict[str, str]:
+    """The browser's own id for what its person sent (interaction-review.md
+    §1.1), on every frame that shows it; nothing for a prompt it did not send."""
+    return {"client_id": client_id} if client_id else {}
+
+
 @dataclass
 class _Attempt:
     """One CLI invocation inside a logical turn.
@@ -410,6 +416,7 @@ class TurnsMixin(SessionManagerBase):
         steerable: bool = False,
         interactive: bool = False,
         unblocks: bool = False,
+        client_id: str | None = None,
     ) -> None:
         """Kick off a message, or queue it if the session is already running.
 
@@ -433,6 +440,8 @@ class TurnsMixin(SessionManagerBase):
         Every other caller's message waits for a slot inside `send_message` —
         a cap delays an injection and never drops it (multi-tenancy-gaps.md
         H4). `unblocks` admits the turn over the caps; see `QueuedPrompt`.
+        `client_id` is the browser's own id for what its person typed, echoed
+        on the events that show it (`QueuedPrompt.client_id`).
 
         A drain for a release refuses an `interactive` message — new work —
         and lets every injection through, since those are the next steps of
@@ -464,7 +473,10 @@ class TurnsMixin(SessionManagerBase):
                 )
 
         queued = QueuedPrompt(
-            prompt=prompt, attachment_ids=list(attachment_ids or []), unblocks=unblocks
+            prompt=prompt,
+            attachment_ids=list(attachment_ids or []),
+            unblocks=unblocks,
+            client_id=client_id,
         )
 
         # Busy path. First chance: steer — hand the message to the turn that's
@@ -480,8 +492,9 @@ class TurnsMixin(SessionManagerBase):
                 {
                     "type": "queued",
                     "session_id": session_id,
-                    "content": prompt,
+                    "content": queued.prompt,
                     "queue_length": len(session._pending_queue),
+                    **_sent_as(queued.client_id),
                 }
             )
             return
@@ -500,8 +513,9 @@ class TurnsMixin(SessionManagerBase):
                     {
                         "type": "queued",
                         "session_id": session_id,
-                        "content": prompt,
+                        "content": queued.prompt,
                         "queue_length": len(session._pending_queue),
+                        **_sent_as(queued.client_id),
                     }
                 )
                 return
@@ -619,7 +633,11 @@ class TurnsMixin(SessionManagerBase):
         self, session_id: str, queued: QueuedPrompt
     ) -> None:
         async for _event in self.send_message(
-            session_id, queued.prompt, queued.attachment_ids, unblocks=queued.unblocks
+            session_id,
+            queued.prompt,
+            queued.attachment_ids,
+            unblocks=queued.unblocks,
+            client_id=queued.client_id,
         ):
             pass  # send_message persists + broadcasts each event
 
@@ -630,6 +648,7 @@ class TurnsMixin(SessionManagerBase):
         attachment_ids: list[str] | None = None,
         *,
         unblocks: bool = False,
+        client_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         session = self.sessions.get(session_id)
         if session is None:
@@ -733,6 +752,7 @@ class TurnsMixin(SessionManagerBase):
                 "type": "user_message",
                 "session_id": session_id,
                 "content": prompt,
+                **_sent_as(client_id),
             }
             if attachments_meta:
                 event["attachments"] = [a.model_dump() for a in attachments_meta]
@@ -1848,6 +1868,7 @@ class TurnsMixin(SessionManagerBase):
                         "type": "steered",
                         "session_id": session.id,
                         "content": queued.prompt,
+                        **_sent_as(queued.client_id),
                     }
                 )
         return written
