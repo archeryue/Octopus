@@ -477,6 +477,7 @@ class DatabaseBase:
         await self._migrate_capabilities()
         await self._migrate_octo_writes_skills()
         await self._migrate_octo_creates()
+        await self._migrate_octo_acts()
 
         # Storage split (B-4): copy pre-split secrets into their own table.
         # New writes go there directly; this is a one-off catch-up, and
@@ -668,6 +669,12 @@ class DatabaseBase:
         """Octo may make Agents and apps (octo-cli.md §8.10), added to the
         existing one once, as `skills` was."""
         await self._grant_octo_once("migrate:octo_creates", ("create_agents", "create_apps"))
+
+    async def _migrate_octo_acts(self) -> None:
+        """Octo, the account's operations agent, acts for its person in Octopus
+        (octo-cli.md §8.11: everything the person can do but signing in) — given
+        once, so a person who takes it away keeps it away."""
+        await self._grant_octo_once("migrate:octo_acts", ("act_for_you",))
 
     async def _grant_octo_once(self, stamp: str, granted: tuple[str, ...]) -> None:
         """Add `granted` to every system agent's capabilities, once per

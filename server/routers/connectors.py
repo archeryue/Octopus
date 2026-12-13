@@ -232,6 +232,8 @@ async def delete_oauth_client(kind: str, _operator: OperatorUser):
 
 
 def _persons(caller) -> None:
+    """Adding a custom Connector, or signing one in, carries its secrets: the
+    person's alone (`person_routes.PERSON_ONLY` refuses an agent first)."""
     if caller is not None:
         raise HTTPException(status_code=403, detail="connecting a service is the user's to do")
 
@@ -308,13 +310,12 @@ async def list_mcp_tools(
 async def set_mcp_tools_off(
     installation_id: str,
     req: McpToolsOffRequest,
-    caller: CallerScope,
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ):
-    """Which of its tools no Agent gets. The person's: an agent may not give
-    itself a tool its person took away."""
-    _persons(caller)
+    """Which of its tools no Agent gets. The person's, or an Agent's acting for
+    them (octo-cli.md §8.11): no other agent's bearer gets past
+    `person_routes.guard` to give itself a tool its person took away."""
     try:
         await _remote().set_off(installation_id, req.off, user_id)
         return await _info_of(await _require_manager().get_installation(installation_id, user_id))
@@ -325,12 +326,10 @@ async def set_mcp_tools_off(
 @router.post("/{installation_id}/mcp/check", response_model=McpConnectorTools)
 async def check_mcp_tools(
     installation_id: str,
-    caller: CallerScope,
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ):
     """Ask the server for its tools now."""
-    _persons(caller)
     try:
         await _remote().check(installation_id, user_id)
         return McpConnectorTools(**await _remote().tools(installation_id, user_id))

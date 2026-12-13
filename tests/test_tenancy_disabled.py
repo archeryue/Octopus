@@ -24,7 +24,11 @@ from server.mcp_identity import mint
 from server.scheduler import ScheduleRunner
 from server.session_manager import session_manager
 from server.sessions.turns import AccountDisabled
-from tests.test_tenant_isolation import _as, two_accounts  # noqa: F401  (fixture)
+from tests.test_tenant_isolation import (  # noqa: F401  (fixture)
+    _as,
+    acting_for_person,
+    two_accounts,
+)
 
 
 async def _disable(ctx, who: str, disabled: bool = True) -> None:
@@ -76,6 +80,8 @@ def test_a_bearer_minted_before_expiry_existed_is_refused():
 async def test_a_disabled_accounts_scope_bearer_opens_nothing(two_accounts):  # noqa: F811
     ctx = two_accounts
     vera = ctx["vera"]
+    await acting_for_person(ctx, "vera")
+    await acting_for_person(ctx, "archer")
     bearer = mint(vera["session"].id, None, vera["user"]["id"])
     assert (await ctx["client"].get("/api/sessions", headers=_as(bearer))).status_code == 200
 

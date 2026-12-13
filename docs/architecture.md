@@ -192,8 +192,9 @@ The harness is the **only** place that talks to a model runtime. There is one
 An agent reaches Octopus itself only through `octox`, a command on every turn's
 PATH, signed in as the session (`OCTO_TOKEN` + `OCTO_API_BASE`, `octo_env.py`).
 Each command is a call to `/api/v1`, where `Caller` checks it. What an agent may
-*do* is its six **capabilities** (`server/capabilities.py`, `agents.capabilities`),
-each one `/api/v1` write scope; reads need none and span the account through
+*do* is its ten **capabilities** (`server/capabilities.py`, `agents.capabilities`),
+each one `/api/v1` write scope — the last four its person's to grant, off for a
+new Agent and on for Octo; reads need none and span the account through
 `Caller.may_read_agent`. The turn's system prompt carries the `octox` guide for
 exactly the capabilities the agent has (`harness/octo_guide.py`).
 
@@ -204,7 +205,11 @@ exactly the capabilities the agent has (`harness/octo_guide.py`).
 | `delegate` | `delegations:write` | `octox agents ask`, `octox delegations follow-up/answer/cancel` | Agent-to-agent delegation in a child session under the other agent; its reply arrives as `[agent-reply:…]`, its questions as `[agent-question:…]`. Design: [`plans/agent-collaboration.md`](plans/agent-collaboration.md). |
 | `ask` | `questions:write` | `octox ask` | A multiple-choice form in front of the person; returns at once, and the answer arrives as a `[user-answer question=…]` turn. In a delegated child the question goes to the parent as `[agent-question:…]`. |
 | `artifacts` | `artifacts:write` | `octox artifacts publish` | Publish a file the agent made; the conversation draws it as a card. |
-| `apps` | `apps:write` | `octox apps open`, `octox apps call` | Link a page of one of the account's apps (opened beside the chat), and run the tools apps declare — text for the model and an optional live card. Designs: [`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md), [`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md). |
+| `apps` | `apps:write` | `octox apps open`, `octox apps call` | Link a page of one of the account's apps (opened in the side panel), and run the tools apps declare — text for the model and an optional live card. Designs: [`plans/apps-in-the-conversation.md`](plans/apps-in-the-conversation.md), [`plans/app-tools-and-cards.md`](plans/app-tools-and-cards.md). |
+| `skills` | `skills:write` | `octox skills write/propose` | The Agent's **own** skills: keep or change one it wrote, propose a change to one its person wrote; each change a card with Undo. Design: [`plans/skills.md`](plans/skills.md). |
+| `create_agents` | `agents:write` | `octox agents create` | A new Agent in the account, able to do no more than its maker; a card with Undo. Design: [`plans/octo-cli.md`](plans/octo-cli.md) §8.10. |
+| `create_apps` | `applications:write` | `octox apps create` | A new application, copied from a directory of the session's own work (`--from`) or built from a brief; a card with Undo. Same design. |
+| `act_for_you` | `person:act` | `octox api routes`, `octox api <method> <path>` | **Act for you in Octopus**: any of the person's own routes, as the person — all but signing in and its secrets, accounts, letting an outside app in, and their own answers and Confirms. One gate (`server/person_routes.py`) judges every agent bearer on those routes; without this capability a turn reaches none of them. Design: [`plans/octo-cli.md`](plans/octo-cli.md) §8.11. |
 
 The conversation still draws its cards for these calls. They are shell
 commands now, so the harness says which shell calls are `octox` and what they

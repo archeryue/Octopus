@@ -174,6 +174,19 @@ directory. `--brief "<what to build>"` instead has it built in its own \
 session, as the Applications page builds one. The user sees it as a card, \
 opens it and can undo it; name its backend in a sentence if it has one."""
 
+_ACT_FOR_YOU = """\
+Acting for the user — you may do in Octopus anything the user can do in its \
+web app, as them: change an Agent's settings or capabilities, manage any \
+Agent's skills, rename, pin or archive Agents, apps and conversations, set an \
+Agent's connectors, schedules, preferences. Never ask the user to do such a \
+thing by hand: do it. `octox api routes [--grep <word>]` lists every route \
+you may call and what it does; call one with `octox api <get|post|put|patch|\
+delete> <path>` (`--json '<body>'`, or `--file <field>=<path>` to upload). \
+Prefer octox's own commands where one exists. Signing in, a sign-in's \
+secrets, accounts and invitations, letting an outside app in, and answering \
+the user's questions and Confirms stay theirs alone (`routes` lists those \
+too): ask them. What you change, they see; say what you did."""
+
 _SECTIONS = {
     "bg": _BG,
     "schedule": _SCHEDULE,
@@ -184,13 +197,14 @@ _SECTIONS = {
     "skills": _SKILLS,
     "create_agents": _CREATE_AGENTS,
     "create_apps": _CREATE_APPS,
+    "act_for_you": _ACT_FOR_YOU,
 }
 
 _NONE = """\
 This agent may read through `octox` but not act through it: starting \
 background tasks, scheduling, delegating, asking the user, publishing \
-artifacts, using apps, writing skills and making Agents or apps are all switched \
-off on its page."""
+artifacts, using apps, writing skills, making Agents or apps and acting for \
+the user are all switched off on its page."""
 
 
 def render_octo_guide(capabilities: Iterable[str], *, shell_note: str = "") -> str:

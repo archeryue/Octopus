@@ -1938,8 +1938,9 @@ export interface paths {
         get: operations["list_mcp_tools_api_connectors__installation_id__mcp_tools_get"];
         /**
          * Set Mcp Tools Off
-         * @description Which of its tools no Agent gets. The person's: an agent may not give
-         *     itself a tool its person took away.
+         * @description Which of its tools no Agent gets. The person's, or an Agent's acting for
+         *     them (octo-cli.md §8.11): no other agent's bearer gets past
+         *     `person_routes.guard` to give itself a tool its person took away.
          */
         put: operations["set_mcp_tools_off_api_connectors__installation_id__mcp_tools_put"];
         post?: never;
@@ -3422,6 +3423,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Person Route List
+         * @description Every route of the person's an Agent acting for them may use. A read any
+         *     session may make: calling one is what takes 'Act for you in Octopus'.
+         */
+        get: operations["person_route_list_api_v1_routes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-authorization-server": {
         parameters: {
             query?: never;
@@ -3753,7 +3775,7 @@ export interface components {
             /** @default claude-code */
             backend: components["schemas"]["BackendKind"];
             /** Capabilities */
-            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps" | "act_for_you")[] | null;
             /**
              * Tool Allow
              * @default
@@ -3809,7 +3831,7 @@ export interface components {
             /** Model */
             model?: string | null;
             /** Capabilities */
-            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps" | "act_for_you")[] | null;
         };
         /** AgentCreated */
         AgentCreated: {
@@ -3845,7 +3867,7 @@ export interface components {
              * Capabilities
              * @default []
              */
-            capabilities: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[];
+            capabilities: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps" | "act_for_you")[];
             /**
              * Tool Allow
              * @default
@@ -3964,7 +3986,7 @@ export interface components {
             credential_id?: string | null;
             backend?: components["schemas"]["BackendKind"] | null;
             /** Capabilities */
-            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps" | "act_for_you")[] | null;
             /** Tool Allow */
             tool_allow?: string | null;
             /** Tool Deny */
@@ -6273,6 +6295,36 @@ export interface components {
             }[];
             /** Expires At */
             expires_at?: string | null;
+        };
+        /** PersonOnlyRoute */
+        PersonOnlyRoute: {
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Why */
+            why: string;
+        };
+        /** PersonRoute */
+        PersonRoute: {
+            /** Method */
+            method: string;
+            /** Path */
+            path: string;
+            /** Does */
+            does: string;
+        };
+        /**
+         * PersonRoutes
+         * @description What an Agent acting for its person may call (`octox api routes`).
+         */
+        PersonRoutes: {
+            /** Routes */
+            routes: components["schemas"]["PersonRoute"][];
+            /** Person Only */
+            person_only: components["schemas"]["PersonOnlyRoute"][];
+            /** Note */
+            note: string;
         };
         /**
          * PinOrderRequest
@@ -14444,6 +14496,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    person_route_list_api_v1_routes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonRoutes"];
                 };
             };
         };

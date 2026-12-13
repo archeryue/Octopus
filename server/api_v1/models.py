@@ -18,6 +18,26 @@ class ServerRelease(BaseModel):
     sha: str
 
 
+class PersonRoute(BaseModel):
+    method: str
+    path: str
+    does: str
+
+
+class PersonOnlyRoute(BaseModel):
+    method: str
+    path: str
+    why: str
+
+
+class PersonRoutes(BaseModel):
+    """What an Agent acting for its person may call (`octox api routes`)."""
+
+    routes: list[PersonRoute]
+    person_only: list[PersonOnlyRoute]
+    note: str
+
+
 class WhoAmI(BaseModel):
     kind: str
     user_id: str | None = None

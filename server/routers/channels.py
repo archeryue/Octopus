@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from ..auth import verify_token
 from ..channels.core import ChannelError, channel_manager
 from ..channels.describe import channels_of, kinds
-from ..deps import CallerScope, ScopeUser, SessionMgr, accounts_exist
+from ..deps import ScopeUser, SessionMgr, accounts_exist
 from ..models import (
     ChannelConnectRequest,
     ChannelInfo,
@@ -21,15 +21,10 @@ from ..models import (
 )
 from ..public_url import public_origin
 
-
-async def _person_only(caller: CallerScope, _: str = Depends(verify_token)) -> None:
-    if caller is not None:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Only the person can change who reaches their Agents."
-        )
-
-
-router = APIRouter(prefix="/api/channels", tags=["channels"], dependencies=[Depends(_person_only)])
+# Letting an app in, and choosing which Agents it reaches, are the person's
+# alone; listing and disconnecting are open to an Agent acting for them.
+# `person_routes.PERSON_ONLY` says which is which, before any route is reached.
+router = APIRouter(prefix="/api/channels", tags=["channels"], dependencies=[Depends(verify_token)])
 
 
 def _refused(e: ChannelError) -> HTTPException:

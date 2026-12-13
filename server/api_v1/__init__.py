@@ -20,6 +20,7 @@ from . import (
     delegations,
     ledger,
     monitor,
+    person,
     questions,
     schedules,
     sessions,
@@ -55,5 +56,6 @@ for _module in (
     ledger,
     channels,
     monitor,
+    person,
 ):
     router.include_router(_module.router)

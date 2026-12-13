@@ -27,7 +27,11 @@ from server.routers.ws import handle_client_message
 from server.scheduler import ScheduleRunner
 from server.session_manager import session_manager
 from server.workspace import paths_for
-from tests.test_tenant_isolation import _as, two_accounts  # noqa: F401  (fixture)
+from tests.test_tenant_isolation import (  # noqa: F401  (fixture)
+    _as,
+    acting_for_person,
+    two_accounts,
+)
 
 # --------------------------------------------------------------- X1: the socket
 
@@ -169,6 +173,7 @@ async def test_a_scope_bearer_naming_its_owner_still_works(two_accounts):  # noq
     ctx = two_accounts
     c = ctx["client"]
     vera = ctx["vera"]
+    await acting_for_person(ctx, "vera")
     scoped = mint(vera["session"].id, None, vera["user"]["id"])
 
     resp = await c.get("/api/sessions", headers=_as(scoped))

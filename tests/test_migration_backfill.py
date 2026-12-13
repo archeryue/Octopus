@@ -99,7 +99,7 @@ async def test_backfill_from_old_schema(tmp_path):
         # converted from the built-in tool list the agent was given, and the
         # person-granted ones Octo is given once (§8.10).
         assert default["capabilities"] == [
-            "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps"
+            "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps", "act_for_you"
         ]
 
         # Session backfilled onto it, origin defaults to 'user', backend to

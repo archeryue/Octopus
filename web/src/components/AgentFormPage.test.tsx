@@ -198,11 +198,12 @@ describe("AgentFormPage", () => {
     const boxes = screen.getAllByRole("checkbox").filter((b) => b.hasAttribute("data-capability"));
     expect(boxes.map((b) => b.getAttribute("data-capability"))).toEqual([
       "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps",
+      "act_for_you",
     ]);
-    // Writing skills and making Agents or apps are its person's to turn on
-    // (skills.md §2.2, octo-cli.md §8.10).
+    // Writing skills, making Agents or apps, and acting for its person are its
+    // person's to turn on (skills.md §2.2, octo-cli.md §8.10, §8.11).
     expect(boxes.map((b) => (b as HTMLInputElement).checked)).toEqual([
-      true, true, true, true, true, true, false, false, false,
+      true, true, true, true, true, true, false, false, false, false,
     ]);
     fireEvent.click(screen.getByRole("checkbox", { name: /Schedule itself/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create Agent" }));

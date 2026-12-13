@@ -15,7 +15,8 @@ class SessionStatus(str, Enum):
 # What an agent may do through `octox` (server/capabilities.CAPABILITIES; a
 # test keeps the two the same).
 Capability = Literal[
-    "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps"
+    "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps",
+    "act_for_you",
 ]
 
 

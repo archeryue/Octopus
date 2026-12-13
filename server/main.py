@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from . import api_v1, bundled_apps, deps, log_redaction
+from . import api_v1, bundled_apps, deps, log_redaction, person_routes
 from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
 from .app_agent import app_agent_manager
@@ -443,6 +443,11 @@ async def _passive_is_read_only(request, call_next):
             content={"detail": "This is a read-only copy of Octopus."},
         )
     return await call_next(request)
+
+
+# Who carrying an agent's bearer may use the person's own routes (octo-cli.md
+# §8.11): as middleware, so no route can be the one that forgot to check.
+app.middleware("http")(person_routes.middleware)
 
 
 @app.middleware("http")

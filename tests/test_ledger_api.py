@@ -322,6 +322,9 @@ _NOT_AGENT_WORK = {
     # The account's Applications: the person's, not any agent's work.
     f"{PREFIX}/apps": "the account's apps",
     f"{PREFIX}/apps/": "the account's apps",
+    # Which of the person's own routes there are (octo-cli.md §8.11): the
+    # app's shape, nobody's work.
+    f"{PREFIX}/routes": "the person's own routes",
 }
 
 

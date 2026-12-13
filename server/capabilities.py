@@ -1,9 +1,10 @@
 """What an Agent may do through `octox` (octo-cli.md §8.2).
 
-Nine capabilities, one per thing an agent can set in motion inside Octopus
+Ten capabilities, one per thing an agent can set in motion inside Octopus
 (`skills` from skills.md §2.2; `create_agents` and `create_apps` from
 octo-cli.md §8.10 — Archer, 2026-12-13: a command line that cannot make an
-Agent or an app is too weak).
+Agent or an app is too weak; `act_for_you` from §8.11 — everything the person
+can do in Octopus but signing in).
 Each is a `/api/v1` write scope a session gets only when its agent has the
 capability. They replace the six built-in MCP namespaces an agent used to list
 in `agents.mcp_servers`: `octox` is now the one way in, and what an agent may do
@@ -20,11 +21,18 @@ from collections.abc import Iterable
 # In the order the agent page lists them.
 CAPABILITIES: tuple[str, ...] = (
     "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps",
+    "act_for_you",
 )
+
+# Act for you in Octopus (octo-cli.md §8.11): the person's own routes, through
+# `octox api`, as the person — everything but signing in and the person's own
+# consents (`person_routes.PERSON_ONLY`). Only for an Agent its person trusts
+# as much as themselves: with it an Agent can change any Agent, itself included.
+ACT_FOR_YOU = "act_for_you"
 
 # Those its person turns on for an agent: writing its own skills, and making
 # new Agents and apps in the account. The system agent, Octo, has every one.
-PERSON_GRANTED: frozenset[str] = frozenset({"skills", "create_agents", "create_apps"})
+PERSON_GRANTED: frozenset[str] = frozenset({"skills", "create_agents", "create_apps", ACT_FOR_YOU})
 
 # What a new agent gets: every capability but the ones above.
 DEFAULT_CAPABILITIES: tuple[str, ...] = tuple(c for c in CAPABILITIES if c not in PERSON_GRANTED)
@@ -40,6 +48,7 @@ CAPABILITY_SCOPES: dict[str, str] = {
     "skills": "skills:write",
     "create_agents": "agents:write",
     "create_apps": "applications:write",
+    ACT_FOR_YOU: "person:act",
 }
 
 # The built-in MCP namespace each one replaces, for the one-time migration of

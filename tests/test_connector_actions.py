@@ -511,13 +511,22 @@ async def test_the_auto_answer_is_not_a_yes(env):
 
 
 async def test_an_agent_answering_its_own_confirmation_does_not_count(env):
+    """Refused at the door now: answering is the person's own
+    (`person_routes.PERSON_ONLY`), for a connector's bearer and a turn's alike."""
     client, _db, console, _ = env
     inst = await _installed(client)
     sid = await _session(client)
     qid = await _confirm(client, inst, sid, {"app": "octopus"})
-    await _answer(client, sid, qid, {"selected": [CONFIRM]}, headers=_agent(sid, inst["id"]))
+    for bearer in (_agent(sid, inst["id"]), _agent(sid, None)):
+        r = await client.post(
+            f"/api/sessions/{sid}/questions/{qid}/answer",
+            json={"answers": [{"selected": [CONFIRM]}]},
+            headers=bearer,
+        )
+        assert r.status_code == 403, r.text
+    # Still waiting for the person: nothing has answered it.
     r = await _run(client, inst, sid, {"app": "octopus"}, qid)
-    assert r.status_code == 403 and "not answered by the user" in r.json()["detail"]
+    assert r.status_code == 409, r.text
     assert not [x for x in console.requests if x.method == "POST"]
 
 

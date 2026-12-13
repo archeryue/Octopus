@@ -47,9 +47,10 @@ async def _agent(
     agent_id: str, caller: Any, session_manager: Any, user_id: str | None
 ) -> tuple[SkillManager, dict[str, Any]]:
     """The skills of this Agent, the session manager's own manager (the one its
-    turns lay them out from), for the Agent's person alone."""
-    if caller is not None:
-        raise HTTPException(403, "an Agent's skills are its person's to manage here: an agent uses `octox skills`")
+    turns lay them out from). Its person's to manage — or an Agent acting for
+    them: no other agent's bearer gets past `person_routes.guard` to here
+    (octo-cli.md §8.11); an agent's own skills are `octox skills`."""
+    del caller  # who it is was settled by the guard
     agent = await session_manager.db.get_agent(agent_id, user_id)
     if agent is None:
         raise HTTPException(404, "Agent not found")

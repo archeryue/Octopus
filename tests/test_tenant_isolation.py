@@ -32,6 +32,19 @@ from server.users import UserManager
 from server.workspace import WorkspaceError, paths_for
 
 
+async def acting_for_person(ctx: dict, who: str) -> None:
+    """Give this account's Agent 'Act for you in Octopus', so its session's scope
+    bearer may use the person's own routes (octo-cli.md §8.11) — which is what a
+    test of how such a bearer is scoped needs before it can say anything."""
+    import json
+
+    agent = ctx[who]["agent"]
+    await ctx["db"].conn.execute(
+        "UPDATE agents SET capabilities = ? WHERE id = ?", (json.dumps(["bg", "act_for_you"]), agent["id"])
+    )
+    await ctx["db"].conn.commit()
+
+
 @pytest.fixture
 async def two_accounts(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "master_key", "test-master-key")

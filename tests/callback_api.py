@@ -125,12 +125,15 @@ async def start_callback_api(
     *routers: Any,
     mcp: bool = True,
     overrides: dict[Any, Any] | None = None,
+    person_gate: bool = False,
 ) -> CallbackApi:
     """Serve `routers` plus (by default) every MCP namespace on a free port.
 
     `overrides` goes to `app.dependency_overrides`, which is how a test points
     the routes at its own objects now that they take the session manager as a
     dependency rather than reading a module global (server/deps.py).
+    `person_gate` installs the gate the app runs over the person's own routes
+    (`person_routes.middleware`), for a test that serves them to an agent.
     """
     import uvicorn
     from fastapi import FastAPI
@@ -142,6 +145,12 @@ async def start_callback_api(
     for router in routers:
         app.include_router(router)
     app.dependency_overrides.update(overrides or {})
+    if person_gate:
+        # The person's own routes, judged as the app judges them (octo-cli.md
+        # §8.11): a test that serves them serves their gate too.
+        from server import person_routes
+
+        app.middleware("http")(person_routes.middleware)
     # Fresh namespace instances, mounted and started as one set: each test gets
     # its own event loop and its own server, and a MCPServer session manager runs
     # exactly once per instance (see mcp_http.build_servers).

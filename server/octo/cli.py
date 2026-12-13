@@ -21,6 +21,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -170,6 +171,7 @@ class Client:
         *,
         params: dict[str, Any] | None = None,
         body: Any = None,
+        raw: tuple[bytes, str] | None = None,
         auth: bool = True,
         timeout: float = TIMEOUT_SECONDS,
     ) -> Any:
@@ -198,15 +200,18 @@ class Client:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        status, raw = self.transport(method, url, headers, data, timeout=timeout)
-        if status == 204 or not raw:
+        elif raw is not None:
+            # A body already encoded, with its own type: a multipart upload.
+            data, headers["Content-Type"] = raw
+        status, answer = self.transport(method, url, headers, data, timeout=timeout)
+        if status == 204 or not answer:
             if status >= 400:
                 raise ApiError(status, f"HTTP {status}")
             return None
         try:
-            payload = json.loads(raw)
+            payload = json.loads(answer)
         except ValueError:
-            payload = raw.decode("utf-8", "replace")
+            payload = answer.decode("utf-8", "replace")
         if status >= 400:
             raise ApiError(status, _error_message(payload, status))
         return payload
@@ -1002,6 +1007,78 @@ def _schedule_recurrence(p: argparse.ArgumentParser) -> None:
     p.add_argument("--tz", help="Time zone for --cron / --at, e.g. America/Los_Angeles (default: the person's own, as their browser reports it)")
 
 
+# --------------------------------------------------- the person's own routes
+
+API_METHODS = ("get", "post", "put", "patch", "delete")
+
+
+def _multipart(fields: list[str]) -> tuple[bytes, str]:
+    """`name=path` pairs as one multipart/form-data body (stdlib only)."""
+    boundary = f"octox-{uuid.uuid4().hex}"
+    parts: list[bytes] = []
+    for field in fields:
+        name, sep, path = field.partition("=")
+        if not sep or not name or not path:
+            raise ApiError(0, f"--file takes name=path, not {field!r}")
+        try:
+            with open(os.path.expanduser(path), "rb") as fh:
+                content = fh.read()
+        except OSError as e:
+            raise ApiError(0, f"--file {name}: {e.strerror or e}") from None
+        filename = os.path.basename(path).replace('"', "")
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+            f"Content-Type: application/octet-stream\r\n\r\n".encode()
+            + content
+            + b"\r\n"
+        )
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def cmd_api_routes(args: argparse.Namespace, c: Client, out: Out) -> int:
+    answer = c.get("/api/v1/routes")
+    if args.grep:
+        needle = args.grep.lower()
+        answer["routes"] = [
+            r for r in answer["routes"] if needle in r["path"].lower() or needle in r["does"].lower()
+        ]
+    out.emit(answer, lambda d: table(d["routes"], ("method", "path", "does"), width=80))
+    return EXIT_OK
+
+
+def cmd_api(args: argparse.Namespace, c: Client, out: Out) -> int:
+    path = args.path
+    if not path.startswith("/api/") or path.startswith("/api/v1/"):
+        raise ApiError(0, "a person's route is a path under /api/ (not /api/v1/: those are octox's own commands)")
+    if sum(1 for x in (args.json, args.json_file, args.file) if x) > 1:
+        raise ApiError(0, "give one body: --json, --json-file or --file")
+    body = None
+    raw = None
+    if args.json is not None:
+        try:
+            body = json.loads(args.json)
+        except ValueError as e:
+            raise ApiError(0, f"--json is not JSON: {e}") from None
+    elif args.json_file:
+        try:
+            with open(os.path.expanduser(args.json_file), encoding="utf-8") as fh:
+                body = json.load(fh)
+        except (OSError, ValueError) as e:
+            raise ApiError(0, f"--json-file: {e}") from None
+    elif args.file:
+        raw = _multipart(args.file)
+    params = {}
+    for pair in args.query or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key:
+            raise ApiError(0, f"--query takes key=value, not {pair!r}")
+        params[key] = value
+    answer = c.call(args.verb.upper(), path, params=params, body=body, raw=raw)
+    out.emit(answer if answer is not None else {"ok": True})
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--human", action="store_true", default=argparse.SUPPRESS, help="Tables instead of JSON")
@@ -1157,6 +1234,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
 
+    v = noun(
+        "api",
+        "Act for the user in Octopus: any of their own routes, as they would from the web app "
+        "(needs 'Act for you in Octopus'; signing in stays theirs)",
+    )
+    p = leaf(v, "routes", cmd_api_routes, "What you may do for the user: every route, and what is theirs alone")
+    p.add_argument("--grep", help="Only routes whose path or description has this")
+    for method in API_METHODS:
+        p = leaf(v, method, cmd_api, f"{method.upper()} one of the user's routes, as the user")
+        p.add_argument("path", help="The route's path with its ids filled in, e.g. /api/agents/<id>")
+        p.add_argument("--json", help="The body, a JSON value")
+        p.add_argument("--json-file", help="The body, from a JSON file")
+        p.add_argument("--file", action="append", metavar="NAME=PATH", help="Upload a file as form field NAME (repeatable)")
+        p.add_argument("--query", action="append", metavar="KEY=VALUE", help="A query parameter (repeatable)")
     v = noun("apps", "The user's Applications: link to a page in one, run one of its tools, or make one")
     leaf(v, "list", cmd_apps_list, "Each app, the pages it declares and the tools it offers")
     p = leaf(v, "tools", cmd_apps_tools, "One app's tools, each with its input schema")

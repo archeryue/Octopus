@@ -66,6 +66,10 @@ SCOPES: tuple[str, ...] = (
     "apps:read",
     "apps:write",
     "applications:write",
+    # The person's own routes: which there are (every session), and calling
+    # them as the person (`act_for_you`, octo-cli.md §8.11).
+    "person:read",
+    "person:act",
     "skills:read",
     "skills:write",
     "channels:read",
@@ -85,6 +89,7 @@ _SESSION_READS = frozenset(
         "apps:read",
         "skills:read",
         "channels:read",
+        "person:read",
     }
 )
 

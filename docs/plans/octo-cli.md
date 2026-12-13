@@ -705,3 +705,69 @@ Tests: `tests/test_octox_create.py` (capabilities, Octo's migration, the
 escalation rule, the copy and its confinement, the brief, one source at a time),
 `test_octo_calls.py` (the guide's sections), `CreatedCard.test.tsx`,
 `AgentFormPage.test.tsx` (the two switches, off for a new Agent).
+
+### 8.11 Act for you in Octopus (2026-12-13)
+
+Archer, 2026-12-13: *"Everything I can do on the Octopus you're supposed to can
+do it also, except the auth!"* — said after an import into Doctor's skills, and
+then a capability switch, were handed back to him as chores. `octox` had a verb
+for some things and none for the rest, so every missing verb was a chore for
+the person.
+
+**One capability, the whole web app.** `act_for_you` ("Act for you in
+Octopus"; scope `person:act`) is the person's to grant, off for a new Agent,
+given to Octo once (`migrate:octo_acts`). An Agent with it may call any of the
+person's own routes — everything under `/api/` but `/api/v1` — as the person:
+
+- `octox api routes [--grep <word>]` (`GET /api/v1/routes`) lists every route
+  it may call, its method and what it does (the handler's first docstring
+  line), and what stays the person's alone, with why.
+- `octox api <get|post|put|patch|delete> <path>` calls one, `--json` /
+  `--json-file` for a body, `--file name=path` for an upload (multipart,
+  stdlib), `--query key=value`. A path under `/api/v1/` is refused: those are
+  octox's own commands.
+
+The routes are the web app's, so `octox` cannot fall behind it again: a
+feature built for the person is an Agent's the day it ships. The guide's
+section tells the Agent never to hand its person such a chore, to prefer
+octox's own commands where one exists, and to say what it changed.
+
+**What stays the person's alone** (`person_routes.PERSON_ONLY`): signing in and
+a sign-in's secrets (engine credentials beyond listing them, a Connector's
+OAuth, client, fields, token and sign-in, adding a custom Connector, which can
+carry its key), accounts and invitations (`/api/auth/*`), letting an outside
+app in (making a Channel, its pairing code, which Agents it reaches, the OAuth
+request page), and the person's own answers and consents (answering a
+question, a Confirm, trusting a page). `/api/admin/*` is the deploy token's.
+
+**One gate, for every bearer an agent carries.** `person_routes.middleware`
+runs before routing on every `/api/` path but `/api/v1/`, so a route written
+later is judged without anyone listing it:
+
+| bearer | the person's routes |
+|---|---|
+| the person's own (account bearer; the install token before accounts) | untouched |
+| a connector namespace's (scope naming an installation) | `INSTALLATION_ROUTES` only: its token, its actions, the Confirm it waits on |
+| a turn's (scope naming a session) without `act_for_you` | none |
+| a turn's with `act_for_you` | all but `PERSON_ONLY` |
+
+This closed a hole. Before, a turn's bearer passed `verify_token` and
+`scope_user_id` on every route that did not check for an agent itself — and the
+agents route did not: any Agent could change any Agent's capabilities, its own
+included. The per-route checks it had grown (skills, channels, a custom
+Connector's tools) give way to the gate; those on routes that stay the
+person's are kept as a second line.
+
+**Trust, plainly.** An Agent acting for its person can change any Agent, itself
+included, and make one with any capability: it is the person, less signing in.
+The switch says so: give it only to an Agent you trust as you trust yourself.
+§8.10's rule (a made Agent can do no more than its maker) still holds for an
+Agent with `create_agents` alone.
+
+Tests: `tests/test_person_routes.py` (the gate over every route for every kind
+of bearer, the lists' routes existing, what stays the person's, the hole
+closed, an Agent acting for its person end to end — another Agent's
+capabilities, a skill imported from a zip into another Agent's skills, a
+sign-in refused), `test_act_for_you_real.py` (on each engine, an Agent asked in
+plain words gives another Agent a capability through `octox api`),
+`AgentFormPage.test.tsx` (the switch, off for a new Agent).
