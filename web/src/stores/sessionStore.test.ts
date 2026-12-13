@@ -328,6 +328,28 @@ describe("sessionStore", () => {
       expect(useSessionStore.getState().mainView).toBe("chat");
     });
 
+    it("closes when a dialog opens from its menu, which then sits on top (interaction-review.md §1.4)", () => {
+      for (const d of ["settings", "archived"] as const) {
+        useSessionStore.setState({ sidebarOpen: true, dialog: null });
+        useSessionStore.getState().openDialog(d);
+        expect(useSessionStore.getState()).toMatchObject({ dialog: d, sidebarOpen: false });
+      }
+      // Closing a dialog leaves the drawer as it is.
+      useSessionStore.setState({ sidebarOpen: true });
+      useSessionStore.getState().openDialog(null);
+      expect(useSessionStore.getState()).toMatchObject({ dialog: null, sidebarOpen: true });
+    });
+
+    it("opens for a new session asked from outside the sidebar, once per request (interaction-review.md §1.6)", () => {
+      useSessionStore.setState({ sidebarOpen: false, newSessionFor: null });
+      useSessionStore.getState().requestNewSession("ag1");
+      const first = useSessionStore.getState().newSessionFor;
+      expect(first).toMatchObject({ agentId: "ag1" });
+      expect(useSessionStore.getState().sidebarOpen).toBe(true);
+      useSessionStore.getState().requestNewSession("ag1");
+      expect(useSessionStore.getState().newSessionFor!.seq).toBe(first!.seq + 1);
+    });
+
     it("closes for every other way of changing what the pane shows", () => {
       // The close lives in the store precisely so no navigation can forget
       // it — including ones added later.

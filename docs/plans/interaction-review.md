@@ -69,6 +69,11 @@ phone, show the fix, and a test fails without it.
    them the shared `btn-delete` class the touch rules reveal, ask before
    disconnecting ("Disconnect Lamp House? Its Agents lose its tools, and it has
    to be signed in to again"), and show an error that happens.
+   **Built (2026-12-13):** both buttons carry `btn-delete` (shown on a touch
+   screen) and show on keyboard focus; Disconnect asks first, in those words;
+   a disconnect that fails says why in an alert, and the card stays.
+   `ConnectorsPage.test.tsx`, `connectors.spec.ts` (No keeps it, Yes
+   disconnects).
 3. **An answer nobody gave is shown as the person's.** When a question expires,
    `AUTO_ANSWER_TEXT` (`server/sessions/base.py`) is drawn as a blue "You"
    bubble of ten lines, a whole phone screen. The server broadcasts `auto` but
@@ -76,14 +81,30 @@ phone, show the fix, and a test fails without it.
    reload it cannot be told apart. Keep it on the message, and draw it as one
    line, "No one answered in time, so Octo chose", with the text folded away.
    The question form should also say when it expires (30 minutes by default).
+   **Built (2026-12-13):** the text lives in `server/auto_answer.py`, and a
+   stored answer equal to it is marked `auto` when history is read
+   (`db/history._as_message`), as `message.octo` is, so the history format
+   gains no field. It is drawn as one line, "No one answered in time, so
+   <Agent> chose.", with what it was told folded away. A question carries
+   `expires_at`, and its form says "Unanswered, <Agent> goes on by itself at
+   14:05." The form names its Agent, not "Claude" (a §3 item).
 4. **On a phone, Settings and Archived sessions open under the drawer.** They
    only set state in `App.tsx`, and the drawer (z-100) stays open over the
    dialog (z-50). Close the drawer in the same step, or make both store actions
    as the Manage pages are, so a new menu item cannot forget.
+   **Built (2026-12-13):** `openDialog` in the store, which puts the drawer
+   away in the same step; `app.spec.ts` checks on a phone that a tap reaches the
+   dialog.
 5. **On a phone, names break one letter to a line.** `overflow-wrap: anywhere`
    on the page body (`index.css`) lets a flex or grid column shrink to one
    character: "Cla / ude / Cod / e" on Harness, "Antigrav / ity" in the Agent
    form. Use `overflow-wrap: break-word`, and let the Harness rows wrap.
+   **Built (2026-12-13):** `.page-body` is `break-word`; a path or an address
+   breaks anywhere in its own box (`.break-anywhere`, `.schedule-prompt`). That
+   alone does not stop a squeezed flex child breaking letter by letter, so the
+   Harness rows (credentials and CLIs) wrap instead of squeezing. `app.spec.ts`
+   checks on a phone that nothing runs off a CLI row and every engine's name is
+   one line.
 6. **The home screen points at a "+" that is not there.** "Start a new one with
    + on an agent", but that "+" shows only on hover and never on a phone, while
    the "+" that is always shown, by AGENTS, makes a new Agent. Session rows are
@@ -92,6 +113,13 @@ phone, show the fix, and a test fails without it.
    selected row, give hover-only controls a `focus-visible` state, make session
    rows buttons, and put a "New session" button in the empty state.
 
+   **Built (2026-12-13):** the empty state's "New session with <Agent>" (the
+   Agent picked in the sidebar, else the system one) opens the sidebar's form,
+   on a phone with the drawer open (`requestNewSession`). Session rows are
+   focusable `role="button"` rows answering Enter and Space (a row holds its
+   archive button, so it cannot be a `<button>`), with `aria-current`, and the
+   archive button shows on focus. The Agent's own "+" became the three-dots
+   menu (skills.md §7).
 ## 2. Next: Octopus's own words, and what is hard to find
 
 7. **What a person reads is Octopus's wiring.** A question is framed by its raw

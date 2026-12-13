@@ -173,7 +173,10 @@ export async function deleteInstallation(token: string, id: string): Promise<boo
     headers: authHeaders(token),
   });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+    throw new Error(typeof detail?.detail === "string" ? detail.detail : `HTTP ${res.status}`);
+  }
   const body = (await res.json()) as { revoked: boolean | null };
   return body.revoked;
 }

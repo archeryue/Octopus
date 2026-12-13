@@ -46,6 +46,7 @@ const installed: ConnectorInstallationInfo = {
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
 let installations: ConnectorInstallationInfo[];
+let deleteAnswer: Response | null;
 
 function respond(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -57,6 +58,7 @@ function respond(body: unknown, status = 200) {
 beforeEach(() => {
   calls = [];
   installations = [];
+  deleteAnswer = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: unknown, init?: RequestInit) => {
@@ -74,6 +76,8 @@ beforeEach(() => {
       }
       if (u.endsWith("/api/connectors/inst1/fields") && method === "GET")
         return respond({ fields: { base_url: "https://api.endlex.ai", client_id: "cid" } });
+      if (u.endsWith("/api/connectors/inst1") && method === "DELETE")
+        return deleteAnswer ?? respond({ revoked: true });
       if (u.endsWith("/api/connectors/inst1/fields") && method === "PUT")
         return respond({ ...installed, needs_reconnect: false });
       return respond({}, 404);
@@ -85,6 +89,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("a connector with typed credentials", () => {
@@ -140,5 +145,52 @@ describe("a connector with typed credentials", () => {
     expect(put.body).toEqual({
       fields: { base_url: "https://api.endlex.ai", client_id: "cid" },
     });
+  });
+});
+
+describe("disconnecting (interaction-review.md §1.2)", () => {
+  const live = { ...installed, needs_reconnect: false };
+  const deletes = () => calls.filter((c) => c.method === "DELETE");
+
+  it("asks first, and No keeps it", async () => {
+    installations = [live];
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<ConnectorsPage onToggleSidebar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect api.endlex.ai" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Disconnect api.endlex.ai? Its Agents lose its tools"));
+    expect(deletes()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Disconnect api.endlex.ai" })).toBeTruthy();
+  });
+
+  it("Yes disconnects it", async () => {
+    installations = [live];
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ConnectorsPage onToggleSidebar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect api.endlex.ai" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect api.endlex.ai" })).toBeNull());
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("a disconnect that fails says so, and the Connector stays", async () => {
+    installations = [live];
+    deleteAnswer = respond({ detail: "the provider is unreachable" }, 502);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ConnectorsPage onToggleSidebar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect api.endlex.ai" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "api.endlex.ai could not be disconnected: the provider is unreachable."
+    );
+    expect(screen.getByRole("button", { name: "Disconnect api.endlex.ai" })).toBeTruthy();
+  });
+
+  it("its buttons are revealed on a touch screen and on keyboard focus", async () => {
+    installations = [live];
+    render(<ConnectorsPage onToggleSidebar={() => {}} />);
+    const del = await screen.findByRole("button", { name: "Disconnect api.endlex.ai" });
+    const key = screen.getByRole("button", { name: "Replace the credentials of api.endlex.ai" });
+    for (const b of [del, key]) {
+      expect(b.className).toContain("btn-delete"); // the touch rule in index.css
+      expect(b.className).toContain("focus-visible:opacity-100");
+    }
   });
 });

@@ -215,6 +215,9 @@ class MessageContent(BaseModel):
     # by the harness (`harness/octo_call.py`) live and on every load, so the
     # cards are drawn from one reading of the command, old rows included.
     octo: dict[str, Any] | None = None
+    # A question's answer Octopus gave because nobody answered in time
+    # (interaction-review.md §1.3). Not stored: recognised on read.
+    auto: bool | None = None
     # When the row was written, ISO-8601 UTC. The UI reveals it on hover, which
     # is what makes a long-running turn legible after the fact. None for
     # messages written before the column existed — there was nothing to backfill
@@ -225,6 +228,8 @@ class MessageContent(BaseModel):
 class PendingQuestionInfo(BaseModel):
     question_id: str
     questions: list[dict[str, Any]]
+    # When Octopus answers it for nobody (ISO, UTC); None when it never will.
+    expires_at: str | None = None
 
 
 class SubagentRun(BaseModel):

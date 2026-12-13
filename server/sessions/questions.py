@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from ..config import settings
@@ -66,10 +67,13 @@ class QuestionsMixin(SessionManagerBase):
         if session is None:
             return None
         question_id = uuid.uuid4().hex[:16]
+        timeout = settings.ask_user_question_timeout_seconds
+        expires_at = (datetime.now(UTC) + timedelta(seconds=timeout)).isoformat() if timeout > 0 else None
         session._pending_questions[question_id] = PendingQuestion(
             question_id=question_id,
             questions=questions,
             answer_as_turn=answer_as_turn,
+            expires_at=expires_at,
         )
         session._pending_question_events[question_id] = asyncio.Event()
         if answer_as_turn:
@@ -91,6 +95,7 @@ class QuestionsMixin(SessionManagerBase):
             "session_id": session.id,
             "question_id": question_id,
             "questions": questions,
+            "expires_at": expires_at,
         }
         if msg_seq is not None:
             event["seq"] = msg_seq

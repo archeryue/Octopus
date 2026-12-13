@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { AccountPage } from "./components/AccountPage";
 import { AllowPage } from "./components/AllowPage";
@@ -98,8 +98,8 @@ function AuthenticatedApp() {
   const mainView = useSessionStore((s) => s.mainView);
   const skillsVisit = useSessionStore((s) => s.skillsVisit);
   const sidebarCollapsed = useSessionStore((s) => s.sidebarCollapsed);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  const dialog = useSessionStore((s) => s.dialog);
+  const openDialog = useSessionStore((s) => s.openDialog);
 
   const signOut = async () => {
     // Hand the bearer back before forgetting it — a token the server still
@@ -165,8 +165,8 @@ function AuthenticatedApp() {
         <div className="sidebar-account-bar shrink-0 border-t border-gray-300 px-3 py-2.5">
           <SidebarAccount
             onSignOut={signOut}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onOpenArchivedSessions={() => setArchivedOpen(true)}
+            onOpenSettings={() => openDialog("settings")}
+            onOpenArchivedSessions={() => openDialog("archived")}
           />
         </div>
       </aside>
@@ -236,8 +236,14 @@ function AuthenticatedApp() {
         <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} />
       )}
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <ArchivedSessionsDialog open={archivedOpen} onOpenChange={setArchivedOpen} />
+      <SettingsDialog
+        open={dialog === "settings"}
+        onOpenChange={(open) => openDialog(open ? "settings" : null)}
+      />
+      <ArchivedSessionsDialog
+        open={dialog === "archived"}
+        onOpenChange={(open) => openDialog(open ? "archived" : null)}
+      />
       <FileViewerDialog />
     </div>
   );

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { addOctoSession } from "./agentMenu";
+import { addOctoSession, agentMenu } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
@@ -229,6 +229,43 @@ test.describe("WebSocket Connection", () => {
   });
 });
 
+test("the home screen starts a session, and a session row opens from the keyboard (interaction-review.md §1.6)", async ({
+  page,
+  request,
+}) => {
+  const name = `Keyboard ${Date.now()}`;
+  const made = await request.post(API, {
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    data: { name, working_dir: "/tmp" },
+  });
+  expect(made.ok()).toBeTruthy();
+  const id = ((await made.json()) as { id: string }).id;
+  try {
+    await page.goto("/");
+    await page.locator('input[type="password"]').fill(TOKEN);
+    await page.locator("button.btn-login").click();
+    // No "+ on an agent" to hunt for: the button does it.
+    await expect(page.locator(".chat-empty")).not.toContainText("on an agent");
+    await page.getByRole("button", { name: /^New session with / }).click();
+    const nameField = page.locator(".sidebar input:focus");
+    await expect(nameField).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // A session row is reached with Tab and opened with Enter.
+    const row = page.locator(".session-item", { hasText: name });
+    await expect(row).toHaveAttribute("role", "button");
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(row).toHaveClass(/active/);
+    await expect(row).toHaveAttribute("aria-current", "page");
+    // Focused, its archive button is there to Tab to.
+    await row.focus();
+    await expect(row.locator(".btn-session-archive")).toHaveCSS("opacity", "1");
+  } finally {
+    await request.delete(`${API}/${id}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  }
+});
+
 /** What a touchscreen shows instead of a hover (mobile.md §3).
  *
  * These set `isMobile` / `hasTouch`, not just a narrow viewport — the rest of
@@ -252,49 +289,126 @@ test.describe("Touch affordances", () => {
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
     };
-    for (const name of ["Touch Chosen", "Touch Other"]) {
+    // Its own names, gone afterwards: a run repeated, or another before it,
+    // must not leave a second "Touch Chosen" for the locators to trip on.
+    const stamp = Date.now();
+    const CHOSEN = `Touch Chosen ${stamp}`;
+    const OTHER = `Touch Other ${stamp}`;
+    const made: string[] = [];
+    for (const name of [CHOSEN, OTHER]) {
       const created = await request.post(API, {
         headers,
         data: { name, working_dir: "/tmp" },
       });
       expect(created.ok()).toBeTruthy();
+      made.push(((await created.json()) as { id: string }).id);
     }
+    try {
 
+      await page.goto("/");
+      await page.locator('input[type="password"]').fill(TOKEN);
+      await page.locator("button.btn-login").click();
+
+      // Without this the test proves nothing: every assertion below is about a
+      // rule that only applies when the browser reports no hover.
+      expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(
+        true
+      );
+
+      const openDrawer = async () => {
+        await page.locator(".btn-menu").first().click();
+        await expect(page.locator(".sidebar")).toHaveClass(/open/);
+      };
+
+      await openDrawer();
+      const octo = page.locator(".agent-item", { hasText: "Octo" });
+
+      // Nothing hovers here, so the Agent's menu always shows (skills.md §7):
+      // folded or unfolded, it is how a new chat, a pin and its config are reached.
+      await expect(octo).not.toHaveClass(/expanded/);
+      await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
+      await octo.click();
+      await expect(octo).toHaveClass(/expanded/);
+      await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
+
+      // Picking a session closes the drawer (mobile.md §2), so reopen it to look.
+      await page.locator(".session-item", { hasText: CHOSEN }).click();
+      await openDrawer();
+
+      const chosen = page.locator(".session-item", { hasText: CHOSEN });
+      const other = page.locator(".session-item", { hasText: OTHER });
+      await expect(chosen).toHaveClass(/active/);
+      await expect(chosen.locator(".btn-session-archive")).toHaveCSS("opacity", "1");
+      await expect(other.locator(".btn-session-archive")).toHaveCSS("opacity", "0");
+    } finally {
+      for (const id of made) await request.delete(`${API}/${id}`, { headers });
+    }
+  });
+
+  test("names keep their words, and nothing runs off its card (interaction-review.md §1.5)", async ({ page }) => {
     await page.goto("/");
     await page.locator('input[type="password"]').fill(TOKEN);
     await page.locator("button.btn-login").click();
-
-    // Without this the test proves nothing: every assertion below is about a
-    // rule that only applies when the browser reports no hover.
-    expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(
-      true
+    // Harness: every CLI row's name, version, status and Update inside its card.
+    await page.locator(".btn-menu:visible").first().click();
+    await page.locator(".btn-manage-harness").click();
+    const rows = page.locator(".cli-health-row");
+    await expect(rows.first()).toBeVisible({ timeout: 15_000 });
+    const outside = await rows.evaluateAll((els) =>
+      els.flatMap((row) => {
+        const edge = row.getBoundingClientRect().right;
+        return Array.from(row.querySelectorAll("span, button"))
+          .filter((el) => el.getBoundingClientRect().right > edge + 0.5)
+          .map((el) => el.textContent);
+      })
     );
+    expect(outside).toEqual([]);
+    // An Agent's form: each engine's name on one line, never a letter a line.
+    await page.locator(".btn-menu:visible").first().click();
+    await agentMenu(page, page.locator(".agent-item", { hasText: "Octo" }), "config");
+    const options = page.locator(".agent-backend-option");
+    await expect(options.first()).toBeVisible();
+    const broken = await options.evaluateAll((els) =>
+      els
+        .map((el) => {
+          // The name's own text: the colour dot beside it is not a line.
+          const name = el.querySelector("span > span:last-child") ?? el;
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          return { text: name.textContent?.trim(), lines: new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size };
+        })
+        .filter((o) => o.text && !o.text.includes(" ") && o.lines > 1)
+    );
+    expect(broken).toEqual([]);
+  });
 
-    const openDrawer = async () => {
-      await page.locator(".btn-menu").first().click();
+  test("Settings and Archived sessions open on top, the drawer put away (interaction-review.md §1.4)", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.locator('input[type="password"]').fill(TOKEN);
+    await page.locator("button.btn-login").click();
+    for (const [item, title] of [
+      [".menu-settings", "Settings"],
+      [".menu-archived-sessions", "Archived"],
+    ] as const) {
+      await page.locator(".btn-menu:visible").first().click();
       await expect(page.locator(".sidebar")).toHaveClass(/open/);
-    };
-
-    await openDrawer();
-    const octo = page.locator(".agent-item", { hasText: "Octo" });
-
-    // Nothing hovers here, so the Agent's menu always shows (skills.md §7):
-    // folded or unfolded, it is how a new chat, a pin and its config are reached.
-    await expect(octo).not.toHaveClass(/expanded/);
-    await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
-    await octo.click();
-    await expect(octo).toHaveClass(/expanded/);
-    await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
-
-    // Picking a session closes the drawer (mobile.md §2), so reopen it to look.
-    await page.locator(".session-item", { hasText: "Touch Chosen" }).click();
-    await openDrawer();
-
-    const chosen = page.locator(".session-item", { hasText: "Touch Chosen" });
-    const other = page.locator(".session-item", { hasText: "Touch Other" });
-    await expect(chosen).toHaveClass(/active/);
-    await expect(chosen.locator(".btn-session-archive")).toHaveCSS("opacity", "1");
-    await expect(other.locator(".btn-session-archive")).toHaveCSS("opacity", "0");
+      await page.locator(".btn-account").click();
+      await page.locator(item).click();
+      const dialog = page.locator('[role="dialog"]');
+      await expect(dialog).toContainText(title);
+      await expect(page.locator(".sidebar")).not.toHaveClass(/open/);
+      // It is the dialog, not the drawer, that a tap reaches.
+      const box = (await dialog.boundingBox())!;
+      const hit = await page.evaluate(
+        ([x, y]) => !!document.elementFromPoint(x, y)?.closest('[role="dialog"]'),
+        [box.x + box.width / 2, box.y + 20]
+      );
+      expect(hit).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+    }
   });
 });
 

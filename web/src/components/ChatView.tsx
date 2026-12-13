@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowUp,
   IconFile,
@@ -144,6 +144,19 @@ export function ChatView({
   // Composer history (shell-style ArrowUp/ArrowDown).
   const [history, setHistory] = useState(HISTORY_IDLE);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  // Asks for the caret at the end of the box once the value it was set to is
+  // in the DOM. A layout effect, not a later animation frame: a frame could
+  // fire after the person (or a test) had already selected the text to
+  // replace it, and collapse that selection, so what they typed was appended.
+  const [caretToEnd, setCaretToEnd] = useState(0);
+  useLayoutEffect(() => {
+    if (!caretToEnd) return;
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.focus();
+    const end = ta.value.length;
+    ta.setSelectionRange(end, end);
+  }, [caretToEnd]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   // Counter for nested dragenter/dragleave events — without this the
   // overlay flickers as the cursor crosses child elements (textarea,
@@ -192,6 +205,16 @@ export function ChatView({
   // Display name for assistant attribution throughout the chat. Harness-
   // neutral fallback when the session has no owning agent.
   const agentLabel = activeAgent?.name || "Assistant";
+  // Who the home screen's "New session" is with: the Agent picked in the
+  // sidebar if its row is there to open the form in, else the system Agent.
+  const pickedAgentId = useSessionStore((s) => s.activeAgentId);
+  const homeAgent = useMemo(
+    () =>
+      agents.find((a) => a.id === pickedAgentId && (a.pinned || a.is_system)) ??
+      agents.find((a) => a.is_system) ??
+      agents[0],
+    [agents, pickedAgentId]
+  );
   const isArchived = !!activeSession?.archived;
   const pendingQueueMap = useSessionStore((s) => s.pendingQueue);
   const pendingQueue = activeSessionId
@@ -345,6 +368,7 @@ export function ChatView({
           return (
             <QuestionPrompt
               question={pending}
+              agentName={agentLabel}
               onSubmit={(id, answers) =>
                 answerQuestion(activeSessionId, id, answers)
               }
@@ -703,13 +727,7 @@ export function ChatView({
     setSlashIndex(0);
     setSlashDismissed(false);
     // Keep editing in the textarea with the caret at the end.
-    requestAnimationFrame(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      ta.focus();
-      const end = ta.value.length;
-      ta.setSelectionRange(end, end);
-    });
+    setCaretToEnd((n) => n + 1);
   };
 
   const handleSend = async () => {
@@ -1089,12 +1107,7 @@ export function ChatView({
    *  where a shell leaves it and where you want to keep typing. */
   const applyRecall = (text: string) => {
     setInput(text);
-    requestAnimationFrame(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      const end = ta.value.length;
-      ta.setSelectionRange(end, end);
-    });
+    setCaretToEnd((n) => n + 1);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -1609,9 +1622,20 @@ export function ChatView({
             * content, so on a phone it grew wider than the screen and lost a
             * word off each edge (mobile.md §7). */}
           <p className="max-w-[26rem] text-[13.5px] leading-relaxed">
-            Pick a session from the sidebar, or start a new one with{" "}
-            <span className="font-mono text-primary">+</span> on an agent.
+            Pick a session from the sidebar, or start a new one.
           </p>
+          {/* Says what it does and does it, rather than pointing at a control
+            * that may be folded, hover-only, or behind the drawer
+            * (interaction-review.md §1.6). */}
+          {homeAgent && (
+            <button
+              type="button"
+              className="btn-empty-new mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-[13px] font-medium text-white transition-colors hover:bg-primary/90"
+              onClick={() => useSessionStore.getState().requestNewSession(homeAgent.id)}
+            >
+              New session with {homeAgent.name}
+            </button>
+          )}
           {/* On a phone the sidebar is behind the menu, so the empty state
             * offers the way in rather than pointing at something off-screen. */}
           <button

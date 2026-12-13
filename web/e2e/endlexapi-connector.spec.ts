@@ -126,7 +126,8 @@ test.describe("EndlexAPI connector", () => {
 
     await page.locator("#cf-client_secret").fill(CLIENT_SECRET);
     await page.locator(".btn-connector-save-fields").click();
-    const card = page.locator(".connector-item", { hasText: "127.0.0.1" });
+    // Its own card: another spec's custom Connector on 127.0.0.1 may be up at once.
+    const card = page.locator(".connector-item", { hasText: "127.0.0.1" }).filter({ hasText: "endlexapi" });
     await expect(card).toBeVisible();
     await expect(card).toContainText("connected");
     expect(console_.seen).toContainEqual({ method: "GET", path: "/apps" });

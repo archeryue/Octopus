@@ -283,7 +283,7 @@ async def import_session(
         messages=messages,
         pending_queue=[qp.prompt for qp in s._pending_queue],
         pending_questions=[
-            PendingQuestionInfo(question_id=q.question_id, questions=q.questions)
+            PendingQuestionInfo(question_id=q.question_id, questions=q.questions, expires_at=q.expires_at)
             for q in s._pending_questions.values()
         ],
         subagents=[SubagentRun(**asdict(u)) for u in s._subagents.values()],
@@ -330,7 +330,7 @@ async def get_session(
             messages=messages,
             pending_queue=[qp.prompt for qp in s._pending_queue],
             pending_questions=[
-                PendingQuestionInfo(question_id=q.question_id, questions=q.questions)
+                PendingQuestionInfo(question_id=q.question_id, questions=q.questions, expires_at=q.expires_at)
                 for q in s._pending_questions.values()
             ],
             subagents=[SubagentRun(**asdict(u)) for u in s._subagents.values()],

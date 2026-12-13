@@ -538,6 +538,38 @@ async def test_unanswered_question_auto_answers_after_timeout(
 
 
 @pytest.mark.asyncio
+async def test_an_answer_nobody_gave_is_known_after_a_reload(manager, monkeypatch):
+    """interaction-review.md §1.3: read back from history, the auto answer is
+    marked `auto`, so it is never drawn as the person's; a typed answer that
+    happens to differ is not. And the question says when it will expire."""
+    from server.sessions import questions as sm_questions
+
+    monkeypatch.setattr(sm_questions.settings, "ask_user_question_timeout_seconds", 0.05)
+    session = await _new(manager, "AutoReload")
+    events: list[dict] = []
+
+    async def cb(msg: dict) -> None:
+        events.append(msg)
+
+    manager.on_broadcast("auto-reload", cb)
+    qid = await manager.create_pending_question(session.id, [{"question": "Which?", "options": [{"label": "A"}]}])
+    [asked] = [e for e in events if e.get("type") == "question_request"]
+    assert asked["expires_at"] and asked["expires_at"] == session._pending_questions[qid].expires_at
+    await asyncio.sleep(0.2)
+    rows = await manager.db.load_messages(session.id)
+    [auto] = [r for r in rows if r["type"] == "question_answer"]
+    assert auto["auto"] is True
+
+    monkeypatch.setattr(sm_questions.settings, "ask_user_question_timeout_seconds", 0)
+    qid2 = await manager.create_pending_question(session.id, [{"question": "And?", "options": [{"label": "B"}]}])
+    assert session._pending_questions[qid2].expires_at is None
+    await manager.answer_question(session.id, qid2, [{"selected": ["B"]}])
+    rows = await manager.db.load_messages(session.id)
+    typed = [r for r in rows if r["type"] == "question_answer"][-1]
+    assert typed["auto"] is None
+
+
+@pytest.mark.asyncio
 async def test_manual_answer_cancels_auto_answer_timer(manager, monkeypatch):
     """If the user answers before the timeout, the auto-answer timer
     should be cancelled and never fire — otherwise the long-poll

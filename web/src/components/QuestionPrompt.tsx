@@ -11,10 +11,19 @@ export interface AnswerPayload {
 
 interface Props {
   question: PendingQuestion;
+  /** Who is asking: the conversation's Agent. */
+  agentName: string;
   onSubmit: (questionId: string, answers: AnswerPayload[]) => void;
 }
 
-export function QuestionPrompt({ question, onSubmit }: Props) {
+/** "at 14:05", or "tomorrow at 09:00" — when Octopus answers for nobody. */
+export function expiryLabel(expiresAt: string, now: Date = new Date()): string {
+  const at = new Date(expiresAt);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === now.toDateString() ? `at ${time}` : `${at.toLocaleDateString()} at ${time}`;
+}
+
+export function QuestionPrompt({ question, agentName, onSubmit }: Props) {
   // For each sub-question, hold either selected option labels or a free-text
   // "Other" answer. `selected` is an array even for single-select so the
   // submit serializer is uniform.
@@ -58,7 +67,7 @@ export function QuestionPrompt({ question, onSubmit }: Props) {
     <div className="msg msg-question rounded-lg border-[0.7px] border-primary/30 bg-card overflow-hidden">
       <div className="question-header flex items-center gap-2.5 px-3 py-2 bg-primary-50 text-sm text-foreground">
         <IconHelpCircle size={18} className="text-primary shrink-0" />
-        <strong>Claude is asking</strong>
+        <strong>{agentName} is asking</strong>
       </div>
       <div className="question-body px-3 py-3 space-y-5">
         {question.questions.map((q, i) => {
@@ -123,7 +132,12 @@ export function QuestionPrompt({ question, onSubmit }: Props) {
           );
         })}
       </div>
-      <div className="question-actions flex justify-end gap-2 px-3 py-2 border-t border-border">
+      <div className="question-actions flex items-center justify-end gap-2 px-3 py-2 border-t border-border">
+        {question.expires_at && (
+          <span className="question-expiry mr-auto text-xs text-muted-foreground">
+            Unanswered, {agentName} goes on by itself {expiryLabel(question.expires_at)}.
+          </span>
+        )}
         <Button
           className="btn btn-approve"
           onClick={handleSubmit}

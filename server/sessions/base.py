@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from ..auto_answer import AUTO_ANSWER_TEXT
 from ..database import Database
 from ..harness import (
     HarnessCredential,
@@ -224,6 +225,9 @@ class PendingQuestion:
     # a new turn. False for a question something is still waiting on inside
     # its own call (a connector action's confirmation long-polls it).
     answer_as_turn: bool = False
+    # When nobody having answered, Octopus answers for them (ISO, UTC); None
+    # when auto-answering is off. The form says it, so it is no surprise.
+    expires_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -576,19 +580,8 @@ class SessionManagerBase:
     _MAX_TRANSIENT_RETRIES = 2
     _TRANSIENT_RETRY_BASE_DELAY = 1.0  # seconds; doubles each attempt
     _OAUTH_REFRESH_LEEWAY_SEC = 300
-    AUTO_ANSWER_TEXT = (
-        "No human is available to answer this question right now. "
-        "Proceed with the task autonomously and try hard to finish it without "
-        "asking again. Make the most reasonable choice and continue.\n\n"
-        "Only stop and leave a clear note describing what you would have done "
-        "if the next action is genuinely risky or irreversible — for example: "
-        "destroying data, force-pushing or rewriting shared git history, "
-        "deploying to production, modifying billing/payments, sending "
-        "messages or emails to external recipients, or running commands that "
-        "affect shared infrastructure. For everything else (ambiguous design "
-        "choices, formatting, library picks, small refactors), pick the most "
-        "reasonable option and keep going."
-    )
+    # Sent when a question expires; in its own module so history can tell it apart.
+    AUTO_ANSWER_TEXT = AUTO_ANSWER_TEXT
 
     def __init__(self) -> None:
         from .turn_gate import TurnGate

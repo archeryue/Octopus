@@ -30,6 +30,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from ..auto_answer import is_auto_answer
 from ..config import settings
 from ..runtime import HistoryRow, TenantId, get_runtime
 from .base import DatabaseBase
@@ -119,6 +120,7 @@ def _as_message(row: HistoryRow) -> dict[str, Any]:
         "git_status_clean": row.git_status_clean,
         "created_at": row.created_at,
         "octo": _octo_call(row),
+        "auto": True if is_auto_answer(row.type, row.content) else None,
     }
 
 

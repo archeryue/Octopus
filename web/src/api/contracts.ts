@@ -6068,6 +6068,8 @@ export interface components {
             octo?: {
                 [key: string]: unknown;
             } | null;
+            /** Auto */
+            auto?: boolean | null;
             /** Created At */
             created_at?: string | null;
         };
@@ -6284,6 +6286,8 @@ export interface components {
             questions: {
                 [key: string]: unknown;
             }[];
+            /** Expires At */
+            expires_at?: string | null;
         };
         /**
          * PinOrderRequest

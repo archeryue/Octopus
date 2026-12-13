@@ -321,6 +321,23 @@ export function MessageBubble({
       return null; // handled by ToolApproval / QuestionPrompt component
 
     case "question_answer":
+      if (message.auto) {
+        // Nobody gave this answer (interaction-review.md §1.3): one line,
+        // with what the Agent was told folded away.
+        return (
+          <div className="msg msg-system msg-auto-answer flex justify-center py-1">
+            <details className="max-w-[85%] text-center text-xs text-muted-foreground">
+              <summary className="cursor-pointer list-none">
+                No one answered in time, so {assistantLabel} chose.{" "}
+                <span className="underline decoration-dotted">What it was told</span>
+              </summary>
+              <div className="mt-2 whitespace-pre-wrap break-words rounded-md bg-muted px-3 py-2 text-left">
+                {message.content}
+              </div>
+            </details>
+          </div>
+        );
+      }
       return (
         <div className="msg msg-user flex justify-end">
           <div className="max-w-[85%] space-y-1">

@@ -130,7 +130,19 @@ test.describe("Connectors", () => {
       await expect(manage.getByRole("checkbox", { name: /lamp_blink/ })).toBeChecked();
       await manage.locator(".btn-manage-done").click();
 
+      // Disconnect asks first: No keeps it, Yes disconnects.
       await card.hover();
+      const asked: string[] = [];
+      page.once("dialog", (d) => {
+        asked.push(d.message());
+        void d.dismiss();
+      });
+      await card.locator(".btn-connector-delete").click();
+      await expect.poll(() => asked.length).toBe(1);
+      expect(asked[0]).toContain("Its Agents lose its tools");
+      await expect(card).toHaveCount(1);
+      expect(lamp.revoked).toBe(0);
+      page.once("dialog", (d) => void d.accept());
       await card.locator(".btn-connector-delete").click();
       await expect(card).toHaveCount(0);
       expect(lamp.revoked).toBe(1);

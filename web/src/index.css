@@ -690,11 +690,14 @@ summary {
     overflow-wrap: anywhere;
   }
 
-  /* Grid and flex children size to their longest unbreakable word, so one
-     absolute path in a schedule's prompt is enough to widen a whole column
-     past the screen. Everything in a page body is allowed to break instead. */
+  /* A word too long for its line breaks rather than running off the screen.
+     `break-word`, not `anywhere`: `anywhere` also lowers a flex or grid
+     column's smallest width to one letter, and names went down a column one
+     letter to a line — "Cla / ude / Cod / e" (interaction-review.md §1.5).
+     What is long and unbreakable by nature — a path, an address — breaks
+     anywhere in its own box (`.break-anywhere`, `.schedule-prompt`). */
   .page-body {
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
   /* Page headers hold 4-6 controls; at 390px the breadcrumb has to give way
@@ -741,7 +744,8 @@ summary {
 
 /* A schedule's first message is shown verbatim — usually a path or two. It
    breaks rather than stretching its card, at any width. */
-.schedule-prompt {
+.schedule-prompt,
+.break-anywhere {
   overflow-wrap: anywhere;
 }
 

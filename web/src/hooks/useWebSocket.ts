@@ -261,6 +261,7 @@ export function handleWsMessage(data: Record<string, unknown>) {
       addPendingQuestion(sessionId, {
         question_id: questionId,
         questions,
+        expires_at: (data.expires_at as string | null | undefined) ?? null,
       });
       break;
     }
@@ -272,6 +273,7 @@ export function handleWsMessage(data: Record<string, unknown>) {
         type: "question_answer",
         content: data.content as string,
         tool_use_id: questionId,
+        auto: data.auto === true ? true : undefined,
       });
       removePendingQuestion(sessionId, questionId);
       break;

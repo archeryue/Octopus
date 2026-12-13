@@ -73,6 +73,7 @@ export function ConnectorsPage({
   const [formError, setFormError] = useState<string | null>(null);
   // Shown when a disconnect could not withdraw the grant at the provider.
   const [revokeNotice, setRevokeNotice] = useState<string | null>(null);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   // Typed-credentials form (endlexapi-connector.md §3): a new installation of
   // `fieldsKind`, or — with `fieldsFor` — replacing an installation's values.
@@ -232,6 +233,16 @@ export function ConnectorsPage({
 
   const disconnect = async (id: string) => {
     const inst = installations.find((i) => i.id === id);
+    const name = inst?.label ?? "this Connector";
+    // Undone only by signing in again, and every Agent using it loses its
+    // tools at once: asked, never one stray tap (interaction-review.md §1.2).
+    if (
+      !window.confirm(
+        `Disconnect ${name}? Its Agents lose its tools, and it has to be signed in to again.`
+      )
+    )
+      return;
+    setDisconnectError(null);
     try {
       const revoked = await deleteInstallation(token, id);
       removeInstallation(id);
@@ -242,8 +253,11 @@ export function ConnectorsPage({
               "your account's security settings with the provider too."
           : null
       );
-    } catch {
-      /* leave the row; a refetch reconciles */
+    } catch (e) {
+      // The row stays, because it is still connected; say why.
+      setDisconnectError(
+        `${name} could not be disconnected: ${e instanceof Error ? e.message : "the request failed"}.`
+      );
     }
   };
 
@@ -300,6 +314,14 @@ export function ConnectorsPage({
             {revokeNotice}
           </p>
         )}
+        {disconnectError && (
+          <p
+            className="connector-disconnect-error mb-4 rounded-md border border-danger-border bg-danger-bg px-4 py-3 text-sm text-destructive"
+            role="alert"
+          >
+            {disconnectError}
+          </p>
+        )}
         <div className="connector-list grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {installations.map((inst) => (
             <div
@@ -323,7 +345,7 @@ export function ConnectorsPage({
                 />
               </div>
 
-              <div className="connector-kind mt-3 font-mono text-[11.5px] text-gray-700">
+              <div className="connector-kind break-anywhere mt-3 font-mono text-[11.5px] text-gray-700">
                 {inst.server ? (
                   <>
                     <span className="text-primary-300">{hostOf(inst.server.url)}</span>
@@ -380,7 +402,7 @@ export function ConnectorsPage({
                 )}
                 {inst.auth_type === "api_key" && (
                   <button
-                    className="btn-connector-credentials ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus:opacity-100"
+                    className="btn-connector-credentials btn-delete ml-auto inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus-visible:opacity-100"
                     onClick={() => openReplace(inst)}
                     title="Replace credentials"
                     aria-label={`Replace the credentials of ${inst.label}`}
@@ -389,7 +411,7 @@ export function ConnectorsPage({
                   </button>
                 )}
                 <button
-                  className={`btn-connector-delete ${inst.auth_type === "api_key" || inst.server ? "" : "ml-auto "} inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100`}
+                  className={`btn-connector-delete ${inst.auth_type === "api_key" || inst.server ? "" : "ml-auto "} btn-delete inline-flex size-7 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-danger-bg hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100`}
                   onClick={() => disconnect(inst.id)}
                   title="Disconnect"
                   aria-label={`Disconnect ${inst.label}`}

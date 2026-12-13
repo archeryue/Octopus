@@ -78,6 +78,8 @@ export interface Message {
   // the call by the server's harness (octo-cli.md §8.4). The cards key on it
   // (`lib/octoCall.ts`); old transcripts' MCP calls are keyed by name.
   octo?: OctoCall | null;
+  /** A question's answer Octopus gave because nobody answered in time. */
+  auto?: boolean | null;
 }
 
 /** An `octox` invocation: `octox <noun> [<verb>] …`, its arguments by `octox`'s
@@ -114,6 +116,8 @@ export interface ServerState {
 export interface PendingQuestion {
   question_id: string;
   questions: QuestionItem[];
+  /** When Octopus answers it for nobody (ISO); null when it never will. */
+  expires_at?: string | null;
 }
 
 /** Return `map` without `key`, or `map` itself when the key isn't there.
@@ -454,6 +458,16 @@ interface SessionStore {
   // can't be forgotten (mobile.md §2).
   sidebarOpen: boolean;
   setSidebarOpen: (v: boolean) => void;
+  /** A dialog opened from the sidebar's menus. Opening one puts the drawer
+   *  away in the same step, as navigating does, or on a phone it opens
+   *  under the drawer (interaction-review.md §1.4). */
+  dialog: "settings" | "archived" | null;
+  openDialog: (dialog: "settings" | "archived" | null) => void;
+  /** "Start a new session with this Agent", asked from outside the sidebar
+   *  (the home screen's button): the sidebar opens its form, on a phone with
+   *  the drawer open. `seq` makes asking twice two requests. */
+  newSessionFor: { agentId: string; seq: number } | null;
+  requestNewSession: (agentId: string) => void;
 
 }
 
@@ -974,4 +988,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   // wall between you and the app every time you launch it.
   sidebarOpen: false,
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
+  newSessionFor: null,
+  requestNewSession: (agentId) =>
+    set((s) => ({
+      newSessionFor: { agentId, seq: (s.newSessionFor?.seq ?? 0) + 1 },
+      sidebarOpen: true,
+    })),
+  dialog: null,
+  openDialog: (dialog) => set(dialog ? { dialog, sidebarOpen: false } : { dialog: null }),
 }));

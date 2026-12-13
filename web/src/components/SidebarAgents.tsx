@@ -175,6 +175,15 @@ export function SidebarAgents() {
     setShowAdvanced(false);
   };
 
+  // The home screen's "New session" (interaction-review.md §1.6): the same
+  // form, opened from outside. Adjusted while rendering, once per request.
+  const newSessionFor = useSessionStore((s) => s.newSessionFor);
+  const [answeredSeq, setAnsweredSeq] = useState(0);
+  if (newSessionFor && newSessionFor.seq !== answeredSeq) {
+    setAnsweredSeq(newSessionFor.seq);
+    openCreateRow(newSessionFor.agentId);
+  }
+
   const closeCreateRow = () => {
     setFormAgentId(null);
     setShowAdvanced(false);
@@ -448,7 +457,19 @@ export function SidebarAgents() {
               return (
                 <div
                   key={s.id}
-                  className={`session-item group/session flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
+                  role="button"
+                  tabIndex={0}
+                  aria-current={isActive ? "page" : undefined}
+                  onKeyDown={(e) => {
+                    // A row holds its archive button, so it cannot itself be
+                    // a <button>; it answers the keys one does.
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      selectSession(s.id, a.id);
+                    }
+                  }}
+                  className={`session-item group/session flex outline-none focus-visible:ring-2 focus-visible:ring-primary/40 items-center gap-2.5 rounded-lg px-2.5 py-1.5 cursor-pointer transition-colors ${
                     isActive
                       ? "active bg-primary-50 border border-primary-100 shadow-[0_1px_2px_rgba(37,99,184,0.06)]"
                       : "border border-transparent hover:bg-gray-100"
@@ -488,7 +509,7 @@ export function SidebarAgents() {
                     </span>
                   )}
                   <button
-                    className={`btn-session-archive inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-warn-bg hover:text-warn-foreground group-hover/session:opacity-100 ${
+                    className={`btn-session-archive inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-warn-bg hover:text-warn-foreground group-hover/session:opacity-100 group-focus-visible/session:opacity-100 focus-visible:opacity-100 ${
                       isActive ? "" : "ml-auto"
                     }`}
                     onClick={(e) => {

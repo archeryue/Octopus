@@ -447,14 +447,16 @@ export function HarnessPage({
                   broken ? "border-warn-border bg-warn-bg/40" : ""
                 }`}
               >
-                <div className="flex items-start gap-3.5">
+                {/* Wraps on a phone: the status goes under the name rather than
+                    squeezing it to a letter a line (interaction-review.md §1.5). */}
+                <div className="credential-head flex flex-wrap items-start gap-3.5">
                   <span
                     className={`tile tile-lg credential-badge backend-${c.backend} tile-blue`}
                     aria-hidden="true"
                   >
                     {label_(c.backend).charAt(0)}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-[10rem] flex-1">
                     <div className="credential-label truncate text-[15px] font-semibold text-gray-950">
                       {c.label}
                     </div>
@@ -463,7 +465,7 @@ export function HarnessPage({
                       {c.auth_type === "oauth" ? "OAuth" : "API key"}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-2.5">
                     {broken ? (
                       <>
                         <span

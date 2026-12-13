@@ -178,11 +178,14 @@ export function HarnessCliStatus() {
                 className={`cli-health-row cli-${h.backend} px-5 py-3`}
                 data-status={h.status}
               >
-                <div className="flex items-center gap-3">
-                  <span className="text-[14px] font-semibold text-gray-950">
+                {/* Wraps on a phone: the status and Update go under the
+                    name and version rather than off the card
+                    (interaction-review.md §1.5). */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span className="whitespace-nowrap text-[14px] font-semibold text-gray-950">
                     {backendLabel(display, h.backend)}
                   </span>
-                  <span className="font-mono text-[12px] text-gray-800">
+                  <span className="whitespace-nowrap font-mono text-[12px] text-gray-800">
                     {h.version ?? "—"}
                     {h.status === "outdated" && h.latest && ` → ${h.latest}`}
                   </span>
