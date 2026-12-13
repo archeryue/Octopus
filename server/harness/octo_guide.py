@@ -141,6 +141,19 @@ found in that app; the answer's `text` is for you, and the user sees a card \
 of the result, so do not repeat it all back. You can find and link apps, not \
 make them: building one is the Applications page's job."""
 
+_SKILLS = """\
+Skills — instructions for particular tasks, kept in the user's skills library \
+(your own are listed in this prompt, or loaded for you). `octox skills list` \
+shows the library and which are yours; `octox skills show <name>` reads one. \
+When you have worked out how to do a recurring task well, keep it as a skill: \
+write a `SKILL.md` (front matter `name` — lowercase, digits and - — and \
+`description`, saying when to use it; then the instructions) in a directory \
+with any files it needs, and run `octox skills write <dir>`. A new skill is \
+yours alone; it is loaded from your next turn. You may change a skill an agent \
+wrote that is yours; for any other, run `octox skills propose <dir>`, and the \
+user decides. The user sees each change as a card in this conversation and \
+can undo it, so say in a sentence what you kept and why."""
+
 _SECTIONS = {
     "bg": _BG,
     "schedule": _SCHEDULE,
@@ -148,12 +161,13 @@ _SECTIONS = {
     "ask": _ASK,
     "artifacts": _ARTIFACTS,
     "apps": _APPS,
+    "skills": _SKILLS,
 }
 
 _NONE = """\
 This agent may read through `octox` but not act through it: starting \
 background tasks, scheduling, delegating, asking the user, publishing \
-artifacts and using apps are all switched off on its page."""
+artifacts, using apps and writing skills are all switched off on its page."""
 
 
 def render_octo_guide(capabilities: Iterable[str], *, shell_note: str = "") -> str:

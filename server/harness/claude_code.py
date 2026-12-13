@@ -169,6 +169,10 @@ def build_turn_argv(ctx: TurnContext) -> tuple[list[str], dict[str, Any]]:
         "--append-system-prompt",
         ctx.system_prompt,
     ]
+    if ctx.skills_dir:
+        # The Agent's skills, laid out as a plugin of their own (skills.md §5):
+        # loaded natively, beside — not instead of — whatever else it has.
+        argv += ["--plugin-dir", ctx.skills_dir]
     if ctx.subagents:
         # Session-scoped sub-agent definitions (native-subagents.md §6). The
         # CLI's own built-ins (Explore, Plan, general-purpose…) stay available
@@ -884,6 +888,9 @@ CLAUDE_CODE = RuntimeProfile(
     # canonical per-agent dir via CLAUDE_COWORK_MEMORY_PATH_OVERRIDE in
     # build_turn_argv, so no system-prompt blurb is needed.
     injects_memory_prompt=False,
+    skills="plugin_dir",
+    own_skill_dirs=lambda _home: [("Claude Code's own, for every Agent on this Octopus", "~/.claude/skills")],
+    workdir_skills=".claude/skills",
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: native transcript copy
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,

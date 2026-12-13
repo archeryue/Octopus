@@ -11,6 +11,7 @@ import {
   type PageTab,
   type SubagentDefinition,
 } from "../stores/sessionStore";
+import { AgentSkills } from "./AgentSkills";
 import { EmojiPicker } from "./EmojiPicker";
 import { ItemLibrary, type LibraryItem } from "./ItemLibrary";
 import { PageHeader } from "./PageHeader";
@@ -23,7 +24,8 @@ const API = `${window.location.origin}/api/agents`;
 type Capability = Agent["capabilities"][number];
 
 /** What an Agent may do through `octox` (octo-cli.md §8.2), in the order the
- *  server lists them. A new Agent can do all of it; each is a switch. */
+ *  server lists them. A new Agent can do all of it but write skills, which its
+ *  person turns on (skills.md §2.2); each is a switch. */
 const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[] = [
   { key: "bg", label: "Run background tasks", detail: "Long commands — tests, builds, installs — whose result comes back as a new turn." },
   { key: "schedule", label: "Schedule itself", detail: "Set its own recurring or one-off runs. Other Agents ask it to; they cannot schedule it." },
@@ -31,8 +33,9 @@ const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[
   { key: "ask", label: "Ask you questions", detail: "Put a question in front of you as a form; your answer starts its next turn." },
   { key: "artifacts", label: "Publish artifacts", detail: "Show you files it made as cards, kept in your Artifacts app." },
   { key: "apps", label: "Use your apps", detail: "Link you to a page in an app, and run the tools apps offer." },
+  { key: "skills", label: "Write its own skills", detail: "Keep how it does a task as a skill of its own. You see each change and can undo it." },
 ];
-const ALL_CAPABILITIES: Capability[] = CAPABILITIES.map((c) => c.key);
+const NEW_AGENT_CAPABILITIES: Capability[] = CAPABILITIES.map((c) => c.key).filter((k) => k !== "skills");
 
 /** The Agents page — "Agents › All", "Agents › New Agent", "Agents › <name>".
  *
@@ -100,7 +103,7 @@ export function AgentFormPage({
   // Who may read whose work (ledger-and-agentboard.md §5). Both on: one
   // account, one picture.
   const [seesOthers, setSeesOthers] = useState(true);
-  const [capabilities, setCapabilities] = useState<Capability[]>(ALL_CAPABILITIES);
+  const [capabilities, setCapabilities] = useState<Capability[]>(NEW_AGENT_CAPABILITIES);
   const [shared, setShared] = useState(true);
   // Whether connected tools may read its past work (channels.md §6).
   const [channelsMayRead, setChannelsMayRead] = useState(true);
@@ -125,7 +128,7 @@ export function AgentFormPage({
     setToolDeny(editing?.tool_deny ?? "");
     setSubagents(editing?.subagents ?? []);
     setSeesOthers(editing?.ledger_sees_others ?? true);
-    setCapabilities(editing?.capabilities ?? ALL_CAPABILITIES);
+    setCapabilities(editing?.capabilities ?? NEW_AGENT_CAPABILITIES);
     setShared(editing?.ledger_shared ?? true);
     setChannelsMayRead(editing?.channels_may_read ?? true);
     setError(null);
@@ -182,7 +185,7 @@ export function AgentFormPage({
       ledger_shared: shared,
       channels_may_read: channelsMayRead,
       // In the canonical order, whatever order they were switched in.
-      capabilities: ALL_CAPABILITIES.filter((c) => capabilities.includes(c)),
+      capabilities: CAPABILITIES.map((c) => c.key).filter((c) => capabilities.includes(c)),
     };
     try {
       const res = await fetch(editing ? `${API}/${editing.id}` : API, {
@@ -624,6 +627,8 @@ export function AgentFormPage({
                   it.
                 </p>
               </div>
+
+              {editing && <AgentSkills agentId={editing.id} />}
 
               <div className="space-y-2">
                 <Label>

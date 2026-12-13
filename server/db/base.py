@@ -17,7 +17,7 @@ import aiosqlite
 from ..capabilities import from_mcp_servers
 from ..monitor import Event as _MonEvent
 from ..monitor import record as _mon_record
-from .schema import _DEFAULT_CAPABILITIES_JSON, _SCHEMA
+from .schema import _DEFAULT_CAPABILITIES_JSON, _SCHEMA, _SYSTEM_CAPABILITIES_JSON
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +348,8 @@ class DatabaseBase:
         "ledger_items",
         "ledger_events",
         "preferences",
+        "skills",
+        "skill_proposals",
         "channels",
         "channel_connections",
         "plugin_views",
@@ -467,6 +469,7 @@ class DatabaseBase:
         # Before anything below writes an agent row: from here on what an agent
         # may do is `capabilities`; `mcp_servers` is legacy (octo-cli.md §8.2).
         await self._migrate_capabilities()
+        await self._migrate_octo_writes_skills()
 
         # Storage split (B-4): copy pre-split secrets into their own table.
         # New writes go there directly; this is a one-off catch-up, and
@@ -638,6 +641,27 @@ class DatabaseBase:
                 f"UPDATE {table} SET pin_order = ? WHERE id = ?",
                 (position, row_id),
             )
+        await self.conn.commit()
+
+    async def _migrate_octo_writes_skills(self) -> None:
+        """The system agent, Octo, may write skills (skills.md §2.2): added to
+        the existing one once. Every other agent's is its person's to turn on,
+        so they are left as they are. A capability the release before does not
+        know is dropped when it reads the list (`capabilities.normalize`)."""
+        if await self._stamped("migrate:octo_writes_skills"):
+            return
+        cursor = await self.conn.execute("SELECT id, capabilities FROM agents WHERE is_system = 1")
+        for agent_id, raw in list(await cursor.fetchall()):
+            try:
+                caps = json.loads(raw) if raw else []
+            except ValueError:
+                caps = []
+            if isinstance(caps, list) and "skills" not in caps:
+                await self.conn.execute(
+                    "UPDATE agents SET capabilities = ? WHERE id = ?",
+                    (json.dumps([*caps, "skills"]), agent_id),
+                )
+        await self._stamp("migrate:octo_writes_skills")
         await self.conn.commit()
 
     async def _migrate_channels_may_read(self) -> None:
@@ -958,7 +982,7 @@ class DatabaseBase:
                 "(id, name, description, system_prompt, capabilities, "
                 " is_system, created_at, updated_at) "
                 "VALUES (?, 'Octo', '', '', ?, 1, ?, ?)",
-                (default_id, _DEFAULT_CAPABILITIES_JSON, now, now),
+                (default_id, _SYSTEM_CAPABILITIES_JSON, now, now),
             )
         else:
             default_id = row[0]

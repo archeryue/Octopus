@@ -14,7 +14,7 @@ class SessionStatus(str, Enum):
 
 # What an agent may do through `octox` (server/capabilities.CAPABILITIES; a
 # test keeps the two the same).
-Capability = Literal["bg", "schedule", "delegate", "ask", "artifacts", "apps"]
+Capability = Literal["bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills"]
 
 
 class BackendKind(str, Enum):

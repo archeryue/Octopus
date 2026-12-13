@@ -31,6 +31,7 @@ import {
 import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
+import { SkillForToolUse } from "./SkillCard";
 import { AppToolCard } from "./DataCard";
 import { InlinePluginView } from "./PluginView";
 import { useViewStore } from "../stores/viewStore";
@@ -456,6 +457,9 @@ function ToolUseBlock({
         <BgChipForToolUse sessionId={sessionId} message={message} command={call.command} />
       )}
       {call?.kind === "apps_open" && <AppLinkForToolUse sessionId={sessionId} message={message} />}
+      {(call?.kind === "skills_write" || call?.kind === "skills_propose") && (
+        <SkillForToolUse sessionId={sessionId} message={message} />
+      )}
       {call?.kind === "artifacts_publish" && (
         <ArtifactForToolUse sessionId={sessionId} message={message} />
       )}

@@ -67,6 +67,10 @@ class TurnContext:
     # Sub-agent definitions to register for this turn (native-subagents.md §6).
     # A profile without a surface for them simply doesn't render them.
     subagents: list[dict[str, Any]] = field(default_factory=list)
+    # The Agent's skills directory, for a profile that loads it natively
+    # (`skills == "plugin_dir"`). A profile that lists skills has them in
+    # `system_prompt` already.
+    skills_dir: str | None = None
 
 
 @dataclass
@@ -234,6 +238,19 @@ class RuntimeProfile:
     # writes the canonical dir with file tools by instruction). Claude: False
     # (native memory, pointed at the canonical dir via an env override).
     injects_memory_prompt: bool = False
+    # How the engine is given its Agent's skills (skills.md §5), confirmed on
+    # real runs: "plugin_dir" — the Agent's skills directory, laid out as a
+    # plugin, loaded natively (Claude Code, `--plugin-dir`); "listed" — each
+    # skill's name, description and SKILL.md path in the run's system prompt,
+    # read when one applies (Codex, Antigravity). None: cannot be given skills.
+    skills: str | None = None
+    # Where the engine finds skills of its own, outside what Octopus gives it
+    # (skills.md §2.3): `own_skill_dirs(home)` — `home` the sign-in's home for
+    # a `home_dir` credential, else None — is (where they come from, the
+    # directory; `~` is the runtime's home). Shown on an Agent's Skills, read
+    # only. `workdir_skills` is the folder a working directory's own go in.
+    own_skill_dirs: Callable[[str | None], list[tuple[str, str]]] = lambda _home: []
+    workdir_skills: str = ""
     # Whether this backend can be forked (session-rewind.md §3). A
     # backend supplies `prepare_fork` + a working resume strategy
     # (NATIVE_TRANSCRIPT or HISTORY_REPLAY). Both v1 backends set True; a

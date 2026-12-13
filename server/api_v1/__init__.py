@@ -23,6 +23,7 @@ from . import (
     questions,
     schedules,
     sessions,
+    skills,
 )
 from .caller import AnyCaller
 from .models import ServerRelease, WhoAmI
@@ -50,6 +51,7 @@ for _module in (
     questions,
     artifacts,
     apps,
+    skills,
     ledger,
     channels,
     monitor,

@@ -725,6 +725,59 @@ def cmd_artifacts_show(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+SKILL_COLS = ("name", "yours", "on", "origin", "version", "description")
+_SKILL_MAX_FILES = 64
+
+
+def _skill_files(directory: str) -> dict[str, Any]:
+    """A skill's files out of a local directory, as `/api/v1/skills` takes them:
+    text as text, anything else as base64. Hidden files and folders are left
+    out (an editor's, a repo's)."""
+    import base64
+    import os
+
+    root = os.path.abspath(directory)
+    if not os.path.isfile(os.path.join(root, "SKILL.md")):
+        raise ApiError(0, f"{directory} has no SKILL.md at its top")
+    files: dict[str, Any] = {}
+    for here, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in sorted(names):
+            if name.startswith("."):
+                continue
+            path = os.path.join(here, name)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            with open(path, "rb") as f:
+                data = f.read()
+            try:
+                files[rel] = data.decode("utf-8")
+            except UnicodeDecodeError:
+                files[rel] = {"base64": base64.b64encode(data).decode()}
+            if len(files) > _SKILL_MAX_FILES:
+                raise ApiError(0, f"a skill has at most {_SKILL_MAX_FILES} files")
+    return files
+
+
+def cmd_skills_list(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get("/api/v1/skills"), lambda rows: table(rows, SKILL_COLS))
+    return EXIT_OK
+
+
+def cmd_skills_show(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.get(f"/api/v1/skills/{_q(args.name)}"))
+    return EXIT_OK
+
+
+def cmd_skills_write(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.call("POST", "/api/v1/skills", body={"files": _skill_files(args.dir)}))
+    return EXIT_OK
+
+
+def cmd_skills_propose(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.call("POST", "/api/v1/skills/proposals", body={"files": _skill_files(args.dir)}))
+    return EXIT_OK
+
+
 def _first_line(text: str | None, cap: int) -> str:
     lines = (text or "").strip().splitlines()
     return lines[0][:cap] if lines else ""
@@ -1021,6 +1074,26 @@ def build_parser() -> argparse.ArgumentParser:
     _paging(p)
     p = leaf(v, "show", cmd_artifacts_show, "One artifact")
     p.add_argument("artifact")
+
+    v = noun("skills", "The user's skills library: instructions for tasks, given to agents")
+    leaf(v, "list", cmd_skills_list, "Every skill, and which are yours")
+    p = leaf(v, "show", cmd_skills_show, "One skill: its SKILL.md and its files")
+    p.add_argument("name")
+    p = leaf(
+        v,
+        "write",
+        cmd_skills_write,
+        "Keep a directory with a SKILL.md as a skill of yours: a new one, or a new "
+        "version of one an agent wrote that is yours. The user sees it as a card",
+    )
+    p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
+    p = leaf(
+        v,
+        "propose",
+        cmd_skills_propose,
+        "Propose a skill, or a change to one that is not yours to change; the user decides",
+    )
+    p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
 
     v = noun("apps", "The user's Applications: link to a page in one, or run one of its tools")
     leaf(v, "list", cmd_apps_list, "Each app, the pages it declares and the tools it offers")

@@ -1,6 +1,6 @@
 # Skills: what an Agent knows how to do, in its person's hands
 
-> **Status:** planned — An account's skills in one library, given to Agents one by one, the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click.
+> **Status:** built — An account's skills in one library, given to Agents one by one, the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click.
 
 Roadmap item 5 (Archer, 2026-12-10). Archer was asked the two choices in §2 on
 2026-12-12 and did not answer in the session; the recommended option of each was
@@ -147,6 +147,40 @@ and always shows on a touch screen. Config opens the Agent's form, which gains a
 4. `octox skills` and the card.
 5. The three-dots menu and the Agent's Skills tab.
 6. Every tier; docs; the A2A announcement to every Agent.
+
+## Built (2026-12-12)
+
+- **Library:** `server/skills.py` (`SkillManager`: check, versions in the
+  account's runtime at `<skills>/<id>/v<n>/`, restore as a new version, archive,
+  import from a URL — a GitHub folder, a SKILL.md, a zip — or an upload, through
+  a review held 30 min; every address checked by `connectors/egress`, Octopus's
+  own network for an admin only), `server/db/skills.py` (`skills`,
+  `skill_versions`, `agent_skills`, `skill_proposals`, all additive), `skills_dir`
+  in `DATA_DIR_LAYOUT` and `UserPaths.skills`. The person's routes are
+  `server/routers/skills.py`; an Agent's are `server/api_v1/skills.py`
+  (`skills:read` for every session, `skills:write` from the seventh capability).
+  An Agent-written skill is that Agent's work: another Agent's session sees it
+  only through `Caller.may_read_agent`, or when it was given it.
+- **To engines:** `SessionManager.skill_library` lays an Agent's enabled skills out
+  per turn under `<agent state>/skills/` (a plugin: `.claude-plugin/plugin.json`
+  + `skills/<name>/`), rewritten only when the stamp of (skill, version) pairs
+  changes, under one lock per Agent. `RuntimeProfile.skills` is `plugin_dir`
+  (Claude Code: `--plugin-dir`) or `listed` (Codex, Antigravity:
+  `assembly.render_skills_blurb` in the system prompt); the skills' versions are
+  in `spawn_signature`, so a held process that loaded old ones is replaced.
+  `RuntimeProfile.own_skill_dirs` / `workdir_skills` say where each engine finds
+  its own, shown read-only.
+- **`octox skills list | show | write | propose`**, the `skills` capability (off for a
+  new Agent, on for Octo — the existing one too, once), and a section of the guide.
+- **Browser:** the Skills page (Manage), an Agent's Skills section, the card an
+  Agent's write or proposal draws (Undo archives a new skill or restores the
+  version before; Review opens the proposal), and each Agent row's three-dots
+  menu (New chat, Pin/Unpin, Config) in place of the hover icons and the
+  double-click.
+- **Tests:** `tests/test_skills.py`, the visibility sweep in
+  `tests/test_ledger_api.py`, `tests/test_skills_real.py` (each engine uses a skill
+  it was given; an Agent keeps one and uses it next turn), vitest for the page,
+  the section, the card and the menu, and `web/e2e/skills.spec.ts`.
 
 ## 10. What this defers
 

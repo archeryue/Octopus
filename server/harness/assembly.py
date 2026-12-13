@@ -120,6 +120,22 @@ becomes wrong. Don't record secrets, throwaway details, or this session's \
 transient state. Use your normal file-read/-write tools for these files."""
 
 
+def render_skills_blurb(skills: list[dict[str, str]]) -> str:
+    """An Agent's skills, for an engine that is told them (skills.md §5): what
+    a native skill list gives a model — a name and when to use it — and where
+    the rest is, read only when it applies."""
+    lines = "\n".join(f"- {s['name']}: {s['description']} -> {s['path']}" for s in skills)
+    return (
+        "# Your skills\n"
+        "Skills are instructions for particular tasks, kept by your person. When a "
+        "task matches a skill's description, read its SKILL.md first (with your "
+        "file-reading tool) and follow it; read the other files it names only when "
+        "it says to. Do not change these files: they are rewritten from your "
+        "person's library.\n"
+        f"{lines}"
+    )
+
+
 def compose_system_prompt(
     persona: str | None,
     octo_guide: str,
@@ -127,6 +143,7 @@ def compose_system_prompt(
     memory_dir: str | None = None,
     inject_memory: bool = False,
     fork_note: str | None = None,
+    skills: list[dict[str, str]] | None = None,
 ) -> str:
     """persona (if any) ahead of the `octox` guide, then the
     connectors blurb (if any), then the memory blurb (when the harness has no
@@ -143,6 +160,8 @@ def compose_system_prompt(
         out = f"{out}\n\n{render_connectors_blurb(connectors)}"
     if inject_memory and memory_dir:
         out = f"{out}\n\n{render_memory_blurb(memory_dir)}"
+    if skills:
+        out = f"{out}\n\n{render_skills_blurb(skills)}"
     if fork_note:
         out = f"{out}\n\n{fork_note}"
     return out

@@ -930,6 +930,11 @@ CODEX = RuntimeProfile(
     # (docs/plans/memory.md §3). Memory is decoupled from CODEX_HOME; the
     # canonical dir is ensured by session_manager.
     injects_memory_prompt=True,
+    skills="listed",
+    # Codex reads these only when a skill is named in the message (`$name`).
+    own_skill_dirs=lambda home: [
+        ("Codex's own, for this sign-in — used when named ($name)", f"{home or '~/.codex'}/skills")
+    ],
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: native rollout copy
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,

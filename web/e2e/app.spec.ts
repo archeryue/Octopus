@@ -1,18 +1,9 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { addOctoSession } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
 const API = `${E2E_SERVER}/api/sessions`;
-
-/** Click the new-session "+" on the default "Octo" agent's row. The button is
- * per-agent now, and specs share one in-memory backend DB, so a bare
- * ".btn-session-add" turns ambiguous (strict-mode violation) the moment a
- * concurrent spec has created another agent. Scoping to Octo is unambiguous. */
-const addOctoSession = (page: Page) =>
-  page
-    .locator(".agent-item", { hasText: "Octo" })
-    .locator(".btn-session-add")
-    .click();
 
 // Names of sessions this spec creates — only delete these to avoid
 // disturbing sessions in-flight on parallel worker processes.
@@ -287,13 +278,13 @@ test.describe("Touch affordances", () => {
     await openDrawer();
     const octo = page.locator(".agent-item", { hasText: "Octo" });
 
-    // Folded: the agent's "+" is not on screen. Unfolding is how you say
-    // "I'm working in here", and that is when it appears.
+    // Nothing hovers here, so the Agent's menu always shows (skills.md §7):
+    // folded or unfolded, it is how a new chat, a pin and its config are reached.
     await expect(octo).not.toHaveClass(/expanded/);
-    await expect(octo.locator(".btn-session-add")).toHaveCSS("opacity", "0");
+    await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
     await octo.click();
     await expect(octo).toHaveClass(/expanded/);
-    await expect(octo.locator(".btn-session-add")).toHaveCSS("opacity", "1");
+    await expect(octo.locator(".btn-agent-menu")).toHaveCSS("opacity", "1");
 
     // Picking a session closes the drawer (mobile.md §2), so reopen it to look.
     await page.locator(".session-item", { hasText: "Touch Chosen" }).click();

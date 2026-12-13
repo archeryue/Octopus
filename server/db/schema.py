@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 
-from ..capabilities import CAPABILITIES
+from ..capabilities import CAPABILITIES, DEFAULT_CAPABILITIES
 
-# Every capability, which is what a new agent gets (octo-cli.md §8.2).
-_DEFAULT_CAPABILITIES_JSON = json.dumps(list(CAPABILITIES))
+# What a new agent gets (octo-cli.md §8.2): every capability but `skills`.
+_DEFAULT_CAPABILITIES_JSON = json.dumps(list(DEFAULT_CAPABILITIES))
+# The system agent, Octo, gets every one.
+_SYSTEM_CAPABILITIES_JSON = json.dumps(list(CAPABILITIES))
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -535,6 +537,56 @@ CREATE TABLE IF NOT EXISTS plugin_views (
 );
 
 CREATE INDEX IF NOT EXISTS idx_plugin_views_session ON plugin_views(session_id, created_at);
+
+-- An account's skills library (skills.md §4). A skill's files live in the
+-- account's runtime, one directory per version; these rows say which exist.
+CREATE TABLE IF NOT EXISTS skills (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    name TEXT NOT NULL,                    -- its SKILL.md `name`, one per account among live rows
+    description TEXT NOT NULL,
+    origin TEXT NOT NULL,                  -- person | agent | import
+    origin_detail TEXT,                    -- the Agent's id, or where it was imported from
+    version INTEGER NOT NULL,              -- the newest, which Agents are given
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS skills_name_live
+  ON skills(COALESCE(user_id, ''), name) WHERE archived = 0;
+
+CREATE TABLE IF NOT EXISTS skill_versions (
+    skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    author TEXT NOT NULL,                  -- 'person', or the Agent's id
+    files TEXT NOT NULL,                   -- JSON: [{path, size}], SKILL.md first
+    note TEXT,                             -- what made it: written, restored from vN, …
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (skill_id, version)
+);
+
+-- Which Agents have which skills; turned off is still given (§3).
+CREATE TABLE IF NOT EXISTS agent_skills (
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (agent_id, skill_id)
+);
+
+-- What an Agent proposed for a skill it may not change itself, kept for its
+-- person to accept or decline (§6).
+CREATE TABLE IF NOT EXISTS skill_proposals (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    skill_id TEXT,                         -- the skill it would change; NULL for a new one
+    agent_id TEXT NOT NULL,
+    session_id TEXT,
+    name TEXT NOT NULL,
+    files TEXT NOT NULL,                   -- JSON: {path: base64}
+    state TEXT NOT NULL DEFAULT 'open',    -- open | accepted | declined
+    created_at TEXT NOT NULL
+);
 
 -- Created in its pre-accounts form here and rebuilt per account by
 -- `_apply_migrations` on the same boot. It cannot name `user_id` at this

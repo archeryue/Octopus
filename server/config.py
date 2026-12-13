@@ -35,6 +35,7 @@ DATA_DIR_LAYOUT: dict[str, str] = {
     "codex_home_dir": "codex",
     "antigravity_home_dir": "antigravity",
     "agents_dir": "agents",
+    "skills_dir": "skills",
     "applications_dir": "applications",
     "fork_dir": "fork",
     "default_working_dir": "workspace",
@@ -127,6 +128,10 @@ class Settings(BaseSettings):
     # CLAUDE_COWORK_MEMORY_PATH_OVERRIDE, Codex via its instructions blurb).
     # `~` expanded at use time.
     agents_dir: str = "~/.octopus/agents"
+    # An account's skills library (skills.md §4): every version of every skill,
+    # `<skills_dir>/<skill_id>/v<n>/`. An Agent is given its skills from here,
+    # laid out per turn under its own state dir. `~` expanded at use time.
+    skills_dir: str = "~/.octopus/skills"
     # Agent-built web applications (docs/plans/applications.md §2). Each app
     # gets `<applications_dir>/<slug>/` — a plain directory of static files
     # that the server streams back under /apps/{id}/. `~` expanded at use

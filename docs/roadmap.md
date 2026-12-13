@@ -146,6 +146,11 @@ the frame, the actions and the side panel.
 ## 5. Skills — what an Agent knows how to do, in its person's hands
 
 Plan: [`plans/skills.md`](plans/skills.md). Added by Archer on 2026-12-10.
+**Built** (2026-12-12, not yet released): the library, an Agent's skills on every
+engine (confirmed on real runs), `octox skills`, the Skills page, and the
+three-dots menu. The two choices Archer was asked (an account library; an Agent
+may write its own, told and undoable) were taken as recommended, for him to
+confirm.
 
 Skills were treated as an implementation detail users would not care about. That
 is no longer so: most of them know the word now. So a person sees which skills

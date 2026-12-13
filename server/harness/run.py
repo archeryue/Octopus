@@ -274,6 +274,11 @@ class RunConfig:
     # so an agent that defines some still works on a harness that can't take
     # them (the CLI's built-in sub-agents remain available either way).
     subagents: list[dict[str, Any]] = field(default_factory=list)
+    # The Agent's skills (skills.md §5): the directory they are laid out in,
+    # and per skill its name, description and SKILL.md path. Given to the
+    # engine as its profile's `skills` says; none when the Agent has none.
+    skills_dir: str | None = None
+    skills: list[dict[str, str]] = field(default_factory=list)
 
 
 class HarnessRun:
@@ -362,6 +367,7 @@ class HarnessRun:
             memory_dir=self._config.memory_dir,
             inject_memory=self._profile.injects_memory_prompt,
             fork_note=self._config.fork_note,
+            skills=self._config.skills if self._profile.skills == "listed" else None,
         )
         return TurnContext(
             prompt=prompt,
@@ -375,6 +381,7 @@ class HarnessRun:
             credential=credential,
             memory_dir=self._config.memory_dir,
             subagents=self._config.subagents,
+            skills_dir=self._config.skills_dir if self._profile.skills == "plugin_dir" else None,
         )
 
     def build_argv(
@@ -534,6 +541,9 @@ class HarnessRun:
             ",".join(sorted(self._config.tool_deny or [])),
             self._config.memory_dir or "",
             self._config.fork_note or "",
+            # Which skills, at which versions: a held process loaded them when
+            # it started, so a change means a new one.
+            ",".join(f"{s['name']}={s.get('version', '')}" for s in self._config.skills),
             # (kind, installation id) — content, not object identity. A
             # connector object's default repr carries its memory address, which
             # changes between turns and would make every signature differ, so

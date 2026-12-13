@@ -1617,6 +1617,7 @@ class TurnsMixin(SessionManagerBase):
         harness = get_harness(session.backend)
         credential = await self.resolve_session_credential(session, agent, harness)
         connectors = await self._load_connectors(agent)
+        session._skills = await self._lay_out_skills(session)
         turn = _Turn(
             prompt=prompt,
             current_prompt=prompt,
@@ -1688,6 +1689,19 @@ class TurnsMixin(SessionManagerBase):
             if connector is not None:
                 out.append((connector, ConnectorInstallation.from_row(row)))
         return out
+
+    async def _lay_out_skills(self, session: Session) -> tuple[str | None, list[dict[str, str]]]:
+        """The Agent's enabled skills, laid out in its own directory (skills.md
+        §5). A library that cannot be read leaves the turn without skills, and
+        says so in the log, rather than leaving it without a turn."""
+        library = getattr(self, "skill_library", None)
+        if not session.agent_id or library is None:
+            return None, []
+        try:
+            return await library.lay_out(session.agent_id, session.user_id)
+        except Exception:
+            logger.exception("skills for agent %s could not be laid out", session.agent_id)
+            return None, []
 
     def _make_run(
         self,
@@ -1896,6 +1910,10 @@ class TurnsMixin(SessionManagerBase):
         if not isinstance(subagents, list):
             subagents = []
 
+        # The Agent's skills, laid out for this turn (`_lay_out_skills`); the
+        # profile decides how its engine is given them.
+        skills_dir, skills = session._skills
+
         return RunConfig(
             session_id=session.id,
             user_id=session.user_id,
@@ -1908,4 +1926,6 @@ class TurnsMixin(SessionManagerBase):
             memory_dir=memory_dir,
             fork_note=fork_note,
             subagents=subagents,
+            skills_dir=skills_dir,
+            skills=skills,
         )

@@ -206,14 +206,15 @@ describe("SidebarAgents fold state", () => {
     expect(screen.queryByText("SmartReader — 09:12")).toBeNull();
   });
 
-  it("unfolds the agent whose new-session + was pressed", async () => {
+  it("unfolds the agent whose menu's New chat was chosen", async () => {
     const { container } = mount();
     await waitFor(() => expect(screen.getByText("Researcher")).toBeTruthy());
 
     const row = screen
       .getByText("Researcher")
       .closest(".agent-item") as HTMLElement;
-    fireEvent.click(row.querySelector(".btn-session-add") as HTMLElement);
+    openMenu(row);
+    fireEvent.click(await screen.findByText("New chat"));
 
     await waitFor(() =>
       expect(container.querySelector(".session-create")).toBeTruthy()
@@ -221,6 +222,36 @@ describe("SidebarAgents fold state", () => {
     expect(screen.getByText("papers")).toBeTruthy();
     // Octo stayed folded.
     expect(screen.queryByText("ideas")).toBeNull();
+  });
+});
+
+/** The row's three-dots menu (skills.md §7), opened as a pointer opens it. */
+function openMenu(row: HTMLElement) {
+  const trigger = row.querySelector(".btn-agent-menu") as HTMLElement;
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+}
+
+describe("the Agent menu (skills.md §7)", () => {
+  it("is New chat, Unpin and Config, and leaves out Unpin for the system Agent", async () => {
+    mount();
+    await waitFor(() => expect(screen.getByText("Researcher")).toBeTruthy());
+    openMenu(screen.getByText("Researcher").closest(".agent-item") as HTMLElement);
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["New chat", "Unpin", "Config"]);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    openMenu(screen.getByText("Octo").closest(".agent-item") as HTMLElement);
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["New chat", "Config"]);
+  });
+
+  it("opens an Agent's config from Config, and a double-click no longer does", async () => {
+    mount();
+    await waitFor(() => expect(screen.getByText("Researcher")).toBeTruthy());
+    const row = screen.getByText("Researcher").closest(".agent-item") as HTMLElement;
+    fireEvent.doubleClick(row);
+    expect(useSessionStore.getState().mainView).toBe("chat");
+    openMenu(row);
+    fireEvent.click(await screen.findByText("Config"));
+    expect(useSessionStore.getState().mainView).toBe("agent-form");
   });
 });
 
@@ -306,9 +337,14 @@ describe("SidebarAgents pins (sidebar-pins.md)", () => {
         : jsonRes([])
     );
     await waitFor(() => expect(names(container)).toEqual(["Octo", "Researcher"]));
-    expect(screen.queryByLabelText("Unpin Octo from the sidebar")).toBeNull();
+    openMenu(screen.getByText("Octo").closest(".agent-item") as HTMLElement);
+    expect(await screen.findByText("New chat")).toBeTruthy();
+    expect(screen.queryByText("Unpin")).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
-    fireEvent.click(screen.getByLabelText("Unpin Researcher from the sidebar"));
+    openMenu(screen.getByText("Researcher").closest(".agent-item") as HTMLElement);
+    fireEvent.click(await screen.findByText("Unpin"));
     await waitFor(() => expect(names(container)).toEqual(["Octo"]));
     // Still a live agent — only the shortcut went.
     expect(useSessionStore.getState().agents.map((a) => a.id)).toEqual(["ag1", "ag2"]);

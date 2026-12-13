@@ -181,7 +181,7 @@ describe("AgentFormPage", () => {
     });
   });
 
-  it("creates an Agent that can do everything through octox unless switched off", async () => {
+  it("creates an Agent that can do everything through octox but write skills, unless switched", async () => {
     fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
       init?.method === "POST"
         ? new Response(JSON.stringify(agent({ id: "ag2", name: "n", is_system: false })), {
@@ -194,9 +194,10 @@ describe("AgentFormPage", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "n" } });
     const boxes = screen.getAllByRole("checkbox").filter((b) => b.hasAttribute("data-capability"));
     expect(boxes.map((b) => b.getAttribute("data-capability"))).toEqual([
-      "bg", "schedule", "delegate", "ask", "artifacts", "apps",
+      "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills",
     ]);
-    expect(boxes.every((b) => (b as HTMLInputElement).checked)).toBe(true);
+    // Writing skills is its person's to turn on (skills.md §2.2).
+    expect(boxes.map((b) => (b as HTMLInputElement).checked)).toEqual([true, true, true, true, true, true, false]);
     fireEvent.click(screen.getByRole("checkbox", { name: /Schedule itself/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create Agent" }));
     await waitFor(() => {

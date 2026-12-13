@@ -165,9 +165,7 @@ body {
   .sidebar.collapsed .agent-fold,
   .sidebar.collapsed .agent-name,
   .sidebar.collapsed .agent-running-count,
-  .sidebar.collapsed .btn-session-add,
-  .sidebar.collapsed .btn-agent-pin,
-  .sidebar.collapsed .btn-agent-unpin,
+  .sidebar.collapsed .btn-agent-menu,
   .sidebar.collapsed .application-name,
   .sidebar.collapsed .application-empty,
   .sidebar.collapsed .btn-application-pin,
@@ -556,9 +554,7 @@ summary {
   .btn-application-pin,
   .btn-application-unpin,
   .btn-application-beside,
-  .btn-agent-pin,
-  .btn-agent-unpin,
-  .btn-session-add {
+  .btn-agent-menu {
     opacity: 1;
   }
 
@@ -585,10 +581,7 @@ summary {
   .session-item:not(.active) .btn-session-archive,
   .application-item:not(.active) .btn-application-pin,
   .application-item:not(.active) .btn-application-unpin,
-  .application-item:not(.active) .btn-application-beside,
-  .agent-item:not(.expanded) .btn-agent-pin,
-  .agent-item:not(.expanded) .btn-agent-unpin,
-  .agent-item:not(.expanded) .btn-session-add {
+  .application-item:not(.active) .btn-application-beside {
     opacity: 0;
   }
 
@@ -599,9 +592,7 @@ summary {
   .btn-session-archive,
   .btn-application-pin,
   .btn-application-unpin,
-  .btn-agent-pin,
-  .btn-agent-unpin,
-  .btn-session-add,
+  .btn-agent-menu,
   .sidebar-section-header button,
   .delegation-marker,
   .btn-sidebar-toggle {
@@ -612,9 +603,7 @@ summary {
   .btn-session-archive::after,
   .btn-application-pin::after,
   .btn-application-unpin::after,
-  .btn-agent-pin::after,
-  .btn-agent-unpin::after,
-  .btn-session-add::after,
+  .btn-agent-menu::after,
   .sidebar-section-header button::after {
     content: "";
     position: absolute;

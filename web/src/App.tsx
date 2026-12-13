@@ -10,6 +10,7 @@ import { ConversationSplit } from "./components/AppPanel";
 import { ArchivedSessionsDialog } from "./components/ArchivedSessionsDialog";
 import { ChatView } from "./components/ChatView";
 import { ChannelsPage } from "./components/ChannelsPage";
+import { SkillsPage } from "./components/SkillsPage";
 import { ConnectorsPage } from "./components/ConnectorsPage";
 import { FileViewerDialog } from "./components/FileViewerDialog";
 import { HarnessPage } from "./components/HarnessPage";
@@ -95,6 +96,7 @@ function AuthenticatedApp() {
   const connected = useSessionStore((s) => s.connected);
   const setToken = useSessionStore((s) => s.setToken);
   const mainView = useSessionStore((s) => s.mainView);
+  const skillsVisit = useSessionStore((s) => s.skillsVisit);
   const sidebarCollapsed = useSessionStore((s) => s.sidebarCollapsed);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -215,6 +217,9 @@ function AuthenticatedApp() {
         )}
         {mainView === "channels" && (
           <ChannelsPage onToggleSidebar={toggleSidebar} />
+        )}
+        {mainView === "skills" && (
+          <SkillsPage key={skillsVisit} onToggleSidebar={toggleSidebar} />
         )}
         {mainView === "harness" && (
           <HarnessPage onToggleSidebar={toggleSidebar} />

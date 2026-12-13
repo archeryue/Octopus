@@ -74,6 +74,7 @@ from .routers import bg_tasks as bg_tasks_router
 from .routers import delegations as delegations_router
 from .routers import monitor as monitor_router
 from .routers import plugin_views as plugin_views_routes
+from .routers import skills as skills_routes
 from .runtime import RuntimeOffline
 from .scheduler import ScheduleRunner
 from .session_manager import session_manager
@@ -524,6 +525,7 @@ app.include_router(auth_router.router)
 app.include_router(connectors.router)
 app.include_router(connectors.public_router)
 app.include_router(plugin_views_routes.router)
+app.include_router(skills_routes.router)
 app.include_router(connectors.agent_router)
 app.include_router(channels.router)
 app.include_router(notifiers.router)

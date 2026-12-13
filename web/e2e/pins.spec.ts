@@ -9,6 +9,7 @@
  */
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { agentMenu } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
@@ -98,9 +99,8 @@ test.describe("Sidebar pins", () => {
     await login(page);
     await expect.poll(() => ownOrder(page)).toEqual([PIN_A, PIN_B, PIN_C]);
 
-    // Unpin from the row's hover control.
-    await row(page, PIN_B).hover();
-    await row(page, PIN_B).locator(".btn-agent-unpin").click();
+    // Unpin from the row's menu.
+    await agentMenu(page, row(page, PIN_B), "unpin");
     await expect(row(page, PIN_B)).toHaveCount(0);
     // Unpinned is not archived: the agent is still live.
     const beta = (await agents(request)).find((a) => a.name === PIN_B)!;
@@ -124,7 +124,10 @@ test.describe("Sidebar pins", () => {
     await login(page);
     const octo = page.locator(".agent-list-items .agent-item", { hasText: "Octo" }).first();
     await octo.hover();
-    await expect(octo.locator(".btn-agent-unpin")).toHaveCount(0);
+    await octo.locator(".btn-agent-menu").click();
+    await expect(page.locator(".agent-menu .menu-agent-new-chat")).toBeVisible();
+    await expect(page.locator(".agent-menu .menu-agent-unpin")).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
     await openAllAgents(page);
     await expect(

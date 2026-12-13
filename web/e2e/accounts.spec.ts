@@ -1,4 +1,5 @@
 import { devices, test, expect, type Locator, type Page } from "@playwright/test";
+import { addOctoSession } from "./agentMenu";
 
 import {
   E2E_ACCOUNTS_PORT,
@@ -62,10 +63,7 @@ test.describe("Accounts", () => {
     await signInWithToken(page);
 
     // Something to adopt: a session made before the account existed.
-    await page
-      .locator(".agent-item", { hasText: "Octo" })
-      .locator(".btn-session-add")
-      .click();
+    await addOctoSession(page);
     await page
       .locator('.session-create input[placeholder="Session name"]')
       .fill("Made before accounts");

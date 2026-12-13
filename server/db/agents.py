@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from ..capabilities import CAPABILITIES
+from ..capabilities import DEFAULT_CAPABILITIES
 from ..capabilities import normalize as _normalize_capabilities
 from .base import DatabaseBase, _load_json_list, logger
 
@@ -141,7 +141,7 @@ class AgentsMixin(DatabaseBase):
         capabilities_json = json.dumps(
             _normalize_capabilities(capabilities)
             if capabilities is not None
-            else list(CAPABILITIES)
+            else list(DEFAULT_CAPABILITIES)
         )
         await self.conn.execute(
             "INSERT INTO agents "

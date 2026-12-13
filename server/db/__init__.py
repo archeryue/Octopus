@@ -35,6 +35,7 @@ from .plugin_views import PluginViewsMixin
 from .preferences import PreferencesMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
+from .skills import SkillsMixin
 from .users import UsersMixin
 
 
@@ -54,6 +55,7 @@ class Database(
     LedgerMixin,
     NotifiersMixin,
     PreferencesMixin,
+    SkillsMixin,
     UsersMixin,
     DatabaseBase,
 ):

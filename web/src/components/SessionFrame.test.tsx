@@ -90,18 +90,19 @@ describe("SessionFrame", () => {
 });
 
 describe("the rules (plugins.md §6)", () => {
-  const sources = import.meta.glob(["./DataCard.tsx", "./AppLinkCard.tsx", "./ArtifactCard.tsx", "./PluginView.tsx"], {
+  const sources = import.meta.glob(["./DataCard.tsx", "./AppLinkCard.tsx", "./ArtifactCard.tsx", "./PluginView.tsx", "./SkillCard.tsx"], {
     query: "?raw",
     import: "default",
     eager: true,
   }) as Record<string, string>;
 
-  it("covers the four kinds", () => {
+  it("covers every kind", () => {
     expect(Object.keys(sources).sort()).toEqual([
       "./AppLinkCard.tsx",
       "./ArtifactCard.tsx",
       "./DataCard.tsx",
       "./PluginView.tsx",
+      "./SkillCard.tsx",
     ]);
   });
 

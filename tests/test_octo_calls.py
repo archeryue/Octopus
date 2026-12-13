@@ -256,6 +256,7 @@ def test_the_guide_has_a_section_for_each_capability_and_none_for_the_rest():
         "ask": "octox ask \"<question>\"",
         "artifacts": "octox artifacts publish",
         "apps": "octox apps open",
+        "skills": "octox skills write",
     }
     assert set(markers) == set(CAPABILITIES)
     full = render_octo_guide(CAPABILITIES)

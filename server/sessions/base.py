@@ -320,6 +320,10 @@ class Session:
     # When the held process was spawned (wall clock) — the age its MCP scope
     # bearers have, since they are minted at spawn (multi-tenancy-gaps.md H5).
     _backend_spawned_at: float | None = field(default=None, repr=False)
+    # This turn's skills (skills.md §5): the Agent's skills directory and its
+    # listing, laid out once per turn before the process is chosen, so the
+    # reuse check and the spawn agree on them.
+    _skills: tuple[str | None, list[dict[str, str]]] = field(default=(None, []), repr=False)
     _pending_approvals: dict[str, PendingApproval] = field(default_factory=dict, repr=False)
     _pending_questions: dict[str, PendingQuestion] = field(default_factory=dict, repr=False)
     # question_id -> background timer that auto-answers if the user
@@ -620,6 +624,12 @@ class SessionManagerBase:
 
     async def initialize(self, db: Database) -> None:
         self.db = db
+        # The skills library a turn lays an Agent's skills out from (skills.md
+        # §5): this manager's own, on its own database, so a turn never reaches
+        # through a module global to a connection someone else opened.
+        from ..skills import SkillManager
+
+        self.skill_library = SkillManager(db)
         # Turns in flight unwind before this connection does (see
         # `drain_turns`). Registered here rather than in the lifespan so a test
         # that builds its own manager gets it too — which is where the hang it

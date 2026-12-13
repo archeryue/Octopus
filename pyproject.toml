@@ -41,6 +41,9 @@ dependencies = [
     # Reads an Agent's Markdown so a Channel can write it in a tool's own
     # markup, cut between blocks (channels.md §4, step 7).
     "markdown-it-py>=3.0",
+    # Reads a skill's SKILL.md front matter (skills.md §1): YAML, written by
+    # people and other tools, so read by a YAML parser.
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]

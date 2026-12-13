@@ -46,6 +46,8 @@ class UserPaths:
     attachments: Path
     large_prompts: Path
     codex_home: Path
+    # The account's skills library (skills.md §4).
+    skills: Path
     # One home per Antigravity sign-in (`<id>/.gemini/`), as `codex_home` is
     # one CODEX_HOME per Codex sign-in.
     antigravity_home: Path
@@ -100,6 +102,7 @@ def paths_for(user_id: str | None) -> UserPaths:
             attachments=_expand(settings.attachments_dir),
             large_prompts=_expand(settings.large_prompts_dir),
             codex_home=_expand(settings.codex_home_dir),
+            skills=_expand(settings.skills_dir),
             antigravity_home=_expand(settings.antigravity_home_dir),
             forks=_expand(settings.fork_dir),
             history=_expand(settings.history_db_path),
@@ -112,6 +115,7 @@ def paths_for(user_id: str | None) -> UserPaths:
         attachments=root / "attachments",
         large_prompts=root / "large-prompts",
         codex_home=root / "codex",
+        skills=root / "skills",
         antigravity_home=root / "antigravity",
         forks=root / "forks",
         history=root / "history.db",

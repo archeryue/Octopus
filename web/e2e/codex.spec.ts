@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { addOctoSession } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
 // Full-stack Codex proof: the backend selector appears when codex is
@@ -10,15 +11,6 @@ const TOKEN = "changeme";
 const API = `${E2E_SERVER}/api`;
 const OWNED = new Set(["Codex E2E"]);
 
-/** Click the new-session "+" on the default "Octo" agent's row. The button is
- * per-agent, and specs share one in-memory backend DB, so a bare
- * ".btn-session-add" turns ambiguous once a concurrent spec creates another
- * agent. Scoping to Octo keeps it unambiguous. */
-const addOctoSession = (page: Page) =>
-  page
-    .locator(".agent-item", { hasText: "Octo" })
-    .locator(".btn-session-add")
-    .click();
 
 test.describe.configure({ timeout: 120_000 });
 

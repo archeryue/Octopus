@@ -24,7 +24,7 @@ import { SessionFrame } from "./SessionFrame";
 const CARD = "app-link-card flex h-16 w-full max-w-md items-center gap-3 rounded-xl border px-3";
 
 /** The tool_result answering `message`'s call, by `tool_use_id`. */
-function useResultOf(sessionId: string, message: Message): Message | undefined {
+export function useResultOf(sessionId: string, message: Message): Message | undefined {
   const toolUseId = message.tool_use_id;
   return useSessionStore((s) =>
     toolUseId

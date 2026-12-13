@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { addOctoSession } from "./agentMenu";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -18,11 +19,6 @@ const SESSION = "Antigravity E2E";
 const LABEL = "Google E2E (seeded)";
 const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
-const addOctoSession = (page: Page) =>
-  page
-    .locator(".agent-item", { hasText: "Octo" })
-    .locator(".btn-session-add")
-    .click();
 
 test.describe.configure({ timeout: 180_000 });
 

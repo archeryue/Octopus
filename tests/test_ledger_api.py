@@ -87,8 +87,14 @@ async def board(world, monkeypatch):  # noqa: F811
         agents=[vera["bare"]["id"]], kind="mcp", label="Outside", config={}, pairing_link=None,
         origin="http://here.test", secret_encrypted=None, now="2026-12-10T00:00:00+00:00",
     )
+    # A skill the bare agent wrote (skills.md §6): its work, named by its id.
+    skill = await session_manager.skill_library.agent_write(
+        vera["bare"]["id"], vera["user"]["id"],
+        {"SKILL.md": b"---\nname: bare-word\ndescription: The bare agent's own.\n---\n\nHi.\n"},
+    )
     await ledger.drain()
     world["ledger"] = ledger
+    world["bare_skill"] = skill["skill"]["name"]
     world["bare_schedule"] = made.json()["id"]
     world["bare_task"] = task.json()["id"]
     world["bare_delegation"] = asked.json()["delegation_id"]
@@ -295,6 +301,7 @@ def _fill(world, path: str) -> str:  # noqa: F811
         "task_id": world["bare_task"],
         "delegation_id": world["bare_delegation"],
         "artifact_id": world["bare_artifact"],
+        "name": world["bare_skill"],
     }
     def sub(m: re.Match[str]) -> str:
         name = m.group(1)

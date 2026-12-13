@@ -115,7 +115,7 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
     `attachments_dir` (uploads), `large_prompts_dir` (prompt spills),
     `codex_home_dir` / `antigravity_home_dir` (one home per Codex or
     Antigravity credential — a sign-in test would otherwise leave a login
-    inside the deployed install),
+    inside the deployed install), `skills_dir` (the skills library),
     `applications_dir`, `fork_dir` (a full-copy /fork's working-dir
     copy) and `history_db_path` (the install's session history, which
     LocalRuntime keeps in a file of its own — a test's transcript must not land
@@ -135,6 +135,7 @@ def _account_state_stays_in_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, "large_prompts_dir", str(root / "large-prompts"))
     monkeypatch.setattr(settings, "codex_home_dir", str(root / "codex"))
     monkeypatch.setattr(settings, "antigravity_home_dir", str(root / "antigravity"))
+    monkeypatch.setattr(settings, "skills_dir", str(root / "skills"))
     monkeypatch.setattr(settings, "applications_dir", str(root / "applications"))
     monkeypatch.setattr(settings, "fork_dir", str(root / "fork"))
     monkeypatch.setattr(settings, "history_db_path", str(root / "octopus-history.db"))

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { agentMenu } from "./agentMenu";
 import { E2E_SERVER } from "../playwright.config";
 
 const TOKEN = "changeme";
@@ -86,8 +87,8 @@ test.describe("Agents", () => {
     await expect(agentRow).toBeVisible();
     await agentRow.click();
 
-    // Create a session under this agent (+ lives on the agent's own row).
-    await agentRow.locator(".btn-session-add").click();
+    // Create a session under this agent, from its row's menu.
+    await agentMenu(page, agentRow, "new-chat");
     await page
       .locator('.session-create input[placeholder="Session name"]')
       .fill("Agent Thread");

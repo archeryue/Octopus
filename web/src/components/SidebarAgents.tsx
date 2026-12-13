@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   IconArchive,
   IconCheck,
-  IconPin,
-  IconPinnedOff,
+  IconDots,
   IconPlus,
   IconSubtask,
   IconX,
@@ -17,6 +16,7 @@ import { sidebarAgents, withPinOrder } from "../lib/sidebarPins";
 import { useSessionStore, type Agent, type SessionInfo } from "../stores/sessionStore";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SortablePin, SortablePins, type DragHandle } from "./SortablePins";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 const API = window.location.origin;
 
@@ -285,7 +285,6 @@ export function SidebarAgents() {
             isExpanded ? " expanded" : ""
           }${a.pinned === false ? " unpinned" : ""}`}
           onClick={() => openAgent(a.id)}
-          onDoubleClick={() => openAgentForm(a.id)}
           /* The name leads even when there's a description: folded to
              the icon rail, the tooltip is the only thing naming the
              row. */
@@ -305,59 +304,49 @@ export function SidebarAgents() {
           <span className="agent-name truncate text-sm font-semibold text-gray-900">
             {a.name}
           </span>
-          {a.pinned === false ? (
-            <button
-              className="btn-agent-pin ml-auto inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 group-hover:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPinned(a, true);
-              }}
-              title="Pin to sidebar"
-              aria-label={`Pin ${a.name} to the sidebar`}
-            >
-              <IconPin size={13} />
-            </button>
-          ) : (
-            !a.is_system && (
-              <button
-                className="btn-agent-unpin ml-auto inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 group-hover:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPinned(a, false);
-                }}
-                title="Unpin from sidebar"
-                aria-label={`Unpin ${a.name} from the sidebar`}
-              >
-                <IconPinnedOff size={13} />
-              </button>
-            )
-          )}
-          {runningCount > 0 ? (
-            <span
-              className={`agent-running badge-running shrink-0${
-                a.is_system && a.pinned !== false ? " ml-auto" : ""
-              }`}
-            >
+          {runningCount > 0 && (
+            <span className="agent-running badge-running ml-auto shrink-0">
               <span className="dot" />
               <span className="agent-running-count">
                 {runningCount} running
               </span>
             </span>
-          ) : (
-            <button
-              className={`btn-session-add inline-flex${
-                a.is_system && a.pinned !== false ? " ml-auto" : ""
-              }  h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 group-hover:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition`}
-              onClick={(e) => {
-                e.stopPropagation();
-                openCreateRow(a.id);
-              }}
-              title="New session"
-              aria-label={`New session for ${a.name}`}
-            >
-              <IconPlus size={14} />
-            </button>
           )}
+          {/* One menu for what is done with an Agent (skills.md §7): where the
+              hover pin and "+" and a double-click nobody could see used to be.
+              It stays while the Agent runs, and always shows on a touch screen. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={`btn-agent-menu inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-gray-200 hover:text-gray-900 transition${
+                  runningCount > 0 ? "" : " ml-auto"
+                }`}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title={`${a.name}: new chat, pin, config`}
+                aria-label={`${a.name} menu`}
+              >
+                <IconDots size={14} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="agent-menu" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenuItem className="menu-agent-new-chat" onSelect={() => openCreateRow(a.id)}>
+                New chat
+              </DropdownMenuItem>
+              {!a.is_system && (
+                <DropdownMenuItem
+                  className={a.pinned === false ? "menu-agent-pin" : "menu-agent-unpin"}
+                  onSelect={() => setPinned(a, a.pinned === false)}
+                >
+                  {a.pinned === false ? "Pin" : "Unpin"}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem className="menu-agent-config" onSelect={() => openAgentForm(a.id)}>
+                Config
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         {isExpanded && (

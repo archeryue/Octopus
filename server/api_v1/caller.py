@@ -64,6 +64,8 @@ SCOPES: tuple[str, ...] = (
     "artifacts:write",
     "apps:read",
     "apps:write",
+    "skills:read",
+    "skills:write",
     "channels:read",
     "monitor:read",
 )
@@ -79,6 +81,7 @@ _SESSION_READS = frozenset(
         "delegations:read",
         "artifacts:read",
         "apps:read",
+        "skills:read",
         "channels:read",
     }
 )

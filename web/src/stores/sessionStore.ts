@@ -160,6 +160,7 @@ export type MainView =
   | "schedules"
   | "connectors"
   | "channels"
+  | "skills"
   | "harness"
   | "monitor"
   | "account";
@@ -231,7 +232,7 @@ interface SessionStore {
   unseenFailedApplications: string[];
   noteApplicationFailed: (id: string) => void;
   openManage: (
-    view: "schedules" | "connectors" | "channels" | "harness" | "monitor" | "account"
+    view: "schedules" | "connectors" | "channels" | "skills" | "harness" | "monitor" | "account"
   ) => void;
   showChat: () => void;
 
@@ -319,6 +320,16 @@ interface SessionStore {
   channels: ChannelInfo[];
   channelKinds: ChannelKindInfo[];
   setChannels: (r: ChannelsResponse) => void;
+  /** The skills library at a glance, for its Manage row (skills.md §3). */
+  skillCounts: { count: number; proposed: number };
+  setSkillCounts: (counts: { count: number; proposed: number }) => void;
+  /** What the Skills page opens at, once: a skill, or an Agent's proposal —
+   * from a card in a conversation. */
+  skillTarget: { skill?: string; proposal?: string } | null;
+  /** Moved on each time Skills is opened from Manage: the page starts at its
+   * library again, wherever it was left. */
+  skillsVisit: number;
+  openSkills: (target: { skill?: string; proposal?: string } | null) => void;
 
   connectorInstallations: ConnectorInstallationInfo[];
   setConnectorInstallations: (c: ConnectorInstallationInfo[]) => void;
@@ -580,7 +591,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         : { unseenFailedApplications: [...s.unseenFailedApplications, id] }
     ),
   openManage: (view) =>
-    set({ mainView: view, activeApplicationId: null, sidebarOpen: false }),
+    set((s) => ({
+      mainView: view,
+      activeApplicationId: null,
+      sidebarOpen: false,
+      skillsVisit: view === "skills" ? s.skillsVisit + 1 : s.skillsVisit,
+    })),
   showChat: () =>
     set({ mainView: "chat", activeApplicationId: null, sidebarOpen: false }),
 
@@ -757,6 +773,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   channels: [],
   channelKinds: [],
   setChannels: ({ channels, kinds }) => set({ channels, channelKinds: kinds }),
+  skillCounts: { count: 0, proposed: 0 },
+  setSkillCounts: (skillCounts) => set({ skillCounts }),
+  skillTarget: null,
+  skillsVisit: 0,
+  openSkills: (skillTarget) =>
+    set({ skillTarget, mainView: "skills", activeApplicationId: null, sidebarOpen: false }),
 
   connectorInstallations: [],
   setConnectorInstallations: (connectorInstallations) =>

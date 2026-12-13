@@ -749,6 +749,9 @@ ANTIGRAVITY = RuntimeProfile(
     # credential, not per agent. The agent's memory is Octopus's canonical
     # directory, so agy is told where it is, as Codex is.
     injects_memory_prompt=True,
+    skills="listed",
+    own_skill_dirs=lambda home: [("Antigravity's own, for this sign-in", f"{home}/.gemini/config/skills")] if home else [],
+    workdir_skills=".agents/skills",
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: agy's own session/fork
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,

@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
+import { addOctoSession } from "./agentMenu";
 import { startedBgChip } from "./bgChip";
 import { E2E_SERVER } from "../playwright.config";
 
@@ -10,15 +11,6 @@ const TOKEN = "changeme";
 const SERVER_URL = `${E2E_SERVER}`;
 const API = `${SERVER_URL}/api`;
 
-/** Click the new-session "+" on the default "Octo" agent's row. The button is
- * per-agent, and specs share one in-memory backend DB, so a bare
- * ".btn-session-add" turns ambiguous once a concurrent spec creates another
- * agent. Scoping to Octo keeps it unambiguous. */
-const addOctoSession = (page: Page) =>
-  page
-    .locator(".agent-item", { hasText: "Octo" })
-    .locator(".btn-session-add")
-    .click();
 
 const OWNED_NAMES = new Set([
   "Credential Swap",
