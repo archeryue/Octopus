@@ -60,7 +60,10 @@ let refuse: string | null;
 const respond = (body: unknown, status = 200) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status });
 
+let noAccount = false;
+
 beforeEach(() => {
+  noAccount = false;
   channels = [];
   calls = [];
   refuse = null;
@@ -69,7 +72,10 @@ beforeEach(() => {
     vi.fn(async (url: unknown, init?: RequestInit) => {
       const path = new URL(String(url)).pathname;
       const method = init?.method ?? "GET";
-      if (method === "GET") return respond({ channels, kinds: [signsIn, pairs] });
+      if (method === "GET")
+        return respond(
+          noAccount ? { channels, kinds: [pairs], needs_account: true } : { channels, kinds: [signsIn, pairs] }
+        );
       calls.push({ path, method, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (refuse) return respond({ detail: refuse }, 409);
       if (method === "DELETE") return respond(null, 204);
@@ -271,5 +277,13 @@ describe("ChannelsPage", () => {
       ["DELETE", "/api/channels/x1"],
     ]);
     expect(screen.getByText("Nothing outside Octopus reaches your Agents yet.")).toBeTruthy();
+  });
+
+  it("before the install has an account, says why no app can sign in, and where to make one (interaction-review.md §2.10)", async () => {
+    noAccount = true;
+    show();
+    expect((await screen.findByText(/this install has no\s+accounts yet/)).textContent).toContain("signing in to your account");
+    fireEvent.click(screen.getByRole("button", { name: "Create an account" }));
+    expect(useSessionStore.getState().mainView).toBe("account");
   });
 });

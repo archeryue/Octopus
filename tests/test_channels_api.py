@@ -75,8 +75,15 @@ async def test_before_the_first_account_no_app_can_sign_in(page, monkeypatch):
         return False
 
     monkeypatch.setattr("server.routers.channels.accounts_exist", none)
-    kinds = (await page["c"].get("/api/channels", headers=_as(page["vera"]["token"]))).json()["kinds"]
-    assert "mcp" not in {k["kind"] for k in kinds}
+    body = (await page["c"].get("/api/channels", headers=_as(page["vera"]["token"]))).json()
+    assert "mcp" not in {k["kind"] for k in body["kinds"]}
+    # …and the page is told why, so it can say where to make one.
+    assert body["needs_account"] is True
+
+
+async def test_with_an_account_nothing_is_held_back(page):
+    body = (await page["c"].get("/api/channels", headers=_as(page["vera"]["token"]))).json()
+    assert body["needs_account"] is False
 
 
 async def test_a_tool_is_connected_paired_and_disconnected(page):

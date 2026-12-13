@@ -20,6 +20,7 @@ import { MessageCrashed } from "./Crashed";
 import { ForkDialog } from "./ForkDialog";
 import { MessageBubble } from "./MessageBubble";
 import { OutboxBubble } from "./OutboxBubble";
+import { scheduleFromText } from "../api/schedules";
 import { entriesFor, useOutboxStore } from "../stores/outboxStore";
 import { retry as retryOutbox, takeBack } from "../lib/outbox";
 import { readDraft, writeDraft } from "../lib/drafts";
@@ -730,9 +731,11 @@ export function ChatView({
     setCaretToEnd((n) => n + 1);
   };
 
-  const handleSend = async () => {
+  /** `text` is what to send instead of the box: a command picked from the
+   *  menu that runs at once. */
+  const handleSend = async (text?: string) => {
     if (!activeSessionId) return;
-    const trimmed = input.trim();
+    const trimmed = (text ?? input).trim();
     // Allow attachment-only turns — if the user attached files and
     // didn't type anything, we still want to send.
     if (!trimmed && readyAttachmentIds.length === 0) return;
@@ -943,41 +946,13 @@ export function ChatView({
         return;
       }
       try {
-        const res = await fetch(
-          `${window.location.origin}/api/agents/${agentId}/schedules/from_text`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${store.token}`,
-            },
-            body: JSON.stringify({
-              text: args,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              // Remember the originating session so each fire appends its run
-              // into this conversation instead of a throwaway one.
-              session_id: sid,
-            }),
-          }
-        );
-        if (!res.ok) {
-          let detail = `Couldn't create schedule (HTTP ${res.status}).`;
-          try {
-            const body = await res.json();
-            if (typeof body?.detail === "string") detail = body.detail;
-          } catch {
-            // keep the generic message
-          }
-          addNotice(detail, true);
-          return;
-        }
-        const created = await res.json();
+        const created = await scheduleFromText(store.token, agentId, args, sid);
         store.setSchedules([...store.schedules, created]);
         addNotice(
           `📅 Scheduled "${created.name}" — ${created.recurrence_label}. Manage in Schedules.`
         );
-      } catch {
-        addNotice("Couldn't create schedule — network error.", true);
+      } catch (e) {
+        addNotice((e as Error).message, true);
       }
       return;
     }
@@ -1139,7 +1114,12 @@ export function ChatView({
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         const cmd = slashCommands[Math.min(slashIndex, slashCommands.length - 1)];
-        if (cmd) completeSlash(cmd);
+        // Enter on one that opens a picker opens it; Tab always completes,
+        // for a command typed with an argument.
+        if (cmd && cmd.opensBare && e.key === "Enter") {
+          setSlashIndex(0);
+          void handleSend(cmd.name);
+        } else if (cmd) completeSlash(cmd);
         return;
       }
       if (e.key === "Escape") {
@@ -1806,7 +1786,7 @@ export function ChatView({
             <SlashCommandMenu
               commands={slashCommands}
               activeIndex={slashIndex}
-              onSelect={completeSlash}
+              onSelect={(cmd) => (cmd.opensBare ? void handleSend(cmd.name) : completeSlash(cmd))}
               onHoverIndex={setSlashIndex}
               className="absolute inset-x-0 bottom-full mb-2"
             />
@@ -1931,7 +1911,7 @@ export function ChatView({
                   type="button"
                   size="sm"
                   className="btn btn-send size-9 shrink-0 rounded-full p-0"
-                  onClick={handleSend}
+                  onClick={() => handleSend()}
                   disabled={
                     hasUploadInFlight ||
                     (!input.trim() && readyAttachmentIds.length === 0)

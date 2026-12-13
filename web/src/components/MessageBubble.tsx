@@ -30,7 +30,10 @@ import {
 } from "./AgentDelegationEventCard";
 import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
-import { AppLinkForToolUse, ArtifactForToolUse } from "./AppLinkCard";
+import { AppLinkForToolUse, ArtifactForToolUse, useResultOf } from "./AppLinkCard";
+import { AskCard } from "./AskCard";
+import { connectorTool, connectorToolLabel, type ConnectorTool } from "../lib/connectorTool";
+import { unwrap } from "../lib/octoCall";
 import { SkillForToolUse } from "./SkillCard";
 import { AppToolCard } from "./DataCard";
 import { InlinePluginView } from "./PluginView";
@@ -311,7 +314,9 @@ export function MessageBubble({
       );
 
     case "tool_use":
-      return <ToolUseBlock message={message} sessionId={sessionId} onSend={onSend} />;
+      return (
+        <ToolUseBlock message={message} sessionId={sessionId} onSend={onSend} agentName={assistantLabel} />
+      );
 
     case "tool_result":
       return <ToolResultBlock message={message} />;
@@ -420,12 +425,24 @@ function ToolUseBlock({
   message,
   sessionId,
   onSend,
+  agentName,
 }: {
   message: Message;
   sessionId: string;
   onSend?: (text: string) => void;
+  agentName: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const asked = cardedCall(message);
+  // A question to the person is the card alone: its shell call and JSON are
+  // Octopus's wiring, and the form to answer is drawn below.
+  if (asked?.kind === "ask_user") {
+    return <AskCard sessionId={sessionId} message={message} questions={asked.questions} agentName={agentName} />;
+  }
+  const viaConnector = connectorTool(message.tool_name);
+  if (viaConnector) {
+    return <ConnectorCallBlock message={message} sessionId={sessionId} call={viaConnector} />;
+  }
   const inputStr = message.tool_input
     ? JSON.stringify(message.tool_input, null, 2)
     : "";
@@ -606,6 +623,85 @@ function BgTaskResultMessage({
           </div>
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A Connector's tool call with its answer in one row (interaction-review.md
+ * §2.7): named "Lamp House · pick", its answer unwrapped from the content
+ * blocks the model was handed and previewed on the row, the arguments and the
+ * whole answer under it when opened. Its page, if it brought one, is drawn
+ * below as before.
+ */
+function ConnectorCallBlock({
+  message,
+  sessionId,
+  call,
+}: {
+  message: Message;
+  sessionId: string;
+  call: ConnectorTool;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const installations = useSessionStore((s) => s.connectorInstallations);
+  const catalog = useSessionStore((s) => s.connectorCatalog);
+  const result = useResultOf(sessionId, message);
+  const label = connectorToolLabel(call, installations, catalog);
+  const raw = typeof result?.content === "string" ? result.content : result?.content != null ? JSON.stringify(result.content) : "";
+  const body = raw ? unwrap(raw) : "";
+  const answer = typeof body === "string" ? body : JSON.stringify(body, null, 2);
+  const errored = !!result?.is_error;
+  const args = message.tool_input && Object.keys(message.tool_input).length ? JSON.stringify(message.tool_input, null, 2) : "";
+  return (
+    <div className="space-y-1.5">
+      <div
+        className={`msg msg-tool msg-connector-call overflow-hidden rounded-lg border ${
+          errored ? "border-destructive/50 bg-destructive/5" : "border-gray-300 bg-gray-50"
+        }`}
+        data-testid="connector-call"
+      >
+        <button
+          type="button"
+          className="tool-header flex w-full items-center gap-2 px-3 py-2 pr-12 text-left text-[12.5px] transition-colors hover:bg-gray-100"
+          onClick={() => setExpanded(!expanded)}
+          title={message.tool_name}
+        >
+          <span className="tool-icon shrink-0 text-muted-foreground">
+            {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+          </span>
+          <IconTool size={14} className="shrink-0 text-primary" />
+          <span className="connector-call-name shrink-0 font-medium text-primary">{label}</span>
+          {!expanded && (
+            <span className={`connector-call-preview truncate ${errored ? "text-destructive" : "text-muted-foreground"}`}>
+              {result ? answer.split("\n").find((l) => l.trim()) ?? "" : "…"}
+            </span>
+          )}
+        </button>
+        {expanded && (
+          <div className="border-t border-gray-300 bg-card px-4 py-2.5 text-[12px]">
+            {args && (
+              <>
+                <div className="mb-1 text-[11px] font-medium text-muted-foreground">Asked with</div>
+                <pre className="mb-2.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-gray-900">
+                  {args}
+                </pre>
+              </>
+            )}
+            <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+              {errored ? "It failed" : "Its answer"}
+            </div>
+            <div
+              className={`connector-call-answer max-h-80 overflow-auto whitespace-pre-wrap break-words ${
+                errored ? "text-destructive" : "text-gray-900"
+              }`}
+            >
+              {result ? answer || "(nothing)" : "Waiting for its answer…"}
+            </div>
+          </div>
+        )}
+      </div>
+      <PageForToolUse sessionId={sessionId} message={message} />
     </div>
   );
 }

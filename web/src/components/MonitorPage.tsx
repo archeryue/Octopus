@@ -29,6 +29,30 @@ const HEADINGS: Record<string, string> = {
   last_seen: "last seen",
   error_code: "error",
   installation: "connector",
+  metric: "measure",
+  kind: "what",
+};
+
+/** What each measure is, in words: the server's names are for queries
+ *  (interaction-review.md §2.7). An unknown one is shown as it is. */
+const NAMES: Record<string, string> = {
+  engine_pss_mb: "engine memory (MB)",
+  engine_process_count: "engines running",
+  held_process_count: "engines held open",
+  server_pss_mb: "Octopus's memory (MB)",
+  mcp_sidecar_pss_mb: "connector helpers' memory (MB)",
+  mcp_sidecar_count: "connector helpers running",
+  turn: "turns",
+  access: "sign-ins and API use",
+  bg_task: "background tasks",
+  connector_call: "connector calls",
+  connector_reconnect_needed: "connectors needing a new sign-in",
+  connector_refresh: "connector sign-ins renewed",
+  connector_revoke: "connectors disconnected",
+  delegation: "requests between Agents",
+  http: "web requests",
+  refresh: "sign-ins renewed",
+  schedule_fire: "scheduled runs",
 };
 
 function heading(key: string): string {
@@ -37,6 +61,7 @@ function heading(key: string): string {
 
 function cell(key: string, value: string | number | null): string {
   if (value === null || value === undefined) return "—";
+  if ((key === "metric" || key === "kind") && typeof value === "string") return NAMES[value] ?? value;
   if (key === "last_seen" && typeof value === "number") {
     return new Date(value * 1000).toLocaleString([], {
       month: "short",
@@ -188,11 +213,15 @@ export function MonitorPage({ onToggleSidebar }: { onToggleSidebar?: () => void 
             <Table title="turns" rows={data.turns} />
             <Table title="top errors" rows={data.errors} />
             <Table title="resources" rows={data.resources} />
-            <p className="text-xs text-gray-500">
-              Anything not shown here is a query away —{" "}
-              <code className="font-mono">octopus monitor --since {window_}</code>, or
-              sqlite3 against octopus-metrics.db. Kept 30 days.
-            </p>
+            <p className="text-xs text-gray-500">Kept 30 days.</p>
+            <details className="monitor-operators mt-2 text-xs text-gray-500">
+              <summary className="cursor-pointer">For operators</summary>
+              <p className="mt-1">
+                Anything not shown here is a query away —{" "}
+                <code className="font-mono">octopus monitor --since {window_}</code>, or
+                sqlite3 against octopus-metrics.db.
+              </p>
+            </details>
           </>
         )}
       </div>

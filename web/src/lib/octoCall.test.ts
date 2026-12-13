@@ -43,9 +43,13 @@ describe("cardedCall", () => {
   });
 
   it("draws nothing for the octox calls that have no card", () => {
-    for (const [noun, verb] of [["bg", "list"], ["ask", null], ["apps", "list"], ["ledger", "list"]] as const) {
+    for (const [noun, verb] of [["bg", "list"], ["apps", "list"], ["ledger", "list"]] as const) {
       expect(cardedCall(octo(noun, verb))).toBeNull();
     }
+  });
+
+  it("an octox ask is a card, even with no questions read (interaction-review.md §2.7)", () => {
+    expect(cardedCall(octo("ask", null))).toEqual({ kind: "ask_user", questions: [] });
   });
 
   it("still reads an older transcript's MCP calls by name", () => {

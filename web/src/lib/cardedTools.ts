@@ -1,5 +1,6 @@
 import type { Message } from "../stores/sessionStore";
 import { resultShownByCard } from "./appCard";
+import { connectorTool } from "./connectorTool";
 import { cardedCall, type CardedCall } from "./octoCall";
 
 /**
@@ -14,7 +15,13 @@ import { cardedCall, type CardedCall } from "./octoCall";
  * delegation keeps its result row: hiding it would hide the only place the
  * failure is written.
  */
-const CARD_SAYS_ALL: ReadonlySet<CardedCall["kind"]> = new Set(["bg_run", "apps_open", "artifacts_publish"]);
+const CARD_SAYS_ALL: ReadonlySet<CardedCall["kind"]> = new Set([
+  "bg_run",
+  "apps_open",
+  "artifacts_publish",
+  // `octox ask`: asked (the form is below) or why not (interaction-review.md §2.7).
+  "ask_user",
+]);
 
 /** The tool_use ids, among `messages`, of calls whose results are shown by
  *  their card, not as a row of their own: every call above, and a call to
@@ -28,6 +35,11 @@ export function cardedResultIds(messages: readonly Message[]): ReadonlySet<strin
   let results: Map<string, Message> | null = null;
   for (const m of messages) {
     if (m.type !== "tool_use" || !m.tool_use_id) continue;
+    // A Connector's call draws its answer in its own row (interaction-review.md §2.7).
+    if (connectorTool(m.tool_name)) {
+      ids.add(m.tool_use_id);
+      continue;
+    }
     const call = cardedCall(m);
     if (!call) continue;
     if (CARD_SAYS_ALL.has(call.kind)) {

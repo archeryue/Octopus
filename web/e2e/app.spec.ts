@@ -266,6 +266,38 @@ test("the home screen starts a session, and a session row opens from the keyboar
   }
 });
 
+test("Schedules and Channels each start somewhere (interaction-review.md §2.10)", async ({ page, request }) => {
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  await page.goto("/");
+  await page.locator('input[type="password"]').fill(TOKEN);
+  await page.locator("button.btn-login").click();
+
+  // A schedule made on its page, from the words /schedule takes: "30m …" is read
+  // without a model.
+  const what = `check the queue ${Date.now()}`;
+  await page.locator(".btn-manage-schedules").click();
+  await page.locator(".btn-schedule-new").click();
+  await page.getByLabel("When, and what to do").fill(`30m ${what}`);
+  await page.getByRole("button", { name: "Create schedule" }).click();
+  const row = page.locator(".schedule-item", { hasText: what });
+  await expect(row).toBeVisible();
+  const all = (await (await request.get(`${E2E_SERVER}/api/schedules`, { headers })).json()) as {
+    id: string;
+    prompt: string;
+    interval_seconds: number | null;
+  }[];
+  const made = all.find((s) => s.prompt === what);
+  expect(made?.interval_seconds).toBe(1800);
+  await request.delete(`${E2E_SERVER}/api/schedules/${made!.id}`, { headers });
+
+  // This install has no accounts, so no app can sign in: the page says so and
+  // where to make one, rather than "Connect an app" with nothing to tap.
+  await page.locator(".btn-manage-channels").click();
+  await expect(page.locator(".channels-needs-account")).toContainText("no accounts yet");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await expect(page.getByText("Claim this install")).toBeVisible();
+});
+
 /** What a touchscreen shows instead of a hover (mobile.md §3).
  *
  * These set `isMobile` / `hasTouch`, not just a narrow viewport — the rest of

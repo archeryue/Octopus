@@ -132,6 +132,16 @@ phone, show the fix, and a test fails without it.
    `ConnectorsPage.tsx`. A card for `ask` that stands in for its call, a
    Connector's tool as "Lamp House · pick", a result unwrapped and drawn with
    its call, plain labels, and operators' tips behind "For operators".
+   **Built (2026-12-13):** `octox ask` draws `AskCard` in place of its shell
+   call ("Octo asked you: …", or why it couldn't), its result row left to the
+   card. A Connector's call is one row, "Lamp House · pick"
+   (`lib/connectorTool.ts`, from the installation the name's id prefix points
+   at), its answer unwrapped from the content blocks, previewed on the row and
+   in full under its arguments when opened; its result row is not drawn
+   separately. Monitor names each measure in words, and the CLI and `sqlite3`
+   tip sits under "For operators". The Agent form's `system_prompt` /
+   `tool_policy` tags and "through octox" are gone ("Instructions", "Allowed
+   tools"); Connectors no longer says "Fernet" or "OAuth client".
 8. **The engine chip is not what it looks like.** "Claude Code · host default ▾"
    reads as an engine switch and opens a list of sign-ins, and its dot is always
    the warning colour beside a green "Connected" (`CredentialPicker.tsx`). On a
@@ -142,11 +152,22 @@ phone, show the fix, and a test fails without it.
 9. **`/model` and `/rewind` need Enter twice.** The first only completes the
    command (`ChatView.tsx`, `completeSlash`). A command that needs no argument,
    or one whose empty argument opens a picker, runs on the first Enter.
+   **Built (2026-12-13):** a command marked `opensBare` (`/schedule`,
+   `/model`, `/rewind`: each bare form opens something to choose in) runs on
+   the first Enter or click; Tab still completes. A command that acts by itself
+   (`/fork`, `/archive`, `/reset`) still completes first, so one stray Enter
+   cannot fork, archive or reset.
 10. **Two pages have nothing to start with.** Schedules says to type `/schedule`
    and offers "Back to chat →" (`SchedulesPage.tsx`); Channels says "Connect an
    app" with nothing to tap when the server lists no tool that can connect
    (`ChannelsPage.tsx`). A "New schedule" button; and on Channels, why nothing
    can connect and where to change that.
+   **Built (2026-12-13):** Schedules has "New schedule" (in the header and the
+   empty page): an Agent and "when, and what to do", the words `/schedule`
+   takes, through the same `from_text` route (`api/schedules.ts`, shared with
+   the command). `/api/channels` says `needs_account` when an app that signs in
+   is held back for want of an account, and the empty Channels page says so
+   with "Create an account".
 11. **An Agent's settings are hard to find.** A double-click on its row, which
     nothing says, or "Agent settings" in the account menu, which edits whichever
     Agent is open. The account menu has Account, Settings and Agent settings, and
@@ -159,6 +180,10 @@ phone, show the fix, and a test fails without it.
     real description and prompt; Octo's greyed-out name says no reason; "Denied
     tools" wants names a person cannot know (`AgentFormPage.tsx`). "e.g." hints
     under the fields, "Octo's name is fixed", and the tool lists under Advanced.
+   **Built (2026-12-13):** no placeholder in a field; "e.g." under it. The
+   system Agent's name says why it is fixed. The tool lists are under
+   "Advanced: limit its tools", which says what a tool name is and opens by
+   itself when either list has something in it.
 13. **Grey text is too faint.** `--muted-foreground` (`#7f8ba0`, about 3.4:1 on
     white) and gray-600 (`#9aa6ba`, about 2.5:1) carry 10–12 px labels, hints
     and option descriptions (`styles/tokens.css`). At least `#667085` for text.

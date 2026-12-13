@@ -243,7 +243,7 @@ describe("AgentFormPage", () => {
         : Promise.resolve(new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }))
     );
     mount("ag9", [existing]);
-    fireEvent.change(screen.getByLabelText(/System prompt/), { target: { value: "second" } });
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "second" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
     await waitFor(() => expect(answer).toBeTypeOf("function"));
 
@@ -261,7 +261,7 @@ describe("AgentFormPage", () => {
       expect(useSessionStore.getState().agents.find((a) => a.id === "ag9")?.system_prompt).toBe("second")
     );
     expect(useSessionStore.getState().mainView).toBe("agent-form");
-    expect((screen.getByLabelText(/System prompt/) as HTMLTextAreaElement).value).toBe("second");
+    expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("second");
   });
 
   it("still returns to the chat when nobody reopened the form", async () => {
@@ -288,7 +288,7 @@ describe("AgentFormPage", () => {
     );
     mount("ag9", [existing]);
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vera");
-    expect((screen.getByLabelText(/System prompt/) as HTMLTextAreaElement).value).toBe(
+    expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe(
       "review code"
     );
 
@@ -494,3 +494,30 @@ function session(o: Partial<SessionInfo> = {}): SessionInfo {
     ...o,
   } as SessionInfo;
 }
+
+describe("an Agent's form in plain words (interaction-review.md §2.7, §2.12)", () => {
+  it("keeps example text out of the fields, says why Octo's name is fixed, and puts tool lists under Advanced", () => {
+    mount("ag1", [agent({ is_system: true })]);
+    for (const field of ["Name", "What it is for", "Instructions"]) {
+      expect((screen.getByLabelText(field) as HTMLInputElement).placeholder).toBe("");
+    }
+    expect(document.getElementById("agent-name-help")?.textContent).toBe(
+      "Octo's name is fixed: your other Agents and connected apps find it by it."
+    );
+    expect(document.getElementById("agent-prompt-help")?.textContent).toMatch(
+      /^What it is told before every conversation\. e\.g\./
+    );
+    // No wiring words: the fields' API names and the transport are not labels.
+    expect(document.body.textContent).not.toMatch(/system_prompt|tool_policy|through octox/);
+    const advanced = document.querySelector("details.agent-tools-advanced") as HTMLDetailsElement;
+    expect(advanced.open).toBe(false);
+    expect(advanced.contains(screen.getByLabelText("Allowed tools"))).toBe(true);
+    expect(advanced.contains(screen.getByLabelText("Denied tools"))).toBe(true);
+  });
+
+  it("a new Agent's name has an example under it, not in it", () => {
+    mount(null, [agent({ is_system: true })]);
+    expect((screen.getByLabelText("Name") as HTMLInputElement).placeholder).toBe("");
+    expect(document.getElementById("agent-name-help")?.textContent).toBe("e.g. sre-ops");
+  });
+});

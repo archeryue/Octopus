@@ -36,7 +36,8 @@ test.describe("Monitor", () => {
   }) => {
     await openMonitor(page);
     for (const title of ["activity", "turns", "top errors", "resources"]) {
-      await expect(page.getByText(title, { exact: true })).toBeVisible();
+      // The section's heading: "turns" is also a row's name in "activity".
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     }
   });
 
@@ -45,7 +46,8 @@ test.describe("Monitor", () => {
   }) => {
     await openMonitor(page);
     // The HTTP hook timed the requests this very page made to load itself.
-    await expect(page.locator("tr", { hasText: "http" }).first()).toBeVisible();
+    // Named in words, not the server's "http" (interaction-review.md §2.7).
+    await expect(page.locator("tr", { hasText: "web requests" }).first()).toBeVisible();
   });
 
   test("no section is silently blank — a table, or an explicit notice", async ({
@@ -88,13 +90,13 @@ test.describe("Monitor", () => {
 
   test("no MCP sidecars are running — B1 stayed done", async ({ page }) => {
     await openMonitor(page);
-    const row = page.locator("tr", { hasText: "mcp_sidecar_count" });
+    const row = page.locator("tr", { hasText: "connector helpers running" });
     // The sampler runs on a 60s interval, so on a short run the gauge may not
     // have a reading yet; when it does, it must be zero.
     if (await row.isVisible()) {
       // Last cell is `latest`. Read the cell, not the row: the columns render
       // without separators, so a regex over the row's text concatenates them
-      // ("mcp_sidecar_count" + count + avg + peak + latest) and matches the
+      // ("connector helpers running" + count + avg + peak + latest) and matches the
       // wrong number.
       const latest = await row.locator("td").last().textContent();
       expect(Number(latest?.trim())).toBe(0);

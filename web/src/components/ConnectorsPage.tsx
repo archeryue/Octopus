@@ -442,9 +442,9 @@ export function ConnectorsPage({
             <IconPlugConnected size={15} />
           </span>
           <p className="text-[13px] leading-relaxed text-gray-900">
-            Credentials are held centrally and encrypted at rest (Fernet); an
-            agent only ever receives the tools, never the secret. Enable a
-            connector per agent from that agent's settings.
+            Sign-ins are kept encrypted on this server. An Agent is given a
+            Connector's tools, never its secret. Choose which Agents use a
+            Connector in each Agent's settings.
           </p>
         </div>
       </div>
@@ -485,7 +485,7 @@ export function ConnectorsPage({
                       </div>
                       {!c.available && (
                         <div className="text-xs text-muted-foreground">
-                          Needs an OAuth client — set it up.
+                          Needs a one-time setup: an app registered with {c.display_name}.
                         </div>
                       )}
                     </div>

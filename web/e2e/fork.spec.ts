@@ -137,12 +137,10 @@ test("/rewind picker lists user messages and creates a branch", async ({
     .click();
   await expect(page.locator(".chat-header .crumb-current")).toHaveText("Fork E2E Parent");
 
-  // Type the /rewind slash command and submit it to open the picker. The first
-  // Enter is captured by the slash-autocomplete menu (it selects the command
-  // into the composer as "/rewind "); the second Enter actually sends it.
+  // Type the /rewind slash command: one Enter opens the picker
+  // (interaction-review.md §2.9).
   const composer = page.locator(".chat-input-bar textarea");
   await composer.fill("/rewind");
-  await composer.press("Enter");
   await composer.press("Enter");
 
   await expect(page.locator('[data-testid="fork-picker"]')).toBeVisible();

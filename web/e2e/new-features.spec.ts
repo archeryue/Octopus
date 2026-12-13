@@ -1283,6 +1283,9 @@ test.describe("Real CLI end-to-end @llm", () => {
     await expect(form).toContainText("Pick a color");
     await expect(form.locator(".question-option-label", { hasText: "red" }))
       .toBeVisible();
+    // The call that asked is one line, not its shell command and JSON
+    // (interaction-review.md §2.7).
+    await expect(page.getByTestId("ask-card")).toContainText("asked you: Pick a color");
 
     // Pick "red" and submit
     await form
@@ -1729,12 +1732,21 @@ test.describe("slash-command autocomplete", () => {
     await expect(menu.locator(".slash-item")).toHaveCount(1);
     await expect(menu.locator(".slash-item")).toContainText("/schedule");
 
-    // Enter completes the highlighted command into the composer (with a
+    // Tab completes the highlighted command into the composer (with a
     // trailing space) and closes the menu — it does NOT send the message.
-    await input.press("Enter");
+    await input.press("Tab");
     await expect(input).toHaveValue("/schedule ");
     await expect(menu).toBeHidden();
     await expect(page.locator(".msg-user .msg-content")).toHaveCount(0);
+
+    // Enter on one whose bare form opens a picker opens it at once, not after
+    // a second Enter (interaction-review.md §2.9).
+    await input.fill("/mo");
+    await input.press("Enter");
+    await expect(page.locator(".model-picker-dialog")).toBeVisible();
+    await expect(input).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".model-picker-dialog")).toHaveCount(0);
 
     // /remember is offered and completes the same way.
     await input.fill("/rem");
@@ -3042,11 +3054,8 @@ test.describe("/model", () => {
       page.locator(".msg-notice, .msg", { hasText: "Model for this session: opus" })
     ).toBeVisible();
 
-    // Bare `/model` opens the picker. Two Enters: the first is captured by the
-    // slash-autocomplete (it completes the name into the composer), the second
-    // sends — the same two-step every bare command has.
+    // Bare `/model` opens the picker on one Enter (interaction-review.md §2.9).
     await box.fill("/model");
-    await box.press("Enter");
     await box.press("Enter");
     const dialog = page.locator(".model-picker-dialog");
     await expect(dialog).toBeVisible();

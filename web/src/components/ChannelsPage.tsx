@@ -40,6 +40,8 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
   const token = useSessionStore((s) => s.token);
   const channels = useSessionStore((s) => s.channels);
   const kinds = useSessionStore((s) => s.channelKinds);
+  const needsAccount = useSessionStore((s) => s.channelsNeedAccount);
+  const openManage = useSessionStore((s) => s.openManage);
   const [open, setOpen] = useState<Open | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -103,9 +105,26 @@ export function ChannelsPage({ onToggleSidebar }: { onToggleSidebar: () => void 
           <div className="channels-empty card px-6 py-12 text-center">
             <IconBolt size={22} className="mx-auto mb-3 text-gray-600" />
             <p className="text-sm text-gray-900">Nothing outside Octopus reaches your Agents yet.</p>
-            <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
-              Connect an app and it appears here, with the Agents you let it reach.
-            </p>
+            {needsAccount ? (
+              <>
+                {/* Nothing above to tap, and why (interaction-review.md §2.10). */}
+                <p className="channels-needs-account mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
+                  An app connects by signing in to your account, and this install has no
+                  accounts yet. Create the first one, and apps can connect here.
+                </p>
+                <Button className="btn-channels-account mt-4" onClick={() => openManage("account")}>
+                  Create an account
+                </Button>
+              </>
+            ) : kinds.length === 0 ? (
+              <p className="channels-none mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
+                This server offers no way for an app to connect.
+              </p>
+            ) : (
+              <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
+                Connect an app above and it appears here, with the Agents you let it reach.
+              </p>
+            )}
           </div>
         ) : (
           <div className="channels-list flex flex-col gap-4">

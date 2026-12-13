@@ -1031,6 +1031,10 @@ class ChannelInfo(BaseModel):
 class ChannelsResponse(BaseModel):
     channels: list[ChannelInfo]
     kinds: list[ChannelKindInfo]
+    # An app that signs in would be listed, but signs in to an account and this
+    # install has none yet: the page says so, and where to make one
+    # (interaction-review.md §2.10).
+    needs_account: bool = False
 
 
 class ChannelWriteRequest(BaseModel):

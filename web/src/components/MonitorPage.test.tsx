@@ -66,11 +66,22 @@ describe("MonitorPage", () => {
       expect(screen.getByText("connector_unavailable")).toBeTruthy()
     );
     // The kind is named too, so the row says WHAT failed, not just how it failed.
-    expect(screen.getByText("connector_call")).toBeTruthy();
+    // The error's kind in words, not the server's name for it (interaction-review.md §2.7).
+    expect(screen.getByText("connector calls")).toBeTruthy();
     // 11 appears in more than one table (also turns.ok_n), so assert the row
     // rather than the bare number.
     const row = screen.getByText("connector_unavailable").closest("tr");
     expect(row?.textContent).toContain("11");
+  });
+
+  it("names each measure in words, and keeps the database tip for operators", async () => {
+    vi.stubGlobal("fetch", mockFetch(overview()));
+    render(<MonitorPage onToggleSidebar={() => {}} />);
+    await waitFor(() => expect(screen.getByText("connector helpers running")).toBeTruthy());
+    expect(screen.queryByText("mcp_sidecar_count")).toBeNull();
+    const operators = document.querySelector("details.monitor-operators") as HTMLDetailsElement;
+    expect(operators.open).toBe(false);
+    expect(operators.textContent).toContain("sqlite3");
   });
 
   it("keeps the latency tail visible rather than averaging it away", async () => {

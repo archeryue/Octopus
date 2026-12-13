@@ -21,6 +21,11 @@ export interface SlashCommand {
   hint?: string;
   description: string;
   Icon: React.ComponentType<{ size?: number; className?: string }>;
+  /** Picked from the menu, it runs at once rather than completing into the
+   *  box for an argument: its bare form opens something to choose in
+   *  (interaction-review.md §2.9). Never set on a command that acts by itself
+   *  (/fork, /archive, /reset), so one stray Enter cannot do that. */
+  opensBare?: boolean;
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
@@ -29,6 +34,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     hint: "[when] [what]",
     description: "Schedule a run — bare opens the overview",
     Icon: IconCalendarClock,
+    opensBare: true,
   },
   {
     name: "/remember",
@@ -47,11 +53,13 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     hint: "[name]",
     description: "Switch the model for this session — bare opens the picker",
     Icon: IconCpu,
+    opensBare: true,
   },
   {
     name: "/rewind",
     description: "Rewind to a user message and redo it as a new branch",
     Icon: IconGitFork,
+    opensBare: true,
   },
   {
     name: "/fork",

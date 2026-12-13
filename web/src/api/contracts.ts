@@ -5037,6 +5037,11 @@ export interface components {
             channels: components["schemas"]["ChannelInfo"][];
             /** Kinds */
             kinds: components["schemas"]["ChannelKindInfo"][];
+            /**
+             * Needs Account
+             * @default false
+             */
+            needs_account: boolean;
         };
         /**
          * CliUpdateRequest

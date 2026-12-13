@@ -66,6 +66,9 @@ test.describe("A Connector's page @llm", () => {
     const view = page.locator(".plugin-view");
     await expect(view).toContainText("Show Lamp House's page here?", { timeout: 120_000 });
     await expect(view).toContainText("Lamp House · pick");
+    // The call itself is named the same way, its answer on its row
+    // (interaction-review.md §2.7).
+    await expect(page.locator(".connector-call-name", { hasText: "Lamp House · pick" })).toBeVisible();
     await view.locator(".btn-page-always").click();
 
     // The outer frame is on the pages origin; the page is inside it.

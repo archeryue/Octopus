@@ -1,10 +1,12 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { IconArrowRight, IconClock, IconTrash } from "@tabler/icons-react";
 import { useSessionStore, type Agent, type Schedule } from "../stores/sessionStore";
 import { formatWhen } from "../lib/formatWhen";
 import { refreshSchedules } from "../lib/refreshSchedules";
 import { selectSession } from "../lib/selectSession";
 import { PageHeader } from "./PageHeader";
+import { Button } from "./ui/button";
+import { ScheduleRefused, scheduleFromText } from "../api/schedules";
 
 const API = window.location.origin;
 
@@ -39,7 +41,7 @@ export function SchedulesPage({
   const token = useSessionStore((s) => s.token);
   const agents = useSessionStore((s) => s.agents);
   const schedules = useSessionStore((s) => s.schedules);
-  const showChat = useSessionStore((s) => s.showChat);
+  const [creating, setCreating] = useState(false);
 
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -90,26 +92,39 @@ export function SchedulesPage({
           </>
         }
         onToggleSidebar={onToggleSidebar}
+        actions={
+          !creating && (
+            <Button className="btn-schedule-new" onClick={() => setCreating(true)}>
+              + New schedule
+            </Button>
+          )
+        }
       />
 
       <div className="page-body">
+        {creating && (
+          <NewSchedule
+            agents={agents}
+            onDone={() => setCreating(false)}
+          />
+        )}
         {schedules.length === 0 ? (
-          <div className="schedules-empty card px-6 py-12 text-center">
-            <IconClock size={22} className="mx-auto mb-3 text-gray-600" />
-            <p className="text-sm text-gray-900">No schedules yet.</p>
-            <p className="mt-1.5 text-[13px] text-gray-700">
-              Type{" "}
-              <code className="font-mono text-primary">/schedule 30m …</code> in
-              any chat to create one.
-            </p>
-            <button
-              type="button"
-              className="btn-schedules-to-chat mt-4 text-[13px] font-medium text-primary hover:underline"
-              onClick={showChat}
-            >
-              Back to chat →
-            </button>
-          </div>
+          !creating && (
+            <div className="schedules-empty card px-6 py-12 text-center">
+              <IconClock size={22} className="mx-auto mb-3 text-gray-600" />
+              <p className="text-sm text-gray-900">No schedules yet.</p>
+              <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-700">
+                An Agent can run something for you on its own — every morning, every
+                hour, or once at a time you choose.
+              </p>
+              <Button className="btn-schedule-new-empty mt-4" onClick={() => setCreating(true)}>
+                New schedule
+              </Button>
+              <p className="mt-3 text-[12px] text-gray-700">
+                Or type <code className="font-mono text-primary">/schedule</code> in a chat.
+              </p>
+            </div>
+          )
         ) : (
           <div className="schedules-list flex flex-col gap-3.5">
             {schedules.map((sched) => {
@@ -257,5 +272,90 @@ export function SchedulesPage({
         )}
       </div>
     </div>
+  );
+}
+
+/** A schedule from words, as `/schedule` takes them (interaction-review.md
+ *  §2.10): which Agent, and when and what. */
+function NewSchedule({ agents, onDone }: { agents: Agent[]; onDone: () => void }) {
+  const token = useSessionStore((s) => s.token);
+  const picked = useSessionStore((s) => s.activeAgentId);
+  const [agentId, setAgentId] = useState(
+    () => (agents.find((a) => a.id === picked) ?? agents.find((a) => a.is_system) ?? agents[0])?.id ?? ""
+  );
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async () => {
+    if (!agentId || !text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await scheduleFromText(token, agentId, text.trim());
+      await refreshSchedules();
+      onDone();
+    } catch (e) {
+      setError(e instanceof ScheduleRefused ? e.message : "Couldn't create the schedule.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="schedule-new card mb-4 grid gap-3 px-5 py-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void create();
+      }}
+    >
+      <h2 className="text-[15px] font-semibold text-gray-950">New schedule</h2>
+      <div className="grid gap-1.5">
+        <label htmlFor="schedule-new-agent" className="text-[13px] text-gray-900">
+          Agent
+        </label>
+        <select
+          id="schedule-new-agent"
+          className="h-10 rounded-lg border border-gray-400 bg-card px-3 text-[14px]"
+          value={agentId}
+          onChange={(e) => setAgentId(e.target.value)}
+        >
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="grid gap-1.5">
+        <label htmlFor="schedule-new-text" className="text-[13px] text-gray-900">
+          When, and what to do
+        </label>
+        <textarea
+          id="schedule-new-text"
+          aria-describedby="schedule-new-hint"
+          className="min-h-20 rounded-lg border border-gray-400 bg-card px-3 py-2 text-[14px]"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          autoFocus
+        />
+        <span id="schedule-new-hint" className="text-[12px] text-gray-700">
+          e.g. “every weekday at 9am, sum up yesterday's pull requests” or “30m check the queue”
+        </span>
+      </div>
+      {error && (
+        <p role="alert" className="schedule-new-error text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onDone} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" className="btn-schedule-create" disabled={busy || !text.trim() || !agentId}>
+          {busy ? "Creating…" : "Create schedule"}
+        </Button>
+      </div>
+    </form>
   );
 }

@@ -37,6 +37,10 @@ describe("slashQuery", () => {
 });
 
 describe("filterSlashCommands", () => {
+  it("runs at once only the commands whose bare form opens something (interaction-review.md §2.9)", () => {
+    expect(SLASH_COMMANDS.filter((c) => c.opensBare).map((c) => c.name)).toEqual(["/schedule", "/model", "/rewind"]);
+  });
+
   it("lists every command for a bare slash", () => {
     expect(filterSlashCommands("/")).toHaveLength(SLASH_COMMANDS.length);
   });

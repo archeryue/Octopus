@@ -48,11 +48,15 @@ async def list_channels(
     request: Request, session_manager: SessionMgr, user_id: ScopeUser = None
 ) -> ChannelsResponse:
     available = kinds(public_origin(request))
+    held_back = False
     if not await accounts_exist():
         # An app signs in to an account, and there is none yet (§5).
+        held_back = any(k.sign_in == "oauth" for k in available)
         available = [k for k in available if k.sign_in != "oauth"]
     return ChannelsResponse(
-        channels=await channels_of(session_manager.db, user_id), kinds=available
+        channels=await channels_of(session_manager.db, user_id),
+        kinds=available,
+        needs_account=held_back,
     )
 
 

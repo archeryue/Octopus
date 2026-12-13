@@ -387,10 +387,17 @@ export function AgentFormPage({
                       className="agent-name-input w-full"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="sre-ops"
                       disabled={!!editing?.is_system}
                       autoFocus={!editing}
+                      aria-describedby="agent-name-help"
                     />
+                    {/* Example text sits under a field, never in it, where it
+                        read as the Agent's own (interaction-review.md §2.12). */}
+                    <p id="agent-name-help" className="text-[12px] text-gray-700">
+                      {editing?.is_system
+                        ? `${editing.name}'s name is fixed: your other Agents and connected apps find it by it.`
+                        : "e.g. sre-ops"}
+                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="agent-role">What it is for</Label>
@@ -399,30 +406,29 @@ export function AgentFormPage({
                       className="agent-role-input"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
-                      placeholder="Production stability triage & release checkup"
                       aria-describedby="agent-role-help"
                     />
                     <p id="agent-role-help" className="text-[12px] text-gray-700">
                       Your other Agents, and apps connected through a Channel, choose it by this.
+                      e.g. “Production stability triage and release checks”
                     </p>
                   </div>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="agent-prompt">
-                  System prompt
-                  <span className="ml-2 font-mono text-[11px] font-normal text-gray-700">
-                    system_prompt
-                  </span>
-                </Label>
+                <Label htmlFor="agent-prompt">Instructions</Label>
                 <textarea
                   id="agent-prompt"
                   className="agent-prompt-input min-h-32 w-full rounded-xl border border-gray-400 bg-card px-4 py-3 text-[13.5px] leading-relaxed text-gray-900 outline-none transition-colors placeholder:text-gray-600 focus:border-primary focus:ring-[3px] focus:ring-primary/10"
                   value={systemPrompt}
                   onChange={(e) => setSystemPrompt(e.target.value)}
-                  placeholder="You are a senior SRE. Pull evidence via connectors first, then give an initial read with actionable advice. All write operations request approval first — humans make the final call."
+                  aria-describedby="agent-prompt-help"
                 />
+                <p id="agent-prompt-help" className="text-[12px] text-gray-700">
+                  What it is told before every conversation. e.g. “You are a senior SRE. Gather
+                  evidence first, then give a short read with what to do; ask before any change.”
+                </p>
               </div>
 
               <div className="grid gap-6 md:grid-cols-2">
@@ -495,9 +501,9 @@ export function AgentFormPage({
                       </option>
                     ))}
                   </select>
-                  <p className="font-mono text-[11px] text-gray-700">
-                    from Harness · memory lives on the agent, survives engine
-                    swaps
+                  <p className="text-[12px] text-gray-700">
+                    Signed in on the Harness page. Its memory is the Agent's, and stays
+                    when the engine changes.
                   </p>
                   {staying > 0 && editing && (
                     <p className="agent-engine-change-note rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-[12.5px] text-warn-foreground">
@@ -558,45 +564,43 @@ export function AgentFormPage({
                 </div>
               </div>
 
-              <div className="grid gap-6 md:grid-cols-2">
+              {/* Tool names are the engine's own, which a person rarely knows:
+                  kept out of the way, and said what they are
+                  (interaction-review.md §2.12). */}
+              <details className="agent-tools-advanced group" open={!!(toolAllow.trim() || toolDeny.trim())}>
+                <summary className="cursor-pointer text-[13.5px] font-medium text-gray-900">
+                  Advanced: limit its tools
+                </summary>
+                <p className="mt-2 text-[12px] text-gray-700">
+                  Tool names as its engine calls them, one per line — e.g. Bash, Read,
+                  WebFetch. Leave both empty to allow every tool; a denied tool is denied
+                  even if allowed.
+                </p>
+                <div className="mt-3 grid gap-6 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="agent-tool-allow">
-                    Tool policy
-                    <span className="ml-2 font-mono text-[11px] font-normal text-gray-700">
-                      tool_policy
-                    </span>
-                  </Label>
+                  <Label htmlFor="agent-tool-allow">Allowed tools</Label>
                   <textarea
                     id="agent-tool-allow"
                     className="agent-tool-allow min-h-20 w-full rounded-xl border border-gray-400 bg-card px-4 py-3 font-mono text-[12.5px] text-gray-900 outline-none transition-colors placeholder:text-gray-600 focus:border-primary focus:ring-[3px] focus:ring-primary/10"
                     value={toolAllow}
                     onChange={(e) => setToolAllow(e.target.value)}
-                    placeholder="allow (one per line) — empty allows everything"
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="agent-tool-deny">
-                    Denied tools
-                    <span className="ml-2 font-normal text-gray-700">
-                      deny wins over allow
-                    </span>
-                  </Label>
+                  <Label htmlFor="agent-tool-deny">Denied tools</Label>
                   <textarea
                     id="agent-tool-deny"
                     className="agent-tool-deny min-h-20 w-full rounded-xl border border-gray-400 bg-card px-4 py-3 font-mono text-[12.5px] text-gray-900 outline-none transition-colors placeholder:text-gray-600 focus:border-primary focus:ring-[3px] focus:ring-primary/10"
                     value={toolDeny}
                     onChange={(e) => setToolDeny(e.target.value)}
-                    placeholder="deny (one per line)"
                   />
                 </div>
-              </div>
+                </div>
+              </details>
 
               <div className="space-y-2">
                 <Label>
                   What this Agent can do
-                  <span className="ml-2 font-normal text-gray-700">
-                    through octox
-                  </span>
                 </Label>
                 <div className="agent-capabilities card grid divide-gray-300 md:grid-cols-2">
                   {CAPABILITIES.map((c) => (

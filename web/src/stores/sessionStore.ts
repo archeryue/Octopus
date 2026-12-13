@@ -323,6 +323,8 @@ interface SessionStore {
   setConnectorCatalog: (c: ConnectorCatalogEntry[]) => void;
   channels: ChannelInfo[];
   channelKinds: ChannelKindInfo[];
+  /** An app could sign in, once this install has an account. */
+  channelsNeedAccount: boolean;
   setChannels: (r: ChannelsResponse) => void;
   /** The skills library at a glance, for its Manage row (skills.md §3). */
   skillCounts: { count: number; proposed: number };
@@ -786,7 +788,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   setConnectorCatalog: (connectorCatalog) => set({ connectorCatalog }),
   channels: [],
   channelKinds: [],
-  setChannels: ({ channels, kinds }) => set({ channels, channelKinds: kinds }),
+  channelsNeedAccount: false,
+  setChannels: ({ channels, kinds, needs_account }) =>
+    set({ channels, channelKinds: kinds, channelsNeedAccount: !!needs_account }),
   skillCounts: { count: 0, proposed: 0 },
   setSkillCounts: (skillCounts) => set({ skillCounts }),
   skillTarget: null,
