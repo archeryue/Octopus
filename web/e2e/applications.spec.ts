@@ -11,6 +11,7 @@
  *    that same pane → the change shows up → delete it.
  */
 
+import { appMenu } from "./agentMenu";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { E2E_SERVER } from "../playwright.config";
 
@@ -278,8 +279,7 @@ test.describe("Applications @llm", () => {
     // it first.)
     await page.locator(".btn-application-add").click();
     await page.locator(".btn-tab-all").click();
-    await row.hover();
-    await row.locator(".btn-application-unpin").click();
+    await appMenu(page, row, "unpin");
     await expect(row).toHaveCount(0);
     expect(
       (await request.get(`${SERVER_URL}/apps/${app.id}/`, { headers })).status()

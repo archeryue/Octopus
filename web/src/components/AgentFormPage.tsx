@@ -11,6 +11,7 @@ import {
   type Agent,
   type PageTab,
   type SubagentDefinition,
+  type AgentFormTab,
 } from "../stores/sessionStore";
 import { AgentSkillPage, AgentSkills } from "./AgentSkills";
 import { EmojiPicker } from "./EmojiPicker";
@@ -59,6 +60,8 @@ export function AgentFormPage({
   const removeAgent = useSessionStore((s) => s.removeAgent);
   const editingAgentId = useSessionStore((s) => s.editingAgentId);
   const agentSkill = useSessionStore((s) => s.agentSkill);
+  const formTab = useSessionStore((s) => s.agentFormTab);
+  const setFormTab = useSessionStore((s) => s.setAgentFormTab);
   const credentials = useSessionStore((s) => s.credentials);
   const installations = useSessionStore((s) => s.connectorInstallations);
   const availableBackends = useSessionStore((s) => s.availableBackends);
@@ -298,6 +301,32 @@ export function AgentFormPage({
   };
 
   const backendCreds = credentials.filter((c) => c.backend === backend);
+
+  // What each tab holds that differs from the saved Agent: one Save keeps all
+  // three, so a tab says when it has something unsaved. Connectors and skills
+  // are kept as they are switched, so they are never unsaved.
+  const sameSet = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && a.every((x) => b.includes(x));
+  const dirty: Partial<Record<AgentFormTab, boolean>> = editing
+    ? {
+        general:
+          name !== (editing.name ?? "") ||
+          description !== (editing.description ?? "") ||
+          avatar !== (editing.avatar ?? "") ||
+          systemPrompt !== (editing.system_prompt ?? "") ||
+          backend !== (editing.backend ?? "claude-code") ||
+          credentialId !== (editing.credential_id ?? ""),
+        tools:
+          !sameSet(capabilities, editing.capabilities ?? NEW_AGENT_CAPABILITIES) ||
+          toolAllow !== (editing.tool_allow ?? "") ||
+          toolDeny !== (editing.tool_deny ?? "") ||
+          JSON.stringify(subagents) !== JSON.stringify(editing.subagents ?? []),
+        sharing:
+          seesOthers !== (editing.ledger_sees_others ?? true) ||
+          shared !== (editing.ledger_shared ?? true) ||
+          channelsMayRead !== (editing.channels_may_read ?? true),
+      }
+    : {};
   const narrow = useNarrow();
 
   // The tabs, and Archive for an Agent that may be archived: in the header at a
@@ -392,6 +421,9 @@ export function AgentFormPage({
             />
           ) : (
             <div className="space-y-6">
+              <AgentFormTabs tab={formTab} onTab={setFormTab} dirty={dirty} canSkills={!!editing} />
+              {formTab === "general" && (
+                <>
               <div className="flex items-start gap-4">
                 <div className="mt-7">
                   <EmojiPicker
@@ -452,7 +484,7 @@ export function AgentFormPage({
                 </p>
               </div>
 
-              <div className="grid gap-6 md:grid-cols-2">
+                <div className="agent-engine max-w-3xl">
                 <div className="space-y-2">
                   <Label>
                     Engine
@@ -539,6 +571,51 @@ export function AgentFormPage({
                   )}
                 </div>
 
+                </div>
+                </>
+              )}
+              {formTab === "skills" &&
+                (editing ? (
+                  <AgentSkills agentId={editing.id} />
+                ) : (
+                  <p className="text-[13px] text-gray-700">Its skills can be added once it is created.</p>
+                ))}
+              {formTab === "tools" && (
+                <>
+              <div className="space-y-2">
+                <Label>
+                  What this Agent can do
+                </Label>
+                <div className="agent-capabilities card grid divide-gray-300 md:grid-cols-2">
+                  {CAPABILITIES.map((c) => (
+                    <label
+                      key={c.key}
+                      className="flex cursor-pointer items-start gap-3 border-b border-gray-300 px-4 py-3"
+                    >
+                      <input
+                        type="checkbox"
+                        data-capability={c.key}
+                        className="agent-capability mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
+                        checked={capabilities.includes(c.key)}
+                        onChange={(e) =>
+                          setCapabilities((now) =>
+                            e.target.checked ? [...now, c.key] : now.filter((k) => k !== c.key)
+                          )
+                        }
+                      />
+                      <span>
+                        <span className="block text-[13.5px] text-gray-900">{c.label}</span>
+                        <span className="block text-[12px] text-gray-700">{c.detail}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[12px] text-gray-700">
+                  Reading — sessions, schedules, the Ledger — is always open to
+                  it.
+                </p>
+              </div>
+
                 <div className="space-y-2">
                   <Label>
                     Connectors
@@ -583,8 +660,7 @@ export function AgentFormPage({
                     )}
                   </div>
                 </div>
-              </div>
-
+              <SubagentEditor value={subagents} onChange={setSubagents} />
               {/* Tool names are the engine's own, which a person rarely knows:
                   kept out of the way, and said what they are
                   (interaction-review.md §2.12). */}
@@ -619,42 +695,10 @@ export function AgentFormPage({
                 </div>
               </details>
 
-              <div className="space-y-2">
-                <Label>
-                  What this Agent can do
-                </Label>
-                <div className="agent-capabilities card grid divide-gray-300 md:grid-cols-2">
-                  {CAPABILITIES.map((c) => (
-                    <label
-                      key={c.key}
-                      className="flex cursor-pointer items-start gap-3 border-b border-gray-300 px-4 py-3"
-                    >
-                      <input
-                        type="checkbox"
-                        data-capability={c.key}
-                        className="agent-capability mt-0.5 size-4 accent-[hsl(var(--primary-600))]"
-                        checked={capabilities.includes(c.key)}
-                        onChange={(e) =>
-                          setCapabilities((now) =>
-                            e.target.checked ? [...now, c.key] : now.filter((k) => k !== c.key)
-                          )
-                        }
-                      />
-                      <span>
-                        <span className="block text-[13.5px] text-gray-900">{c.label}</span>
-                        <span className="block text-[12px] text-gray-700">{c.detail}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                <p className="text-[12px] text-gray-700">
-                  Reading — sessions, schedules, the Ledger — is always open to
-                  it.
-                </p>
-              </div>
-
-              {editing && <AgentSkills agentId={editing.id} />}
-
+                </>
+              )}
+              {formTab === "sharing" && (
+                <>
               <div className="space-y-2">
                 <Label>
                   Who reads whose work
@@ -719,7 +763,8 @@ export function AgentFormPage({
                 </div>
               </div>
 
-              <SubagentEditor value={subagents} onChange={setSubagents} />
+                </>
+              )}
             </div>
           )}
         </div>
@@ -953,5 +998,62 @@ function AgentLibrary({
         </>
       }
     />
+  );
+}
+
+const FORM_TABS: { key: AgentFormTab; label: string }[] = [
+  { key: "general", label: "General" },
+  { key: "skills", label: "Skills" },
+  { key: "tools", label: "Tools" },
+  { key: "sharing", label: "Sharing" },
+];
+
+/** The four parts of an Agent's config (Archer, 2026-12-13): one long form
+ * was nine sections to scroll through to find one. A dot marks a tab with
+ * something unsaved; Save keeps every tab's at once. */
+function AgentFormTabs({
+  tab,
+  onTab,
+  dirty,
+  canSkills,
+}: {
+  tab: AgentFormTab;
+  onTab: (tab: AgentFormTab) => void;
+  dirty: Partial<Record<AgentFormTab, boolean>>;
+  /** A new Agent has no skills until it exists. */
+  canSkills: boolean;
+}) {
+  return (
+    <div
+      className="agent-form-tabs -mx-1 flex gap-1 overflow-x-auto border-b border-gray-300 px-1"
+      role="tablist"
+      aria-label="Agent settings"
+    >
+      {FORM_TABS.map((t) => {
+        const on = t.key === tab;
+        const off = t.key === "skills" && !canSkills;
+        return (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            disabled={off}
+            title={off ? "Create the Agent first" : undefined}
+            className={`agent-form-tab agent-form-tab-${t.key} -mb-px inline-flex min-h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13.5px] transition-colors ${
+              on
+                ? "border-primary font-semibold text-gray-950"
+                : "border-transparent text-gray-700 hover:text-gray-950"
+            } ${off ? "cursor-not-allowed opacity-50" : ""}`}
+            onClick={() => onTab(t.key)}
+          >
+            {t.label}
+            {dirty[t.key] && (
+              <span className="unsaved-dot inline-block size-1.5 rounded-full bg-primary" aria-label="unsaved changes" />
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }

@@ -1,0 +1,65 @@
+/* Monitor — Octopus's own palette and type (web/src/styles/tokens.css), so it
+ * reads as part of the product beside the conversation. */
+
+:root {
+  --bg: #ffffff;
+  --ground: #f7f9fc;
+  --hover: #f1f5fa;
+  --fill: #e9eef6;
+  --hairline: #e4eaf4;
+  --border: #dde4ee;
+  --meta: #646f84;
+  --text: #2b3138;
+  --heading: #24262b;
+  --blue: #2563b8;
+  --sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--ground);
+  color: var(--text);
+  font: 14px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page { max-width: 1100px; margin: 0 auto; padding: 14px 18px 40px; }
+
+.head { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.head h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--heading); }
+.meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); color: var(--meta); }
+.refresh { margin-left: auto; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--meta); font-size: 18px; cursor: pointer; }
+.refresh:hover { background: var(--hover); color: var(--text); }
+
+.window { display: inline-flex; margin: 8px 0 16px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.window button { min-height: 36px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--meta); font: 13px var(--sans); cursor: pointer; }
+.window button[aria-pressed="true"] { background: var(--fill); color: var(--heading); font-weight: 600; }
+
+.muted { color: var(--meta); font-size: 13px; }
+.notice { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px; color: var(--meta); }
+
+section { margin-bottom: 24px; }
+h2 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--meta); }
+
+.table { position: relative; }
+.scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 6px 12px; text-align: left; white-space: nowrap; }
+th { border-bottom: 1px solid var(--border); background: var(--ground); font-weight: 500; color: var(--meta); }
+td { border-bottom: 1px solid var(--hairline); }
+tr:last-child td { border-bottom: 0; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { position: sticky; left: 0; }
+th:first-child { background: var(--ground); }
+td:first-child { background: var(--bg); }
+
+.more { pointer-events: none; position: absolute; top: 1px; bottom: 1px; right: 1px; width: 56px; display: flex; align-items: center; justify-content: flex-end; padding-right: 6px; border-radius: 0 8px 8px 0; background: linear-gradient(to left, var(--bg), rgba(255,255,255,.9) 60%, transparent); font-size: 11px; color: var(--meta); }
+
+details.operators { margin-top: 8px; font-size: 12px; color: var(--meta); }
+details.operators summary { cursor: pointer; }
+code { font-family: var(--mono); }

@@ -1,5 +1,7 @@
 /**
- * The Monitor page (docs/plans/polish-2026-09.md §9).
+ * Monitor (docs/plans/polish-2026-09.md §9) — an application that ships with
+ * Octopus, for whoever operates the install, since 2026-12-13 (it was a page
+ * under Manage).
  *
  * The case it exists for is in this repo's own history: the Gmail connector
  * was unavailable for eleven consecutive days, a daily schedule failed on each
@@ -24,30 +26,35 @@ async function login(page: Page) {
   await expect(page.locator(".agent-list-header h2")).toHaveText("Agents");
 }
 
+/** Monitor ships pinned for the operator: opened from the sidebar, it is
+ *  drawn in its application frame. Not under Manage any more. */
 async function openMonitor(page: Page) {
   await login(page);
-  await page.locator("button.btn-manage-monitor").click();
-  await expect(page.getByText(/last 24h/)).toBeVisible();
+  await expect(page.locator(".btn-manage-monitor")).toHaveCount(0);
+  await page.locator(".application-item", { hasText: "Monitor" }).click();
+  const app = page.frameLocator(".application-frame");
+  await expect(app.locator("#meta")).toContainText("last 24h");
+  return app;
 }
 
 test.describe("Monitor", () => {
   test("reaches the page from the sidebar and renders every section", async ({
     page,
   }) => {
-    await openMonitor(page);
+    const app = await openMonitor(page);
     for (const title of ["activity", "turns", "top errors", "resources"]) {
       // The section's heading: "turns" is also a row's name in "activity".
-      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(app.getByRole("heading", { name: title, exact: true })).toBeVisible();
     }
   });
 
   test("records the browser's own requests, so the page proves the hook", async ({
     page,
   }) => {
-    await openMonitor(page);
+    const app = await openMonitor(page);
     // The HTTP hook timed the requests this very page made to load itself.
     // Named in words, not the server's "http" (interaction-review.md §2.7).
-    await expect(page.locator("tr", { hasText: "web requests" }).first()).toBeVisible();
+    await expect(app.locator("tr", { hasText: "web requests" }).first()).toBeVisible();
   });
 
   test("no section is silently blank — a table, or an explicit notice", async ({
@@ -59,10 +66,9 @@ test.describe("Monitor", () => {
     // Asserted per section rather than as "some section is empty": which
     // sections have rows depends on what the rest of the suite happened to do
     // before this spec ran, and a test whose premise is "nothing has happened
-    // yet" is only true on the first run of the day. The empty *rendering*
-    // itself is pinned in MonitorPage.test.tsx, where it costs nothing.
-    await openMonitor(page);
-    const sections = page.locator(".monitor-page section");
+    // yet" is only true on the first run of the day.
+    const app = await openMonitor(page);
+    const sections = app.locator("section");
     // `openMonitor` waits for the header, which renders before the overview
     // fetch returns; the sections arrive with the data. Wait for them — a
     // `.count()` does not retry, so on a slow fetch a page that is merely
@@ -77,20 +83,24 @@ test.describe("Monitor", () => {
       const notice = await section
         .getByText(/Nothing recorded in this window/)
         .count();
-      const heading = await section.locator("h3").textContent();
+      const heading = await section.locator("h2").textContent();
       expect(rows + notice, `section "${heading?.trim()}" said nothing`).toBeGreaterThan(0);
     }
   });
 
   test("changing the window refetches", async ({ page }) => {
-    await openMonitor(page);
-    await page.getByRole("button", { name: "7d", exact: true }).click();
-    await expect(page.getByText(/last 7d/)).toBeVisible();
+    const app = await openMonitor(page);
+    const seven = app.getByRole("button", { name: "7d", exact: true });
+    // In the page, with a button a finger can hit (interaction-review.md §2.14).
+    expect((await seven.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    await seven.click();
+    await expect(app.locator("#meta")).toContainText("last 7d");
+    await expect(seven).toHaveAttribute("aria-pressed", "true");
   });
 
   test("no MCP sidecars are running — B1 stayed done", async ({ page }) => {
-    await openMonitor(page);
-    const row = page.locator("tr", { hasText: "connector helpers running" });
+    const app = await openMonitor(page);
+    const row = app.locator("tr", { hasText: "connector helpers running" });
     // The sampler runs on a 60s interval, so on a short run the gauge may not
     // have a reading yet; when it does, it must be zero.
     if (await row.isVisible()) {

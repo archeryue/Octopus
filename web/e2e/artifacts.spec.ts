@@ -12,6 +12,7 @@
  * needs no CLI; everything after it (the viewer, the save, the app) is real.
  */
 
+import { appMenu } from "./agentMenu";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -115,8 +116,7 @@ test("an upload is an artifact, and the app lists it with its conversation", asy
   await openSession(page);
   // Artifacts ships pinned, so it is in the sidebar of every account.
   const row = page.locator(".application-item", { hasText: "Artifacts" });
-  await row.hover();
-  await row.getByRole("button", { name: "Open Artifacts beside the conversation" }).click();
+  await appMenu(page, row, "beside");
   await expect(panel(page)).toBeVisible();
 
   const app = frame(page);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { IconLayoutSidebarRight, IconPin, IconPinnedOff, IconPlus } from "@tabler/icons-react";
+import { IconDots, IconPlus } from "@tabler/icons-react";
 import {
   fetchApplications,
   reorderApplicationPins,
@@ -11,6 +11,8 @@ import { usePanelStore } from "../stores/panelStore";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SortablePin, SortablePins, type DragHandle } from "./SortablePins";
 import { AppIcon } from "./AppIcon";
+import { appTargetUrl } from "../api/applications";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 
 /** The APPLICATIONS section — agent-built web apps, one row each.
  *
@@ -118,38 +120,44 @@ export function SidebarApplications() {
             aria-label={app.status}
           />
         )}
-        {activeSessionId && app.status === "ready" && (
-          <button
-            className="btn-application-beside ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-200 hover:text-gray-900 group-hover/app:opacity-100 focus-visible:opacity-100"
-            onClick={(e) => {
-              e.stopPropagation();
-              openBeside(app);
-            }}
-            title="Open beside the conversation"
-            aria-label={`Open ${app.name} beside the conversation`}
-          >
-            <IconLayoutSidebarRight size={13} />
-          </button>
-        )}
-        <button
-          className={`${
-            isPinned ? "btn-application-unpin" : "btn-application-pin"
-          } inline-flex size-5 shrink-0 items-center justify-center rounded-md text-gray-600 opacity-0 transition-opacity hover:bg-gray-200 hover:text-gray-900 group-hover/app:opacity-100 ${
-            app.status === "ready" && !activeSessionId ? "ml-auto" : ""
-          }`}
-          onClick={(e) => {
-            e.stopPropagation();
-            setPinned(app, !isPinned);
-          }}
-          title={isPinned ? "Unpin from sidebar" : "Pin to sidebar"}
-          aria-label={
-            isPinned
-              ? `Unpin ${app.name} from the sidebar`
-              : `Pin ${app.name} to the sidebar`
-          }
-        >
-          {isPinned ? <IconPinnedOff size={13} /> : <IconPin size={13} />}
-        </button>
+        {/* One menu for what is usually done with an app, as each Agent row
+            has (skills.md §7): where the hover "beside" and pin icons were,
+            unseen on a phone and easy to hit by accident. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={`btn-application-menu inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md text-gray-700 opacity-0 transition hover:bg-gray-200 hover:text-gray-900 group-hover/app:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 ${
+                app.status === "ready" ? "ml-auto" : ""
+              }`}
+              onClick={(e) => e.stopPropagation()}
+              title={`${app.name}: open beside, new tab, pin`}
+              aria-label={`${app.name} menu`}
+            >
+              <IconDots size={14} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="application-menu" onClick={(e) => e.stopPropagation()}>
+            {activeSessionId && app.status === "ready" && (
+              <DropdownMenuItem className="menu-application-beside" onSelect={() => openBeside(app)}>
+                Open beside the conversation
+              </DropdownMenuItem>
+            )}
+            {app.status === "ready" && (
+              <DropdownMenuItem asChild className="menu-application-tab">
+                <a href={appTargetUrl(app.id, "")} target="_blank" rel="noreferrer">
+                  Open in a new tab
+                </a>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              className={isPinned ? "menu-application-unpin" : "menu-application-pin"}
+              onSelect={() => setPinned(app, !isPinned)}
+            >
+              {isPinned ? "Unpin" : "Pin"}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     );
   };

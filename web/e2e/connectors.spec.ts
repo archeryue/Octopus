@@ -168,6 +168,8 @@ test.describe("Connectors", () => {
     await agentMenu(page, octo, "config");
     await expect(page.locator(".agent-settings")).toBeVisible();
     await expect(page.locator("#agent-name")).toHaveValue("Octo");
+    // Connectors are on the config's Tools tab.
+    await page.locator(".agent-form-tab-tools").click();
     await expect(page.locator(".agent-connectors")).toContainText(
       "No connectors installed"
     );

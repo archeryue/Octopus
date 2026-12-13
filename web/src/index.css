@@ -168,8 +168,7 @@ body {
   .sidebar.collapsed .btn-agent-menu,
   .sidebar.collapsed .application-name,
   .sidebar.collapsed .application-empty,
-  .sidebar.collapsed .btn-application-pin,
-  .sidebar.collapsed .btn-application-unpin,
+  .sidebar.collapsed .btn-application-menu,
   .sidebar.collapsed .manage-label,
   .sidebar.collapsed .manage-summary,
   .sidebar.collapsed .account-text {
@@ -551,9 +550,7 @@ summary {
      (Unlayered, so this beats Tailwind's `opacity-0` utility.) */
   .btn-delete,
   .btn-session-archive,
-  .btn-application-pin,
-  .btn-application-unpin,
-  .btn-application-beside,
+  .btn-application-menu,
   .btn-agent-menu,
   /* Hidden until hover, and still tappable where nothing hovers: a finger
      found them by accident (interaction-review.md §3). */
@@ -588,10 +585,7 @@ summary {
     display: none;
   }
 
-  .session-item:not(.active) .btn-session-archive,
-  .application-item:not(.active) .btn-application-pin,
-  .application-item:not(.active) .btn-application-unpin,
-  .application-item:not(.active) .btn-application-beside {
+  .session-item:not(.active) .btn-session-archive {
     opacity: 0;
   }
 
@@ -600,8 +594,7 @@ summary {
      which is invisible and costs no layout. */
   .btn-delete,
   .btn-session-archive,
-  .btn-application-pin,
-  .btn-application-unpin,
+  .btn-application-menu,
   .btn-agent-menu,
   .sidebar-section-header button,
   .delegation-marker,
@@ -612,8 +605,7 @@ summary {
 
   .btn-delete::after,
   .btn-session-archive::after,
-  .btn-application-pin::after,
-  .btn-application-unpin::after,
+  .btn-application-menu::after,
   .btn-agent-menu::after,
   .sidebar-section-header button::after {
     content: "";

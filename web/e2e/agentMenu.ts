@@ -17,3 +17,15 @@ export async function agentMenu(
  * one backend, and another spec's Agent may be in the sidebar too. */
 export const addOctoSession = (page: Page) =>
   agentMenu(page, page.locator(".agent-item", { hasText: "Octo" }), "new-chat");
+
+/** Choose an item of an Application row's three-dots menu: Open beside the
+ * conversation, Open in a new tab, Pin or Unpin — the same shape as an Agent's. */
+export async function appMenu(
+  page: Page,
+  row: Locator,
+  item: "beside" | "tab" | "pin" | "unpin"
+): Promise<void> {
+  await row.hover();
+  await row.locator(".btn-application-menu").click();
+  await page.locator(`.application-menu .menu-application-${item}`).click();
+}

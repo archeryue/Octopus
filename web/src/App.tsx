@@ -14,7 +14,6 @@ import { ChannelsPage } from "./components/ChannelsPage";
 import { ConnectorsPage } from "./components/ConnectorsPage";
 import { FileViewerDialog } from "./components/FileViewerDialog";
 import { HarnessPage } from "./components/HarnessPage";
-import { MonitorPage } from "./components/MonitorPage";
 import { OctopusLogo } from "./components/OctopusLogo";
 import { SchedulesPage } from "./components/SchedulesPage";
 import { ServerBanner } from "./components/ServerBanner";
@@ -217,9 +216,6 @@ function AuthenticatedApp() {
         )}
         {mainView === "harness" && (
           <HarnessPage onToggleSidebar={toggleSidebar} />
-        )}
-        {mainView === "monitor" && (
-          <MonitorPage onToggleSidebar={toggleSidebar} />
         )}
         {mainView === "account" && (
           <AccountPage onToggleSidebar={toggleSidebar} />

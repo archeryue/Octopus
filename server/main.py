@@ -72,7 +72,6 @@ from .routers import applications as applications_router
 from .routers import auth as auth_router
 from .routers import bg_tasks as bg_tasks_router
 from .routers import delegations as delegations_router
-from .routers import monitor as monitor_router
 from .routers import plugin_views as plugin_views_routes
 from .routers import skills as skills_routes
 from .runtime import RuntimeOffline
@@ -505,7 +504,6 @@ app.add_middleware(
 app.add_middleware(PagesHost)
 
 app.include_router(agents.router)
-app.include_router(monitor_router.router)
 app.include_router(applications_router.router)
 # /apps/{id}/… — the application itself. Registered before the SPA catch-all
 # mount so it wins the path (applications.md §3).

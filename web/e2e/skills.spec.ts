@@ -49,6 +49,8 @@ test.describe("Skills", () => {
     // Nothing under Manage: skills are not the account's.
     await expect(page.locator(".btn-manage-skills")).toHaveCount(0);
     await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
+    // Its skills are a tab of its config.
+    await page.locator(".agent-form-tab-skills").click();
     const section = page.getByTestId("agent-skills");
     await section.locator(".btn-skill-new").click();
     const md = page.locator("#skill-md");
@@ -108,9 +110,11 @@ test.describe("Skills", () => {
     expect(made.status()).toBe(201);
     await login(page);
     await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
+    await page.locator(".agent-form-tab-skills").click();
     await expect(page.getByTestId("agent-skills").locator(`[data-skill="${NAME}-own"]`)).toBeVisible();
     await agentMenu(page, page.locator(".agent-item", { hasText: "Octo" }), "config");
     await expect(page.locator("#agent-name")).toHaveValue("Octo");
+    await page.locator(".agent-form-tab-skills").click();
     await expect(page.getByTestId("agent-skills").locator(`[data-skill="${NAME}-own"]`)).toHaveCount(0);
   });
 });

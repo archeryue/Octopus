@@ -1,7 +1,7 @@
 """`/api/v1/monitor` — what the server knows about itself (octo-cli.md §7.5).
 
 Install-wide, so `monitor:read` is an admin's (multi-tenancy.md §8). The canned
-reports are `monitor/query.py`'s, the same functions `/api/monitor` and
+reports are `monitor/query.py`'s, the same functions the Monitor application and
 `octopus monitor` serve; `events` and `samples` are the raw rows behind them,
 filtered and paged, so a question no report anticipated needs no `sqlite3`;
 `logs` and `server` are what an operator used to read from journald and
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -19,14 +20,25 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Query, status
 
 from .. import deps
+from ..config import settings
 from ..instance import instance
 from ..monitor import query
 from ..monitor.logbuffer import log_buffer
-from ..routers.monitor import _connect
 from .caller import Caller, require
 from .models import EventItem, LogItem, LogPage, SampleItem, ServerState
 from .paging import CursorParam, Limit, Page, decode_cursor, encode_cursor
 from .paging import window_start as _window
+
+
+async def _connect() -> aiosqlite.Connection:
+    """The metrics file, read-only, opened per request: these are human-paced
+    queries against a file the writer already owns."""
+    if not os.path.exists(settings.metrics_db_path):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "No metrics yet — the store is created when the server starts.",
+        )
+    return await aiosqlite.connect(f"file:{settings.metrics_db_path}?mode=ro", uri=True)
 
 router = APIRouter(prefix="/monitor", tags=["v1"])
 

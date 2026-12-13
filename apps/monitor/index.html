@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Monitor</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="page">
+    <header class="head">
+      <h1>Monitor</h1>
+      <span class="meta" id="meta"></span>
+      <button type="button" class="refresh" id="refresh" aria-label="Refresh">↻</button>
+    </header>
+    <div class="window" role="group" aria-label="Window" id="window"></div>
+    <div id="root" aria-live="polite"><p class="muted">Loading…</p></div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

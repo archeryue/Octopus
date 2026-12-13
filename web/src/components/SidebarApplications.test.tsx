@@ -35,6 +35,12 @@ function application(overrides: Partial<Application> = {}): Application {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+/** A row's three-dots menu, opened as a pointer opens it. */
+function openRowMenu(row: HTMLElement) {
+  const trigger = row.querySelector(".btn-application-menu") as HTMLElement;
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+}
+
 beforeEach(() => {
   useSessionStore.setState({
     token: "tok",
@@ -145,10 +151,12 @@ describe("SidebarApplications", () => {
             status: 200,
             headers: { "Content-Type": "application/json" },
           })
-        : new Response("[]", { status: 200 })
+        : // The list the section loads on mount: the app is there.
+          new Response(JSON.stringify([application()]), { status: 200 })
     );
     render(<SidebarApplications />);
-    fireEvent.click(screen.getByLabelText("Unpin Habit Tracker from the sidebar"));
+    openRowMenu(screen.getByText("Habit Tracker").closest(".application-item") as HTMLElement);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Unpin" }));
     await waitFor(() => expect(screen.queryByText("Habit Tracker")).toBeNull());
     // Still a live application — only the shortcut went.
     expect(useSessionStore.getState().applications).toHaveLength(1);
@@ -160,7 +168,7 @@ describe("SidebarApplications", () => {
     expect(screen.queryByLabelText("Delete Habit Tracker")).toBeNull();
   });
 
-  it("an unpinned app shows while open, building, or failed unseen", () => {
+  it("an unpinned app shows while open, building, or failed unseen", async () => {
     useSessionStore.setState({
       applications: [
         application({ id: "a1", name: "Quiet", pinned: false }),
@@ -178,8 +186,9 @@ describe("SidebarApplications", () => {
       (n) => n.querySelector(".application-name")?.textContent
     );
     expect(shown).toEqual(["Open", "Building", "Broke"]);
-    // Each offers the way to make it stay.
-    expect(screen.getByLabelText("Pin Open to the sidebar")).toBeTruthy();
+    // Each offers the way to make it stay, in its menu.
+    openRowMenu(screen.getByText("Open").closest(".application-item") as HTMLElement);
+    expect(await screen.findByRole("menuitem", { name: "Pin" })).toBeTruthy();
   });
 
   it("opening an app clears its unseen failure", () => {
@@ -218,5 +227,45 @@ describe("SidebarApplications", () => {
     useSessionStore.getState().setActiveSessionId("s9");
     expect(useSessionStore.getState().mainView).toBe("chat");
     expect(useSessionStore.getState().activeApplicationId).toBeNull();
+  });
+
+  describe("its three-dots menu (as each Agent row has)", () => {
+    const openMenu = openRowMenu;
+
+    it("offers what is usually done with an app, and no old hover icons", async () => {
+      useSessionStore.setState({ applications: [application()], activeSessionId: "sess1" });
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify([application()])));
+      const { container } = render(<SidebarApplications />);
+      const row = (await screen.findByText("Habit Tracker")).closest(".application-item") as HTMLElement;
+      expect(container.querySelector(".btn-application-beside, .btn-application-pin, .btn-application-unpin")).toBeNull();
+      openMenu(row);
+      const items = (await screen.findAllByRole("menuitem")).map((i) => i.textContent);
+      expect(items).toEqual(["Open beside the conversation", "Open in a new tab", "Unpin"]);
+      expect(screen.getByRole("menuitem", { name: "Open in a new tab" }).getAttribute("href")).toContain("/apps/a1/");
+    });
+
+    it("offers no beside with no conversation open, and nothing to open while it builds", async () => {
+      const building = application({ status: "building" });
+      useSessionStore.setState({ applications: [building], activeSessionId: null });
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify([building])));
+      render(<SidebarApplications />);
+      const row = (await screen.findByText("Habit Tracker")).closest(".application-item") as HTMLElement;
+      openMenu(row);
+      expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Unpin"]);
+    });
+
+    it("unpins from the menu", async () => {
+      useSessionStore.setState({ applications: [application()], activeSessionId: null });
+      fetchMock.mockImplementation(async (url: RequestInfo | URL) =>
+        String(url).endsWith("/a1/unpin")
+          ? new Response(JSON.stringify(application({ pinned: false })))
+          : new Response(JSON.stringify([application()]))
+      );
+      render(<SidebarApplications />);
+      const row = (await screen.findByText("Habit Tracker")).closest(".application-item") as HTMLElement;
+      openMenu(row);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+      await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/a1/unpin"))).toBe(true));
+    });
   });
 });

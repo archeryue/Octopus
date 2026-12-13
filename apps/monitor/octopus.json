@@ -1,0 +1,6 @@
+{
+  "links": [
+    {"target": "#/24h", "describe": "the last 24 hours (also #/1h, #/7d, #/30d): activity, turns, top errors and resources"}
+  ],
+  "navigate": "hash"
+}

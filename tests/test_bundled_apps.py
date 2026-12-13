@@ -200,6 +200,45 @@ async def test_every_account_gets_its_own(shipped, db, tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_operators_app_is_the_operators_alone(shipped, db, tmp_path, monkeypatch):
+    """Monitor ships for whoever operates the install (an admin, or the operator
+    before accounts) and no one else: its data answers an admin only."""
+    (shipped / "board").mkdir()
+    (shipped / "board" / "index.html").write_text("<!doctype html><title>Board</title>")
+    board = bundled_apps.BundledApp(slug="board", name="Board", description="Ops", admin_only=True)
+    monkeypatch.setattr(bundled_apps, "BUNDLED_APPS", (GALLERY, board))
+    # Before accounts, the install is the operator.
+    await bundled_apps.sync(db)
+    assert sorted(r["bundled"] for r in await db.load_applications(user_id=None)) == ["board", "gallery"]
+
+    monkeypatch.setattr(settings, "master_key", "test-master-key")
+    monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))
+    crypto._MASTER_CACHE.clear()
+    users = UserManager(db)
+    admin = await users.create_user(username="archer", password="password1", is_admin=True)
+    vera = await users.create_user(username="vera", password="password2")
+    assert sorted(r["bundled"] for r in await db.load_applications(user_id=admin["id"])) == ["board", "gallery"]
+    assert [r["bundled"] for r in await db.load_applications(user_id=vera["id"])] == ["gallery"]
+    # One that reached an account that does not operate the install is put away.
+    await db.save_application(
+        app_id="stray1", name="Board", description="", app_dir=bundled_apps.bundled_dir("board"),
+        entrypoint="index.html", status="ready", created_at="t", updated_at="t",
+        user_id=vera["id"], bundled="board", pinned=True, last_built_at=None,
+    )
+    assert (await bundled_apps.sync(db))["archived"] == 1
+    assert (await db.get_application("stray1", user_id=vera["id"]))["archived"]
+    # The admin's stays.
+    assert not any(r["archived"] for r in await db.load_applications(user_id=admin["id"]))
+
+
+def test_monitor_ships_for_the_operator_pinned():
+    """Monitor moved from Manage to an application (Archer, 2026-12-13)."""
+    monitor = bundled_apps.shipped("monitor")
+    assert monitor is not None and monitor.admin_only and monitor.pinned
+    assert os.path.isfile(os.path.join(bundled_apps.INSTALL_APPS_DIR, "monitor", "index.html"))
+
+
+@pytest.mark.asyncio
 async def test_the_first_account_takes_over_the_installs_rows(shipped, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "master_key", "test-master-key")
     monkeypatch.setattr(settings, "users_root", str(tmp_path / "users"))

@@ -52,6 +52,10 @@ class BundledApp:
     description: str
     pinned: bool = False
     entrypoint: str = "index.html"
+    #: For whoever operates the install — an admin, or the operator before
+    #: accounts — and no one else: installed for them alone, and archived for
+    #: an account that is not one (its data answers an admin only).
+    admin_only: bool = False
 
 
 #: Every application this version of Octopus ships, in sidebar order.
@@ -73,6 +77,16 @@ BUNDLED_APPS: tuple[BundledApp, ...] = (
             "what needs you, and what each session last did."
         ),
         pinned=True,
+    ),
+    BundledApp(
+        slug="monitor",
+        name="Monitor",
+        description=(
+            "The install's own numbers: activity, turns and their latency, the "
+            "errors seen most, and the memory its engines use."
+        ),
+        pinned=True,
+        admin_only=True,
     ),
 )
 
@@ -188,6 +202,15 @@ async def _free_name(db: Database, name: str, user_id: TenantId) -> str:
         n += 1
 
 
+async def _operates(db: Database, user_id: TenantId) -> bool:
+    """Whether `user_id` operates the install: an admin, or — before accounts,
+    `None` — the operator the install token is."""
+    if user_id is None:
+        return True
+    user = await db.get_user(user_id)
+    return bool(user and user.get("is_admin"))
+
+
 async def install_for(db: Database, user_id: TenantId) -> list[dict[str, Any]]:
     """Give `user_id` (None: the install, before accounts) a row for every
     bundled app it has none of. Returns the rows it made.
@@ -201,9 +224,10 @@ async def install_for(db: Database, user_id: TenantId) -> list[dict[str, Any]]:
         for r in await db.load_applications(include_archived=True, user_id=user_id)
         if r.get("bundled")
     }
+    operates = await _operates(db, user_id)
     made: list[dict[str, Any]] = []
     for app in BUNDLED_APPS:
-        if app.slug in have:
+        if app.slug in have or (app.admin_only and not operates):
             continue
         state = await _shipped_state(app)
         now = datetime.now(UTC).isoformat()
@@ -264,6 +288,10 @@ async def sync(db: Database) -> dict[str, int]:
         if not slug:
             continue
         app = shipped(slug)
+        # An app that ships for operators alone, held by an account that does
+        # not operate the install, is put away like one that no longer ships.
+        if app is not None and app.admin_only and not await _operates(db, row.get("user_id")):
+            app = None
         if app is None:
             if not row["archived"]:
                 await db.update_application(

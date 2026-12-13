@@ -272,7 +272,26 @@ phone, show the fix, and a test fails without it.
   right edge until scrolled to it.
 - "Harness" is "Engines" wherever a person reads it (the sidebar, the page,
   the Agent form, the 401 message, the brief an update's Agent is given); the
-  code keeps its names.
+  code keeps its names. Archer first kept "Harness" for the rhythm of the
+  Manage list's lengths — longer than Monitor, shorter than Channels — and took
+  "Engines" once Monitor left the list (below).
+
+**Follow-ups (Archer, 2026-12-13):**
+
+- **An Agent's config is in tabs:** General (name, avatar, what it is for,
+  instructions, engine and sign-in), Skills, Tools (what it can do through
+  `octox`, Connectors, sub-agents, the tool limits under Advanced) and Sharing
+  (who reads its work, Channels). One Save keeps every tab; a dot marks a tab
+  with something unsaved; a skill card opens Skills, the row's Config opens
+  General (`agentFormTab` in the store).
+- **An Application row has a three-dots menu** like an Agent's, holding only
+  what is usually done with an app: Open beside the conversation (when one is
+  open and the app is ready), Open in a new tab, Pin / Unpin. No Archive there.
+- **Monitor is an application**, shipped with Octopus (`apps/monitor/`) for
+  whoever operates the install (`BundledApp.admin_only`: installed for an
+  admin, or the install before accounts; put away for anyone else), pinned to
+  the sidebar, reading `/api/v1/monitor/overview`. The Manage page, its row and
+  the old `/api/monitor` route are gone.
 
 
 ## 4. What works, and stays

@@ -35,6 +35,8 @@ export type CredentialInfo = ApiCredentialInfo;
 export type ConnectorCatalogEntry = ApiConnectorCatalogEntry;
 export type ConnectorInstallationInfo = ApiConnectorInstallationInfo;
 export type Schedule = ScheduleInfo;
+/** The tabs of an Agent's config. */
+export type AgentFormTab = "general" | "skills" | "tools" | "sharing";
 export type AttachmentMetadata = ApiAttachmentMetadata;
 
 export interface ViewerState {
@@ -165,7 +167,6 @@ export type MainView =
   | "connectors"
   | "channels"
   | "harness"
-  | "monitor"
   | "account";
 
 export type PageTab = "all" | "form";
@@ -229,13 +230,18 @@ interface SessionStore {
   setPageTab: (tab: PageTab) => void;
   openApplication: (id: string, target?: string) => void;
   openApplicationCreate: () => void;
-  openAgentForm: (agentId?: string | null) => void;
+  openAgentForm: (agentId?: string | null, tab?: AgentFormTab) => void;
+  /** Which tab of an Agent's config is shown (interaction-review follow-up,
+   * Archer 2026-12-13): kept here so a card can open Skills, and coming back
+   * from a skill's page lands on the tab it left. */
+  agentFormTab: AgentFormTab;
+  setAgentFormTab: (tab: AgentFormTab) => void;
   // Unpinned applications whose build failed while nobody was looking at
   // them; the sidebar shows them until they're opened (sidebar-pins.md §5).
   unseenFailedApplications: string[];
   noteApplicationFailed: (id: string) => void;
   openManage: (
-    view: "schedules" | "connectors" | "channels" | "harness" | "monitor" | "account"
+    view: "schedules" | "connectors" | "channels" | "harness" | "account"
   ) => void;
   showChat: () => void;
 
@@ -584,11 +590,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       pageTab: "form",
       sidebarOpen: false,
     }),
-  openAgentForm: (agentId = null) =>
+  agentFormTab: "general",
+  setAgentFormTab: (agentFormTab) => set({ agentFormTab }),
+  openAgentForm: (agentId = null, tab = "general") =>
     set((s) => ({
       mainView: "agent-form",
       editingAgentId: agentId,
       agentSkill: null,
+      agentFormTab: tab,
       agentFormSeq: s.agentFormSeq + 1,
       pageTab: "form",
       activeApplicationId: null,
@@ -789,6 +798,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   openAgentSkill: (agentId, target) =>
     set((s) => ({
       agentSkill: target ? { agentId, ...target } : null,
+      agentFormTab: "skills",
       mainView: "agent-form",
       editingAgentId: agentId,
       // The same form, not a new visit to it, when it is this Agent's already.

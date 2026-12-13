@@ -50,6 +50,7 @@ function mount(
     sessions: [],
     editingAgentId,
     pageTab,
+    agentFormTab: "general",
     credentials: [],
     connectorInstallations: [],
     availableBackends: ["claude-code", "codex"],
@@ -152,6 +153,7 @@ describe("AgentFormPage", () => {
         : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
     );
     mount("ag7", [existing]);
+    fireEvent.click(screen.getByRole("tab", { name: "Sharing" }));
     const sees = screen.getByRole("checkbox", { name: /Sees other Agents' work/ }) as HTMLInputElement;
     const shares = screen.getByRole("checkbox", {
       name: /Shares its work with other Agents/,
@@ -192,6 +194,7 @@ describe("AgentFormPage", () => {
     );
     mount(null);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "n" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
     const boxes = screen.getAllByRole("checkbox").filter((b) => b.hasAttribute("data-capability"));
     expect(boxes.map((b) => b.getAttribute("data-capability"))).toEqual([
       "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills",
@@ -217,6 +220,7 @@ describe("AgentFormPage", () => {
         : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
     );
     mount("ag8", [existing]);
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
     const on = (label: RegExp) => (screen.getByRole("checkbox", { name: label }) as HTMLInputElement).checked;
     expect(on(/Ask you questions/)).toBe(true);
     expect(on(/Run background tasks/)).toBe(false);
@@ -509,6 +513,8 @@ describe("an Agent's form in plain words (interaction-review.md §2.7, §2.12)",
     );
     // No wiring words: the fields' API names and the transport are not labels.
     expect(document.body.textContent).not.toMatch(/system_prompt|tool_policy|through octox/);
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+    expect(document.body.textContent).not.toMatch(/system_prompt|tool_policy|through octox/);
     const advanced = document.querySelector("details.agent-tools-advanced") as HTMLDetailsElement;
     expect(advanced.open).toBe(false);
     expect(advanced.contains(screen.getByLabelText("Allowed tools"))).toBe(true);
@@ -519,5 +525,76 @@ describe("an Agent's form in plain words (interaction-review.md §2.7, §2.12)",
     mount(null, [agent({ is_system: true })]);
     expect((screen.getByLabelText("Name") as HTMLInputElement).placeholder).toBe("");
     expect(document.getElementById("agent-name-help")?.textContent).toBe("e.g. sre-ops");
+  });
+});
+
+describe("an Agent's config in tabs (Archer, 2026-12-13)", () => {
+  beforeEach(() => useSessionStore.setState({ agentFormTab: "general" }));
+
+  it("has General, Skills, Tools and Sharing, each holding its own sections", () => {
+    const existing = agent({ id: "ag3", name: "Vera", is_system: false });
+    mount("ag3", [existing]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["General", "Skills", "Tools", "Sharing"]);
+    // General: who it is, what it is told, its engine.
+    expect(screen.getByLabelText("Instructions")).toBeTruthy();
+    expect(document.querySelector(".agent-backend-select")).toBeTruthy();
+    expect(document.querySelector(".agent-capabilities")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
+    expect(document.querySelector(".agent-capabilities")).toBeTruthy();
+    expect(document.querySelector(".agent-connectors")).toBeTruthy();
+    expect(document.querySelector("details.agent-tools-advanced")).toBeTruthy();
+    expect(screen.queryByLabelText("Instructions")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Sharing" }));
+    expect(screen.getByRole("checkbox", { name: /Channels may read its work/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
+    expect(screen.getByTestId("agent-skills")).toBeTruthy();
+  });
+
+  it("marks a tab with something unsaved, and keeps it across tabs for one Save", async () => {
+    const existing = agent({ id: "ag4", name: "Quiet", is_system: false });
+    fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? new Response(JSON.stringify({ ...existing, system_prompt: "new words", ledger_shared: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } })
+    );
+    mount("ag4", [existing]);
+    const tab = (name: string) => screen.getByRole("tab", { name: new RegExp(`^${name}`) });
+    expect(document.querySelector(".unsaved-dot")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "new words" } });
+    expect(tab("General").querySelector(".unsaved-dot")).toBeTruthy();
+    fireEvent.click(tab("Sharing"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Shares its work with other Agents/ }));
+    expect(tab("Sharing").querySelector(".unsaved-dot")).toBeTruthy();
+    expect(tab("Tools").querySelector(".unsaved-dot")).toBeNull();
+    // Both go with one Save.
+    fireEvent.click(screen.getByRole("button", { name: "Save Agent" }));
+    await waitFor(() => {
+      const patch = fetchMock.mock.calls.find(([, i]) => (i as RequestInit)?.method === "PATCH");
+      expect(patch).toBeTruthy();
+      expect(JSON.parse(String((patch![1] as RequestInit).body))).toMatchObject({
+        system_prompt: "new words",
+        ledger_shared: false,
+      });
+    });
+  });
+
+  it("a new Agent has no Skills tab to open yet", () => {
+    mount(null);
+    const skills = screen.getByRole("tab", { name: "Skills" }) as HTMLButtonElement;
+    expect(skills.disabled).toBe(true);
+    expect(skills.title).toBe("Create the Agent first");
+  });
+
+  it("a card's Open goes straight to Skills, and back from a skill lands there", () => {
+    const existing = agent({ id: "ag5", name: "Weber", is_system: false });
+    mount("ag5", [existing]);
+    act(() => useSessionStore.getState().openAgentSkill("ag5", null));
+    expect(useSessionStore.getState().agentFormTab).toBe("skills");
+    // Config from the row's menu starts at General.
+    act(() => useSessionStore.getState().openAgentForm("ag5"));
+    expect(useSessionStore.getState().agentFormTab).toBe("general");
   });
 });

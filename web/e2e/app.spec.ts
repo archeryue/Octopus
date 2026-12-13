@@ -474,7 +474,7 @@ test.describe("Touch affordances", () => {
       // A page's title is whole; its count is what gives way.
       for (const [cls, name] of [
         [".btn-manage-harness", "Engines"],
-        [".btn-manage-monitor", "Monitor"],
+        [".btn-manage-connectors", "Connectors"],
       ] as const) {
         await page.locator(".btn-menu:visible").first().click();
         await page.locator(cls).click();
@@ -482,20 +482,23 @@ test.describe("Touch affordances", () => {
         await expect(title).toBeVisible();
         expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       }
-      // Monitor's window is chosen in the page, with buttons a finger can hit.
-      const seven = page.locator(".monitor-window").getByRole("button", { name: "7d", exact: true });
+      // Monitor, an application now: its window is chosen in the page, with
+      // buttons a finger can hit, and a table wider than the screen says so
+      // until it has been scrolled to its end (interaction-review.md §3).
+      await page.locator(".btn-menu:visible").first().click();
+      await page.locator(".application-item", { hasText: "Monitor" }).click();
+      const monitor = page.frameLocator(".application-frame");
+      const seven = monitor.getByRole("button", { name: "7d", exact: true });
       expect((await seven.boundingBox())!.height).toBeGreaterThanOrEqual(36);
-      // A table wider than the screen says so, until it has been scrolled to
-      // its end (interaction-review.md §3).
-      const section = page.locator(".monitor-page section", { has: page.locator("table") }).first();
+      const section = monitor.locator("section", { has: monitor.locator("table") }).first();
       await expect(section).toBeVisible();
-      const scroller = section.locator(".overflow-x-auto");
+      const scroller = section.locator(".scroll");
       if (await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)) {
-        await expect(section.locator(".monitor-more")).toBeVisible();
+        await expect(section.locator(".more")).toBeVisible();
         await scroller.evaluate((el) => {
           el.scrollLeft = el.scrollWidth;
         });
-        await expect(section.locator(".monitor-more")).toHaveCount(0);
+        await expect(section.locator(".more")).toBeHidden();
       }
     } finally {
       await request.post(`${E2E_SERVER}/api/agents/${agentId}/archive`, { headers });

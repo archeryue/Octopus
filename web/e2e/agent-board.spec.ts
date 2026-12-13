@@ -10,7 +10,7 @@
  * and real-CLI suites), so the bucket needs no CLI.
  */
 
-import { agentMenu } from "./agentMenu";
+import { agentMenu, appMenu } from "./agentMenu";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -96,9 +96,7 @@ async function openBoard(page: Page) {
   if ((await octo.locator(".agent-fold.rotate-90").count()) === 0) await octo.click();
   await page.locator(".session-item .session-name", { hasText: OCTO_WORK }).click();
   await expect(page.locator(".chat-header .crumb-current")).toHaveText(OCTO_WORK);
-  const row = page.locator(".application-item", { hasText: "AgentBoard" });
-  await row.hover();
-  await row.getByRole("button", { name: "Open AgentBoard beside the conversation" }).click();
+  await appMenu(page, page.locator(".application-item", { hasText: "AgentBoard" }), "beside");
   await expect(page.getByTestId("app-panel")).toBeVisible();
   const app = page.frameLocator(".app-panel-frame");
   await app.getByLabel("Search").fill(RUN);
@@ -162,6 +160,8 @@ test("an agent's two Ledger settings persist from the agent page", async ({ cont
   let page = await context.newPage();
   await login(page);
   await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
+  // Who reads whose work is on the config's Sharing tab.
+  await page.locator(".agent-form-tab-sharing").click();
   await expect(page.locator(".agent-settings")).toBeVisible();
 
   const sees = page.locator("input.agent-ledger-sees");
@@ -180,6 +180,8 @@ test("an agent's two Ledger settings persist from the agent page", async ({ cont
   page = await context.newPage();
   await login(page);
   await agentMenu(page, page.locator(".agent-item", { hasText: AGENT }), "config");
+  // Who reads whose work is on the config's Sharing tab.
+  await page.locator(".agent-form-tab-sharing").click();
   await expect(page.locator("input.agent-ledger-shared")).not.toBeChecked();
   await expect(page.locator("input.agent-ledger-sees")).toBeChecked();
 });

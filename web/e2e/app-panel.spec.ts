@@ -12,6 +12,7 @@
  * whether the entry page exists — the same rule a real build is.
  */
 
+import { appMenu } from "./agentMenu";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -267,8 +268,7 @@ test("the sidebar and the app view open an app beside the conversation", async (
   await openSession(page);
   // A new application is pinned, so it is in the sidebar.
   const row = page.locator(".application-item", { hasText: APP_NAME });
-  await row.hover();
-  await row.getByRole("button", { name: `Open ${APP_NAME} beside the conversation` }).click();
+  await appMenu(page, row, "beside");
   await expect(frame(page).locator("#where")).toHaveText("front");
   await expect(panel(page).locator(".app-panel-title")).toHaveText("Front");
   await panel(page).getByRole("button", { name: "Close the panel" }).click();
