@@ -102,10 +102,15 @@ test.describe("Skills", () => {
     // Turned off from here, still given.
     await skills.getByLabel(`${NAME}-menu on`).uncheck();
     await expect(skills.getByLabel(`${NAME}-menu on`)).not.toBeChecked();
-    const given = (await (await request.get(`${API}/agents/${agentId}/skills`, { headers: HEADERS })).json()) as {
-      given: { name: string; enabled: boolean }[];
-    };
-    expect(given.given).toEqual([expect.objectContaining({ name: `${NAME}-menu`, enabled: false })]);
+    // The box changes at once; the server is told just after, so ask until it has it.
+    await expect
+      .poll(async () => {
+        const body = (await (await request.get(`${API}/agents/${agentId}/skills`, { headers: HEADERS })).json()) as {
+          given: { name: string; enabled: boolean }[];
+        };
+        return body.given;
+      })
+      .toEqual([expect.objectContaining({ name: `${NAME}-menu`, enabled: false })]);
   });
 });
 

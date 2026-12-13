@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
-import { MessageTime, formatMessageTime } from "./MessageTime";
+import { MessageTime, formatMessageTime, minuteOf } from "./MessageTime";
 
 afterEach(cleanup);
 
@@ -56,5 +56,19 @@ describe("MessageTime", () => {
       expect(container.querySelector("time")).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe("a run of messages in one minute (interaction-review.md §3)", () => {
+  it("knows a minute, and two times in it are one", () => {
+    expect(minuteOf("2026-12-13T10:05:01")).toBe(minuteOf("2026-12-13T10:05:59"));
+    expect(minuteOf("2026-12-13T10:05:59")).not.toBe(minuteOf("2026-12-13T10:06:00"));
+    expect(minuteOf(null)).toBeNull();
+    expect(minuteOf("nope")).toBeNull();
+  });
+
+  it("marks a time that repeats the minute before it, which a phone hides", () => {
+    const { container } = render(<MessageTime iso="2026-12-13T10:05:30" repeat />);
+    expect(container.querySelector("time")?.classList.contains("repeat")).toBe(true);
   });
 });

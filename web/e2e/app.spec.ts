@@ -473,7 +473,7 @@ test.describe("Touch affordances", () => {
 
       // A page's title is whole; its count is what gives way.
       for (const [cls, name] of [
-        [".btn-manage-harness", "Harness"],
+        [".btn-manage-harness", "Engines"],
         [".btn-manage-monitor", "Monitor"],
       ] as const) {
         await page.locator(".btn-menu:visible").first().click();
@@ -485,6 +485,18 @@ test.describe("Touch affordances", () => {
       // Monitor's window is chosen in the page, with buttons a finger can hit.
       const seven = page.locator(".monitor-window").getByRole("button", { name: "7d", exact: true });
       expect((await seven.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+      // A table wider than the screen says so, until it has been scrolled to
+      // its end (interaction-review.md §3).
+      const section = page.locator(".monitor-page section", { has: page.locator("table") }).first();
+      await expect(section).toBeVisible();
+      const scroller = section.locator(".overflow-x-auto");
+      if (await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)) {
+        await expect(section.locator(".monitor-more")).toBeVisible();
+        await scroller.evaluate((el) => {
+          el.scrollLeft = el.scrollWidth;
+        });
+        await expect(section.locator(".monitor-more")).toHaveCount(0);
+      }
     } finally {
       await request.post(`${E2E_SERVER}/api/agents/${agentId}/archive`, { headers });
     }

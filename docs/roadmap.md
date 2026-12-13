@@ -209,3 +209,8 @@ the order to fix them:
 
 Item 5's three-dots menu is also the fix for §2.11, so the two are done together.
 
+**Built (2026-12-13)**, every item of §1–§3, each with a test that fails without
+it: the weak network first, then what was dangerous, invisible or said as the
+person's, Octopus's own words, and the smaller ones. What each became is under
+its finding in the plan.
+

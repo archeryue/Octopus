@@ -155,7 +155,7 @@ export function SidebarManage() {
         />
         <ManageRow
           icon={<IconSettings size={14} />}
-          label="Harness"
+          label="Engines"
           className="btn-manage-harness"
           active={mainView === "harness"}
           onClick={() => openManage("harness")}
@@ -166,9 +166,11 @@ export function SidebarManage() {
               ) : (
                 credentials.length
               )}
+              {/* Green only for sign-ins that work; with none, there is
+                  nothing to be green about (interaction-review.md §3). */}
               <span
-                className={`inline-block size-1.5 rounded-full ${
-                  credentialError ? "bg-warn" : "bg-success"
+                className={`harness-dot inline-block size-1.5 rounded-full ${
+                  credentialError ? "bg-warn" : credentials.length ? "bg-success" : "bg-gray-600"
                 }`}
               />
             </>
@@ -187,7 +189,6 @@ export function SidebarManage() {
             className="btn-manage-monitor"
             active={mainView === "monitor"}
             onClick={() => openManage("monitor")}
-            summary={<span className="text-gray-700">30d</span>}
           />
         )}
       </div>
@@ -205,7 +206,7 @@ function ManageRow({
 }: {
   icon: React.ReactNode;
   label: string;
-  summary: React.ReactNode;
+  summary?: React.ReactNode;
   active: boolean;
   onClick: () => void;
   className: string;
@@ -233,9 +234,11 @@ function ManageRow({
       >
         {label}
       </span>
-      <span className="manage-summary flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-gray-700">
-        {summary}
-      </span>
+      {summary !== undefined && (
+        <span className="manage-summary flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-gray-700">
+          {summary}
+        </span>
+      )}
     </button>
   );
 }

@@ -24,7 +24,7 @@ import { scheduleFromText } from "../api/schedules";
 import { entriesFor, useOutboxStore } from "../stores/outboxStore";
 import { retry as retryOutbox, takeBack } from "../lib/outbox";
 import { readDraft, writeDraft } from "../lib/drafts";
-import { MessageTime } from "./MessageTime";
+import { MessageTime, minuteOf } from "./MessageTime";
 import { ModelPickerDialog } from "./ModelPickerDialog";
 import { isImeComposing } from "../lib/composerKeys";
 import { isAutoInjectedPrompt } from "../lib/injectedTurns";
@@ -429,6 +429,19 @@ export function ChatView({
     ]
   );
 
+  // The messages in the same minute as the one before them: their time is
+  // the run's, and a phone shows it once.
+  const repeatedMinute = useMemo(() => {
+    const out = new Set<Message>();
+    let last: string | null = null;
+    for (const m of shown) {
+      const minute = minuteOf(m.created_at);
+      if (minute && minute === last) out.add(m);
+      if (minute) last = minute;
+    }
+    return out;
+  }, [shown]);
+
   const renderMessage = useCallback(
     (index: number, msg: Message) => {
       const body = renderMessageBody(index, msg);
@@ -438,11 +451,11 @@ export function ChatView({
           <ErrorBoundary label={`message ${index}`} resetKey={msg} fallback={() => <MessageCrashed />}>
             {body}
           </ErrorBoundary>
-          <MessageTime iso={msg.created_at} />
+          <MessageTime iso={msg.created_at} repeat={repeatedMinute.has(msg)} />
         </div>
       );
     },
-    [renderMessageBody]
+    [renderMessageBody, repeatedMinute]
   );
 
   // ---- attachments: upload, paste, drop, picker, chips ------------------
@@ -648,6 +661,7 @@ export function ChatView({
   );
 
   const footerRef = stick.footerRef;
+  const stuck = stick.stuck;
   const footer = useCallback(() => {
     // Always rendered, so the anchor can watch it: what was just sent and
     // streamed text grow here, outside the list's own height.
@@ -683,12 +697,15 @@ export function ChatView({
       );
     }
     return (
-      <div ref={footerRef}>
+      /* Room for the "Latest" pill while it shows, so at the bottom it sits
+         under the last line, not on it (interaction-review.md §3). */
+      <div ref={footerRef} className={stuck ? undefined : "pb-14"}>
         {running}
         {unsent}
       </div>
     );
   }, [
+    stuck,
     isRunning,
     streamingText,
     activeSessionId,

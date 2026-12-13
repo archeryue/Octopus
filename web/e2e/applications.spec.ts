@@ -143,7 +143,10 @@ test.describe("Applications @llm", () => {
     // --- create -----------------------------------------------------------
     await page.locator(".btn-application-add").click();
     await page.locator("#app-name").fill("E2E Hello App");
-    await page.locator("#app-icon").fill("👋");
+    // The icon from the same picker an Agent's avatar has (interaction-review.md §3).
+    await page.getByRole("button", { name: "Choose an icon" }).click();
+    await page.getByLabel("Custom icon").fill("👋");
+    await page.keyboard.press("Escape");
     await page
       .locator("#app-description")
       .fill(

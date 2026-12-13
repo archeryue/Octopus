@@ -1,6 +1,6 @@
 # Interaction review: buttons, menus and dialogs, on a desk and a phone
 
-> **Status:** planned — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
+> **Status:** built — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
 
 Asked for by Archer on 2026-12-11. Every page, menu and dialog was screenshotted
 at a desk (1280×860) and on a phone (iPhone 13, touch), with a real Claude turn
@@ -244,6 +244,36 @@ phone, show the fix, and a test fails without it.
   `SidebarManage.tsx`).
 - Monitor's table scrolls sideways with only a clipped number to say so.
 - "Harness" is a word for engines that a person has to learn.
+
+**Built (2026-12-13):**
+
+- Copying the token is on the Account page and says "Copied" (§2.11).
+  Archiving a session says "Archived <name>" with **Undo**, or why it could
+  not (`stores/noticeStore.ts`, `NoticeBar.tsx`); a refused archive no longer
+  takes the row away.
+- The list's footer leaves room for the "Latest" pill while it shows.
+- A message's time is marked `repeat` when the one before it was in the same
+  minute; a touch screen shows only the first of a run, a hover still any.
+- The drawer's button has a 44 px target; "+ working dir · engine" is 12.5 px;
+  "Rewind to here", an app link's "Open full width" and a code block's toolbar
+  show on a touch screen; on a phone an app's header icons are a "More
+  actions" menu with their names.
+- AgentBoard: the Ledger's one-line texts drop their Markdown before their
+  lines are joined (`ledger.unmark`), and a reply's end starts at a sentence
+  when one starts in the first two thirds of what fits. Rows written before
+  keep their text until their session's next turn: its line breaks are already
+  gone, so its marks cannot be told apart reliably.
+- The question form names its Agent (§1.3), and a typed answer is sent with
+  Enter (not the Enter that commits an IME's words).
+- The application form's icon is the Agent form's picker ("Choose an icon").
+- A session's name has its whole text as a tooltip; the Monitor row has no
+  "30d"; the Engines row's dot is grey with no sign-ins.
+- Monitor's tables keep their first column in view and say "more →" at the
+  right edge until scrolled to it.
+- "Harness" is "Engines" wherever a person reads it (the sidebar, the page,
+  the Agent form, the 401 message, the brief an update's Agent is given); the
+  code keeps its names.
+
 
 ## 4. What works, and stays
 

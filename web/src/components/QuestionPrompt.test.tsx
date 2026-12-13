@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MessageBubble } from "./MessageBubble";
 import { QuestionPrompt, expiryLabel } from "./QuestionPrompt";
@@ -52,5 +52,25 @@ describe("a question (interaction-review.md §1.3)", () => {
     render(<MessageBubble message={{ role: "user", type: "question_answer", content: "Yes" }} sessionId="s1" />);
     expect(screen.getByText("You")).toBeTruthy();
     expect(document.querySelector(".msg-auto-answer")).toBeNull();
+  });
+});
+
+describe("a typed answer (interaction-review.md §3)", () => {
+  it("is sent with Enter", () => {
+    const onSubmit = vi.fn();
+    render(<QuestionPrompt question={question} agentName="Octo" onSubmit={onSubmit} />);
+    const box = screen.getByLabelText("Your own answer");
+    fireEvent.change(box, { target: { value: "blue" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSubmit).toHaveBeenCalledWith("q1", [expect.objectContaining({ text: "blue" })]);
+  });
+
+  it("is not sent by the Enter that commits an IME's words", () => {
+    const onSubmit = vi.fn();
+    render(<QuestionPrompt question={question} agentName="Octo" onSubmit={onSubmit} />);
+    const box = screen.getByLabelText("Your own answer");
+    fireEvent.change(box, { target: { value: "蓝" } });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

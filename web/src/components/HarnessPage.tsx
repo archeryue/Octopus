@@ -419,7 +419,7 @@ export function HarnessPage({
   return (
     <div className="harness-page flex min-h-0 flex-1 flex-col">
       <PageHeader
-        crumbs={["Harness"]}
+        crumbs={["Engines"]}
         meta={
           <>
             {credentials.length} engine credential

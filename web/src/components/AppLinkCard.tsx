@@ -191,7 +191,7 @@ export function AppLinkCard({
       <button
         type="button"
         onClick={openFull}
-        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus-visible:opacity-100"
+        className="btn-app-link-full inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-gray-600 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-950 group-hover:opacity-100 focus-visible:opacity-100"
         title="Open full width"
         aria-label={`Open ${link.title} full width`}
       >

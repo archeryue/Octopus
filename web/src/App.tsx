@@ -8,6 +8,7 @@ import { ApplicationFormPage } from "./components/ApplicationFormPage";
 import { ApplicationView } from "./components/ApplicationView";
 import { ConversationSplit } from "./components/AppPanel";
 import { ArchivedSessionsDialog } from "./components/ArchivedSessionsDialog";
+import { NoticeBar } from "./components/NoticeBar";
 import { ChatView } from "./components/ChatView";
 import { ChannelsPage } from "./components/ChannelsPage";
 import { SkillsPage } from "./components/SkillsPage";
@@ -234,6 +235,7 @@ function AuthenticatedApp() {
         <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} />
       )}
 
+      <NoticeBar />
       <ArchivedSessionsDialog
         open={dialog === "archived"}
         onOpenChange={(open) => openDialog(open ? "archived" : null)}

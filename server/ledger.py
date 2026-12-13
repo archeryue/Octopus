@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -83,16 +84,52 @@ def plain(content: Any) -> str:
     return str(content)
 
 
+# Markdown that only means something across lines (a heading, a list, a quote)
+# or as a pair of marks: on one line it is noise (interaction-review.md §3).
+_LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)")
+_FENCE = re.compile(r"^\s*(?:```|~~~)[^\n]*$", re.MULTILINE)
+_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_EMPHASIS = re.compile(r"(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])")
+_CODE = re.compile(r"`([^`\n]+)`")
+# Where a sentence ends and the next begins.
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=\S)|(?<=[。！？])")
+
+
+def unmark(text: str) -> str:
+    """A text's words without its Markdown, keeping its lines."""
+    s = _FENCE.sub("", text)
+    s = "\n".join(_LINE_MARK.sub("", line) for line in s.splitlines())
+    s = _IMAGE.sub(r"\1", s)
+    s = _LINK.sub(r"\1", s)
+    s = _STRONG.sub(r"\2", s)
+    s = _EMPHASIS.sub(r"\1", s)
+    return _CODE.sub(r"\1", s)
+
+
+def _one_line(text: Any) -> str:
+    return " ".join(unmark(plain(text)).split())
+
+
 def head(text: Any, cap: int = TEXT_CAP) -> str:
     """The start of a text, on one line."""
-    s = " ".join(plain(text).split())
+    s = _one_line(text)
     return s if len(s) <= cap else s[: cap - 1] + "…"
 
 
 def tail(text: Any, cap: int = TEXT_CAP) -> str:
-    """The end of a text, on one line — where a reply says what it concluded."""
-    s = " ".join(plain(text).split())
-    return s if len(s) <= cap else "…" + s[-(cap - 1):]
+    """The end of a text, on one line — where a reply says what it concluded —
+    starting at a sentence when one starts in the first two thirds of what
+    fits, rather than in the middle of one."""
+    s = _one_line(text)
+    if len(s) <= cap:
+        return s
+    end = s[-(cap - 1):]
+    found = _SENTENCE.search(end, 0, (2 * len(end)) // 3)
+    if found and found.end() > 0:
+        return "… " + end[found.end():]
+    return "…" + end
 
 
 def derive_state(item: dict[str, Any]) -> str:

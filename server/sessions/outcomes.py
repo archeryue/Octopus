@@ -135,7 +135,7 @@ class OutcomesMixin(SessionManagerBase):
             human = (
                 f"Authentication failed (401) for the {display} credential"
                 f"{quoted}. Its sign-in has expired or been revoked — "
-                "re-authorize it in the Harness section of the sidebar, then "
+                "re-authorize it on the Engines page (Manage, in the sidebar), then "
                 "resend your message."
             )
         else:

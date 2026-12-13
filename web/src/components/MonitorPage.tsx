@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconActivity, IconRefresh } from "@tabler/icons-react";
 import { useSessionStore } from "../stores/sessionStore";
 import { PageHeader } from "./PageHeader";
@@ -93,18 +93,52 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
       </section>
     );
   }
+  return <FilledTable title={title} rows={rows} />;
+}
+
+/** Wider than its box on a phone: the first column stays put, and the right
+ *  edge says there is more until the reader has scrolled to it
+ *  (interaction-review.md §3). */
+function FilledTable({ title, rows }: { title: string; rows: Row[] }) {
   const cols = Object.keys(rows[0]);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const measure = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    measure();
+    el.addEventListener("scroll", measure, { passive: true });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", measure);
+      ro?.disconnect();
+    };
+  }, [rows]);
   return (
     <section className="mb-6">
       <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-gray-700">
         {title}
       </h3>
-      <div className="overflow-x-auto rounded-md border border-gray-200">
+      <div className="relative">
+      {more && (
+        <div
+          className="monitor-more pointer-events-none absolute inset-y-0 right-0 z-10 flex w-14 items-center justify-end rounded-r-md bg-gradient-to-l from-white via-white/90 to-transparent pr-1.5 text-[11px] text-gray-700"
+          aria-hidden
+        >
+          more →
+        </div>
+      )}
+      <div ref={scroller} className="overflow-x-auto rounded-md border border-gray-200">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50 text-left">
-              {cols.map((c) => (
-                <th key={c} className="px-3 py-1.5 font-medium text-gray-700">
+              {cols.map((c, ci) => (
+                <th
+                  key={c}
+                  className={`px-3 py-1.5 font-medium text-gray-700 ${ci === 0 ? "sticky left-0 bg-gray-50" : ""}`}
+                >
                   {heading(c)}
                 </th>
               ))}
@@ -113,12 +147,12 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
           <tbody>
             {rows.map((r, i) => (
               <tr key={i} className="border-b border-gray-100 last:border-0">
-                {cols.map((c) => (
+                {cols.map((c, ci) => (
                   <td
                     key={c}
-                    className={`px-3 py-1.5 ${
+                    className={`whitespace-nowrap px-3 py-1.5 ${
                       typeof r[c] === "number" ? "font-mono tabular-nums" : ""
-                    }`}
+                    } ${ci === 0 ? "sticky left-0 bg-white" : ""}`}
                   >
                     {cell(c, r[c])}
                   </td>
@@ -127,6 +161,7 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
             ))}
           </tbody>
         </table>
+      </div>
       </div>
     </section>
   );

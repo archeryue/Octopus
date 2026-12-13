@@ -296,4 +296,18 @@ test.describe("on a phone", () => {
     await panel(page).getByRole("button", { name: "Close the panel" }).click();
     await expect(page.locator(".chat-messages")).toBeVisible();
   });
+
+  test("an app's header actions are a menu with their names (interaction-review.md §3)", async ({ page }) => {
+    await openSession(page);
+    // The app itself, from the sidebar.
+    await page.locator(".btn-menu:visible").first().click();
+    await page.locator(".application-item", { hasText: APP_NAME }).click();
+    await expect(page.locator(".application-view")).toBeVisible();
+    await expect(page.locator(".application-view .btn-application-reload")).toHaveCount(0);
+    await page.getByRole("button", { name: "More actions" }).click();
+    const menu = page.getByRole("menu");
+    for (const name of ["Reload the app", "Open in a new tab", "Archive this application"]) {
+      await expect(menu.getByRole("menuitem", { name })).toBeVisible();
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isImeComposing } from "../lib/composerKeys";
 import { IconHelpCircle } from "@tabler/icons-react";
 import type { PendingQuestion } from "../stores/sessionStore";
 import { Button } from "./ui/button";
@@ -127,6 +128,15 @@ export function QuestionPrompt({ question, agentName, onSubmit }: Props) {
                 placeholder="Or type your own answer…"
                 value={answers[i]?.text || ""}
                 onChange={(e) => setText(i, e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter answers, as in any one-line form (interaction-review.md
+                  // §3) — but not while an IME is still composing the words.
+                  if (e.key === "Enter" && !isImeComposing(e.nativeEvent)) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                aria-label="Your own answer"
               />
             </div>
           );

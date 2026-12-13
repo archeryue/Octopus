@@ -773,7 +773,7 @@ test.describe("Credentials Panel", () => {
 
     await page.locator(".btn-manage-harness").click();
     await expect(page.locator(".harness-page .page-header")).toContainText(
-      "Harness"
+      "Engines"
     );
 
     const item = page.locator(".credential-item", { hasText: "E2E Cred" });

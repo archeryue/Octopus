@@ -49,13 +49,23 @@ export function formatMessageTime(iso: string, now: Date = new Date()): string {
   return `${day} ${clock}`;
 }
 
-export function MessageTime({ iso }: { iso?: string | null }) {
+/** The minute a time falls in, for telling a run of messages apart. */
+export function minuteOf(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return `${at.getFullYear()}-${at.getMonth()}-${at.getDate()} ${at.getHours()}:${at.getMinutes()}`;
+}
+
+/** `repeat`: the message before it was in the same minute. A touch screen
+ *  shows only the first of a run; a hover still shows any. */
+export function MessageTime({ iso, repeat = false }: { iso?: string | null; repeat?: boolean }) {
   if (!iso) return null;
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
   return (
     <time
-      className="message-time pointer-events-auto absolute right-2 top-0.5 z-10 rounded bg-white/85 px-1 font-mono text-[10px] leading-4 text-gray-700 opacity-0 transition-opacity group-hover/msg:opacity-100"
+      className={`message-time${repeat ? " repeat" : ""} pointer-events-auto absolute right-2 top-0.5 z-10 rounded bg-white/85 px-1 font-mono text-[10px] leading-4 text-gray-700 opacity-0 transition-opacity group-hover/msg:opacity-100`}
       dateTime={iso}
       title={at.toLocaleString()}
     >

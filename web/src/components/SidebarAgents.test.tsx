@@ -7,6 +7,7 @@
  * unfolding is only ever something the user did.
  */
 
+import { useNoticeStore } from "../stores/noticeStore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -376,5 +377,38 @@ describe("SidebarAgents pins (sidebar-pins.md)", () => {
     expect(useSessionStore.getState().archivedSessions.map((x) => x.id)).toEqual(["s1"]);
     expect(useSessionStore.getState().activeSessionId).toBeNull();
     expect(container.querySelector(".btn-delete")).toBeNull();
+  });
+
+  it("says it archived, with Undo that brings it back (interaction-review.md §3)", async () => {
+    const agents = [agent({ pinned: true, pin_order: 1 })];
+    const ideas = session({ id: "s1", name: "ideas" });
+    mountWith(agents, [ideas], { activeSessionId: null, archivedSessions: [] });
+    fetchMock.mockImplementation(async (url: RequestInfo | URL) =>
+      String(url).endsWith("/s1/unarchive") ? jsonRes(ideas) : new Response(null, { status: 204 })
+    );
+    fireEvent.click(screen.getByText("Octo"));
+    fireEvent.click(await screen.findByLabelText("Archive ideas"));
+    await waitFor(() => expect(useNoticeStore.getState().notice?.text).toBe("Archived ideas"));
+    await useNoticeStore.getState().notice!.action!.run();
+    expect(useSessionStore.getState().sessions.map((x) => x.id)).toEqual(["s1"]);
+    expect(useSessionStore.getState().archivedSessions).toEqual([]);
+  });
+
+  it("a refused archive says why, and the session stays", async () => {
+    const agents = [agent({ pinned: true, pin_order: 1 })];
+    mountWith(agents, [session({ id: "s1", name: "ideas" })], { activeSessionId: null, archivedSessions: [] });
+    useNoticeStore.setState({ notice: null });
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ detail: "Session is busy (forking)" }), { status: 409 })
+    );
+    fireEvent.click(screen.getByText("Octo"));
+    fireEvent.click(await screen.findByLabelText("Archive ideas"));
+    await waitFor(() =>
+      expect(useNoticeStore.getState().notice).toMatchObject({
+        tone: "error",
+        text: "Couldn't archive ideas: Session is busy (forking).",
+      })
+    );
+    expect(useSessionStore.getState().sessions.map((x) => x.id)).toEqual(["s1"]);
   });
 });

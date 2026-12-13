@@ -299,6 +299,25 @@ def test_state_is_derived_from_the_counters():
     assert derive_state({**base, "turn_running": 1, "questions_pending": 1}) == "needs_you"
     assert derive_state({**base, "questions_pending": 1, "archived_at": "t"}) == "archived"
     assert head("a\n b", 300) == "a b" and tail("x" * 10, 4) == "…xxx"
+
+
+def test_a_summary_reads_as_words_from_the_start_of_a_sentence():
+    """interaction-review.md §3: AgentBoard showed raw Markdown, and a reply's
+    last words began mid-sentence."""
+    from server.ledger import tail, unmark
+
+    reply = (
+        "## What I did\n\n- Moved **the pin** in `Dockerfile`\n- Ran [every suite](https://x/y)\n\n"
+        "> quoted\n\n```bash\nmake test\n```\nAll *green*."
+    )
+    assert head(reply) == "What I did Moved the pin in Dockerfile Ran every suite quoted make test All green."
+    # Pairs only: a path's underscore or a lone star is left as it is.
+    assert unmark("snake_case and 2 * 3") == "snake_case and 2 * 3"
+    long = "a" * 200 + ". " + "The fix is in. " + "b" * 60 + " Done."
+    out = tail(long, 120)
+    assert out == "… The fix is in. " + "b" * 60 + " Done."
+    # A boundary only near the end does not cut away nearly everything.
+    assert tail("x" * 400 + " Done.", 300).startswith("…x")
     assert head([{"type": "text", "text": "hi"}, {"type": "image"}]) == "hi"
 
 

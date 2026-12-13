@@ -88,7 +88,7 @@ describe("SidebarManage", () => {
     expect(useSessionStore.getState().mainView).toBe("connectors");
     fireEvent.click(screen.getByText("Channels"));
     expect(useSessionStore.getState().mainView).toBe("channels");
-    fireEvent.click(screen.getByText("Harness"));
+    fireEvent.click(screen.getByText("Engines"));
     expect(useSessionStore.getState().mainView).toBe("harness");
   });
 

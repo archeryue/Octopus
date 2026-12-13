@@ -516,7 +516,7 @@ export function AgentFormPage({
                     ))}
                   </select>
                   <p className="text-[12px] text-gray-700">
-                    Signed in on the Harness page. Its memory is the Agent's, and stays
+                    Signed in on the Engines page. Its memory is the Agent's, and stays
                     when the engine changes.
                   </p>
                   {staying > 0 && editing && (

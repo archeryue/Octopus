@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { notify } from "../stores/noticeStore";
 import {
   IconArchive,
   IconCheck,
@@ -238,14 +239,27 @@ export function SidebarAgents() {
   // its place, and its history stays — the archived-sessions page restores it
   // (sidebar-pins.md §6). Nothing in the sidebar destroys anything.
   const archiveSession = async (id: string) => {
+    const name = useSessionStore.getState().sessions.find((s) => s.id === id)?.name || "the session";
+    // Said either way, with Undo when it worked (interaction-review.md §3):
+    // a failure used to leave the row gone and the session not archived.
     try {
-      await fetch(`${API}/api/sessions/${id}/archive?replace=false`, {
+      const res = await fetch(`${API}/api/sessions/${id}/archive?replace=false`, {
         method: "POST",
         headers,
       });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+        notify({
+          tone: "error",
+          text: `Couldn't archive ${name}: ${typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`}.`,
+        });
+        return;
+      }
     } catch {
-      // ignore — the list refresh below is what the user sees
+      notify({ tone: "error", text: `Couldn't archive ${name}: no connection.` });
+      return;
     }
+    notify({ tone: "info", text: `Archived ${name}`, action: { label: "Undo", run: () => unarchiveSession(id) } });
     const store = useSessionStore.getState();
     const archived = store.sessions.find((s) => s.id === id);
     setSessions(store.sessions.filter((s) => s.id !== id));
@@ -257,6 +271,19 @@ export function SidebarAgents() {
     }
     if (useSessionStore.getState().activeSessionId === id) {
       useSessionStore.getState().setActiveSessionId(null);
+    }
+  };
+
+  const unarchiveSession = async (id: string) => {
+    try {
+      const res = await fetch(`${API}/api/sessions/${id}/unarchive`, { method: "POST", headers });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const revived: SessionInfo = await res.json();
+      const store = useSessionStore.getState();
+      store.setSessions([...store.sessions.filter((s) => s.id !== id), revived]);
+      store.setArchivedSessions(store.archivedSessions.filter((s) => s.id !== id));
+    } catch (e) {
+      notify({ tone: "error", text: `Couldn't bring it back: ${(e as Error).message}.` });
     }
   };
 
@@ -401,7 +428,7 @@ export function SidebarAgents() {
                   * can't just vanish with the old form. */}
                 <button
                   type="button"
-                  className="btn-session-advanced mt-1.5 font-mono text-[10.5px] text-gray-700 hover:text-primary"
+                  className="btn-session-advanced mt-1.5 min-h-8 text-[12.5px] text-gray-700 hover:text-primary"
                   onClick={() => setShowAdvanced((v) => !v)}
                 >
                   {showAdvanced ? "− less" : "+ working dir · engine"}
@@ -486,6 +513,7 @@ export function SidebarAgents() {
                     }`}
                   />
                   <span
+                    title={s.name}
                     className={`session-name truncate text-[13.5px] ${
                       isActive
                         ? "font-semibold text-gray-950"

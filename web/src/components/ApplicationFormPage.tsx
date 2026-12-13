@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { EmojiPicker } from "./EmojiPicker";
 import { useNarrow } from "../hooks/useNarrow";
 import {
   IconAppWindow,
@@ -215,9 +216,11 @@ export function ApplicationFormPage({
           ) : (
             <div className="space-y-6">
               <div className="flex items-start gap-4">
-                <span className="tile tile-plain mt-7 size-14 rounded-xl text-2xl">
-                  {icon || "🪟"}
-                </span>
+                {/* The same picker an Agent's avatar has, where the icon is
+                    shown, in place of a box with no label (interaction-review.md §3). */}
+                <div className="mt-7">
+                  <EmojiPicker value={icon} onChange={setIcon} fallback="🪟" noun="icon" />
+                </div>
                 <div className="grid flex-1 gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="app-name">Name</Label>
@@ -232,24 +235,13 @@ export function ApplicationFormPage({
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="app-icon-goal">One-line goal</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="app-icon"
-                        className="app-icon-input w-16 text-center"
-                        value={icon}
-                        onChange={(e) => setIcon(e.target.value)}
-                        placeholder="🪟"
-                        maxLength={4}
-                        aria-label="Icon"
-                      />
-                      <Input
-                        id="app-icon-goal"
-                        className="app-goal-input flex-1"
-                        value={instructions}
-                        onChange={(e) => setInstructions(e.target.value)}
-                        placeholder="Every Monday, a one-page shareable team weekly"
-                      />
-                    </div>
+                    <Input
+                      id="app-icon-goal"
+                      className="app-goal-input"
+                      value={instructions}
+                      onChange={(e) => setInstructions(e.target.value)}
+                      placeholder="Every Monday, a one-page shareable team weekly"
+                    />
                   </div>
                 </div>
               </div>

@@ -29,7 +29,10 @@ export function EmojiPicker({
   value,
   onChange,
   fallback,
+  noun = "avatar",
 }: {
+  /** What the emoji is: an Agent's avatar, an application's icon. */
+  noun?: "avatar" | "icon";
   value: string;
   /** Called with the chosen emoji, or "" when cleared. */
   onChange: (emoji: string) => void;
@@ -42,13 +45,13 @@ export function EmojiPicker({
     <Popover
       open={open}
       onClose={() => setOpen(false)}
-      label="Choose an avatar"
+      label={`Choose an ${noun}`}
       panelClassName="w-[19rem]"
       trigger={
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          aria-label="Choose an avatar"
+          aria-label={`Choose an ${noun}`}
           aria-expanded={open}
           className="avatar-picker-trigger tile size-14 rounded-xl bg-primary text-2xl text-white transition-transform hover:scale-[1.04] focus:outline-none focus:ring-[3px] focus:ring-primary/25"
         >
@@ -82,7 +85,7 @@ export function EmojiPicker({
             onChange={(e) => onChange(e.target.value)}
             placeholder="🐙"
             maxLength={8}
-            aria-label="Custom avatar"
+            aria-label={`Custom ${noun}`}
           />
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-gray-700">
             or paste your own

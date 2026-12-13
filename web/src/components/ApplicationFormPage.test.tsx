@@ -105,6 +105,31 @@ describe("ApplicationFormPage", () => {
     });
   });
 
+  it("chooses its icon from a labelled picker, and sends it (interaction-review.md §3)", async () => {
+    fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) =>
+      String(url).endsWith("/api/applications") && init?.method === "POST"
+        ? new Response(JSON.stringify(application({ archived: false })), { status: 201 })
+        : new Response("[]", { status: 200 })
+    );
+    mount();
+    expect(screen.queryByLabelText("Icon")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Choose an icon" }));
+    fireEvent.change(screen.getByLabelText("Custom icon"), { target: { value: "👋" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Hello" } });
+    fireEvent.change(screen.getByLabelText(/What problem/), { target: { value: "greet" } });
+    fireEvent.click(screen.getByRole("button", { name: /Start Build/ }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, i]) =>
+            String(u).endsWith("/api/applications") &&
+            (i as RequestInit)?.method === "POST" &&
+            JSON.parse(String((i as RequestInit).body)).icon === "👋"
+        )
+      ).toBe(true)
+    );
+  });
+
   it("lists every application on the All tab, by section", async () => {
     fetchMock.mockImplementation(async (url: unknown) =>
       String(url).includes("archived=true")

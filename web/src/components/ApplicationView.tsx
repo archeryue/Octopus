@@ -3,6 +3,7 @@ import {
   IconAlertTriangle,
   IconArchive,
   IconArrowUp,
+  IconDots,
   IconExternalLink,
   IconGitFork,
   IconLayoutSidebarRight,
@@ -23,6 +24,7 @@ import { openSessionFromApp, selectSession } from "../lib/selectSession";
 import { useSessionStore } from "../stores/sessionStore";
 import { usePanelStore } from "../stores/panelStore";
 import { PageHeader } from "./PageHeader";
+import { useNarrow } from "../hooks/useNarrow";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -56,6 +58,7 @@ export function ApplicationView({
   onToggleSidebar: () => void;
 }) {
   const token = useSessionStore((s) => s.token);
+  const narrow = useNarrow();
   const applications = useSessionStore((s) => s.applications);
   const activeApplicationId = useSessionStore((s) => s.activeApplicationId);
   const target = useSessionStore((s) => s.activeApplicationTarget);
@@ -296,6 +299,43 @@ export function ApplicationView({
         meta={statusBadge}
         actions={
           <>
+            {narrow ? (
+              /* Icons alone say nothing where nothing hovers: on a phone the
+                 four are a menu with their names (interaction-review.md §3). */
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    className="btn-application-more inline-flex size-9 items-center justify-center rounded-lg text-gray-700 hover:bg-gray-100"
+                    aria-label="More actions"
+                  >
+                    <IconDots size={18} />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" collisionPadding={8}>
+                  <DropdownMenuItem className="menu-application-reload" onClick={() => setNonce((n) => n + 1)}>
+                    <IconRefresh size={15} />
+                    Reload the app
+                  </DropdownMenuItem>
+                  {activeSessionId && app.status === "ready" && (
+                    <DropdownMenuItem className="menu-application-beside" onClick={openBeside}>
+                      <IconLayoutSidebarRight size={15} />
+                      Open beside the conversation
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem asChild>
+                    <a href={appTargetUrl(app.id, target)} target="_blank" rel="noreferrer">
+                      <IconExternalLink size={15} />
+                      Open in a new tab
+                    </a>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="menu-application-archive" onClick={archive}>
+                    <IconArchive size={15} />
+                    Archive this application
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <>
             <button
               className="btn-application-reload inline-flex size-8 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-950"
               onClick={() => setNonce((n) => n + 1)}
@@ -332,6 +372,8 @@ export function ApplicationView({
             >
               <IconArchive size={16} />
             </button>
+              </>
+            )}
             {app.backend && <BackendPanel backend={app.backend} />}
             <AppConnectorsPanel appId={app.id} />
 

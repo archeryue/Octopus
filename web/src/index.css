@@ -554,7 +554,12 @@ summary {
   .btn-application-pin,
   .btn-application-unpin,
   .btn-application-beside,
-  .btn-agent-menu {
+  .btn-agent-menu,
+  /* Hidden until hover, and still tappable where nothing hovers: a finger
+     found them by accident (interaction-review.md §3). */
+  .fork-from-here,
+  .btn-app-link-full,
+  .md-codeblock-toolbar {
     opacity: 1;
   }
 
@@ -572,10 +577,15 @@ summary {
   }
 
   /* A timestamp is information, not an action. Hiding it where there is no
-     hover would make the feature desktop-only, and one dim mono label per
-     message is not the clutter a delete button under every thumb was. */
+     hover would make the feature desktop-only — but one per message stacked
+     up over short rows, so a phone shows one per run of messages in the same
+     minute (interaction-review.md §3). */
   .message-time {
     opacity: 0.5;
+  }
+
+  .message-time.repeat {
+    display: none;
   }
 
   .session-item:not(.active) .btn-session-archive,
@@ -595,7 +605,8 @@ summary {
   .btn-agent-menu,
   .sidebar-section-header button,
   .delegation-marker,
-  .btn-sidebar-toggle {
+  .btn-sidebar-toggle,
+  .btn-menu {
     position: relative;
   }
 
@@ -608,6 +619,13 @@ summary {
     content: "";
     position: absolute;
     inset: -10px;
+  }
+
+  /* The drawer's button is 32 px; its target is 44 (interaction-review.md §3). */
+  .btn-menu::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
 
   /* Taps get their own feedback since :hover never fires. */

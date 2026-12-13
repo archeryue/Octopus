@@ -76,7 +76,7 @@ def release_request(backend: str, health: CliHealth) -> str:
     return (
         f"[{MARKER}:{backend}] Update {profile.display_name} in the Octopus image "
         f"from {health.version} to {health.latest}.\n\n"
-        f"The install's admin asked for this from the Harness page. "
+        f"The install's admin asked for this from the Engines page. "
         f"{profile.display_name} is pinned in Octopus's Dockerfile and is "
         "upgraded only by releasing a new image — never in place — so this is a "
         "release, and the admin's request is the word for this one change and "
@@ -91,7 +91,7 @@ def release_request(backend: str, health: CliHealth) -> str:
         "included. Nothing is released that does not pass.\n"
         "4. Commit, merge to main and push.\n"
         "5. Release it as this install releases: staging first — deploy, switch, "
-        "and verify that the new build answers and its Harness page shows "
+        "and verify that the new build answers and its Engines page shows "
         f"{profile.display_name} {health.latest} as current — then production, "
         "only when this install's release rules allow it. Give a timing table "
         "for each step.\n\n"
