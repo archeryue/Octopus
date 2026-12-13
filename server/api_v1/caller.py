@@ -51,6 +51,7 @@ CallerKind = Literal["person", "operator", "session", "channel"]
 # ledger-and-agentboard.md §4.1).
 SCOPES: tuple[str, ...] = (
     "agents:read",
+    "agents:write",
     "sessions:read",
     "schedules:read",
     "schedules:write",
@@ -64,6 +65,7 @@ SCOPES: tuple[str, ...] = (
     "artifacts:write",
     "apps:read",
     "apps:write",
+    "applications:write",
     "skills:read",
     "skills:write",
     "channels:read",

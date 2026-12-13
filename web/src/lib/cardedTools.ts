@@ -21,6 +21,9 @@ const CARD_SAYS_ALL: ReadonlySet<CardedCall["kind"]> = new Set([
   "artifacts_publish",
   // `octox ask`: asked (the form is below) or why not (interaction-review.md §2.7).
   "ask_user",
+  // `octox agents create` / `apps create`: what it made, or why nothing.
+  "agents_create",
+  "apps_create",
 ]);
 
 /** The tool_use ids, among `messages`, of calls whose results are shown by

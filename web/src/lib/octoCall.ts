@@ -34,6 +34,8 @@ export type CardedCall =
   | { kind: "delegate"; agent: string; request: string; files?: string[] }
   | { kind: "skills_write" }
   | { kind: "skills_propose" }
+  | { kind: "agents_create" }
+  | { kind: "apps_create" }
   | { kind: "ask_user"; questions: string[] };
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -62,6 +64,10 @@ function fromOcto(call: OctoCall): CardedCall | null {
       return { kind: "skills_write" };
     case "skills propose":
       return { kind: "skills_propose" };
+    case "agents create":
+      return { kind: "agents_create" };
+    case "apps create":
+      return { kind: "apps_create" };
     case "ask ": {
       const qs = Array.isArray(a.questions) ? a.questions : [];
       return {

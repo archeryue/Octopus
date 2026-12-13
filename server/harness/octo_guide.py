@@ -138,8 +138,7 @@ changed something an app displays. An app's own tools run on the app: `octox \
 apps tools <app>` gives each one's input schema, and `octox apps call <app> \
 <tool> --json '{…}'` runs one. Use one when the user wants something done or \
 found in that app; the answer's `text` is for you, and the user sees a card \
-of the result, so do not repeat it all back. You can find and link apps, not \
-make them: building one is the Applications page's job."""
+of the result, so do not repeat it all back."""
 
 _SKILLS = """\
 Skills — instructions for particular tasks, each one yours: the user sets them \
@@ -154,6 +153,27 @@ for one the user wrote or brought in, run `octox skills propose <dir>`, and \
 the user decides. The user sees each change as a card in this conversation \
 and can undo it, so say in a sentence what you kept and why."""
 
+_CREATE_AGENTS = """\
+New Agents — `octox agents create <name> --description "<what it is for>" \
+[--instructions "<what it is told>" | --instructions-file <file>] [--avatar \
+<emoji>] [--engine …] [--capability …]` makes an Agent in the user's account. \
+Make one when the user asks for one, or when a standing kind of work deserves \
+its own Agent; not for a one-off task (ask an existing Agent, or do it). It can \
+do no more through `octox` than you can, and by default what a new Agent may. \
+The user sees it as a card and can undo it; its sign-in, tool limits and \
+sharing are theirs to set on its page. Hand it work as you would any other \
+Agent."""
+
+_CREATE_APPS = """\
+New applications — `octox apps create <name> --description "<what it is for>" \
+--from <dir>` makes an app of a directory you wrote in this session's working \
+directory: `index.html` at its top, and an executable `start.sh` that serves \
+on 127.0.0.1:$PORT if it has a backend (its state under $APP_DATA_DIR). It is \
+copied, so later changes go through the app's own build session, not that \
+directory. `--brief "<what to build>"` instead has it built in its own \
+session, as the Applications page builds one. The user sees it as a card, \
+opens it and can undo it; name its backend in a sentence if it has one."""
+
 _SECTIONS = {
     "bg": _BG,
     "schedule": _SCHEDULE,
@@ -162,12 +182,15 @@ _SECTIONS = {
     "artifacts": _ARTIFACTS,
     "apps": _APPS,
     "skills": _SKILLS,
+    "create_agents": _CREATE_AGENTS,
+    "create_apps": _CREATE_APPS,
 }
 
 _NONE = """\
 This agent may read through `octox` but not act through it: starting \
 background tasks, scheduling, delegating, asking the user, publishing \
-artifacts, using apps and writing skills are all switched off on its page."""
+artifacts, using apps, writing skills and making Agents or apps are all switched \
+off on its page."""
 
 
 def render_octo_guide(capabilities: Iterable[str], *, shell_note: str = "") -> str:

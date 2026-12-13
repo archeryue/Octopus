@@ -49,9 +49,11 @@ describe("octox calls (octo-cli.md §8.4)", () => {
       octo("pub", "artifacts", "publish", { path: "r.md" }),
       octo("ask", "agents", "ask", { agent: "Vera", request: "look" }),
       octo("list", "bg", "list"),
+      octo("mkagent", "agents", "create", { name: "Calendar" }),
+      octo("mkapp", "apps", "create", { name: "Shape" }),
       { role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: "sh", tool_input: { command: "ls" } },
     ]);
-    expect([...ids].sort()).toEqual(["bg", "open", "pub"]);
+    expect([...ids].sort()).toEqual(["bg", "mkagent", "mkapp", "open", "pub"]);
   });
 
   it("leaves an app tool's result to its card the same way", () => {

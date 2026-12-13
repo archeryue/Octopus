@@ -254,6 +254,29 @@ async def is_inside_root(tenant: TenantId, path: str) -> bool:
     return target != root and _contains(root, target)
 
 
+#: How large a directory an Agent may register as an application.
+REGISTER_MAX_FILES = 2000
+REGISTER_MAX_BYTES = 200 * 1024 * 1024
+
+
+async def _tree_size(tenant: TenantId, root: str) -> tuple[int, int]:
+    """Files and bytes under `root`, stopping once past either limit."""
+    rt = get_runtime()
+    files = size = 0
+    stack = [root]
+    while stack:
+        here = stack.pop()
+        for e in await rt.list_dir(tenant, here):
+            if e.kind == "dir":
+                stack.append(posixpath.join(here, e.name))
+            else:
+                files += 1
+                size += e.size
+            if files > REGISTER_MAX_FILES or size > REGISTER_MAX_BYTES:
+                return files, size
+    return files, size
+
+
 def is_safe_relative_path(rel_path: str) -> bool:
     """True iff `rel_path` is a relative path that can't climb out of its own
     directory. Used to validate a stored `entrypoint` before it ever reaches
@@ -565,6 +588,102 @@ class ApplicationManager:
             await self._broadcast_application("application_updated", row)
         assert row is not None  # written immediately above
         return row
+
+    async def register_from(
+        self,
+        *,
+        name: str,
+        description: str,
+        agent_id: str,
+        working_dir: str,
+        source: str,
+        icon: str | None = None,
+        entrypoint: str = DEFAULT_ENTRYPOINT,
+        user_id: str | None,
+    ) -> dict[str, Any]:
+        """An application from a directory its Agent already wrote (octo-cli.md
+        §8.10): copied whole into a new app directory, its status read from
+        whether the entry page is there — as a build's is — and a build session
+        opened under the Agent for later changes, with no turn run now.
+
+        `source` resolves, symlinks followed, inside `working_dir` (the asking
+        session's): an Agent registers its own work, never another place on
+        the box. Too large a tree is refused before anything is copied."""
+        db = self._require_db()
+        if self.session_mgr is None:
+            raise ApplicationError("ApplicationManager not bound", status_code=500)
+        name = (name or "").strip()
+        if not name:
+            raise ApplicationError("Application name is required")
+        description = (description or "").strip()
+        if not description:
+            raise ApplicationError("Application description is required")
+        agent = await db.get_agent(agent_id, user_id=user_id) if agent_id else None
+        if agent is None:
+            raise ApplicationError("Agent not found", status_code=404)
+        owner_id = agent.get("user_id")
+        if await db.get_application_by_name(name, user_id=owner_id) is not None:
+            raise ApplicationError(f"An application named {name!r} already exists", status_code=409)
+        entrypoint = (entrypoint or DEFAULT_ENTRYPOINT).strip()
+        if not is_safe_relative_path(entrypoint):
+            raise ApplicationError("entrypoint must be a path inside the app")
+
+        rt = get_runtime()
+        try:
+            root = await rt.realpath(owner_id, working_dir)
+            given = source.strip()
+            if not given or given.startswith("~") or "\x00" in given:
+                raise ApplicationError("Name a directory in this session's working directory")
+            candidate = given if posixpath.isabs(given) else posixpath.join(root, given)
+            resolved = await rt.realpath(owner_id, candidate)
+        except OSError as e:
+            raise ApplicationError(f"Cannot read {source!r}: {e}") from None
+        if not (resolved == root or _contains(root, resolved)):
+            raise ApplicationError(f"{source!r} is outside this session's working directory", status_code=403)
+        st = await rt.stat(owner_id, resolved)
+        if st is None or st.kind != "dir":
+            raise ApplicationError(f"{source!r} is not a directory", status_code=404)
+        files, size = await _tree_size(owner_id, resolved)
+        if files > REGISTER_MAX_FILES or size > REGISTER_MAX_BYTES:
+            raise ApplicationError(
+                f"{source!r} is too large to be an application ({files} files, {size // (1024 * 1024)} MB; "
+                f"at most {REGISTER_MAX_FILES} files and {REGISTER_MAX_BYTES // (1024 * 1024)} MB)",
+                status_code=413,
+            )
+
+        app_id = uuid.uuid4().hex[:12]
+        app_dir = await allocate_app_dir(name, owner_id)
+        await rt.copy(owner_id, resolved, app_dir)
+        now = _now()
+        await db.save_application(
+            app_id=app_id,
+            name=name,
+            description=description,
+            icon=icon,
+            agent_id=agent_id,
+            session_id=None,
+            app_dir=app_dir,
+            entrypoint=entrypoint,
+            status=STATUS_BUILDING,
+            created_at=now,
+            updated_at=now,
+            user_id=owner_id,
+        )
+        session = await self.session_mgr.create_session(
+            agent_id=agent_id,
+            name=f"Build: {name}",
+            working_dir=app_dir,
+            origin="application",
+            backend=(agent.get("backend") or "claude-code"),
+        )
+        await db.update_application(app_id, session_id=session.id, updated_at=_now())
+        row = await db.get_application(app_id, user_id=user_id)
+        await self._broadcast_application("application_created", row)
+        evaluated = await self._evaluate(
+            app_id, error=f"{source!r} has no {entrypoint}: it cannot be opened as an application."
+        )
+        assert evaluated is not None
+        return evaluated
 
     # ------------------------------------------------------------------ build
 

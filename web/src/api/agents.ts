@@ -67,3 +67,14 @@ export async function reorderAgentPins(
     })
   );
 }
+
+/** Archive an agent: out of use, kept, restorable from the Agents page's
+ * Archived section. */
+export async function archiveAgent(token: string, id: string): Promise<AgentRead> {
+  return json(
+    await fetch(`${API}/${id}/archive`, {
+      method: "POST",
+      headers: authHeaders(token),
+    })
+  );
+}

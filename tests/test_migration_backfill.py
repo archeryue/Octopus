@@ -96,9 +96,10 @@ async def test_backfill_from_old_schema(tmp_path):
         default = system[0]
         assert default["name"] == "Octo"
         # Every capability: what it may do through `octox` (octo-cli.md §8.2),
-        # converted from the built-in tool list the agent was given.
+        # converted from the built-in tool list the agent was given, and the
+        # person-granted ones Octo is given once (§8.10).
         assert default["capabilities"] == [
-            "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills"
+            "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps"
         ]
 
         # Session backfilled onto it, origin defaults to 'user', backend to

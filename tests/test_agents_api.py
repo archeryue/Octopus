@@ -56,7 +56,9 @@ async def test_default_agent_present(client):
     assert system[0]["name"] == "Octo"
     # Every capability: what it may do through `octox` (octo-cli.md §8.2).
     # Octo has every capability, writing skills included (skills.md §2.2).
-    assert system[0]["capabilities"] == ["bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills"]
+    assert system[0]["capabilities"] == [
+        "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps"
+    ]
     assert "mcp_servers" not in system[0]
 
 

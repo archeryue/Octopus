@@ -476,6 +476,7 @@ class DatabaseBase:
         # may do is `capabilities`; `mcp_servers` is legacy (octo-cli.md §8.2).
         await self._migrate_capabilities()
         await self._migrate_octo_writes_skills()
+        await self._migrate_octo_creates()
 
         # Storage split (B-4): copy pre-split secrets into their own table.
         # New writes go there directly; this is a one-off catch-up, and
@@ -661,7 +662,17 @@ class DatabaseBase:
         the existing one once. Every other agent's is its person's to turn on,
         so they are left as they are. A capability the release before does not
         know is dropped when it reads the list (`capabilities.normalize`)."""
-        if await self._stamped("migrate:octo_writes_skills"):
+        await self._grant_octo_once("migrate:octo_writes_skills", ("skills",))
+
+    async def _migrate_octo_creates(self) -> None:
+        """Octo may make Agents and apps (octo-cli.md §8.10), added to the
+        existing one once, as `skills` was."""
+        await self._grant_octo_once("migrate:octo_creates", ("create_agents", "create_apps"))
+
+    async def _grant_octo_once(self, stamp: str, granted: tuple[str, ...]) -> None:
+        """Add `granted` to every system agent's capabilities, once per
+        install: taken away by its person afterwards, they stay away."""
+        if await self._stamped(stamp):
             return
         cursor = await self.conn.execute("SELECT id, capabilities FROM agents WHERE is_system = 1")
         for agent_id, raw in list(await cursor.fetchall()):
@@ -669,12 +680,13 @@ class DatabaseBase:
                 caps = json.loads(raw) if raw else []
             except ValueError:
                 caps = []
-            if isinstance(caps, list) and "skills" not in caps:
+            missing = [c for c in granted if isinstance(caps, list) and c not in caps]
+            if isinstance(caps, list) and missing:
                 await self.conn.execute(
                     "UPDATE agents SET capabilities = ? WHERE id = ?",
-                    (json.dumps([*caps, "skills"]), agent_id),
+                    (json.dumps([*caps, *missing]), agent_id),
                 )
-        await self._stamp("migrate:octo_writes_skills")
+        await self._stamp(stamp)
         await self.conn.commit()
 
     async def _migrate_channels_may_read(self) -> None:

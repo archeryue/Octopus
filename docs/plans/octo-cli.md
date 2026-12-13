@@ -645,3 +645,63 @@ So:
   needs in its own memory. That, not a notice stitched into old sessions,
   is what reaches a conversation months long: an agent consults its own
   memory whatever conversation it is in.
+
+### 8.10 Making Agents and applications (2026-12-13)
+
+Archer, 2026-12-13: "给 Octox 增加这两项能力：1、创建新的 Agent，2、创建新的 APP。这两个核心功能都不支持的话，那这个命令行就太弱。"
+Before this, an agent could list Agents and apps, ask one, open one, call one's
+tools, and make neither. An Agent that had written an app in its working
+directory had to hand the person a path to register by hand.
+
+**Two capabilities, two scopes.**
+
+| Scope | Capability | Covers |
+|---|---|---|
+| `agents:write` | `create_agents` | `POST /api/v1/agents` — `octox agents create` |
+| `applications:write` | `create_apps` | `POST /api/v1/apps` — `octox apps create` |
+
+Both are **the person's to grant** (`capabilities.PERSON_GRANTED`, with
+`skills`): off for a new Agent, a switch in its config's Tools tab. Octo, the
+account's operations agent, has them; a startup migration
+(`migrate:octo_creates`) gives an existing Octo them once, so a person who
+later takes them away keeps them away.
+
+**`octox agents create <name>`** — `--description`, `--instructions` or
+`--instructions-file`, `--avatar`, `--engine`, `--model`, `--capability`
+(repeated). The rule that keeps this from being a way round the person:
+**an Agent cannot make one that may do more than itself.** Asked-for
+capabilities outside the maker's are refused (403, naming them); with none
+asked for, the new Agent has the default ones the maker has. So `create_agents`
+can be passed on, but never grown. The engine defaults to the maker's, the
+sign-in to none (the person's to pick, as on the page), connectors and sharing
+to off. It is the person's row like any other: listed, pinned, archived from
+its page; `agent_created` reaches the sidebar at once.
+
+**`octox apps create <name> --description …`** with exactly one of:
+
+- `--from <dir>` — an app the Agent already wrote. The directory must be inside
+  the **asking session's working directory**, checked after resolving links
+  (`realpath`), so neither a path nor a symlink reaches anything else; at most
+  2,000 files and 200 MB. It is **copied** into the account's applications
+  directory, so later edits to the source do not change the app; later changes
+  go through the app's build session, created with it and given no turn. A
+  `start.sh` makes it an app with a backend, said in the answer. No entry page:
+  made, `failed`, and the answer says it cannot be opened.
+- `--brief <text>` (or `--brief-file`) — built exactly as the Applications page
+  builds one: a build session with the brief as its first turn, `building`
+  until that turn ends.
+
+The app belongs to the asking Agent (`agent_id`) and the person's account.
+
+**The card.** Both draw a card in the conversation (`CreatedCard.tsx`): the
+Agent (a click opens its config) or the app (a click opens it beside the
+conversation, ⌘/Ctrl full width), live with the account's lists — an app from a
+brief says Building until it is ready, and either says Archived once it is,
+here or on its page. **Undo** archives it, which keeps the row and files to
+restore. The result row is left to the card (`CARD_SAYS_ALL`), since the card
+also says why nothing was made.
+
+Tests: `tests/test_octox_create.py` (capabilities, Octo's migration, the
+escalation rule, the copy and its confinement, the brief, one source at a time),
+`test_octo_calls.py` (the guide's sections), `CreatedCard.test.tsx`,
+`AgentFormPage.test.tsx` (the two switches, off for a new Agent).

@@ -35,6 +35,7 @@ import { AskCard } from "./AskCard";
 import { connectorTool, connectorToolLabel, type ConnectorTool } from "../lib/connectorTool";
 import { unwrap } from "../lib/octoCall";
 import { SkillForToolUse } from "./SkillCard";
+import { CreatedForToolUse } from "./CreatedCard";
 import { AppToolCard } from "./DataCard";
 import { InlinePluginView } from "./PluginView";
 import { useViewStore } from "../stores/viewStore";
@@ -494,6 +495,8 @@ function ToolUseBlock({
       {(call?.kind === "skills_write" || call?.kind === "skills_propose") && (
         <SkillForToolUse sessionId={sessionId} message={message} />
       )}
+      {call?.kind === "agents_create" && <CreatedForToolUse sessionId={sessionId} message={message} what="agent" />}
+      {call?.kind === "apps_create" && <CreatedForToolUse sessionId={sessionId} message={message} what="app" />}
       {call?.kind === "artifacts_publish" && (
         <ArtifactForToolUse sessionId={sessionId} message={message} />
       )}

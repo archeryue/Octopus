@@ -2778,7 +2778,13 @@ export interface paths {
         /** List Agents */
         get: operations["list_agents_api_v1_agents_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Agent
+         * @description A new Agent in the caller's account. From a session it can do no more
+         *     than the Agent that made it: what it may do is cut to the creator's, and
+         *     asking for more is refused rather than silently dropped.
+         */
+        post: operations["create_agent_api_v1_agents_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3102,7 +3108,12 @@ export interface paths {
         /** List Apps */
         get: operations["list_apps_api_v1_apps_get"];
         put?: never;
-        post?: never;
+        /**
+         * Create App
+         * @description A new application of the caller's account, made by the session's own
+         *     agent — whose app it is, and who changes it later in its build session.
+         */
+        post: operations["create_app_api_v1_apps_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3742,7 +3753,7 @@ export interface components {
             /** @default claude-code */
             backend: components["schemas"]["BackendKind"];
             /** Capabilities */
-            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills")[] | null;
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
             /**
              * Tool Allow
              * @default
@@ -3774,6 +3785,38 @@ export interface components {
              */
             channels_may_read: boolean;
         };
+        /**
+         * AgentCreateV1
+         * @description What `octox agents create` sets; the rest its person sets in its config
+         *     (a sign-in, tool limits, who reads its work).
+         */
+        AgentCreateV1: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /** Avatar */
+            avatar?: string | null;
+            backend?: components["schemas"]["BackendKind"] | null;
+            /** Model */
+            model?: string | null;
+            /** Capabilities */
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
+        };
+        /** AgentCreated */
+        AgentCreated: {
+            agent: components["schemas"]["AgentRead"];
+            /** Note */
+            note: string;
+        };
         /** AgentRead */
         AgentRead: {
             /** Id */
@@ -3802,7 +3845,7 @@ export interface components {
              * Capabilities
              * @default []
              */
-            capabilities: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills")[];
+            capabilities: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[];
             /**
              * Tool Allow
              * @default
@@ -3921,7 +3964,7 @@ export interface components {
             credential_id?: string | null;
             backend?: components["schemas"]["BackendKind"] | null;
             /** Capabilities */
-            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills")[] | null;
+            capabilities?: ("bg" | "schedule" | "delegate" | "ask" | "artifacts" | "apps" | "skills" | "create_agents" | "create_apps")[] | null;
             /** Tool Allow */
             tool_allow?: string | null;
             /** Tool Deny */
@@ -4183,6 +4226,37 @@ export interface components {
             text?: string | null;
             /** Seq */
             seq: number;
+        };
+        /**
+         * AppCreateV1
+         * @description `octox apps create`: a name, what it is for, and where it comes from —
+         *     a directory in the session's working directory, or a brief to build from.
+         */
+        AppCreateV1: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Icon */
+            icon?: string | null;
+            /** From */
+            from?: string | null;
+            /** Brief */
+            brief?: string | null;
+            /** Session */
+            session?: string | null;
+        };
+        /** AppCreated */
+        AppCreated: {
+            application: components["schemas"]["ApplicationRead"];
+            /** Link */
+            link: {
+                [key: string]: string;
+            };
+            /** Backend */
+            backend: boolean;
+            /** Note */
+            note: string;
         };
         /**
          * AppLink
@@ -12887,6 +12961,39 @@ export interface operations {
             };
         };
     };
+    create_agent_api_v1_agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCreateV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     show_agent_api_v1_agents__agent__get: {
         parameters: {
             query?: never;
@@ -13692,6 +13799,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSummary"][];
+                };
+            };
+        };
+    };
+    create_app_api_v1_apps_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppCreateV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

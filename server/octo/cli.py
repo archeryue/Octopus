@@ -607,6 +607,48 @@ def cmd_agents_ask(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+def _text_arg(text: str | None, path: str | None, what: str) -> str | None:
+    """A long text given inline or from a file; not both."""
+    if text is not None and path is not None:
+        raise ApiError(0, f"Give the {what} inline or with a file, not both.")
+    if path is None:
+        return text
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise ApiError(0, f"Cannot read {path}: {e.strerror or e}") from None
+
+
+def cmd_agents_create(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {
+        "name": args.name,
+        "description": args.description,
+        "instructions": _text_arg(args.instructions, args.instructions_file, "instructions"),
+        "avatar": args.avatar,
+        "backend": args.engine,
+        "model": args.model,
+        "capabilities": args.capability,
+    }
+    out.emit(c.call("POST", "/api/v1/agents", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_apps_create(args: argparse.Namespace, c: Client, out: Out) -> int:
+    if (args.source is None) == (args.brief is None and args.brief_file is None):
+        raise ApiError(0, "Give --from <dir> (an app you wrote) or --brief (what to build), one of them.")
+    body = {
+        "name": args.name,
+        "description": args.description,
+        "icon": args.icon,
+        "from": args.source,
+        "brief": _text_arg(args.brief, args.brief_file, "brief"),
+        "session": args.session,
+    }
+    out.emit(c.call("POST", "/api/v1/apps", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
 def cmd_channels_list(args: argparse.Namespace, c: Client, out: Out) -> int:
     params = {"limit": args.limit, "cursor": args.cursor}
 
@@ -1006,6 +1048,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("request", help="Self-contained: the other agent never sees this conversation")
     p.add_argument("--file", action="append", help="A file in this session's working directory (repeatable)")
     p.add_argument("--session", help="The asking session (inside a session: its own, the default)")
+    p = leaf(
+        v,
+        "create",
+        cmd_agents_create,
+        "Make a new Agent in the user's account, which may do no more than you. "
+        "The user sees it as a card and can undo it",
+    )
+    p.add_argument("name", help="Its name, unique among the account's Agents")
+    p.add_argument("--description", help="What it is for: how other Agents and the user choose it")
+    p.add_argument("--instructions", help="What it is told before every conversation")
+    p.add_argument("--instructions-file", help="The instructions, from a file")
+    p.add_argument("--avatar", help="An emoji")
+    p.add_argument("--engine", choices=["claude-code", "codex", "antigravity"], help="Yours by default")
+    p.add_argument("--model", help="A model its engine takes; its default otherwise")
+    p.add_argument(
+        "--capability", action="append",
+        help="What it may do through octox (repeatable); by default a new Agent's, within yours",
+    )
 
     v = noun("delegations", "Work this session asked other agents to do (octox agents ask)")
     p = leaf(v, "list", cmd_delegations_list, "A session's delegations, newest first")
@@ -1097,7 +1157,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("dir", help="The skill's directory, its SKILL.md at the top")
 
-    v = noun("apps", "The user's Applications: link to a page in one, or run one of its tools")
+    v = noun("apps", "The user's Applications: link to a page in one, run one of its tools, or make one")
     leaf(v, "list", cmd_apps_list, "Each app, the pages it declares and the tools it offers")
     p = leaf(v, "tools", cmd_apps_tools, "One app's tools, each with its input schema")
     p.add_argument("app", help="An id or the app's name")
@@ -1114,6 +1174,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("app", help="An id or the app's name")
     p.add_argument("tool", help="The tool's name, from `octox apps tools <app>`")
     p.add_argument("--json", help="The arguments, a JSON object matching the tool's input schema")
+    p.add_argument("--session", help="Inside a session: its own, the default")
+    p = leaf(
+        v,
+        "create",
+        cmd_apps_create,
+        "Make a new application: from a directory you wrote (--from), or built from a "
+        "brief as the Applications page builds one (--brief). The user sees it as a card",
+    )
+    p.add_argument("name", help="Its name, unique among the account's apps")
+    p.add_argument("--description", required=True, help="What it is for, in a sentence")
+    p.add_argument("--from", dest="source", help="A directory in this session's working directory, index.html at its top")
+    p.add_argument("--brief", help="What to build, for an agent to build it in its own session")
+    p.add_argument("--brief-file", help="The brief, from a file")
+    p.add_argument("--icon", help="An emoji")
     p.add_argument("--session", help="Inside a session: its own, the default")
 
     v = noun("sessions", "Sessions and their transcripts")
