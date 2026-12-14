@@ -302,8 +302,8 @@ async def update_app(
     caller: Annotated[Caller, require("applications:write")],
 ) -> AppUpdated:
     """Change one of the account's applications: its code (from a directory
-    the session wrote), name, description or emoji. Only the app's own Agent
-    may — whose app it is, as its build session's."""
+    the session wrote), name, description or emoji. Any of the account's
+    apps but a bundled one, by any Agent that may make apps."""
     session_id = session_for(caller, req.session)
     own_session_only(caller, session_id)
     session = session_manager.get_session(session_id, caller.user_id)
@@ -319,12 +319,11 @@ async def update_app(
                 f"{row['name']} ships with Octopus and has no Agent of its own; `octox apps update` changes "
                 "an application an Agent made.", status_code=409,
             )
-        await manager.require_own_agent(row, session.agent_id)
         meta = {k: getattr(req, k) for k in ("name", "description", "icon") if k in req.model_fields_set}
         if req.source is not None:
             before = await _data_census(row)
             row = await manager.update_from(
-                row["id"], agent_id=session.agent_id, working_dir=session.working_dir,
+                row["id"], working_dir=session.working_dir,
                 source=req.source, user_id=caller.user_id,
             )
             after = await _data_census(row)
@@ -397,24 +396,13 @@ class AppBackendState(BaseModel):
 
 
 async def _workable(caller: Caller, app: str) -> dict:
-    """The app, if this caller may work inside it: its person, an Agent acting
-    for its person (`person:act`), or its own Agent while it may make or use
-    apps — octo-cli.md §8.13. (`exec` and `restart` also declare `apps:write`,
-    as every route that changes something declares a write scope.)"""
+    """The app, if this caller may work inside it: any of the account's apps but
+    a bundled one, for its person or any of its Agents that may use apps —
+    octo-cli.md §8.13. (`exec` and `restart` declare `apps:write`, as every
+    route that changes something declares a write scope; `logs` reads.)"""
     row = find_app(await _rows(caller), app)
     try:
-        if caller.kind == "session":
-            acting = "person:act" in caller.scopes
-            if not acting and not ({"applications:write", "apps:write"} & set(caller.scopes)):
-                raise ApplicationError(
-                    "Working inside an app takes making or using apps; this Agent may do neither.",
-                    status_code=403,
-                )
-            await applications_router._get_manager().may_work_on(
-                row, caller.agent_id or "", acts_for_person=acting
-            )
-        elif row.get("bundled"):
-            raise ApplicationError(f"{row['name']} ships with Octopus and is read-only.", status_code=409)
+        applications_router._get_manager().may_work_on(row)
     except ApplicationError as e:
         raise HTTPException(e.status_code, str(e)) from None
     return row

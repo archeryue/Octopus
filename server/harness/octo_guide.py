@@ -140,8 +140,8 @@ changed something an app displays. An app's own tools run on the app: `octox \
 apps tools <app>` gives each one's input schema, and `octox apps call <app> \
 <tool> --json '{…}'` runs one. Use one when the user wants something done or \
 found in that app; the answer's `text` is for you, and the user sees a card \
-of the result, so do not repeat it all back. To work inside an app you made \
-— or any app, if you act for the user — `octox apps exec <app> [--data] -- \
+of the result, so do not repeat it all back. To work inside any of the \
+user's apps — not only those you made — `octox apps exec <app> [--data] -- \
 <command>` runs a command in its code directory (or, with `--data`, its \
 data, $APP_DATA_DIR): its own scripts, `git` in its data, reading or editing \
 its files. `octox apps restart <app>` restarts its backend on its current \
@@ -181,8 +181,8 @@ copied, so changing that directory changes nothing by itself: \
 code and keeping the app's data ($APP_DATA_DIR) — the answer says how many \
 files it held before and after; tell the user if those differ. `--name`, \
 `--description`, `--icon <emoji>` and `--no-icon` (clear the emoji, so the \
-app's own icon file shows) change the rest. Only for an app you made; for \
-another Agent's, ask it. `--brief "<what to build>"` instead has it built in \
+app's own icon file shows) change the rest — on any of the user's apps, not \
+only those you made. `--brief "<what to build>"` instead has it built in \
 its own session, as the Applications page builds one. The user sees a new app \
 as a card, opens it and can undo it; name its backend in a sentence if it has one."""
 

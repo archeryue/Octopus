@@ -151,21 +151,22 @@ async def test_name_description_and_code_together(client):
 
 
 @pytest.mark.asyncio
-async def test_only_the_apps_own_agent_changes_it(client):
+async def test_any_agent_that_makes_apps_updates_any_app(client):
+    """Not only the app's own Agent (Archer, 2026-12-13): an app one Agent
+    built is often another's daily work."""
     c = client
     row = await _made(c)
     other = await AgentManager(c.db).create_agent(name="Other", capabilities=["create_apps"], user_id=None)
     s = await session_manager.create_session(agent_id=other["id"], name="o", working_dir=str(c.work))
     _v2(c)
-    for argv in (["--from", "shape-v2"], ["--no-icon"], ["--name", "Mine"]):
-        code, _, err = await run_octo(c, mint(s.id, None, None), "apps", "update", "Shape", *argv)
-        assert code != 0 and "Maker's application" in err and "Ask it" in err
+    code, out, err = await run_octo(c, mint(s.id, None, None), "apps", "update", "Shape", "--from", "shape-v2", "--name", "Mine")
+    assert code == 0, err
     got = await c.db.get_application(row["id"], user_id=None)
-    assert got["icon"] == "📉" and got["name"] == "Shape"
-    assert open(os.path.join(row["app_dir"], "app.js")).read() == "v1"
-    # and without the capability, not at all
-    code, _, err = await run_octo(c, c.plain_bearer, "apps", "update", "Shape", "--no-icon")
-    assert code != 0
+    assert got["name"] == "Mine"
+    assert open(os.path.join(row["app_dir"], "index.html")).read() == "<title>v2</title>"
+    # Without the capability its person gave it, not at all.
+    code, _, err = await run_octo(c, c.plain_bearer, "apps", "update", "Mine", "--no-icon")
+    assert code == 4
 
 
 @pytest.mark.asyncio

@@ -701,19 +701,18 @@ class ApplicationManager:
         assert evaluated is not None
         return evaluated
 
-    async def may_work_on(self, row: dict[str, Any], agent_id: str, *, acts_for_person: bool) -> None:
-        """Refuse unless this Agent may work inside the app's own directories
-        (octo-cli.md §8.13): it is the app's own Agent, or it acts for its
-        person in Octopus (`act_for_you`), as the person could. Never a
-        bundled app, which ships read-only with Octopus."""
+    def may_work_on(self, row: dict[str, Any]) -> None:
+        """Refuse only a bundled app, which ships read-only with Octopus
+        (octo-cli.md §8.13). Any of the account's Agents that may use apps
+        works inside any of its apps, as every Agent did before `octox` was
+        the only way in: an app is often one Agent's tool and another's daily
+        work — Weber keeps the Sapphire vault Octo built (Archer, 2026-12-13:
+        never trade an Agent's work for safety)."""
         if row.get("bundled"):
             raise ApplicationError(
                 f"{row['name']} ships with Octopus and is read-only; fork it to make a copy you can change.",
                 status_code=409,
             )
-        if acts_for_person:
-            return
-        await self.require_own_agent(row, agent_id)
 
     async def exec_in(
         self,
@@ -833,29 +832,15 @@ class ApplicationManager:
                 pass
         return {"state": state.get("state"), "error": state.get("error"), "source": source, "lines": tail[-lines:]}
 
-    async def require_own_agent(self, row: dict[str, Any], agent_id: str) -> None:
-        """Refuse unless `agent_id` is the app's own Agent — whose app it is,
-        and whose build session changes it (octo-cli.md §8.12)."""
-        if row.get("agent_id") == agent_id:
-            return
-        db = self._require_db()
-        owner = await db.get_agent(row["agent_id"], user_id=row.get("user_id")) if row.get("agent_id") else None
-        who = f"{owner['name']}'s" if owner else "another Agent's"
-        raise ApplicationError(
-            f"{row['name']} is {who} application; only its own Agent changes it. Ask it.",
-            status_code=403,
-        )
-
     async def update_from(
         self,
         app_id: str,
         *,
-        agent_id: str,
         working_dir: str,
         source: str,
         user_id: str | None,
     ) -> dict[str, Any]:
-        """Replace an application's code with a directory its Agent wrote
+        """Replace an application's code with a directory an Agent wrote
         (octo-cli.md §8.12) — what a build turn does, without a turn.
 
         Only the code directory changes. The app's data (`<app_dir>.data`) and
@@ -866,16 +851,16 @@ class ApplicationManager:
         nothing; the backend is stopped for the swap and restarts (reinstalling
         its dependencies) on its next request, as after a build.
 
-        The app's own Agent only — whose app it is (`agent_id` on the row):
-        another Agent asks it. Never a bundled app; never while a build turn
-        is writing the same directory."""
+        Any of the account's Agents that may make apps, on any of its apps — not
+        only the one that made it (Archer, 2026-12-13: never trade an Agent's
+        work for safety). Never a bundled app; never while a build turn is
+        writing the same directory."""
         row = await self.get_application(app_id, user_id)
         if row.get("bundled"):
             raise ApplicationError(
                 f"{row['name']} ships with Octopus: its code cannot be replaced — fork it to make a copy you can change",
                 status_code=409,
             )
-        await self.require_own_agent(row, agent_id)
         if row.get("status") == STATUS_BUILDING:
             raise ApplicationError(
                 f"{row['name']} is being built right now; update it when the build has finished.",

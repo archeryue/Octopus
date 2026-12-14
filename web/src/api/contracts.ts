@@ -3197,8 +3197,8 @@ export interface paths {
         /**
          * Update App
          * @description Change one of the account's applications: its code (from a directory
-         *     the session wrote), name, description or emoji. Only the app's own Agent
-         *     may — whose app it is, as its build session's.
+         *     the session wrote), name, description or emoji. Any of the account's
+         *     apps but a bundled one, by any Agent that may make apps.
          */
         patch: operations["update_app_api_v1_apps__app__patch"];
         trace?: never;

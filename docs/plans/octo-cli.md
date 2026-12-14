@@ -812,10 +812,12 @@ capability's `applications:write` scope) with any of:
   already clears on an explicit null; the UI shows the emoji whenever one is
   set.)
 
-**Whose app.** Only the app's own Agent (`agent_id`: the one that made it and
-whose build session changes it) may; another Agent is told whose app it is and
-to ask it. A bundled app is refused (it has no Agent of its own), and so is an
-app whose build turn is running.
+**Whose app.** Any of the account's apps, by any of its Agents with
+`create_apps` — not only the Agent that made it. It was the maker alone at
+first, and that rule was taken out the same day (Archer, 2026-12-13): an app
+one Agent builds is often another's daily work, and security is never had at
+the cost of an Agent's work (CLAUDE.md). A bundled app is refused (it ships
+read-only), and so is an app whose build turn is running.
 
 **The data, in numbers.** The answer counts the data directory's files and bytes
 before and after a code update and says them (`data`), and the guide tells the
@@ -864,12 +866,14 @@ The gaps were all inside applications, so three verbs close them:
 - `octox apps logs <app> [--lines N]` — what the running backend has said, or
   the end of `<app>.runtime/logs/backend.log` when it is not running.
 
-**Who.** The person; the app's own Agent; and an Agent acting for its person
-(`person:act`, §8.11), for any app — Weber's work in the Sapphire vault is
-that. A bundled app is read-only. `exec` and `restart` change things, so they
-declare `apps:write` (the `apps` capability every new Agent has); `logs`
-declares `apps:read`. Whose app it is, is `_workable`'s answer, an
-`ApplicationError` naming the app's Agent otherwise.
+**Who.** The person, and any of their Agents that may use apps (the `apps`
+capability every new Agent has), on any of the account's apps but a bundled
+one, which is read-only. Not only the app's own Agent: that rule shipped first
+and locked Weber out of the Sapphire vault Octo built, which is nearly all of
+Weber's work — so it went the same day, and the principle with it is in
+CLAUDE.md (security never at the cost of the user's experience). `exec` and
+`restart` change things, so they declare `apps:write`; `logs` declares
+`apps:read`. `ApplicationManager.may_work_on` refuses only a bundled app.
 
 The guide's head now says what is an Agent's own to work in directly — its
 working directory and its own memory directory — and that an app's directories

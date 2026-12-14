@@ -79,18 +79,21 @@ async def test_its_environment_is_the_apps_and_never_octopus_secrets(client):
 
 
 @pytest.mark.asyncio
-async def test_another_agents_app_only_while_acting_for_the_person(client):
+async def test_any_agent_that_uses_apps_works_in_any_app(client):
+    """Not only the app's own Agent: Weber keeps the Sapphire vault Octo built,
+    and an Agent's work must not be traded for safety (Archer, 2026-12-13)."""
     c = client
     await _app(c)
-    code, _, err = await run_octo(c, c.plain_bearer, "apps", "exec", "Tally", "--", "ls")
-    assert code == 4 and "Maker's application" in err and "Ask it" in err
-    for verb in ("restart", "logs"):
-        code, _, err = await run_octo(c, c.plain_bearer, "apps", verb, "Tally")
-        assert code == 4, verb
-    actor = await _bearer_for(c, ["apps", "act_for_you"], "Actor")
-    code, out, err = await run_octo(c, actor, "apps", "exec", "Tally", "--", "ls")
+    # Plain did not make Tally, and has the `apps` capability every new Agent has.
+    code, out, err = await run_octo(c, c.plain_bearer, "apps", "exec", "Tally", "--data", "--", "echo kept > note && cat note")
     assert code == 0, err
-    assert "index.html" in out["output"]
+    assert out["output"] == "kept\n"
+    code, out, err = await run_octo(c, c.plain_bearer, "apps", "logs", "Tally")
+    assert code == 0, err
+    # An Agent whose person switched off using apps may not run commands in one.
+    without = await _bearer_for(c, ["bg"], "NoApps")
+    code, _, err = await run_octo(c, without, "apps", "exec", "Tally", "--", "ls")
+    assert code == 4 and "apps:write" in err
 
 
 @pytest.mark.asyncio
