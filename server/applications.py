@@ -21,6 +21,7 @@ application view or typed straight into the chat.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -34,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from . import bundled_apps
 from .instance import TurnsRefused, instance
-from .runtime import DirEntry, FileStat, TenantId, get_runtime
+from .runtime import DirEntry, ExecSpec, FileStat, TenantId, get_runtime
 from .scoping import UNSCOPED
 
 if TYPE_CHECKING:
@@ -257,6 +258,12 @@ async def is_inside_root(tenant: TenantId, path: str) -> bool:
 #: How large a directory an Agent may register as an application.
 REGISTER_MAX_FILES = 2000
 REGISTER_MAX_BYTES = 200 * 1024 * 1024
+
+# `octox apps exec` (octo-cli.md §8.13): how long a command may run, and how
+# much of its output comes back.
+EXEC_DEFAULT_TIMEOUT_S = 120.0
+EXEC_MAX_TIMEOUT_S = 600.0
+EXEC_MAX_OUTPUT = 64 * 1024
 
 
 async def _tree_size(tenant: TenantId, root: str) -> tuple[int, int]:
@@ -694,6 +701,138 @@ class ApplicationManager:
         assert evaluated is not None
         return evaluated
 
+    async def may_work_on(self, row: dict[str, Any], agent_id: str, *, acts_for_person: bool) -> None:
+        """Refuse unless this Agent may work inside the app's own directories
+        (octo-cli.md §8.13): it is the app's own Agent, or it acts for its
+        person in Octopus (`act_for_you`), as the person could. Never a
+        bundled app, which ships read-only with Octopus."""
+        if row.get("bundled"):
+            raise ApplicationError(
+                f"{row['name']} ships with Octopus and is read-only; fork it to make a copy you can change.",
+                status_code=409,
+            )
+        if acts_for_person:
+            return
+        await self.require_own_agent(row, agent_id)
+
+    async def exec_in(
+        self,
+        row: dict[str, Any],
+        command: str,
+        *,
+        where: str = "code",
+        timeout: float = EXEC_DEFAULT_TIMEOUT_S,
+    ) -> dict[str, Any]:
+        """Run a shell command inside an app's code directory (`where="code"`)
+        or its data directory (`"data"`, its `$APP_DATA_DIR`), as the app's
+        account runs anything — the way an Agent worked in an app's directories
+        before `octox` was the only way in (octo-cli.md §8.13): an app's own
+        scripts, `git` in its data, reading what it wrote.
+
+        Over the `agent` base, as a turn's shell is, plus the app's own
+        variables (never its app token). Output is stdout and stderr together,
+        the last `EXEC_MAX_OUTPUT` bytes kept; past `timeout` the whole process
+        group is killed. A command in the code directory re-reads the app's
+        status after, as a build turn's end does."""
+        from .app_backends import _kill_group, script_env
+
+        tenant = row.get("user_id")
+        app_dir = row["app_dir"].rstrip("/")
+        cwd = app_dir if where == "code" else data_dir_for(app_dir)
+        rt = get_runtime()
+        # Its data directory, as its backend would make it: a script in the
+        # code directory writes there too.
+        await rt.make_dirs(tenant, data_dir_for(app_dir))
+        env = {k: v for k, v in script_env(row["id"], app_dir, tenant=tenant).items() if not k.startswith("OCTOPUS_")}
+        # It runs as the app, not as the asking turn: no agent's bearer, even
+        # one the runtime's own environment happens to carry.
+        env.update({"OCTO_TOKEN": "", "OCTO_API_BASE": ""})
+        timeout = max(1.0, min(float(timeout), EXEC_MAX_TIMEOUT_S))
+        proc = await rt.exec(
+            ExecSpec(
+                tenant=tenant,
+                argv=["/bin/sh", "-c", command],
+                env=env,
+                base="agent",
+                cwd=cwd,
+                stderr="stdout",
+                process_group=True,
+            )
+        )
+        assert proc.stdout is not None
+        chunks: list[bytes] = []
+        kept = 0
+
+        async def read() -> None:
+            nonlocal kept
+            while True:
+                block = await proc.stdout.read(65536)
+                if not block:
+                    return
+                chunks.append(block)
+                kept += len(block)
+                while kept > EXEC_MAX_OUTPUT and len(chunks) > 1:
+                    kept -= len(chunks.pop(0))
+
+        timed_out = False
+        reader = asyncio.create_task(read())
+        try:
+            code = await asyncio.wait_for(proc.wait(), timeout=timeout)
+            await asyncio.wait_for(reader, timeout=5)
+        except TimeoutError:
+            timed_out = True
+            _kill_group(proc)
+            code = None
+            reader.cancel()
+        raw = b"".join(chunks)
+        truncated = len(raw) > EXEC_MAX_OUTPUT
+        output = raw[-EXEC_MAX_OUTPUT:].decode("utf-8", "replace")
+        if where == "code":
+            await self._evaluate(row["id"], error=f"{row['entrypoint']} is missing: it cannot be opened.")
+        return {
+            "exit_code": code,
+            "output": output,
+            "truncated": truncated,
+            "timed_out": timed_out,
+            "where": where,
+            "cwd": cwd,
+        }
+
+    async def restart_backend(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Stop an app's backend and start it again now, with its current code
+        (octo-cli.md §8.13). Its state after, as `describe` gives it."""
+        from .app_backends import backend_supervisor
+
+        tenant = row.get("user_id")
+        app_dir = row["app_dir"].rstrip("/")
+        before = await backend_supervisor.describe(row["id"], app_dir, tenant)
+        if before.get("state") == "absent":
+            raise ApplicationError(f"{row['name']} has no backend (no start.sh) to restart.", status_code=409)
+        await backend_supervisor.stop(row["id"])
+        await backend_supervisor.ensure_running(row["id"], app_dir, tenant=tenant)
+        return await backend_supervisor.describe(row["id"], app_dir, tenant)
+
+    async def backend_logs(self, row: dict[str, Any], lines: int = 200) -> dict[str, Any]:
+        """An app's backend output, newest last: what the running backend has
+        said since it started, else the end of its log file (octo-cli.md §8.13)."""
+        from .app_backends import backend_supervisor
+
+        tenant = row.get("user_id")
+        app_dir = row["app_dir"].rstrip("/")
+        state = await backend_supervisor.describe(row["id"], app_dir, tenant)
+        lines = max(1, min(int(lines), 2000))
+        tail = list(state.get("log_tail") or [])
+        source = "running backend"
+        if len(tail) < lines:
+            path = posixpath.join(runtime_dir_for(app_dir), "logs", "backend.log")
+            try:
+                text = (await get_runtime().read_file(tenant, path)).decode("utf-8", "replace")
+                tail = text.splitlines()
+                source = "backend.log"
+            except OSError:
+                pass
+        return {"state": state.get("state"), "error": state.get("error"), "source": source, "lines": tail[-lines:]}
+
     async def require_own_agent(self, row: dict[str, Any], agent_id: str) -> None:
         """Refuse unless `agent_id` is the app's own Agent — whose app it is,
         and whose build session changes it (octo-cli.md §8.12)."""
@@ -754,7 +893,27 @@ class ApplicationManager:
                     status_code=409,
                 )
 
+        # A version that cannot be opened is refused before anything moves: an
+        # update must not turn a working app into a broken one.
+        entry = await rt.stat(tenant, posixpath.join(resolved, row["entrypoint"]))
+        if entry is None or entry.kind != "file":
+            raise ApplicationError(
+                f"{source!r} has no {row['entrypoint']} at its top: it could not be opened, "
+                "so the application is left as it is",
+                status_code=422,
+            )
+
         from .app_backends import backend_supervisor
+
+        # The build session works in the app directory; a CLI held open for it
+        # would go on in the old one after the swap. Let it go — or, with a turn
+        # running there, refuse rather than move the directory from under it.
+        if row.get("session_id") and self.session_mgr is not None:
+            if not await self.session_mgr.release_held_process(row["session_id"]):
+                raise ApplicationError(
+                    f"{row['name']}'s build session is working right now; update it when that turn has finished.",
+                    status_code=409,
+                )
 
         token = uuid.uuid4().hex[:8]
         incoming, outgoing = f"{app_dir}.update-{token}", f"{app_dir}.replaced-{token}"
@@ -764,7 +923,11 @@ class ApplicationManager:
             await rt.remove(tenant, incoming, recursive=True)
             raise ApplicationError(f"Could not copy {source!r}: {e}; the application is unchanged") from None
         await backend_supervisor.stop(app_id)
-        await rt.rename(tenant, app_dir, outgoing)
+        try:
+            await rt.rename(tenant, app_dir, outgoing)
+        except OSError as e:
+            await rt.remove(tenant, incoming, recursive=True)
+            raise ApplicationError(f"Could not move the old version aside: {e}; the application is unchanged") from None
         try:
             await rt.rename(tenant, incoming, app_dir)
         except OSError as e:

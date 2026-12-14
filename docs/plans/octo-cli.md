@@ -1,6 +1,6 @@
 # `octox` — one way in to Octopus's data
 
-> **Status:** shipped — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octox` replaced the Octopus MCP namespaces; making Agents and apps §8.10; acting for the person in all but signing in §8.11), step 3 and a static binary deferred (§6): a single client, `octox`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
+> **Status:** shipped — Steps 1, 2 and 4 built (§7, [`ledger-and-agentboard.md`](ledger-and-agentboard.md), §8: `octox` replaced the Octopus MCP namespaces; making Agents and apps §8.10; acting for the person in all but signing in §8.11; changing and working inside an app §8.12, §8.13), step 3 and a static binary deferred (§6): a single client, `octox`, over one server-side interface layer, so agents, Applications and people reach Octopus's data the same way instead of each hacking the web API or the database.
 
 > Every feature planned next — the Ledger and its Board, the Ontology, the Router
 > ([`agent-router-and-channels.md`](agent-router-and-channels.md)) — needs the same
@@ -796,7 +796,13 @@ capability's `applications:write` scope) with any of:
   directory keeps its path, so `$APP_DATA_DIR` names the same directory after.
   The new tree is copied beside the old (`<app_dir>.update-<token>`) and
   swapped in by two renames, so a failed copy changes nothing and a failed swap
-  is put back; the backend is stopped for the swap and, as after a build,
+  is put back — moving the old version aside is guarded the same way. A
+  directory with no entry page at its top is refused before anything moves, so
+  an update never turns a working app into one that cannot be opened. The
+  build session works in the app directory, so a CLI held open for it would go
+  on in the old one: an idle one is let go first
+  (`SessionManager.release_held_process`, as the reaper would), and a turn
+  running there refuses the update until it ends; the backend is stopped for the swap and, as after a build,
   restarts — reinstalling — on its next request. Status and the discovered icon
   are re-read as a build's are (`_evaluate`). Anything the running app wrote
   into its code directory (not its data directory) goes, as on a rebuild.
@@ -819,5 +825,60 @@ something the caller can check, not a promise.
 Tests: `tests/test_octox_update.py` (code replaced and data byte-identical, the
 census in the answer, the backend restarted, icon set and cleared, the owner
 rule, bundled and building refused, confinement and overlap, a failed copy
-leaves the app as it was, nothing to change refused), `test_octo_calls.py`
+leaves the app as it was, and so do a failed move aside and a version with no
+entry page; the build session's held CLI let go, its running turn waited for;
+`release_held_process` itself, nothing to change refused), `test_octo_calls.py`
 (the guide's section).
+
+### 8.13 Working inside an application (2026-12-13)
+
+Archer, 2026-12-13: *"Is everything supported by octox? Otherwise this change
+just cuts capabilities away — is that what we want?"* — asked when "go through
+`octox`, never Octopus's database or files" turned out to stop work Agents had
+always done. So every session's transcript was read for what an Agent had done
+to Octopus's own data directly (142 sessions, every tool call):
+
+| What | Who | Covered by `octox` before this? |
+|---|---|---|
+| Its own memory directory | every Agent | allowed: the directory it is given |
+| An app's code — building, debugging, running its own scripts (OctoFeature's daily `tools/refresh.sh`) | Octo, Doctor, Weber | only a whole new version (`apps update`, §8.12) |
+| An app's data — Sapphire's vault read and pulled with `git` | Weber, Octo | only what the app's own tools offer |
+| An app's backend — restarted, its output read | Octo | no |
+| `octopus.db` and the metrics database, read-only | Weber, until 2026-12-08 | yes, since `octox monitor` / `sessions` / `ledger` (§7.5) |
+| A sign-in's home | Octo, while debugging | deliberately not (signing in stays the person's) |
+
+The gaps were all inside applications, so three verbs close them:
+
+- `octox apps exec <app> [--data] [--timeout S] -- <command>`
+  (`POST /api/v1/apps/{app}/exec`) runs a shell command in the app's code
+  directory or, with `--data`, its data directory (`$APP_DATA_DIR`), as the
+  app's account runs anything (the runtime's `exec`, over the `agent` base a
+  turn's shell has, plus the app's own variables). Never the asking turn's
+  bearer (`OCTO_TOKEN` is blanked), never an `OCTOPUS_*` variable or the
+  app's token. Its output (stdout and stderr, the last 64 KB) comes back with
+  its exit code; past its timeout (default 120 s, at most 600) its whole
+  process group is killed. A command in the code directory re-reads the app's
+  status after, as a build turn's end does.
+- `octox apps restart <app>` stops the backend and starts it again now, on the
+  current code, and says whether it came up, with its last lines.
+- `octox apps logs <app> [--lines N]` — what the running backend has said, or
+  the end of `<app>.runtime/logs/backend.log` when it is not running.
+
+**Who.** The person; the app's own Agent; and an Agent acting for its person
+(`person:act`, §8.11), for any app — Weber's work in the Sapphire vault is
+that. A bundled app is read-only. `exec` and `restart` change things, so they
+declare `apps:write` (the `apps` capability every new Agent has); `logs`
+declares `apps:read`. Whose app it is, is `_workable`'s answer, an
+`ApplicationError` naming the app's Agent otherwise.
+
+The guide's head now says what is an Agent's own to work in directly — its
+working directory and its own memory directory — and that an app's directories
+are reached with `octox apps exec`; the `apps` section names the three verbs.
+
+Tests: `tests/test_octox_apps_exec.py` (its own Agent running its script and
+working in its data, the environment carrying no secret, another Agent's app
+only while acting for the person, a bundled app refused, the timeout and the
+output cap, a command that removes its page seen, restart and logs from the
+running backend and from its log file); `test_octox_create_real.py` (on
+claude, codex and agy, an Agent asked in plain words runs its app's script
+through `octox apps exec`).

@@ -667,6 +667,46 @@ def cmd_apps_update(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+def cmd_apps_exec(args: argparse.Namespace, c: Client, out: Out) -> int:
+    words = list(args.command)
+    # `--data` / `--timeout N` may also come after the app's name, before `--`
+    # (argparse's REMAINDER takes everything after the first positional).
+    while words and words[0] != "--":
+        if words[0] == "--data":
+            args.data = True
+            words = words[1:]
+        elif words[0] == "--timeout" and len(words) > 1:
+            try:
+                args.timeout = float(words[1])
+            except ValueError:
+                raise ApiError(0, f"--timeout takes seconds, not {words[1]!r}") from None
+            words = words[2:]
+        else:
+            break
+    if words and words[0] == "--":
+        words = words[1:]
+    if not words:
+        raise ApiError(0, "Give the command after --, e.g. octox apps exec Shape -- ./tools/refresh.sh")
+    command = words[0] if len(words) == 1 else shlex.join(words)
+    body = {"command": command, "where": "data" if args.data else "code", "timeout": args.timeout}
+    answer = c.call("POST", f"/api/v1/apps/{_q(args.app)}/exec", body=body, timeout=args.timeout + 30)
+    out.emit(answer, lambda d: d["output"] + ("" if d["output"].endswith("\n") or not d["output"] else "\n") + f"[{d['note']}]")
+    return EXIT_OK if answer.get("exit_code") == 0 else EXIT_SERVER
+
+
+def cmd_apps_restart(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(c.call("POST", f"/api/v1/apps/{_q(args.app)}/restart", timeout=90))
+    return EXIT_OK
+
+
+def cmd_apps_logs(args: argparse.Namespace, c: Client, out: Out) -> int:
+    out.emit(
+        c.get(f"/api/v1/apps/{_q(args.app)}/logs", lines=args.lines),
+        lambda d: "\n".join(d["lines"]) + f"\n[{d['note']}]",
+    )
+    return EXIT_OK
+
+
 def cmd_channels_list(args: argparse.Namespace, c: Client, out: Out) -> int:
     params = {"limit": args.limit, "cursor": args.cursor}
 
@@ -1054,9 +1094,13 @@ def cmd_api_routes(args: argparse.Namespace, c: Client, out: Out) -> int:
     if args.grep:
         needle = args.grep.lower()
         answer["routes"] = [
-            r for r in answer["routes"] if needle in r["path"].lower() or needle in r["does"].lower()
+            r
+            for r in answer["routes"]
+            if needle in r["path"].lower()
+            or needle in r["does"].lower()
+            or any(needle in f.lower() for f in r.get("body") or [])
         ]
-    out.emit(answer, lambda d: table(d["routes"], ("method", "path", "does"), width=80))
+    out.emit(answer, lambda d: table(d["routes"], ("method", "path", "does", "body"), width=80))
     return EXIT_OK
 
 
@@ -1253,7 +1297,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(needs 'Act for you in Octopus'; signing in stays theirs)",
     )
     p = leaf(v, "routes", cmd_api_routes, "What you may do for the user: every route, and what is theirs alone")
-    p.add_argument("--grep", help="Only routes whose path or description has this")
+    p.add_argument("--grep", help="Only routes whose path, description or body fields have this")
     for method in API_METHODS:
         p = leaf(v, method, cmd_api, f"{method.upper()} one of the user's routes, as the user")
         p.add_argument("path", help="The route's path with its ids filled in, e.g. /api/agents/<id>")
@@ -1309,6 +1353,23 @@ def build_parser() -> argparse.ArgumentParser:
     icon.add_argument("--icon", help="An emoji, shown instead of the app's own icon file")
     icon.add_argument("--no-icon", action="store_true", help="Clear the emoji, so the app's own icon file (icon.svg …) shows")
     p.add_argument("--session", help="Inside a session: its own, the default")
+    p = leaf(
+        v,
+        "exec",
+        cmd_apps_exec,
+        "Run a command inside an app's code directory, or its data directory with --data: "
+        "its own scripts, git in its data, reading what it wrote (an app you made, or any "
+        "while acting for the user)",
+    )
+    p.add_argument("app", help="An id or the app's name")
+    p.add_argument("--data", action="store_true", help="In its data directory ($APP_DATA_DIR) rather than its code")
+    p.add_argument("--timeout", type=float, default=120.0, help="Seconds before it is stopped (at most 600)")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="The command, after --")
+    p = leaf(v, "restart", cmd_apps_restart, "Restart an app's backend on its current code")
+    p.add_argument("app", help="An id or the app's name")
+    p = leaf(v, "logs", cmd_apps_logs, "An app's backend output, newest last")
+    p.add_argument("app", help="An id or the app's name")
+    p.add_argument("--lines", type=int, default=200, help="How many (at most 2000)")
 
     v = noun("sessions", "Sessions and their transcripts")
     p = leaf(v, "list", cmd_sessions_list, "List sessions, newest first")

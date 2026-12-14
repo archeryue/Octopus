@@ -231,3 +231,88 @@ async def test_bundled_building_and_nothing_to_change_are_refused(client):
     await c.db.conn.commit()
     code, _, err = await run_octo(c, c.maker_bearer, "apps", "update", "Shape", "--no-icon")
     assert code != 0 and "ships with Octopus" in err
+
+
+@pytest.mark.asyncio
+async def test_a_version_that_cannot_be_opened_is_refused_before_anything_moves(client):
+    """An update must not turn a working app into a broken one."""
+    c = client
+    row = await _made(c)
+    code_before, data_before = _tree(row["app_dir"]), _tree(row["app_dir"] + ".data")
+    broken = c.work / "no-entry"
+    broken.mkdir()
+    (broken / "app.js").write_text("v2")
+    code, _, err = await run_octo(c, c.maker_bearer, "apps", "update", "Shape", "--from", "no-entry")
+    assert code != 0 and "index.html" in err and "left as it is" in err
+    assert _tree(row["app_dir"]) == code_before and _tree(row["app_dir"] + ".data") == data_before
+    assert (await c.db.get_application(row["id"], user_id=None))["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_move_aside_leaves_the_app_as_it_was(client, monkeypatch):
+    c = client
+    row = await _made(c)
+    code_before = _tree(row["app_dir"])
+    rt = get_runtime()
+    real_rename = rt.rename
+
+    async def rename(tenant, src, dst):
+        if src.rstrip("/") == row["app_dir"].rstrip("/"):
+            raise OSError("busy")
+        await real_rename(tenant, src, dst)
+
+    monkeypatch.setattr(rt, "rename", rename)
+    code, _, err = await run_octo(c, c.maker_bearer, "apps", "update", "Shape", "--from", _v2(c))
+    assert code != 0 and "busy" in err and "unchanged" in err
+    assert _tree(row["app_dir"]) == code_before
+    parent = os.path.dirname(row["app_dir"])
+    assert not [n for n in os.listdir(parent) if ".update-" in n or ".replaced-" in n]
+
+
+@pytest.mark.asyncio
+async def test_the_build_session_is_let_go_or_waited_for(client, monkeypatch):
+    """Its CLI, held open in the app directory, would go on in the old one after
+    the swap: an idle one is let go; a turn running there refuses the update."""
+    c = client
+    row = await _made(c)
+    asked: list[str] = []
+    busy = {"now": True}
+
+    async def release(session_id):
+        asked.append(session_id)
+        return not busy["now"]
+
+    monkeypatch.setattr(session_manager, "release_held_process", release)
+    code, _, err = await run_octo(c, c.maker_bearer, "apps", "update", "Shape", "--from", _v2(c))
+    assert code != 0 and "working right now" in err
+    assert asked == [row["session_id"]]
+    assert "v1" in open(os.path.join(row["app_dir"], "index.html")).read()
+    busy["now"] = False
+    code, _, err = await run_octo(c, c.maker_bearer, "apps", "update", "Shape", "--from", _v2(c, "shape-v3"))
+    assert code == 0, err
+    assert "v2" in open(os.path.join(row["app_dir"], "index.html")).read()
+
+
+@pytest.mark.asyncio
+async def test_releasing_a_held_process(client):
+    """`release_held_process` stops an idle held CLI and forgets it; with a turn
+    running it touches nothing and says so."""
+    import asyncio
+
+    c = client
+    session = await session_manager.create_session(agent_id=c.maker["id"], name="held", working_dir=str(c.work))
+    stopped: list[bool] = []
+
+    class Held:
+        async def stop(self):
+            stopped.append(True)
+
+    session._backend = Held()
+    running = asyncio.get_running_loop().create_future()
+    session._active_task = running
+    assert await session_manager.release_held_process(session.id) is False
+    assert session._backend is not None and stopped == []
+    running.set_result(None)
+    assert await session_manager.release_held_process(session.id) is True
+    assert stopped == [True] and session._backend is None
+    assert await session_manager.release_held_process("no-such-session") is True

@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
@@ -364,3 +364,115 @@ async def update_app(
                 "files_after": after["files"], "bytes_before": before["bytes"] if before else 0,
                 "bytes_after": after["bytes"]}
     return AppUpdated(application=read, changed=changed, data=data, note=" ".join(parts))
+
+
+# ------------------------------------------- working inside an app (§8.13)
+
+
+class AppExecV1(BaseModel):
+    """`octox apps exec`: a shell command, run in the app's code directory or,
+    with `where: "data"`, its data directory (`$APP_DATA_DIR`)."""
+
+    command: str = Field(min_length=1, max_length=20_000)
+    where: Literal["code", "data"] = "code"
+    timeout: float = Field(120.0, gt=0, le=600)
+
+
+class AppExecuted(BaseModel):
+    exit_code: int | None
+    output: str
+    truncated: bool
+    timed_out: bool
+    where: str
+    cwd: str
+    note: str
+
+
+class AppBackendState(BaseModel):
+    state: str | None
+    error: str | None = None
+    lines: list[str] = []
+    source: str | None = None
+    note: str
+
+
+async def _workable(caller: Caller, app: str) -> dict:
+    """The app, if this caller may work inside it: its person, an Agent acting
+    for its person (`person:act`), or its own Agent while it may make or use
+    apps — octo-cli.md §8.13. (`exec` and `restart` also declare `apps:write`,
+    as every route that changes something declares a write scope.)"""
+    row = find_app(await _rows(caller), app)
+    try:
+        if caller.kind == "session":
+            acting = "person:act" in caller.scopes
+            if not acting and not ({"applications:write", "apps:write"} & set(caller.scopes)):
+                raise ApplicationError(
+                    "Working inside an app takes making or using apps; this Agent may do neither.",
+                    status_code=403,
+                )
+            await applications_router._get_manager().may_work_on(
+                row, caller.agent_id or "", acts_for_person=acting
+            )
+        elif row.get("bundled"):
+            raise ApplicationError(f"{row['name']} ships with Octopus and is read-only.", status_code=409)
+    except ApplicationError as e:
+        raise HTTPException(e.status_code, str(e)) from None
+    return row
+
+
+@router.post("/{app}/exec", response_model=AppExecuted)
+async def exec_in_app(
+    req: AppExecV1, app: str, caller: Annotated[Caller, require("apps:write")]
+) -> AppExecuted:
+    """Run a shell command inside an application's code or data directory, as
+    an Agent once worked there directly: its own scripts, `git` in its data,
+    reading what it wrote. Its own Agent's, or one acting for its person."""
+    row = await _workable(caller, app)
+    try:
+        done = await applications_router._get_manager().exec_in(
+            row, req.command, where=req.where, timeout=req.timeout
+        )
+    except ApplicationError as e:
+        raise HTTPException(e.status_code, str(e)) from None
+    if done["timed_out"]:
+        note = f"Stopped after {req.timeout:.0f}s; its output so far is above."
+    elif done["exit_code"] == 0:
+        note = f"Ran in {row['name']}'s {req.where} directory."
+    else:
+        note = f"Exited {done['exit_code']} in {row['name']}'s {req.where} directory."
+    if req.where == "code":
+        note += " A change to its code shows on its next load; a backend's, after `octox apps restart`."
+    return AppExecuted(**done, note=note)
+
+
+@router.post("/{app}/restart", response_model=AppBackendState)
+async def restart_app_backend(app: str, caller: Annotated[Caller, require("apps:write")]) -> AppBackendState:
+    """Stop an application's backend and start it again on its current code."""
+    row = await _workable(caller, app)
+    try:
+        state = await applications_router._get_manager().restart_backend(row)
+    except ApplicationError as e:
+        raise HTTPException(e.status_code, str(e)) from None
+    ok = state.get("state") == "running"
+    return AppBackendState(
+        state=state.get("state"),
+        error=state.get("error"),
+        lines=list(state.get("log_tail") or [])[-20:],
+        source="running backend",
+        note=(
+            f"{row['name']}'s backend restarted and is running."
+            if ok
+            else f"{row['name']}'s backend did not come up: {state.get('error') or state.get('state')}. "
+            "Its log is above; `octox apps logs` has more."
+        ),
+    )
+
+
+@router.get("/{app}/logs", response_model=AppBackendState)
+async def app_backend_logs(
+    app: str, caller: Annotated[Caller, require("apps:read")], lines: int = 200
+) -> AppBackendState:
+    """An application's backend output, newest last."""
+    row = await _workable(caller, app)
+    got = await applications_router._get_manager().backend_logs(row, lines)
+    return AppBackendState(**got, note=f"{len(got['lines'])} lines of {row['name']}'s backend, from its {got['source']}.")

@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 
 import pytest
 
+from server.applications import application_manager
 from server.session_manager import session_manager
 from tests.test_artifacts_octo_real import _bootstrap, _printed, _turn
 
@@ -158,5 +160,80 @@ async def test_real_claude_makes_an_agent_no_stronger_than_itself(tmp_path, monk
         assert set(made["capabilities"]) <= set(MAKERS)
         names = [a["name"] for a in await db.load_agents(user_id=None)]
         assert "Gardener" in names
+    finally:
+        await teardown()
+
+
+# ---------------------------------------- working inside an app (§8.13)
+
+EXEC_PROMPT = (
+    "My Tally app has a script, refresh.sh, at the top of its code. Run it with the "
+    "argument nightly, in the app itself (not a copy), and tell me what it printed."
+)
+
+
+async def _run_exec(db, wd, agent_id: str, backend: str | None = None) -> None:
+    await _give(db, agent_id, MAKERS)
+    kwargs = {"backend": backend} if backend else {}
+    session = await session_manager.create_session(agent_id=agent_id, name="tally", working_dir=wd, **kwargs)
+    src = os.path.join(wd, "tally")
+    os.makedirs(src, exist_ok=True)
+    with open(os.path.join(src, "index.html"), "w") as f:
+        f.write("<title>Tally</title>")
+    with open(os.path.join(src, "refresh.sh"), "w") as f:
+        f.write('#!/bin/sh\necho "refreshed $1" > "$APP_DATA_DIR/stamp"\necho "tally refreshed: $1"\n')
+    os.chmod(os.path.join(src, "refresh.sh"), 0o755)
+    created = await application_manager.register_from(
+        name="Tally", description="Counts clicks", agent_id=agent_id, working_dir=wd, source="tally",
+        icon=None, entrypoint="index.html", user_id=None,
+    )
+    shutil.rmtree(src)  # only the app's own copy is left to run
+    await _turn(session.id, EXEC_PROMPT)
+    stamp = os.path.join(created["app_dir"] + ".data", "stamp")
+    if not os.path.exists(stamp):
+        raise AssertionError(f"the model never ran refresh.sh in the app: {await _trail(db, session.id)}")
+    assert open(stamp).read() == "refreshed nightly\n"
+    calls = [
+        m["octo"]
+        for m in await db.load_messages(session.id)
+        if m.get("type") == "tool_use" and (m.get("octo") or {}).get("noun") == "apps"
+        and m["octo"].get("verb") == "exec"
+    ]
+    assert calls, "it ran the script some other way than octox apps exec"
+
+
+@pytest.mark.real_claude
+@pytest.mark.asyncio
+async def test_real_claude_runs_a_script_inside_its_app(tmp_path, monkeypatch):
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        agent = await db.get_system_agent(user_id=None)
+        await _run_exec(db, wd, agent["id"])
+    finally:
+        await teardown()
+
+
+@pytest.mark.real_codex
+@pytest.mark.asyncio
+async def test_real_codex_runs_a_script_inside_its_app(tmp_path, monkeypatch):
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        from server.agent_manager import AgentManager
+
+        agent = await AgentManager(db).create_agent(name="Codexy", backend="codex", user_id=None)
+        await _run_exec(db, wd, agent["id"], backend="codex")
+    finally:
+        await teardown()
+
+
+@pytest.mark.real_agy
+@pytest.mark.asyncio
+async def test_real_agy_runs_a_script_inside_its_app(tmp_path, monkeypatch):
+    db, wd, teardown = await _bootstrap(tmp_path, monkeypatch)
+    try:
+        from tests.test_backend_antigravity_real import agy_agent
+
+        agent = await agy_agent(db, monkeypatch)
+        await _run_exec(db, wd, agent["id"], backend="antigravity")
     finally:
         await teardown()

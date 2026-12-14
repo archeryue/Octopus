@@ -212,6 +212,13 @@ async def test_an_agent_acting_for_its_person_does_what_they_can(client):
     assert any(e["path"].startswith("/api/auth/") for e in out["person_only"])
     assert "tell them what you did" in out["note"]
 
+    # A route is found by what it sets, not only by its path: a real model
+    # asked to turn a capability on searched for "capab" (2026-12-13).
+    code, out, err = await run_octo(c, c.actor_bearer, "api", "routes", "--grep", "capab")
+    assert code == 0, err
+    found = {(r["method"], r["path"]): r["body"] for r in out["routes"]}
+    assert "capabilities" in found[("PATCH", "/api/agents/{agent_id}")]
+
     # Change another Agent's capabilities, as the person would on its page.
     code, out, err = await run_octo(
         c, c.actor_bearer, "api", "patch", f"/api/agents/{c.doctor['id']}", "--json", '{"capabilities": ["bg", "skills"]}'

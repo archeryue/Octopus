@@ -30,8 +30,9 @@ CAPABILITIES: tuple[str, ...] = (
 # as much as themselves: with it an Agent can change any Agent, itself included.
 ACT_FOR_YOU = "act_for_you"
 
-# Those its person turns on for an agent: writing its own skills, and making
-# new Agents and apps in the account. The system agent, Octo, has every one.
+# Those its person turns on for an agent: writing its own skills, making new
+# Agents and apps in the account, and acting for them in Octopus. The system
+# agent, Octo, has every one.
 PERSON_GRANTED: frozenset[str] = frozenset({"skills", "create_agents", "create_apps", ACT_FOR_YOU})
 
 # What a new agent gets: every capability but the ones above.

@@ -22,6 +22,8 @@ class PersonRoute(BaseModel):
     method: str
     path: str
     does: str
+    #: The JSON body's top-level fields, so a route can be found by what it sets.
+    body: list[str] = []
 
 
 class PersonOnlyRoute(BaseModel):

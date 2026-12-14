@@ -3203,6 +3203,68 @@ export interface paths {
         patch: operations["update_app_api_v1_apps__app__patch"];
         trace?: never;
     };
+    "/api/v1/apps/{app}/exec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exec In App
+         * @description Run a shell command inside an application's code or data directory, as
+         *     an Agent once worked there directly: its own scripts, `git` in its data,
+         *     reading what it wrote. Its own Agent's, or one acting for its person.
+         */
+        post: operations["exec_in_app_api_v1_apps__app__exec_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart App Backend
+         * @description Stop an application's backend and start it again on its current code.
+         */
+        post: operations["restart_app_backend_api_v1_apps__app__restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Backend Logs
+         * @description An application's backend output, newest last.
+         */
+        get: operations["app_backend_logs_api_v1_apps__app__logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/skills": {
         parameters: {
             query?: never;
@@ -4088,6 +4150,22 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** AppBackendState */
+        AppBackendState: {
+            /** State */
+            state: string | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Lines
+             * @default []
+             */
+            lines: string[];
+            /** Source */
+            source?: string | null;
+            /** Note */
+            note: string;
+        };
         /**
          * AppCall
          * @description `octox apps call <app> <tool> --json '{…}'` — one of an app's tools,
@@ -4299,6 +4377,43 @@ export interface components {
             };
             /** Backend */
             backend: boolean;
+            /** Note */
+            note: string;
+        };
+        /**
+         * AppExecV1
+         * @description `octox apps exec`: a shell command, run in the app's code directory or,
+         *     with `where: "data"`, its data directory (`$APP_DATA_DIR`).
+         */
+        AppExecV1: {
+            /** Command */
+            command: string;
+            /**
+             * Where
+             * @default code
+             * @enum {string}
+             */
+            where: "code" | "data";
+            /**
+             * Timeout
+             * @default 120
+             */
+            timeout: number;
+        };
+        /** AppExecuted */
+        AppExecuted: {
+            /** Exit Code */
+            exit_code: number | null;
+            /** Output */
+            output: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Timed Out */
+            timed_out: boolean;
+            /** Where */
+            where: string;
+            /** Cwd */
+            cwd: string;
             /** Note */
             note: string;
         };
@@ -6366,6 +6481,11 @@ export interface components {
             path: string;
             /** Does */
             does: string;
+            /**
+             * Body
+             * @default []
+             */
+            body: string[];
         };
         /**
          * PersonRoutes
@@ -14065,6 +14185,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppUpdated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exec_in_app_api_v1_apps__app__exec_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppExecV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppExecuted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_app_backend_api_v1_apps__app__restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBackendState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_backend_logs_api_v1_apps__app__logs_get: {
+        parameters: {
+            query?: {
+                lines?: number;
+            };
+            header?: never;
+            path: {
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBackendState"];
                 };
             };
             /** @description Validation Error */

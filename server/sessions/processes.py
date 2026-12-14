@@ -155,6 +155,30 @@ class ProcessesMixin(SessionManagerBase):
                 self._reaper_loop(), name="held-process-reaper"
             )
 
+    async def release_held_process(self, session_id: str) -> bool:
+        """Let go of one session's idle held CLI process, so the next turn
+        starts afresh — after its working directory was swapped underneath it
+        (octo-cli.md §8.12), a held process would go on in the old one.
+
+        False, touching nothing, while a turn is running: the caller refuses
+        rather than pull a directory from under work in flight. True otherwise,
+        whether or not a process was held. The session itself is unharmed: its
+        next turn spawns and resumes, as after the reaper.
+        """
+        session = self.sessions.get(session_id)
+        if session is None:
+            return True
+        if session._active_task is not None and not session._active_task.done():
+            return False
+        backend = session._backend
+        self._forget_backend(session)
+        if backend is not None:
+            try:
+                await asyncio.wait_for(backend.stop(), timeout=_HELD_STOP_TIMEOUT)
+            except TimeoutError:
+                logger.warning("held process for session %s didn't stop in %.0fs", session_id, _HELD_STOP_TIMEOUT)
+        return True
+
     async def stop_all_held_processes(self) -> int:
         """Stop every held CLI process. Called at shutdown.
 

@@ -220,12 +220,25 @@ async def middleware(request: Request, call_next: Any) -> Any:
     return await call_next(request)
 
 
-def listing(app: Any) -> list[dict[str, str]]:
+def _body_fields(route: Any) -> list[str]:
+    """The top-level fields of a route's JSON body, from its request model —
+    what an Agent searches by ("which route sets capabilities?") when the
+    handler's docstring does not say."""
+    field = getattr(route, "body_field", None)
+    model = getattr(getattr(field, "field_info", None), "annotation", None) or getattr(field, "type_", None)
+    fields = getattr(model, "model_fields", None)
+    if not isinstance(fields, dict):
+        return []
+    return [getattr(info, "alias", None) or name for name, info in fields.items()]
+
+
+def listing(app: Any) -> list[dict[str, Any]]:
     """Every person's route an Agent acting for its person may use: method,
-    path and what it does (its docstring's first line), for `octox api routes`."""
+    path, what it does (its docstring's first line) and its body's fields, for
+    `octox api routes`."""
     from fastapi.routing import APIRoute
 
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for route in app.router.routes:
         if not isinstance(route, APIRoute):
             continue
@@ -235,7 +248,14 @@ def listing(app: Any) -> list[dict[str, str]]:
             if person_only(method, route.path) is not None:
                 continue
             doc = (route.endpoint.__doc__ or route.summary or route.name.replace("_", " ")).strip()
-            out.append({"method": method, "path": route.path, "does": doc.splitlines()[0].strip()})
+            out.append(
+                {
+                    "method": method,
+                    "path": route.path,
+                    "does": doc.splitlines()[0].strip(),
+                    "body": _body_fields(route),
+                }
+            )
     out.sort(key=lambda r: (r["path"], r["method"]))
     return out
 

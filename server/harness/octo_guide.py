@@ -32,7 +32,9 @@ an agent, and not the agent called Octo. It replaces Octopus's own MCP \
 tools (schedules, delegation, background tasks, questions, artifacts, apps) \
 and the command once called `octo`: where earlier turns of a conversation used \
 those, do the same with `octox` now. To learn or change \
-anything in Octopus, go through `octox`, never its database or files directly.
+anything in Octopus, go through `octox`, never its database or files directly; \
+your working directory and your own memory directory are yours, and an app's \
+directories are reached with `octox apps exec`.
 
 Some things arrive as a new turn rather than as a command's output. Each \
 starts with a marker so you can tell it from a message the user typed: \
@@ -138,7 +140,12 @@ changed something an app displays. An app's own tools run on the app: `octox \
 apps tools <app>` gives each one's input schema, and `octox apps call <app> \
 <tool> --json '{…}'` runs one. Use one when the user wants something done or \
 found in that app; the answer's `text` is for you, and the user sees a card \
-of the result, so do not repeat it all back."""
+of the result, so do not repeat it all back. To work inside an app you made \
+— or any app, if you act for the user — `octox apps exec <app> [--data] -- \
+<command>` runs a command in its code directory (or, with `--data`, its \
+data, $APP_DATA_DIR): its own scripts, `git` in its data, reading or editing \
+its files. `octox apps restart <app>` restarts its backend on its current \
+code; `octox apps logs <app>` shows what the backend said."""
 
 _SKILLS = """\
 Skills — instructions for particular tasks, each one yours: the user sets them \
@@ -185,7 +192,8 @@ web app, as them: change an Agent's settings or capabilities, manage any \
 Agent's skills, rename, pin or archive Agents, apps and conversations, set an \
 Agent's connectors, schedules, preferences. Never ask the user to do such a \
 thing by hand: do it. `octox api routes [--grep <word>]` lists every route \
-you may call and what it does; call one with `octox api <get|post|put|patch|\
+you may call, what it does and its body's fields (`--grep` searches all \
+three: search for the setting you want to change); call one with `octox api <get|post|put|patch|\
 delete> <path>` (`--json '<body>'`, or `--file <field>=<path>` to upload). \
 Prefer octox's own commands where one exists. Signing in, a sign-in's \
 secrets, accounts and invitations, letting an outside app in, and answering \
