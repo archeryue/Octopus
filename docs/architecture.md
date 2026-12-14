@@ -274,7 +274,7 @@ React 19 + TypeScript (strict) + Vite + zustand + Tailwind v4 + Radix.
 | Main-area pages (store `mainView`) | `AgentFormPage.tsx` (create/edit agent — prompt/model/backend/credential/tools/connectors/avatar via `EmojiPicker.tsx`), `ApplicationFormPage.tsx`, `SchedulesPage.tsx`, `ConnectorsPage.tsx`, `HarnessPage.tsx` (titled Engines), `ItemLibrary.tsx` (the **All** tab — every agent/app: pin / open / archive / restore), `PageHeader.tsx` (shared breadcrumb) |
 | Chat | `ChatView.tsx` (virtualized via `react-virtuoso`; Enter-to-send, Esc-interrupt, queued-message badge, per-message "Fork from here"), `MessageBubble.tsx`, `MessageTime.tsx` (hover-for-time), `SlashCommandMenu.tsx` (`/schedule`, `/remember`, `/showme`, `/rewind`, `/fork`, `/archive`, `/model`, `/reset`), `ModelPickerDialog.tsx` (`/model`), `ForkDialog.tsx` (message picker + side-effect confirm + optional git-revert), `ArchivedSessionsDialog.tsx` |
 | In-turn cards & tools | `FileViewerDialog.tsx` (`/showme`), `BgTaskChip.tsx` (bg task status), `QuestionPrompt.tsx` (ask form), `ToolApproval.tsx` (approval prompt), `AgentDelegationRequestCard.tsx` + `AgentDelegationEventCard.tsx` (delegation status + injected reply/question/error turns), `SubagentCard.tsx` (native sub-agents), `DataCard.tsx` (an app tool's card, four layouts, live by version), `ArtifactCard.tsx` (an artifact drawn by its kind — picture, document excerpt, code, table, page, PDF, file — and live: missing / edited) |
-| Backends / creds / apps | `BackendPanel.tsx` (backend pick), `CredentialPicker.tsx`, `AppIcon.tsx`, `ApplicationView.tsx` (app iframe pane), `AppPanel.tsx` + `stores/panelStore.ts` (an app beside the conversation, and its `octopus:v1:*` postMessage protocol), `AppLinkCard.tsx` (a linked app page in the chat), `AppConnectorsPanel.tsx` (an app's connectors) |
+| Backends / creds / apps | `BackendPanel.tsx` (backend pick), `CredentialPicker.tsx`, `AppIcon.tsx`, `ApplicationView.tsx` (app iframe pane), `AppPanel.tsx` + `stores/panelStore.ts` (an app in the side panel beside the conversation, and its `octopus:v1:*` postMessage protocol), `AppLinkCard.tsx` (a linked app page in the chat), `AppConnectorsPanel.tsx` (an app's connectors) |
 | State | `stores/sessionStore.ts`, `hooks/useWebSocket.ts`, `hooks/useViewportHeight.ts` |
 
 ## Data Flow
@@ -451,6 +451,7 @@ POST               /api/admin/drain                      # deploy token: start /
 # /api/v1 — the interface layer `octox` speaks (one scope per route)
 GET                /api/v1/whoami
 GET                /api/v1/agents[/{agent}]                         # agents:read
+POST               /api/v1/agents                                   # agents:write (create_agents)
 GET                /api/v1/sessions[/{id}] · /sessions/{id}/messages # sessions:read
 GET/POST           /api/v1/schedules · GET/PATCH/DELETE /api/v1/schedules/{id}   # schedules:read / :write
 GET/POST           /api/v1/bg · GET /api/v1/bg/{id} · POST /api/v1/bg/{id}/cancel  # bg:read / :write
@@ -458,8 +459,13 @@ GET                /api/v1/ledger[/{session_id}] · /ledger/{session_id}/events 
 GET/POST           /api/v1/delegations[/{id}] · POST /{id}/follow-up | /cancel | /answer  # delegations:read / :write
 POST               /api/v1/questions                                # questions:write
 GET/POST           /api/v1/artifacts · GET /api/v1/artifacts/{id}   # artifacts:read / :write
-GET                /api/v1/apps · /apps/{app}/tools                 # apps:read
-POST               /api/v1/apps/{app}/open | /apps/{app}/tools/{tool}  # apps:write
+GET                /api/v1/apps · /apps/{app}/tools · /apps/{app}/logs  # apps:read
+POST               /api/v1/apps/{app}/open | /tools/{tool} | /exec | /restart  # apps:write
+POST/PATCH         /api/v1/apps · /api/v1/apps/{app}                # applications:write (create_apps): make, update
+GET/POST           /api/v1/skills[/{name}] · POST /api/v1/skills/proposals  # skills:read / :write
+GET                /api/v1/channels                                 # channels:read
+GET                /api/v1/routes                                   # person:read — the person's routes an Agent acting for them may call
+GET/POST/PUT/PATCH/DELETE  /api/<anything but v1>                   # the person's routes; an agent only with act_for_you, never PERSON_ONLY (person_routes.py)
 GET                /api/v1/monitor/server | /overview | /reports/{name} | /events | /samples | /logs  # monitor:read
 
 GET                /api/backends                        # harnesses usable here

@@ -59,6 +59,7 @@ is in each plan's own "What this defers".
 | [Harness credential re-authorization (reactive 401 detection)](plans/harness-credential-reauth.md) | shipped | Reactive 401 detection: flag a credential that died mid-turn as `needs_reconnect` and offer re-authorization. |
 | [Harness transient-error retry](plans/harness-transient-retry.md) | shipped | Bounded retry on transient provider failures, kept distinct from auth failures and quota errors. |
 | [Inline steering — and the turn latency that pays for it](plans/inline-steering.md) | shipped | A message typed mid-turn reaches the agent already running, and the held CLI process that makes a turn cheap to start. |
+| [Interaction review: buttons, menus and dialogs, on a desk and a phone](plans/interaction-review.md) | shipped | What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest. |
 | [Multi-tenancy (`user-1.0`)](plans/multi-tenancy.md) | shipped | one site, many users: the label becomes a username, the token becomes a password, and every user gets their own directory, rows and keys. |
 | [Multi-tenancy, second pass: Connectors, Schedules, Harness](plans/multi-tenancy-gaps.md) | shipped | Every gap a read-only review found where accounts could reach each other's work through the Manage surfaces is closed, and each class of gap is structurally impossible. |
 | [Native sub-agents, surfaced](plans/native-subagents.md) | shipped | The CLIs' own sub-agents surfaced as one event and one card — including the ones that finish after the turn that started them. |
@@ -71,6 +72,7 @@ is in each plan's own "What this defers".
 | [Scheduled runs: what a fire is, and what stops it stacking](plans/scheduled-runs.md) | shipped | What a scheduled fire is: the overlap guard, the `[scheduled:…]` marker, and the link from "last run" to the run. |
 | [Session Tree-Rewind — Tech Plan (`/rewind`)](plans/session-rewind.md) | shipped | Branch a conversation at any prior user message, with an optional git revert of the working tree. |
 | [Sidebar pins: the sidebar is shortcuts, the page is everything](plans/sidebar-pins.md) | shipped | The sidebar lists pinned agents and applications; the Agents and Applications pages list all of them. |
+| [Skills: what an Agent knows how to do, in its person's hands](plans/skills.md) | shipped | Each skill an Agent's own, managed in that Agent's config; the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click. |
 | [Tech Plan: First-Class Harness Layer](plans/harness-layer.md) | shipped | One `Harness` plus a `RuntimeProfile` per backend — the single boundary for all model/runtime interaction. |
 | [Tech Plan: Introduce first-class Agents into Octopus](plans/agent-refactor.md) | shipped | First-class Agents: the durable definition that owns sessions, schedules and memory. |
 | [The Ledger and AgentBoard: every Agent's work, in one place](plans/ledger-and-agentboard.md) | shipped | The system keeps a Ledger of every session's work across all of an account's Agents, agents read it with `octox ledger`, and the bundled AgentBoard app shows it to the person. |
@@ -81,8 +83,6 @@ is in each plan's own "What this defers".
 | [Devices](plans/devices.md) | paused | Off the list for now, by Archer's call on 2026-12-05; the design stays as written. Machines the user owns — a laptop, a rented GPU box, a home server, a phone — join Octopus as Devices that its agents can use, through `octox device …` and a small outbound-connecting daemon, `octod`. |
 | [Agent Router, Channels and the Ledger](plans/agent-router-and-channels.md) | superseded | Dropped by Archer on 2026-12-07 (no Router, Agent Chat, Channels, Watchdog or Ontology); its Ledger and Board live on in the plan `ledger-and-agentboard.md`. Kept as the record of the design. |
 | [Octopus-native deep research](plans/native-deep-research.md) | removed | Shipped, then removed on 2026-12-04: both harnesses research the web natively now; kept as the record of the design and why it went. |
-| [Interaction review: buttons, menus and dialogs, on a desk and a phone](plans/interaction-review.md) | built | What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest. |
-| [Skills: what an Agent knows how to do, in its person's hands](plans/skills.md) | built | Each skill an Agent's own, managed in that Agent's config; the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click. |
 
 <!-- END plans-index -->
 

@@ -144,5 +144,5 @@ app directory you care about. This is a known deferral, recorded in
    history and send a message that requires prior context ("what were we just
    doing?"). If it answers from the conversation, the transcripts landed
    correctly; if it starts cold, §4 is what went wrong.
-7. Check the Harness page for credentials needing re-authorization — an OAuth
+7. Check the Engines page for credentials needing re-authorization — an OAuth
    token can be expired independently of whether the file copied.

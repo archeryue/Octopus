@@ -1,6 +1,6 @@
 # Interaction review: buttons, menus and dialogs, on a desk and a phone
 
-> **Status:** built — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
+> **Status:** shipped — What a review of every page, menu and dialog found on 2026-12-11, at a desk and on a phone, in order: what loses the person's work, what is invisible, dangerous on a phone or said in Octopus's own words, then the rest.
 
 Asked for by Archer on 2026-12-11. Every page, menu and dialog was screenshotted
 at a desk (1280×860) and on a phone (iPhone 13, touch), with a real Claude turn

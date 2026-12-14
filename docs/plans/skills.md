@@ -1,6 +1,6 @@
 # Skills: what an Agent knows how to do, in its person's hands
 
-> **Status:** built — Each skill an Agent's own, managed in that Agent's config; the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click.
+> **Status:** shipped — Each skill an Agent's own, managed in that Agent's config; the same skill on every engine, shown before one from outside is added, and an Agent's own changes told to its person and undone in one click.
 
 Roadmap item 5 (Archer, 2026-12-10: "let users manage their **Skills of the
 agents** explicitly", with the Agent's three-dots menu and its Config as the way
