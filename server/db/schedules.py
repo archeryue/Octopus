@@ -30,6 +30,7 @@ class SchedulesMixin(DatabaseBase):
         enabled: bool = True,
         origin_session_id: str | None = None,
         run_at: str | None = None,
+        notify: bool = False,
     ) -> None:
         """Persist a schedule. Recurrence is one of `interval_seconds`, `cron`
         (with `timezone`), or `run_at` (ISO datetime, fires once then auto-deletes).
@@ -39,7 +40,7 @@ class SchedulesMixin(DatabaseBase):
         await self.conn.execute(
             "INSERT INTO schedules (id, agent_id, origin_session_id, name, prompt, "
             "interval_seconds, cron, timezone, recurrence_label, enabled, "
-            "created_at, run_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "created_at, run_at, notify) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 schedule_id,
                 agent_id,
@@ -53,6 +54,7 @@ class SchedulesMixin(DatabaseBase):
                 int(enabled),
                 created_at,
                 run_at,
+                int(notify),
             ),
         )
         await self.conn.commit()
@@ -75,7 +77,13 @@ class SchedulesMixin(DatabaseBase):
         sql = (
             "SELECT s.id, s.agent_id, s.name, s.prompt, s.interval_seconds, s.cron, "
             "s.timezone, s.recurrence_label, s.enabled, s.created_at, s.last_run_at, "
-            "s.origin_session_id, s.run_at, s.last_run_session_id FROM schedules s"
+            "s.origin_session_id, s.run_at, s.last_run_session_id, s.notify, "
+            # The last time a fire told the person (agent-notify.md §4): read
+            # from the record, never stored on the schedule.
+            "n.created_at, n.title, n.session_id FROM schedules s "
+            "LEFT JOIN agent_notifications n ON n.id = ("
+            "SELECT m.id FROM agent_notifications m WHERE m.schedule_id = s.id "
+            "ORDER BY m.created_at DESC LIMIT 1)"
         )
         params: list[Any] = []
         if user_id is not None:
@@ -99,6 +107,10 @@ class SchedulesMixin(DatabaseBase):
                 "origin_session_id": row[11],
                 "run_at": row[12],
                 "last_run_session_id": row[13],
+                "notify": bool(row[14]),
+                "last_notified_at": row[15],
+                "last_notified_title": row[16],
+                "last_notified_session_id": row[17],
             }
             for row in rows
         ]
@@ -156,12 +168,14 @@ class SchedulesMixin(DatabaseBase):
             "last_run_at",
             "last_run_session_id",
             "deferred_fire_at",
+            "notify",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
             return
-        if "enabled" in updates:
-            updates["enabled"] = int(updates["enabled"])
+        for flag in ("enabled", "notify"):
+            if flag in updates:
+                updates[flag] = int(updates[flag])
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [schedule_id]
         await self.conn.execute(

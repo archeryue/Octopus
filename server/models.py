@@ -343,6 +343,14 @@ class ScheduleInfo(BaseModel):
     # state. Null when disabled (no job registered). The UI shows it in the
     # sidebar summary row and the Schedules page header.
     next_run_at: str | None = None
+    # Whether a fire may tell the person on their devices (agent-notify.md
+    # §2). The Agent decides in each run whether to; off, it never does.
+    notify: bool = False
+    # The last time a fire did (agent-notify.md §4), read from the record:
+    # when, what it said, and the run it came from. Null when it never has.
+    last_notified_at: str | None = None
+    last_notified_title: str | None = None
+    last_notified_session_id: str | None = None
 
 
 class CreateScheduleRequest(BaseModel):
@@ -368,6 +376,8 @@ class ScheduleFromTextRequest(BaseModel):
     # The session the command was typed in. Stored on the schedule so each fire
     # appends the run into that same conversation (rather than a throwaway one).
     session_id: str | None = None
+    # Whether a fire may tell the person on their devices (agent-notify.md §2).
+    notify: bool = False
 
 
 class ShowMeResolveRequest(BaseModel):
@@ -418,6 +428,8 @@ class UpdateScheduleRequest(BaseModel):
     run_at: str | None = None
     timezone: str | None = None
     enabled: bool | None = None
+    # May a fire tell the person on their devices (agent-notify.md §2).
+    notify: bool | None = None
 
 
 # Agents — the durable definition of an assistant (agent-refactor.md §4).

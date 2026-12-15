@@ -34,7 +34,7 @@ async def test_fire_materializes_scheduled_session_and_auto_archives(
     # Stub the turn — no real backend; just record what ran.
     ran: dict = {}
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         ran["session_id"] = session_id
         ran["prompt"] = prompt
         if False:  # make this an async generator without yielding events
@@ -86,7 +86,7 @@ async def test_fire_uses_agent_id_from_job_args(setup, monkeypatch):
         created_sessions.append(sess.id)
         return sess
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         if False:
             yield
 
@@ -114,7 +114,7 @@ async def test_fire_appends_into_live_origin_session(setup, monkeypatch):
 
     started: dict = {}
 
-    async def fake_start(session_id, prompt):
+    async def fake_start(session_id, prompt, **kw):
         started["session_id"] = session_id
         started["prompt"] = prompt
 
@@ -166,7 +166,7 @@ async def test_fire_falls_back_to_fresh_session_when_origin_gone(setup, monkeypa
 
     ran: dict = {}
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         ran["session_id"] = session_id
         if False:
             yield
@@ -315,7 +315,7 @@ async def test_run_at_schedule_deleted_after_fire(setup, monkeypatch):
     mgr, db, runner = setup
     agent = await db.get_system_agent(user_id=None)
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         if False:
             yield
 
@@ -348,7 +348,7 @@ async def test_run_at_schedule_deleted_after_fire_with_origin_session(setup, mon
 
     started: dict = {}
 
-    async def fake_start(session_id, prompt):
+    async def fake_start(session_id, prompt, **kw):
         started["session_id"] = session_id
 
     monkeypatch.setattr(mgr, "start_message", fake_start)
@@ -501,6 +501,8 @@ async def test_migrate_schedule_recurrence_from_legacy_shape():
 
         await db._migrate_schedule_recurrence()
         await db._migrate_schedule_run_at()
+        # And every column added since, as a real boot of that database does.
+        await db._apply_migrations()
 
         assert await db._has_column("schedules", "cron")
         rows = await db.load_schedules(user_id=None)
@@ -567,6 +569,7 @@ async def test_migrate_schedule_run_at_from_legacy_shape():
         assert not await db._has_column("schedules", "run_at")
 
         await db._migrate_schedule_run_at()
+        await db._apply_migrations()
 
         assert await db._has_column("schedules", "run_at")
         rows = await db.load_schedules(user_id=None)
@@ -594,7 +597,7 @@ async def test_a_fire_is_skipped_while_the_previous_one_is_still_running(
 
     sends: list[str] = []
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         sends.append(session_id)
         if False:
             yield
@@ -638,7 +641,7 @@ async def test_a_gone_or_idle_previous_session_never_blocks(setup, monkeypatch):
 
     sends: list[str] = []
 
-    async def fake_send(session_id, prompt):
+    async def fake_send(session_id, prompt, **kw):
         sends.append(session_id)
         if False:
             yield
@@ -670,7 +673,7 @@ async def test_a_fire_does_not_pile_up_behind_another_fire_in_a_chat(
 
     started: list[str] = []
 
-    async def fake_start(session_id, prompt):
+    async def fake_start(session_id, prompt, **kw):
         started.append(prompt)
 
     monkeypatch.setattr(mgr, "start_message", fake_start)

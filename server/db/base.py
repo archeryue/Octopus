@@ -329,6 +329,10 @@ class DatabaseBase:
         # existing row: nothing is owed.
         ("schedules", "deferred_fire_at",
          "ALTER TABLE schedules ADD COLUMN deferred_fire_at TEXT"),
+        # agent-notify.md §2 — whether a fire may tell the person on their
+        # devices. Off on every existing row; the person turns it on.
+        ("schedules", "notify",
+         "ALTER TABLE schedules ADD COLUMN notify INTEGER NOT NULL DEFAULT 0"),
         # apps-in-the-conversation.md §7 — the slug of a bundled application.
         # NULL on every existing row: every app so far was built by an agent.
         ("applications", "bundled", "ALTER TABLE applications ADD COLUMN bundled TEXT"),
@@ -352,6 +356,7 @@ class DatabaseBase:
         "backend_credentials",
         "connector_installations",
         "notifiers",
+        "agent_notifications",
         "ledger_items",
         "ledger_events",
         "preferences",

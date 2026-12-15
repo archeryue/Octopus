@@ -33,7 +33,12 @@ const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[
   { key: "bg", label: "Run background tasks", detail: "Long commands — tests, builds, installs — whose result comes back as a new turn." },
   { key: "schedule", label: "Schedule itself", detail: "Set its own recurring or one-off runs. Other Agents ask it to; they cannot schedule it." },
   { key: "delegate", label: "Ask other Agents", detail: "Hand work to another Agent and act on its reply." },
-  { key: "ask", label: "Ask you questions", detail: "Put a question in front of you as a form; your answer starts its next turn." },
+  {
+    key: "ask",
+    label: "Ask and tell you",
+    detail:
+      "Put a question in front of you as a form, your answer starting its next turn; and tell you on your devices when something can't wait.",
+  },
   { key: "artifacts", label: "Publish artifacts", detail: "Show you files it made as cards, kept in your Artifacts app." },
   { key: "apps", label: "Use your apps", detail: "Link you to a page in an app, and run the tools apps offer." },
   { key: "skills", label: "Write its own skills", detail: "Keep how it does a task as a skill of its own. You see each change and can undo it." },

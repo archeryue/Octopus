@@ -6,7 +6,7 @@ Archer, 2026-12-14: when an Agent asks for the person, "很大概率我切到别
 
 ## 1. What it is
 
-When an Agent asks its person something — `octox ask`, a Connector's Confirm, any question that puts a form in the conversation — each browser the person turned notifications on in is told: "Weber is asking you — File it under Projects?". A tap opens that conversation. Nothing else is notified: a session going idle stays a webhook's business (the Account page's Notifications), and a question nobody can answer from a device is not sent to one:
+When an Agent asks its person something — `octox ask`, a Connector's Confirm, any question that puts a form in the conversation — each browser the person turned notifications on in is told: "Weber is asking you — File it under Projects?". A tap opens that conversation. Nothing else is notified: a session going idle stays a webhook's business (the Notifications page), and a question nobody can answer from a device is not sent to one:
 
 * a **delegate's** question goes to the Agent that asked it (`agent-collaboration.md`);
 * a **Channel's** question is answered in the outside app (`channels.md`);
@@ -24,7 +24,7 @@ A page cannot reach anyone once it is not in front, and on iOS a home-screen app
 
 A browser asks for the permission only from a click. Two places:
 
-* **Account page → Notifications → This browser** (`NotifyToggle`), beside the webhooks, which list each device with its own way to stop it ("device", "Told when an Agent asks you").
+* **The Notifications page** — the account menu's second row, after Account (`NotificationsPage`, agent-notify.md §5): this device's switch (`NotifyToggle`), and below it every device and webhook, each with its own way to stop it ("device", "Told when an Agent asks or tells you").
 * **Under an Agent's question** (`NotifyToggle offer`): "Not looking when an Agent asks? Get a notification on this device." — where the person learns they want it. Shown only while it can be turned on with a click; *Not now* puts it away for good in that browser.
 
 What each browser is offered (`lib/browserNotifications.ts`): on, off, blocked (said no in the browser; only its site settings undo that), **needs the home screen** (iOS shows a site's notifications only for one added to the home screen, and says so with the steps), unsupported.
@@ -61,7 +61,7 @@ Octopus signs in on its own.
 
 * `tests/test_browser_notifications.py` — RFC 8291's vector, a VAPID token verified with its public key, push services only, real keys only, one key for good and encrypted at rest, a question reaching its person's devices and no one else's (decrypted as the device would), only `question_pending`, a gone subscription dropped, the trigger on asking and not on answering or withdrawing, no push for a delegate's, a Channel's or an app's question, the routes (on, again, off; refused endpoints; the generic create refusing a device).
 * `lib/browserNotifications.test.ts`, `components/NotifyToggle.test.tsx` — what each browser is offered, the subscription handed over with the key, off, closing by tag and on coming to the front; the offer and the switch.
-* `e2e/notifications.spec.ts` — in a real browser, with Octopus's page, worker and server as they run and only the vendor's two parts stood in for (the push service a subscription lives on; the notification centre, which headless Chromium refuses to every site): a push dispatched inside the worker asks for its notification, a tap opens the conversation (the conversation first, then the window brought forward, which only a real tap may do), and the Account page's switch puts this browser in the list and takes it out.
+* `e2e/notifications.spec.ts` — in a real browser, with Octopus's page, worker and server as they run and only the vendor's two parts stood in for (the push service a subscription lives on; the notification centre, which headless Chromium refuses to every site): a push dispatched inside the worker asks for its notification, a tap opens the conversation (the conversation first, then the window brought forward, which only a real tap may do), and the Notifications page's switch puts this browser in the list and takes it out.
 
 ## 10. What this defers
 

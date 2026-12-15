@@ -264,7 +264,9 @@ class ScheduleRunner:
                 try:
                     # Queue-aware: appends to the live session, waiting its turn if
                     # the user is mid-conversation rather than failing on a held lock.
-                    await self._session_mgr.start_message(origin_session_id, body)
+                    await self._session_mgr.start_message(
+                        origin_session_id, body, schedule_id=schedule_id
+                    )
                     await self._db.update_schedule(
                         schedule_id,
                         last_run_at=now,
@@ -304,7 +306,9 @@ class ScheduleRunner:
                 await self._db.update_schedule(
                     schedule_id, last_run_session_id=session.id
                 )
-                async for _event in self._session_mgr.send_message(session.id, body):
+                async for _event in self._session_mgr.send_message(
+                    session.id, body, schedule_id=schedule_id
+                ):
                     pass
                 await self._db.update_schedule(schedule_id, last_run_at=now)
             except ValueError as e:
@@ -385,11 +389,26 @@ class ScheduleRunner:
         from .schedule_ai import recurrence_label_for
 
         name = (row.get("name") or "").strip() or "Scheduled task"
+        # Whether this run may tell the person on their devices is the
+        # schedule's switch, said in the turn itself (agent-notify.md §3): the
+        # Agent decides whether to, and only when it may.
+        if row.get("notify"):
+            told = (
+                "This schedule may notify the user: if what you find is "
+                "something they would want to know now — the reminder itself, "
+                "or the condition it watches for has happened — tell them with "
+                "`octox notify`. Otherwise leave the result here for them to read."
+            )
+        else:
+            told = (
+                "Notifications are off for this schedule: leave the result "
+                "here for the user to read, and do not run `octox notify`."
+            )
         return (
             f"[scheduled:{name} — {recurrence_label_for(row)}]\n"
             f"This turn was started by a schedule, not by the user. Do the "
             f"work and report the result; nobody is waiting to answer "
-            f"questions.\n\n{prompt}"
+            f"questions. {told}\n\n{prompt}"
         )
 
     def _backlogged(self, session_id: str) -> bool:

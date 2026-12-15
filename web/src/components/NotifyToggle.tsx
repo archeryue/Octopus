@@ -65,7 +65,7 @@ export function NotifyToggle({ offer = false, onChange }: { offer?: boolean; onC
     return (
       <div className="notify-offer flex flex-wrap items-center gap-2 px-3 pb-3 text-[12.5px] text-muted-foreground" data-testid="notify-offer">
         <IconBell size={14} className="shrink-0 text-primary" />
-        <span className="min-w-0 flex-1">Not looking when an Agent asks? Get a notification on this device.</span>
+        <span className="min-w-0 flex-1">Not looking when an Agent asks or has something to tell you? Get a notification on this device.</span>
         <Button size="sm" variant="outline" className="btn-notify-on" disabled={busy} onClick={flip}>
           Turn on
         </Button>

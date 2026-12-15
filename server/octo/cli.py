@@ -416,7 +416,7 @@ def cmd_logout(args: argparse.Namespace, c: Client, out: Out) -> int:
 
 AGENT_COLS = ("id", "name", "backend", "model", "is_system", "archived", "active_session_count")
 SESSION_COLS = ("id", "name", "agent_id", "status", "origin", "backend", "message_count", "created_at")
-SCHEDULE_COLS = ("id", "name", "agent_id", "recurrence_label", "enabled", "last_run_at", "next_run_at")
+SCHEDULE_COLS = ("id", "name", "agent_id", "recurrence_label", "enabled", "notify", "last_run_at", "next_run_at")
 BG_COLS = ("id", "status", "exit_code", "description", "command", "started_at")
 LEDGER_COLS = ("session_id", "agent_name", "state", "title", "last_activity_at", "summary")
 LEDGER_EVENT_COLS = ("id", "at", "kind", "text", "ref")
@@ -548,6 +548,7 @@ def cmd_schedule_create(args: argparse.Namespace, c: Client, out: Out) -> int:
         "agent": args.agent,
         "session": args.session,
         "in_session": args.in_session,
+        "notify": args.notify or None,
         **_recurrence(args),
     }
     out.emit(c.call("POST", "/api/v1/schedules", body={k: v for k, v in body.items() if v is not None}))
@@ -560,6 +561,8 @@ def cmd_schedule_update(args: argparse.Namespace, c: Client, out: Out) -> int:
         body["enabled"] = True
     if args.disable:
         body["enabled"] = False
+    if args.notify is not None:
+        body["notify"] = args.notify
     body = {k: v for k, v in body.items() if v is not None}
     out.emit(c.call("PATCH", f"/api/v1/schedules/{_q(args.schedule)}", body=body))
     return EXIT_OK
@@ -798,6 +801,12 @@ def cmd_ask(args: argparse.Namespace, c: Client, out: Out) -> int:
             )
     body = {"questions": questions, "session": args.session}
     out.emit(c.call("POST", "/api/v1/questions", body={k: v for k, v in body.items() if v is not None}))
+    return EXIT_OK
+
+
+def cmd_notify(args: argparse.Namespace, c: Client, out: Out) -> int:
+    body = {"title": args.title, "body": args.body, "quiet": args.quiet or None, "session": args.session}
+    out.emit(c.call("POST", "/api/v1/notifications", body={k: v for k, v in body.items() if v is not None}))
     return EXIT_OK
 
 
@@ -1244,6 +1253,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--question", action=_Question, help="Another question; up to 4 in all")
     p.add_argument("--session", help="Whose person (inside a session: its own, the default)")
 
+    p = leaf(
+        nouns,
+        "notify",
+        cmd_notify,
+        "Tell the user something on their devices (a phone, a browser) — only what they "
+        "would want to know now. In a schedule's run, only when its notifications are on",
+    )
+    p.add_argument("title", help="What they read first (≤120)")
+    p.add_argument("--body", help="A sentence or two more (≤400)")
+    p.add_argument("--quiet", action="store_true", help="No sound, not held on the screen")
+    p.add_argument("--session", help="Whose person (inside a session: its own, the default)")
+
     v = noun("channels", "What outside apps reach the user's agents (the user decides, in Octopus)")
     p = leaf(v, "list", cmd_channels_list, "Channels: each outside app, its state and the agents it reaches")
     _paging(p)
@@ -1455,6 +1476,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Each fire gets a fresh session (the default outside one)",
     )
     where.add_argument("--session", help="Fires land in this session of the agent's")
+    p.add_argument(
+        "--notify",
+        action="store_true",
+        help="A fire may tell the user on their devices (octox notify): for a reminder, "
+        "or a watch whose point is to say when something happens",
+    )
     p = leaf(v, "update", cmd_schedule_update, "Change a schedule; a new recurrence replaces the old one")
     p.add_argument("schedule")
     p.add_argument("--prompt")
@@ -1463,6 +1490,15 @@ def build_parser() -> argparse.ArgumentParser:
     on_off = p.add_mutually_exclusive_group()
     on_off.add_argument("--enable", action="store_true")
     on_off.add_argument("--disable", action="store_true")
+    told = p.add_mutually_exclusive_group()
+    told.add_argument(
+        "--notify", dest="notify", action="store_const", const=True,
+        help="A fire may tell the user on their devices",
+    )
+    told.add_argument(
+        "--no-notify", dest="notify", action="store_const", const=False,
+        help="A fire never tells the user; its result waits to be read",
+    )
     p = leaf(v, "delete", cmd_schedule_delete, "Delete a schedule")
     p.add_argument("schedule")
 

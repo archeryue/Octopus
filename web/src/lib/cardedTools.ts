@@ -21,6 +21,8 @@ const CARD_SAYS_ALL: ReadonlySet<CardedCall["kind"]> = new Set([
   "artifacts_publish",
   // `octox ask`: asked (the form is below) or why not (interaction-review.md §2.7).
   "ask_user",
+  // `octox notify`: told (to how many devices), or why not (agent-notify.md §5).
+  "notify",
   // `octox agents create` / `apps create`: what it made, or why nothing.
   "agents_create",
   "apps_create",

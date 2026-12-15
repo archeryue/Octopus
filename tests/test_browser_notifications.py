@@ -242,6 +242,8 @@ async def test_a_question_reaches_its_persons_devices_and_no_one_elses(db, devic
             "body": "Deploy to production?",
             "session_id": "s1",
             "question_id": "q1",
+            "tag": "q:q1",
+            "quiet": False,
         }
     ]
     assert theirs.got == []

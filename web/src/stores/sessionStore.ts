@@ -169,7 +169,8 @@ export type MainView =
   | "connectors"
   | "channels"
   | "harness"
-  | "account";
+  | "account"
+  | "notifications";
 
 export type PageTab = "all" | "form";
 
@@ -243,7 +244,7 @@ interface SessionStore {
   unseenFailedApplications: string[];
   noteApplicationFailed: (id: string) => void;
   openManage: (
-    view: "schedules" | "connectors" | "channels" | "harness" | "account"
+    view: "schedules" | "connectors" | "channels" | "harness" | "account" | "notifications"
   ) => void;
   showChat: () => void;
 

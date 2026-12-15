@@ -430,7 +430,12 @@ test.describe("Streaming assistant text @llm", () => {
     );
     await page.locator("button.btn-send").click();
 
-    // Wait for the turn to finish.
+    // Wait for the turn to finish: its completed block first, then idle. The
+    // status alone is no signal — it still reads "idle" from before the send
+    // until the server's `status: running` frame lands, so waiting on it
+    // straight after the click could pass before the turn had begun, and did
+    // whenever that frame was slower than Playwright's first check.
+    await expect.poll(() => finalAt, { timeout: 150_000 }).not.toBeNull();
     await expect(page.locator(".session-item.active .session-status")).toHaveText(
       "idle",
       { timeout: 150_000 }
@@ -1789,7 +1794,7 @@ test.describe("slash-command autocomplete", () => {
 // ---------------------------------------------------------------------------
 
 test.describe("Settings, on the Account page (interaction-review.md §2.11)", () => {
-  test("the account menu opens it: server, the token behind Show, notifications", async ({ page }) => {
+  test("the account menu opens it: server, the token behind Show; notifications are their own page", async ({ page }) => {
     await login(page);
     await page.locator(".btn-account").click();
     // One way in; no Settings dialog, no "Agent settings" for whichever Agent was open.
@@ -1807,7 +1812,11 @@ test.describe("Settings, on the Account page (interaction-review.md §2.11)", ()
     await expect(browser.locator(".token-value")).not.toContainText(TOKEN);
     await expect(browser.locator(".btn-signout")).toBeVisible();
 
-    const notif = page.locator(".account-section.notifications");
+    // Where you are told is not here but next to it (agent-notify.md §5).
+    await expect(page.locator(".account-section.notifications")).toHaveCount(0);
+    await page.locator(".btn-account").click();
+    await page.locator(".menu-notifications").click();
+    const notif = page.locator(".notifications-page");
     await expect(notif).toContainText("Webhook targets");
     await expect(notif.locator(".btn-notifier-add")).toBeVisible();
   });
@@ -1988,13 +1997,13 @@ test.describe("Notifier framework @llm", () => {
     await clearAllNotifiers(request);
   });
 
-  test("add / list / delete a webhook from the Account page", async ({
+  test("add / list / delete a webhook from the Notifications page", async ({
     page,
     request,
   }) => {
     await login(page);
     await page.locator(".btn-account").click();
-    await page.locator(".menu-account").click();
+    await page.locator(".menu-notifications").click();
 
     await page.locator(".btn-notifier-add").click();
     await page.locator("#notifier-label").fill("CRUD probe");
@@ -2973,6 +2982,10 @@ test.describe("Message timestamps on a live turn @llm", () => {
     const input = page.locator(".chat-input-bar textarea");
     await input.fill("Reply with exactly: PONG. No tools.");
     await page.locator("button.btn-send").click();
+    // The reply first: the status still reads "idle" from before the send
+    // until the server says the turn is running, so waiting on it alone could
+    // pass before the turn had begun.
+    await expect(page.locator(".msg-assistant", { hasText: "PONG" })).toBeVisible({ timeout: 150_000 });
     await expect(page.locator(".session-item.active .session-status")).toHaveText(
       "idle",
       { timeout: 150_000 }

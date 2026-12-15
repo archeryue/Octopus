@@ -138,6 +138,7 @@ async def create_schedule(
         recurrence_label=parsed.recurrence_label,
         run_at=parsed.run_at,
         origin_session_id=origin,
+        notify=req.notify,
     )
     return schedules_router.to_schedule_info(row)
 

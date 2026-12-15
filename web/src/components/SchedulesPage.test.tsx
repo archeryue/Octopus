@@ -120,6 +120,31 @@ describe("a new schedule from the page (interaction-review.md §2.10)", () => {
     await waitFor(() => expect(document.querySelector(".schedule-new")).toBeNull());
   });
 
+  it("may let its runs notify, off unless chosen (agent-notify.md §3)", async () => {
+    const calls: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          calls.push(JSON.parse(String(init.body)));
+          return new Response(JSON.stringify(schedule({ id: "new" })), { status: 201 });
+        }
+        return new Response("[]", { status: 200 });
+      })
+    );
+    mount([]);
+    fireEvent.click(screen.getByRole("button", { name: "New schedule" }));
+    const notify = screen.getByRole("checkbox", { name: /Notify me/ }) as HTMLInputElement;
+    expect(notify.checked).toBe(false);
+    fireEvent.click(notify);
+    fireEvent.change(screen.getByLabelText("When, and what to do"), {
+      target: { value: "tomorrow at 8am remind me to bring the scope" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ notify: true });
+  });
+
   it("keeps the words and says why when they cannot be read as a time", async () => {
     vi.stubGlobal(
       "fetch",
@@ -136,5 +161,42 @@ describe("a new schedule from the page (interaction-review.md §2.10)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't tell when to run it.");
     expect(box.value).toBe("sometime");
+  });
+});
+
+describe("whether a schedule's runs may notify you (agent-notify.md §5)", () => {
+  it("is a switch on each schedule, flipped with a PATCH", async () => {
+    const patches: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        if (init?.method === "PATCH") patches.push(JSON.parse(String(init.body)));
+        return new Response("[]", { status: 200 });
+      })
+    );
+    const { container } = mount([schedule({ notify: false })]);
+    expect(container.querySelector(".schedule-notify-pill")).toBeNull();
+    expect(screen.getByText(/results wait here for you to read/)).toBeTruthy();
+    const sw = screen.getByRole("switch", { name: "Let Daily digest notify you" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw);
+    await waitFor(() => expect(patches).toEqual([{ notify: true }]));
+  });
+
+  it("says it is on, and opens the run that last told you", async () => {
+    const { container } = mount([
+      schedule({
+        notify: true,
+        last_notified_at: new Date().toISOString(),
+        last_notified_title: "Bring the scope",
+        last_notified_session_id: "sess-7",
+      }),
+    ]);
+    expect(container.querySelector(".schedule-notify-pill")?.textContent).toContain("Notifies you");
+    expect(screen.getByRole("switch", { name: "Stop Daily digest notifying you" }).getAttribute("aria-checked")).toBe(
+      "true"
+    );
+    fireEvent.click(screen.getByText("Bring the scope"));
+    await waitFor(() => expect(useSessionStore.getState().activeSessionId).toBe("sess-7"));
   });
 });

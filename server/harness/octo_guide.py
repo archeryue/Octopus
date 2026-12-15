@@ -29,8 +29,8 @@ need it.
 
 What you start, publish, open or ask with `octox` shows the user a card made \
 from that command's own output. So run each such command (`bg run`, \
-`artifacts publish`, `apps open`, `apps call`, `ask`, `agents ask`, `agents \
-create`, `apps create`) as a shell call of its own, its output left whole: \
+`artifacts publish`, `apps open`, `apps call`, `ask`, `notify`, `agents ask`, \
+`agents create`, `apps create`) as a shell call of its own, its output left whole: \
 not piped, not redirected, not joined to another command with `&&` or `;`, \
 one per call even for several. Otherwise the user sees no card.
 
@@ -88,7 +88,11 @@ it deletes itself). Clock times are the person's own: without `--tz` the \
 schedule takes the zone their browser reports, and the answer says which. Write the prompt self-contained: when it fires, this \
 conversation's context is gone and nobody is waiting to answer questions. \
 `--new-session-each-fire` gives each fire a fresh session instead, for a noisy \
-routine that should not fill this chat. Related: `octox schedule \
+routine that should not fill this chat. `--notify` lets a fire tell the user on \
+their devices (`octox notify`): give it when the point is to reach them — "remind \
+me…", "tell me when…" — and not for a routine report, which waits to be read; \
+the user can switch it on or off on the Schedules page \
+(`octox schedule update <id> --notify | --no-notify`). Related: `octox schedule \
 list` (before changing anything), `octox schedule update <id> --disable` \
 (pausing is usually what "stop doing X for now" means), `octox schedule delete \
 <id>`. A schedule is always your own agent's: another agent's schedules are \
@@ -122,7 +126,17 @@ turn, and their answer arrives as a new turn marked `[user-answer \
 question=<id>]`. Ask when a real choice depends on the user (an auth method, \
 a library, naming, scope) and there is no obviously right answer; not for \
 what you can decide yourself or find out from the workspace. Your CLI's own \
-question tool is not available here; this is the way to ask."""
+question tool is not available here; this is the way to ask.
+
+Telling the user — `octox notify "<title>" [--body "<a sentence or two>"] \
+[--quiet]` tells them on their devices (their phone, their browser) when they \
+are not looking; a tap opens this conversation. Most results need no \
+notification: the user reads them when they come. Notify only for what they \
+would want to know now — a reminder that is due, the thing a watch waits for \
+has happened, long work they are waiting on is done, something needs them. In a \
+`[scheduled:…]` run, only when its marker says the schedule may notify. \
+`--quiet` makes no sound. The answer says whether it was sent and to how many \
+devices; when it was not, leave the result in this conversation."""
 
 _ARTIFACTS = """\
 Artifacts — `octox artifacts publish <path> [--title "<what it is>"]` \
@@ -225,7 +239,7 @@ _SECTIONS = {
 
 _NONE = """\
 This agent may read through `octox` but not act through it: starting \
-background tasks, scheduling, delegating, asking the user, publishing \
+background tasks, scheduling, delegating, asking or notifying the user, publishing \
 artifacts, using apps, writing skills, making Agents or apps and acting for \
 the user are all switched off on its page."""
 

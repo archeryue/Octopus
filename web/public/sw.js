@@ -3,14 +3,17 @@
  * It caches nothing and intercepts no request — Octopus is always the server's
  * latest, and a cached page is how a tab ends up calling an API that has moved
  * on. It does two things: show what the server pushed when an Agent asks its
- * person something, and bring the person to that conversation when they tap
- * it.
+ * person something or tells them something (`octox notify`), and bring the
+ * person to that conversation when they tap it.
  */
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-const tagFor = (data) => `q:${data.question_id || data.session_id || "octopus"}`;
+// The server names the tag: `q:<question>` for a question, `n:<session>` for
+// what an Agent told its person (agent-notify.md). A push from before it did
+// is a question's.
+const tagFor = (data) => data.tag || `q:${data.question_id || data.session_id || "octopus"}`;
 
 self.addEventListener("push", (event) => {
   let data = {};
@@ -22,14 +25,17 @@ self.addEventListener("push", (event) => {
   // Every push shows a notification: a push that shows none is one Chrome
   // answers with a notice of its own and Safari counts against the site's
   // permission. So the server pushes only what must be seen — an Agent
-  // asking — and a question answered elsewhere is closed by the page
-  // (`closeQuestionNotifications`), not by another push.
+  // asking, or telling — and one that needs nothing more is closed by the
+  // page (`closeQuestionNotifications`, `tidyNotifications`), not by another
+  // push. A quiet one makes no sound and is not held on the screen.
+  const quiet = data.quiet === true;
   event.waitUntil(
     self.registration.showNotification(data.title || "Octopus", {
       body: data.body || "",
       tag: tagFor(data),
-      renotify: true,
-      requireInteraction: true,
+      renotify: !quiet,
+      silent: quiet,
+      requireInteraction: !quiet,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       data: { session_id: data.session_id, question_id: data.question_id },

@@ -417,6 +417,7 @@ class TurnsMixin(SessionManagerBase):
         interactive: bool = False,
         unblocks: bool = False,
         client_id: str | None = None,
+        schedule_id: str | None = None,
     ) -> None:
         """Kick off a message, or queue it if the session is already running.
 
@@ -441,7 +442,8 @@ class TurnsMixin(SessionManagerBase):
         a cap delays an injection and never drops it (multi-tenancy-gaps.md
         H4). `unblocks` admits the turn over the caps; see `QueuedPrompt`.
         `client_id` is the browser's own id for what its person typed, echoed
-        on the events that show it (`QueuedPrompt.client_id`).
+        on the events that show it (`QueuedPrompt.client_id`). `schedule_id`
+        says the message is that schedule's fire (`QueuedPrompt.schedule_id`).
 
         A drain for a release refuses an `interactive` message — new work —
         and lets every injection through, since those are the next steps of
@@ -477,6 +479,7 @@ class TurnsMixin(SessionManagerBase):
             attachment_ids=list(attachment_ids or []),
             unblocks=unblocks,
             client_id=client_id,
+            schedule_id=schedule_id,
         )
 
         # Busy path. First chance: steer — hand the message to the turn that's
@@ -638,6 +641,7 @@ class TurnsMixin(SessionManagerBase):
             queued.attachment_ids,
             unblocks=queued.unblocks,
             client_id=queued.client_id,
+            schedule_id=queued.schedule_id,
         ):
             pass  # send_message persists + broadcasts each event
 
@@ -649,6 +653,7 @@ class TurnsMixin(SessionManagerBase):
         *,
         unblocks: bool = False,
         client_id: str | None = None,
+        schedule_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         session = self.sessions.get(session_id)
         if session is None:
@@ -669,6 +674,7 @@ class TurnsMixin(SessionManagerBase):
 
         slot = contextlib.AsyncExitStack()
         session._turn_running = True
+        session._turn_schedule_id = schedule_id
         if session._active_task is None or session._active_task.done():
             session._turn_started_monotonic = time.monotonic()
         try:
@@ -854,6 +860,7 @@ class TurnsMixin(SessionManagerBase):
                 )
         finally:
             session._turn_running = False
+            session._turn_schedule_id = None
             await slot.aclose()
             session._lock.release()
 

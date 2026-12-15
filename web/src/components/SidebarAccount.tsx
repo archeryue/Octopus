@@ -1,4 +1,4 @@
-import { IconArchive, IconLogout, IconUser } from "@tabler/icons-react";
+import { IconArchive, IconBell, IconLogout, IconUser } from "@tabler/icons-react";
 import { useSessionStore } from "../stores/sessionStore";
 import {
   DropdownMenu,
@@ -68,7 +68,11 @@ export function SidebarAccount({
           onClick={() => openManage("account")}
         >
           <IconUser size={15} />
-          Account and settings
+          Account
+        </DropdownMenuItem>
+        <DropdownMenuItem className="menu-notifications" onClick={() => openManage("notifications")}>
+          <IconBell size={15} />
+          Notifications
         </DropdownMenuItem>
         <DropdownMenuItem className="menu-archived-sessions" onClick={onOpenArchivedSessions}>
           <IconArchive size={15} />

@@ -31,6 +31,7 @@ import {
 import { AgentDelegationRequestCard } from "./AgentDelegationRequestCard";
 import { SubagentCard } from "./SubagentCard";
 import { AppLinkForToolUse, ArtifactForToolUse, useResultOf } from "./AppLinkCard";
+import { NotifyCard } from "./NotifyCard";
 import { AskCard } from "./AskCard";
 import { connectorTool, connectorToolLabel, type ConnectorTool } from "../lib/connectorTool";
 import { unwrap } from "../lib/octoCall";
@@ -439,6 +440,10 @@ function ToolUseBlock({
   // Octopus's wiring, and the form to answer is drawn below.
   if (asked?.kind === "ask_user") {
     return <AskCard sessionId={sessionId} message={message} questions={asked.questions} agentName={agentName} />;
+  }
+  // So is telling the person: what it said, and where it went.
+  if (asked?.kind === "notify") {
+    return <NotifyCard sessionId={sessionId} message={message} title={asked.title} agentName={agentName} />;
   }
   const viaConnector = connectorTool(message.tool_name);
   if (viaConnector) {

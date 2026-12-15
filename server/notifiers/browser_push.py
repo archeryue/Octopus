@@ -1,7 +1,9 @@
 """Browser push notifier — one browser on one device, subscribed by its
 person (docs/plans/browser-notifications.md, `server/webpush.py`).
 
-It takes only what someone must act on: an Agent asking its person. A device
+It takes only what an Agent means its person to see: an Agent asking them
+something, and an Agent telling them something (`octox notify`,
+agent-notify.md). A device
 the person subscribed long ago keeps working until they turn it off there, or
 the browser drops the subscription — the push service then answers 404/410
 and the target is removed, rather than tried on every question for ever.
@@ -16,6 +18,7 @@ from .. import webpush
 from .base import NotifierBase, NotifierEvent
 
 QUESTION_PENDING = "question_pending"
+AGENT_NOTIFY = "agent_notify"
 
 
 class BrowserPushNotifier(NotifierBase):
@@ -24,7 +27,7 @@ class BrowserPushNotifier(NotifierBase):
     # shows one of its own for a push that does not, Safari counts it against
     # the site), so a question answered elsewhere is closed by the page, not
     # by a second push.
-    events = frozenset({QUESTION_PENDING})
+    events = frozenset({QUESTION_PENDING, AGENT_NOTIFY})
 
     def __init__(
         self,
@@ -42,16 +45,23 @@ class BrowserPushNotifier(NotifierBase):
     async def send(self, event: NotifierEvent) -> None:
         subscription = webpush.Subscription.parse(self.config)
         extra = event.extra or {}
+        if event.type == AGENT_NOTIFY:
+            # One per conversation: a later notification from the same run
+            # replaces the earlier one, on the screen and still in transit.
+            tag = f"n:{event.session_id}"
+        else:
+            tag = f"q:{extra.get('question_id') or event.session_id}"
         payload: dict[str, Any] = {
             "type": event.type,
             "title": event.title,
             "body": event.message,
             "session_id": event.session_id,
             "question_id": extra.get("question_id"),
+            "tag": tag,
+            "quiet": bool(extra.get("quiet")),
         }
-        # A push not yet delivered is replaced by a later one about the same
-        # question.
-        topic = f"q:{extra.get('question_id') or event.session_id}"
+        # A push not yet delivered is replaced by a later one with the same tag.
+        topic = tag
         result = await webpush.send(
             subscription,
             payload,

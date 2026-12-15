@@ -81,7 +81,7 @@ class NotifierManager:
         logger.warning("Unknown notifier type %s (id=%s); skipping", t, row["id"])
         return None
 
-    async def fire(self, event: NotifierEvent, user_id: str | None) -> None:
+    async def fire(self, event: NotifierEvent, user_id: str | None) -> int:
         """Dispatch `event` to the account's registered notifiers, in parallel.
 
         `user_id=None` is the pre-accounts install, where every target is the
@@ -91,10 +91,14 @@ class NotifierManager:
 
         Notifier exceptions are caught + logged so a single bad target
         doesn't poison the rest.
+
+        Returns how many of the person's devices (browser push targets) it
+        was sent to, which an Agent telling its person is told
+        (agent-notify.md §4).
         """
         targets = [n for n in self.list(user_id) if n.accepts(event.type)]
         if not targets:
-            return
+            return 0
         logger.debug(
             "Firing %s to %d notifier(s)", event.type, len(targets)
         )
@@ -102,6 +106,7 @@ class NotifierManager:
             *(self._safe_send(n, event) for n in targets),
             return_exceptions=False,
         )
+        return sum(1 for n in targets if n.type == "browser_push")
 
     async def vapid_keys(self) -> webpush.VapidKeys:
         """The install's VAPID key pair (`server/webpush.py`): made once and

@@ -3104,6 +3104,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send */
+        post: operations["send_api_v1_notifications_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/artifacts": {
         parameters: {
             query?: never;
@@ -6352,6 +6369,42 @@ export interface components {
          */
         MessageRole: "user" | "assistant" | "system" | "tool";
         /**
+         * NotificationSend
+         * @description `octox notify "<title>" [--body] [--quiet]` — tell the person on their
+         *     devices (agent-notify.md).
+         */
+        NotificationSend: {
+            /** Title */
+            title: string;
+            /** Body */
+            body?: string | null;
+            /**
+             * Quiet
+             * @default false
+             */
+            quiet: boolean;
+            /** Session */
+            session?: string | null;
+        };
+        /** NotificationSent */
+        NotificationSent: {
+            /** Sent */
+            sent: boolean;
+            /** Notification Id */
+            notification_id?: string | null;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Devices
+             * @default 0
+             */
+            devices: number;
+            /** Schedule Id */
+            schedule_id?: string | null;
+            /** Note */
+            note: string;
+        };
+        /**
          * NotifierInfo
          * @description Notifier metadata returned to clients.
          *
@@ -6692,6 +6745,11 @@ export interface components {
             session?: string | null;
             /** In Session */
             in_session?: boolean | null;
+            /**
+             * Notify
+             * @default false
+             */
+            notify: boolean;
         };
         /**
          * ScheduleFromTextRequest
@@ -6708,6 +6766,11 @@ export interface components {
             now?: string | null;
             /** Session Id */
             session_id?: string | null;
+            /**
+             * Notify
+             * @default false
+             */
+            notify: boolean;
         };
         /** ScheduleInfo */
         ScheduleInfo: {
@@ -6744,6 +6807,17 @@ export interface components {
             last_run_session_id?: string | null;
             /** Next Run At */
             next_run_at?: string | null;
+            /**
+             * Notify
+             * @default false
+             */
+            notify: boolean;
+            /** Last Notified At */
+            last_notified_at?: string | null;
+            /** Last Notified Title */
+            last_notified_title?: string | null;
+            /** Last Notified Session Id */
+            last_notified_session_id?: string | null;
         };
         /** ServerRelease */
         ServerRelease: {
@@ -7340,6 +7414,8 @@ export interface components {
             timezone?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Notify */
+            notify?: boolean | null;
         };
         /**
          * UserDisabledRequest
@@ -14015,6 +14091,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionAsked"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_api_v1_notifications_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSent"];
                 };
             };
             /** @description Validation Error */

@@ -145,11 +145,12 @@ test.describe("Notifications when an Agent asks", () => {
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Notify Tap Target");
   });
 
-  test("turned on from the Account page, the device is listed; turned off, it is gone", async ({ page, request }) => {
+  test("turned on from the Notifications page, the device is listed; turned off, it is gone", async ({ page, request }) => {
     const sub = await standInBrowser(page);
     await login(page);
     await page.locator(".btn-account").click();
-    await page.locator(".menu-account").click();
+    await page.locator(".menu-notifications").click();
+    await expect(page.locator(".notifications-page")).toBeVisible();
     const section = page.locator(".account-section.notifications");
     const toggle = section.locator(".notify-toggle");
     await expect(toggle).toHaveAttribute("data-state", "off");
@@ -165,14 +166,110 @@ test.describe("Notifications when an Agent asks", () => {
     const device = listed.find((n) => n.type === "browser_push");
     expect(device?.config.endpoint).toBe(sub.endpoint);
     expect(device?.label).toMatch(/Chrome on /);
-    // And the list beside the switch says so at once.
-    await expect(section.locator(".notifier-item", { hasText: device!.label })).toContainText("Told when an Agent asks you");
+    // And the list below the switch says so at once.
+    const listedHere = page.locator(".account-section.notification-targets");
+    await expect(listedHere.locator(".notifier-item", { hasText: device!.label })).toContainText("Told when an Agent asks or tells you");
 
     await toggle.getByRole("button", { name: "Turn off" }).click();
     await expect(toggle).toHaveAttribute("data-state", "off");
-    await expect(section.locator(".notifier-item", { hasText: device!.label })).toHaveCount(0);
+    await expect(listedHere.locator(".notifier-item", { hasText: device!.label })).toHaveCount(0);
     await expect
       .poll(async () => ((await (await request.get(`${API}/notifiers`, { headers: H })).json()) as { type: string }[]).filter((n) => n.type === "browser_push").length)
       .toBe(0);
+  });
+});
+
+// An Agent telling its person (docs/plans/agent-notify.md): the same worker,
+// a notification tagged by its conversation, quiet when asked to be; and the
+// switch on the Schedules page that decides whether a schedule's runs may.
+test.describe("Notifications when an Agent tells you", () => {
+  async function shownFor(page: Page, context: import("@playwright/test").BrowserContext, payload: object) {
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    const worker =
+      context.serviceWorkers().find((w) => new URL(w.url()).pathname === "/sw.js") ??
+      (await context.waitForEvent("serviceworker"));
+    await recordShown(worker);
+    return worker.evaluate(async (payload) => {
+      const sw = self as unknown as ServiceWorkerGlobalScope & { shown: unknown[] };
+      const event = new PushEvent("push", { data: JSON.stringify(payload) });
+      const done: Promise<unknown>[] = [];
+      Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => done.push(p) });
+      sw.dispatchEvent(event);
+      await Promise.all(done);
+      return sw.shown;
+    }, payload);
+  }
+
+  test("shown with its conversation's tag, held on screen, or quiet when asked", async ({ page, context, request }) => {
+    const id = await createSession(request, "Notify Told Target");
+    await login(page);
+    const loud = await shownFor(page, context, {
+      type: "agent_notify",
+      title: "Octo · Pick-up day",
+      body: "Bring the scope and rings.",
+      session_id: id,
+      question_id: null,
+      tag: `n:${id}`,
+      quiet: false,
+    });
+    expect(loud).toEqual([
+      {
+        title: "Octo · Pick-up day",
+        options: expect.objectContaining({
+          body: "Bring the scope and rings.",
+          tag: `n:${id}`,
+          requireInteraction: true,
+          silent: false,
+          data: { session_id: id, question_id: null },
+        }),
+      },
+    ]);
+    const quiet = await shownFor(page, context, {
+      type: "agent_notify",
+      title: "Octo · FYI",
+      body: "",
+      session_id: id,
+      tag: `n:${id}`,
+      quiet: true,
+    });
+    expect(quiet).toEqual([
+      {
+        title: "Octo · FYI",
+        options: expect.objectContaining({ tag: `n:${id}`, requireInteraction: false, silent: true }),
+      },
+    ]);
+  });
+
+  test("a schedule's runs may notify only once its switch is on", async ({ page, request }) => {
+    const agents = (await (await request.get(`${API}/agents`, { headers: H })).json()) as { id: string }[];
+    const name = `Notify switch ${Date.now()}`;
+    const made = await request.post(`${API}/schedules`, {
+      headers: { ...H, "Content-Type": "application/json" },
+      data: { agent_id: agents[0].id, name, prompt: "check the index", interval_seconds: 3600 },
+    });
+    expect(made.ok()).toBeTruthy();
+    const sched = (await made.json()) as { id: string; notify: boolean };
+    expect(sched.notify).toBe(false);
+    try {
+      await login(page);
+      await page.locator(".btn-manage-schedules").click();
+      const card = page.locator(".schedule-item", { hasText: name });
+      await expect(card.locator(".schedule-notify-pill")).toHaveCount(0);
+      const sw = card.getByRole("switch", { name: `Let ${name} notify you` });
+      await expect(sw).toHaveAttribute("aria-checked", "false");
+      await sw.click();
+      await expect(card.getByRole("switch", { name: `Stop ${name} notifying you` })).toHaveAttribute(
+        "aria-checked",
+        "true"
+      );
+      await expect(card.locator(".schedule-notify-pill")).toContainText("Notifies you");
+      const listed = (await (await request.get(`${API}/schedules`, { headers: H })).json()) as {
+        id: string;
+        notify: boolean;
+      }[];
+      expect(listed.find((s) => s.id === sched.id)?.notify).toBe(true);
+    } finally {
+      await request.delete(`${API}/schedules/${sched.id}`, { headers: H });
+    }
   });
 });

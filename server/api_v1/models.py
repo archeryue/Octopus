@@ -140,6 +140,10 @@ class ScheduleCreate(BaseModel):
     # no `session` (schedule-tool.md §5), and no for anyone else; false gives
     # each fire a fresh session.
     in_session: bool | None = None
+    # Whether a fire may tell the person on their devices (`octox notify`,
+    # agent-notify.md §2): for a reminder, or a watch whose point is to say
+    # when something happens. Off leaves every result to be read.
+    notify: bool = False
 
 
 class BgTaskSummary(BaseModel):
@@ -345,6 +349,30 @@ class QuestionAsk(BaseModel):
 class QuestionAsked(BaseModel):
     question_id: str
     session_id: str
+    note: str
+
+
+class NotificationSend(BaseModel):
+    """`octox notify "<title>" [--body] [--quiet]` — tell the person on their
+    devices (agent-notify.md)."""
+
+    title: str = Field(min_length=1, max_length=500)
+    body: str | None = Field(default=None, max_length=4000)
+    # Shown without a sound or a vibration, and not held on screen.
+    quiet: bool = False
+    session: str | None = None
+
+
+class NotificationSent(BaseModel):
+    # False when this turn may not tell the person; `note` says why, and
+    # where the result should go instead.
+    sent: bool
+    notification_id: str | None = None
+    session_id: str
+    # How many of the person's devices it went to (0: recorded, nothing rang).
+    devices: int = 0
+    # The schedule whose fire this turn is, if any.
+    schedule_id: str | None = None
     note: str
 
 

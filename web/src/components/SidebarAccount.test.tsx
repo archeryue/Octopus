@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { SidebarAccount } from "./SidebarAccount";
 import { useSessionStore } from "../stores/sessionStore";
@@ -62,5 +62,24 @@ describe("SidebarAccount", () => {
     const { container } = mount();
     expect(screen.getByText("signed in")).toBeTruthy();
     expect(container.textContent).not.toContain(TOKEN);
+  });
+});
+
+describe("the account menu (agent-notify.md §5)", () => {
+  it("is Account, Notifications, Archived sessions, then Sign out; Notifications is a page", async () => {
+    mount();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Account menu" }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual([
+      "Account",
+      "Notifications",
+      "Archived sessions",
+      "Sign out",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Notifications" }));
+    await waitFor(() => expect(useSessionStore.getState().mainView).toBe("notifications"));
   });
 });

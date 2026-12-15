@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 class WebhookNotifier(NotifierBase):
     type = "webhook"
+    # A session going idle, and an Agent telling its person something
+    # (agent-notify.md §4): a webhook is one more place the person is told.
+    events = frozenset({"session_idle", "agent_notify"})
 
     TIMEOUT_SECONDS = 5.0
 

@@ -183,21 +183,26 @@ export async function closeQuestionNotifications(questionId: string): Promise<vo
   for (const n of await reg.getNotifications({ tag: `q:${questionId}` })) n.close();
 }
 
-/** Close the notifications this page knows need no answer any more: a
- *  question no longer pending in a conversation whose questions it holds, and
- *  any in the conversation the person is looking at right now. Run when the
- *  page comes to the front, which is when a person would otherwise find a
- *  stale "is asking you" on the lock screen. */
-export async function tidyQuestionNotifications(
+/** Close the notifications this page knows need nothing more: a question no
+ *  longer pending in a conversation whose questions it holds, and any —
+ *  question or something an Agent told (`n:`, agent-notify.md) — in the
+ *  conversation the person is looking at right now. Run when the page comes
+ *  to the front and when a conversation is opened, which is when a person
+ *  would otherwise find a stale one on the lock screen. */
+export async function tidyNotifications(
   pending: Record<string, readonly { question_id: string }[]>,
   lookingAt: string | null,
 ): Promise<void> {
   const reg = await registration().catch(() => null);
   if (!reg || typeof reg.getNotifications !== "function") return;
   for (const n of await reg.getNotifications()) {
-    if (!n.tag.startsWith("q:")) continue;
     const data = (n.data ?? {}) as { session_id?: string; question_id?: string };
     if (!data.session_id) continue;
+    if (n.tag.startsWith("n:")) {
+      if (data.session_id === lookingAt) n.close();
+      continue;
+    }
+    if (!n.tag.startsWith("q:")) continue;
     const known = pending[data.session_id];
     const stale = known !== undefined && !known.some((q) => q.question_id === data.question_id);
     if (stale || data.session_id === lookingAt) n.close();

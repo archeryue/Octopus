@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { IconMenu2 } from "@tabler/icons-react";
+import { NotificationsPage } from "./components/NotificationsPage";
 import { AccountPage } from "./components/AccountPage";
 import { AllowPage } from "./components/AllowPage";
 import { StandaloneFrame } from "./components/StandalonePage";
@@ -26,7 +27,7 @@ import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
 import { clearPageLink, pageLink } from "./lib/pageLink";
-import { registerServiceWorker, tidyQuestionNotifications } from "./lib/browserNotifications";
+import { registerServiceWorker, tidyNotifications } from "./lib/browserNotifications";
 import { reportTimezone } from "./lib/reportTimezone";
 import { openSessionFromApp } from "./lib/selectSession";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -96,7 +97,7 @@ function AuthenticatedApp() {
       void loadIdentity();
       void reportTimezone();
       const s = useSessionStore.getState();
-      void tidyQuestionNotifications(s.pendingQuestions, s.activeSessionId);
+      void tidyNotifications(s.pendingQuestions, s.activeSessionId);
     };
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);
@@ -105,6 +106,19 @@ function AuthenticatedApp() {
       window.removeEventListener("focus", recheck);
     };
   }, []);
+  // And when a conversation is opened here: what was waiting about it on
+  // this device's screen has been seen (agent-notify.md §5). A subscription,
+  // not a selector: this component holds the WebSocket and the whole page, and
+  // must not render again for every conversation opened.
+  useEffect(
+    () =>
+      useSessionStore.subscribe((s, prev) => {
+        if (!s.activeSessionId || s.activeSessionId === prev.activeSessionId) return;
+        if (document.visibilityState !== "visible") return;
+        void tidyNotifications(s.pendingQuestions, s.activeSessionId);
+      }),
+    []
+  );
   const sidebarOpen = useSessionStore((s) => s.sidebarOpen);
   const setSidebarOpen = useSessionStore((s) => s.setSidebarOpen);
   const connected = useSessionStore((s) => s.connected);
@@ -235,6 +249,9 @@ function AuthenticatedApp() {
         )}
         {mainView === "account" && (
           <AccountPage onToggleSidebar={toggleSidebar} />
+        )}
+        {mainView === "notifications" && (
+          <NotificationsPage onToggleSidebar={toggleSidebar} />
         )}
       </div>
 

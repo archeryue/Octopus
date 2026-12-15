@@ -226,7 +226,7 @@ describe("AgentFormPage", () => {
     mount("ag8", [existing]);
     fireEvent.click(screen.getByRole("tab", { name: "Tools" }));
     const on = (label: RegExp) => (screen.getByRole("checkbox", { name: label }) as HTMLInputElement).checked;
-    expect(on(/Ask you questions/)).toBe(true);
+    expect(on(/Ask and tell you/)).toBe(true);
     expect(on(/Run background tasks/)).toBe(false);
     fireEvent.click(screen.getByRole("checkbox", { name: /Use your apps/ }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Run background tasks/ }));

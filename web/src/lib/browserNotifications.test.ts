@@ -12,7 +12,7 @@ import {
   closeQuestionNotifications,
   deviceLabel,
   keyBytes,
-  tidyQuestionNotifications,
+  tidyNotifications,
   turnOff,
   turnOn,
   type PushEnv,
@@ -163,11 +163,20 @@ describe("closing what needs no answer", () => {
     const waiting = b.note("q:q2", { session_id: "s1", question_id: "q2" });
     const unknown = b.note("q:q3", { session_id: "s9", question_id: "q3" });
     const inView = b.note("q:q4", { session_id: "s2", question_id: "q4" });
-    await tidyQuestionNotifications({ s1: [{ question_id: "q2" }], s2: [{ question_id: "q4" }] }, "s2");
+    await tidyNotifications({ s1: [{ question_id: "q2" }], s2: [{ question_id: "q4" }] }, "s2");
     expect(settled.closed).toBe(true);
     expect(waiting.closed).toBeUndefined();
     // Nothing is known of that conversation's questions here: left alone.
     expect(unknown.closed).toBeUndefined();
     expect(inView.closed).toBe(true);
+  });
+
+  it("closes what an Agent told only once its conversation is in view", async () => {
+    const b = fakeBrowser("granted");
+    const told = b.note("n:s1", { session_id: "s1" });
+    const elsewhere = b.note("n:s2", { session_id: "s2" });
+    await tidyNotifications({}, "s1");
+    expect(told.closed).toBe(true);
+    expect(elsewhere.closed).toBeUndefined();
   });
 });

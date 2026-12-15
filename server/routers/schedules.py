@@ -97,6 +97,7 @@ async def create_schedule_for_agent(
     recurrence_label: str | None = None,
     origin_session_id: str | None = None,
     run_at: str | None = None,
+    notify: bool = False,
 ) -> dict:
     """Persist a schedule owned by `agent_id` and register its job. Recurrence
     is one of `interval_seconds`, `cron` (+`timezone`), or `run_at` (ISO
@@ -104,7 +105,8 @@ async def create_schedule_for_agent(
     `/api/schedules` route, the agent-scoped `/api/agents/{id}/schedules`
     route, and the natural-language `from_text` route. `origin_session_id` (the
     session the command was issued from) makes each fire append into that
-    conversation instead of a throwaway session.
+    conversation instead of a throwaway session. `notify` lets a fire tell the
+    person on their devices (agent-notify.md §2).
 
     `origin_session_id` comes from the caller, so it is checked here, once, for
     every route: it must be a live session of this same agent — and so of its
@@ -135,6 +137,7 @@ async def create_schedule_for_agent(
         "created_at": now,
         "last_run_at": None,
         "run_at": run_at,
+        "notify": notify,
     }
     await _get_db().save_schedule(
         schedule_id=schedule_id,
@@ -148,6 +151,7 @@ async def create_schedule_for_agent(
         recurrence_label=label,
         origin_session_id=origin_session_id,
         run_at=run_at,
+        notify=notify,
     )
     await _get_runner().add(row)
     await _broadcast_change(user_id)
@@ -167,7 +171,7 @@ def schedule_updates(
     in a new zone) revalidates the whole thing and writes all four columns.
     """
     fields = req.model_dump(exclude_none=True)
-    updates = {k: v for k, v in fields.items() if k in ("name", "prompt", "enabled")}
+    updates = {k: v for k, v in fields.items() if k in ("name", "prompt", "enabled", "notify")}
 
     given = {
         k: fields[k]

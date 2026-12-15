@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { IconArrowRight, IconClock, IconTrash } from "@tabler/icons-react";
+import { IconArrowRight, IconBell, IconClock, IconTrash } from "@tabler/icons-react";
 import { useSessionStore, type Agent, type Schedule } from "../stores/sessionStore";
 import { formatWhen } from "../lib/formatWhen";
 import { refreshSchedules } from "../lib/refreshSchedules";
@@ -61,6 +61,17 @@ export function SchedulesPage({
       method: "PATCH",
       headers,
       body: JSON.stringify({ enabled: !sched.enabled }),
+    });
+    fetchSchedules();
+  };
+
+  // Whether a run may tell the person on their devices (agent-notify.md §2):
+  // the Agent decides in each run whether to, and only while this is on.
+  const toggleNotify = async (sched: Schedule) => {
+    await fetch(`${API}/api/schedules/${sched.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ notify: !sched.notify }),
     });
     fetchSchedules();
   };
@@ -158,6 +169,15 @@ export function SchedulesPage({
                         {sched.enabled && <span className="dot" />}
                         {sched.enabled ? "Active" : "Paused"}
                       </span>
+                      {sched.notify && (
+                        <span
+                          className="schedule-notify-pill pill pill-neutral max-sm:hidden"
+                          title="A run may tell you on your devices"
+                        >
+                          <IconBell size={12} />
+                          Notifies you
+                        </span>
+                      )}
                       <button
                         type="button"
                         role="switch"
@@ -263,6 +283,7 @@ export function SchedulesPage({
                           </div>
                         )}
                       </div>
+                      <NotifyRow schedule={sched} onToggle={() => toggleNotify(sched)} />
                     </div>
                   </div>
                 </div>
@@ -271,6 +292,64 @@ export function SchedulesPage({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Whether a run may tell the person on their devices, and when one last
+ *  did (agent-notify.md §5). Off, every result waits here to be read. */
+function NotifyRow({ schedule: sched, onToggle }: { schedule: Schedule; onToggle: () => void }) {
+  return (
+    <div className="schedule-notify mt-4">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[12.5px] text-gray-700">
+            <IconBell size={13} />
+            Notify me
+          </div>
+          <div className="mt-0.5 text-[12.5px] text-gray-800">
+            {sched.notify
+              ? "A run tells you on your devices when it has something you'd want to know now."
+              : "Off: results wait here for you to read."}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!!sched.notify}
+          aria-label={sched.notify ? `Stop ${sched.name} notifying you` : `Let ${sched.name} notify you`}
+          className={`btn-schedule-notify relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            sched.notify ? "bg-primary" : "bg-gray-400"
+          }`}
+          onClick={onToggle}
+        >
+          <span
+            className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${
+              sched.notify ? "left-[22px]" : "left-0.5"
+            }`}
+          />
+        </button>
+      </div>
+      {sched.last_notified_at && (
+        <button
+          type="button"
+          className="schedule-last-notified mt-2 flex w-full items-center gap-2.5 rounded-md py-2 text-left transition-colors hover:bg-gray-100"
+          onClick={() =>
+            sched.last_notified_session_id && selectSession(sched.last_notified_session_id, sched.agent_id)
+          }
+          disabled={!sched.last_notified_session_id}
+          title="Open the run that told you"
+        >
+          <IconBell size={13} className="shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 truncate text-[13px] text-gray-900">
+            {sched.last_notified_title}
+          </span>
+          <span className="shrink-0 font-mono text-[11px] text-gray-700">
+            {formatWhen(sched.last_notified_at)}
+          </span>
+          {sched.last_notified_session_id && <IconArrowRight size={13} className="shrink-0 text-gray-700" />}
+        </button>
+      )}
     </div>
   );
 }
@@ -284,6 +363,7 @@ function NewSchedule({ agents, onDone }: { agents: Agent[]; onDone: () => void }
     () => (agents.find((a) => a.id === picked) ?? agents.find((a) => a.is_system) ?? agents[0])?.id ?? ""
   );
   const [text, setText] = useState("");
+  const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -292,7 +372,7 @@ function NewSchedule({ agents, onDone }: { agents: Agent[]; onDone: () => void }
     setBusy(true);
     setError(null);
     try {
-      await scheduleFromText(token, agentId, text.trim());
+      await scheduleFromText(token, agentId, text.trim(), undefined, notify);
       await refreshSchedules();
       onDone();
     } catch (e) {
@@ -343,6 +423,21 @@ function NewSchedule({ agents, onDone }: { agents: Agent[]; onDone: () => void }
           e.g. “every weekday at 9am, sum up yesterday's pull requests” or “30m check the queue”
         </span>
       </div>
+      <label className="schedule-new-notify flex items-start gap-2.5 text-[13px] text-gray-900">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4"
+          checked={notify}
+          onChange={(e) => setNotify(e.target.checked)}
+        />
+        <span>
+          Notify me
+          <span className="block text-[12px] text-gray-700">
+            For a reminder, or a watch: a run may tell you on your devices when it has something you'd want
+            to know now.
+          </span>
+        </span>
+      </label>
       {error && (
         <p role="alert" className="schedule-new-error text-[13px] text-destructive">
           {error}

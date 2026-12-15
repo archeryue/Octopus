@@ -127,3 +127,50 @@ class NotifiersMixin(DatabaseBase):
             if row["type"] == "browser_push" and row["config"].get("endpoint") == endpoint:
                 return row
         return None
+
+    # --- What Agents told their person (agent-notify.md §4) ---
+
+    async def record_agent_notification(
+        self,
+        *,
+        notification_id: str,
+        user_id: str | None,
+        agent_id: str | None,
+        session_id: str,
+        schedule_id: str | None,
+        title: str,
+        body: str,
+        quiet: bool,
+        devices: int,
+        created_at: str,
+    ) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "INSERT INTO agent_notifications (user_id, id, agent_id, session_id, "
+            "schedule_id, title, body, quiet, devices, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                user_id,
+                notification_id,
+                agent_id,
+                session_id,
+                schedule_id,
+                title,
+                body,
+                int(quiet),
+                devices,
+                created_at,
+            ),
+        )
+        await self.conn.commit()
+
+    async def count_agent_notifications_since(self, agent_id: str, since: str) -> int:
+        """How many times this Agent told its person at or after `since` (an
+        ISO time), for the hourly cap."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT COUNT(*) FROM agent_notifications WHERE agent_id = ? AND created_at >= ?",
+            (agent_id, since),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row else 0

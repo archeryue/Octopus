@@ -199,7 +199,11 @@ CREATE TABLE IF NOT EXISTS schedules (
     run_at TEXT,  -- nullable ISO datetime; when set, fires once at that time then auto-deletes
     -- A fire that came due while the install was draining for a release
     -- (deploy-pipeline.md §7.3); run once after the drain, then cleared.
-    deferred_fire_at TEXT
+    deferred_fire_at TEXT,
+    -- Whether a fire may tell the person on their devices (agent-notify.md
+    -- §2): the Agent decides in each run whether to, and only when this is
+    -- on. Off by default — most schedules leave their result to be read.
+    notify INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS backend_credentials (
@@ -366,6 +370,24 @@ CREATE TABLE IF NOT EXISTS notifiers (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+
+-- What an Agent told its person with `octox notify` (agent-notify.md §4):
+-- the record a schedule's "last told you" is read from, and what the hourly
+-- cap counts. Kept whether or not any device was there to show it.
+CREATE TABLE IF NOT EXISTS agent_notifications (
+    user_id TEXT,
+    id TEXT PRIMARY KEY,
+    agent_id TEXT,
+    session_id TEXT NOT NULL,
+    schedule_id TEXT,                      -- the schedule whose fire it came from, if any
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    quiet INTEGER NOT NULL DEFAULT 0,
+    devices INTEGER NOT NULL DEFAULT 0,    -- how many of the person's devices it was sent to
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_notifications_agent ON agent_notifications(agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_notifications_schedule ON agent_notifications(schedule_id, created_at);
 
 -- The install's VAPID key pair for Web Push (RFC 8292), one row, made on
 -- first use and kept: every browser subscribed with its public half, so a

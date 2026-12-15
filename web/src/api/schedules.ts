@@ -12,7 +12,9 @@ export async function scheduleFromText(
   agentId: string,
   text: string,
   /** The conversation it was asked in: each run is added there. */
-  sessionId?: string
+  sessionId?: string,
+  /** Whether a run may tell the person on their devices (agent-notify.md). */
+  notify = false
 ): Promise<Schedule> {
   let res: Response;
   try {
@@ -23,6 +25,7 @@ export async function scheduleFromText(
         text,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(sessionId ? { session_id: sessionId } : {}),
+        ...(notify ? { notify: true } : {}),
       }),
     });
   } catch {

@@ -186,6 +186,10 @@ class QueuedPrompt:
     # (interaction-review.md §1.1): echoed on `queued`, `steered` and
     # `user_message`, so the message it drew at once becomes this one.
     client_id: str | None = None
+    # The schedule whose fire this turn is (agent-notify.md §3), so `octox
+    # notify` inside it obeys that schedule's switch. None for every other
+    # turn, the conversation's own.
+    schedule_id: str | None = None
 
 
 @dataclass
@@ -318,6 +322,9 @@ class Session:
     # have `_active_task`, but a schedule's fire into a fresh session drives
     # `send_message` directly, and the activity report must see it too.
     _turn_running: bool = field(default=False, repr=False)
+    # The schedule whose fire the running turn is, while it runs
+    # (agent-notify.md §3); None between turns and for every other turn.
+    _turn_schedule_id: str | None = field(default=None, repr=False)
     # Per-prompt task that interrupt() targets; the outer _active_task is
     # the orchestrator loop and survives interrupts so it can drain the queue.
     _inner_task: asyncio.Task | None = field(default=None, repr=False)
@@ -512,6 +519,7 @@ class SessionManagerBase:
         steerable: bool = False,
         interactive: bool = False,
         unblocks: bool = False,
+        schedule_id: str | None = None,
     ) -> None:
         raise NotImplementedError  # provided by a mixin
 
