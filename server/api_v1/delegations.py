@@ -47,7 +47,7 @@ def _raise(e: DelegationError) -> HTTPException:
 async def _readable(
     session_manager: SessionManager, caller: Caller, delegation_id: str
 ) -> DelegationRunState:
-    rec = delegation_manager.get_delegation(delegation_id)
+    rec = await delegation_manager.get_delegation(delegation_id)
     if rec is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Delegation not found")
     try:
@@ -98,7 +98,7 @@ async def list_delegations(
 ):
     session_id = session_for(caller, session)
     await require_readable_session(session_manager, caller, session_id)
-    items = [_row(r) for r in delegation_manager.list_delegations(session_id)]
+    items = [_row(r) for r in await delegation_manager.list_delegations(session_id)]
     page, nxt = page_descending(items, lambda d: (d.created_at, d.delegation_id), cursor, limit)
     return Page[Delegation](items=page, next_cursor=nxt)
 

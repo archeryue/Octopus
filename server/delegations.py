@@ -494,10 +494,16 @@ class DelegationManager:
                     next_frontier.append(child_rec.delegation_id)
             frontier = next_frontier
 
-    def list_delegations(
+    async def list_delegations(
         self, parent_session_id: str, *, limit: int = 25
     ) -> list[DelegationRunState]:
-        """Recent delegations spawned by a parent session, newest first."""
+        """Recent delegations spawned by a parent session, newest first —
+        those this process ran, and those from before it started, read back
+        from their sessions (`_restore`)."""
+        if self.db is not None:
+            for row in await self.db.delegation_children(parent_session_id):
+                if row["id"] not in self._records:
+                    await self._restore(row)
         rows = [
             r
             for r in self._records.values()
@@ -505,6 +511,49 @@ class DelegationManager:
         ]
         rows.sort(key=lambda r: r.created_at, reverse=True)
         return rows[:limit]
+
+    async def _restore(self, row: dict[str, Any]) -> DelegationRunState:
+        """A delegation from before this process started, rebuilt from its
+        session (agent-collaboration.md §5.6).
+
+        The registry is in memory, and the delegation's session is its
+        durable half: so after every restart each earlier delegation was
+        unknown, and its card in the conversation said "starting" for good
+        (2026-12-15, Weber's to Doctor, answered three times). Nothing from
+        before a restart is still running — a release drains first, and the
+        boot sweep archives a child left behind — so it is finished, and its
+        own transcript says how: an answer it gave is a completed delegation,
+        an error as its last word a failed one, and nothing at all one that
+        ended unanswered."""
+        recent = await self.db.load_messages(row["id"], limit=20, newest_first=True) if self.db else []
+        last = recent[-1] if recent else None
+        answered = [m for m in recent if m.get("role") == "assistant" and m.get("type") == "text" and m.get("content")]
+        if last is not None and last.get("type") == "error":
+            state, error = "failed", str(last.get("content") or "")[:500] or "It failed."
+        elif answered:
+            state, error = "completed", None
+        else:
+            state, error = "cancelled", "It ended without an answer before Octopus restarted."
+        agent = (
+            await self.db.get_agent(row["agent_id"], row.get("user_id"))
+            if self.db and row.get("agent_id")
+            else None
+        )
+        finished = (last or {}).get("created_at") or row.get("created_at")
+        rec = DelegationRunState(
+            delegation_id=row["id"],
+            parent_session_id=row["parent_session_id"],
+            target_agent_id=row.get("agent_id") or "",
+            target_agent_name=(agent or {}).get("name") or "",
+            request=row.get("delegation_request") or "",
+            created_at=row.get("created_at") or "",
+            state=state,
+            finished_at=finished,
+            error=error,
+        )
+        rec._terminal_injected = True
+        self._records[rec.delegation_id] = rec
+        return rec
 
     def in_flight(self) -> list[dict[str, Any]]:
         """Delegations still running, for `/api/admin/activity`
@@ -521,8 +570,15 @@ class DelegationManager:
             if r.state == "running"
         ]
 
-    def get_delegation(self, delegation_id: str) -> DelegationRunState | None:
-        return self._records.get(delegation_id)
+    async def get_delegation(self, delegation_id: str) -> DelegationRunState | None:
+        """One delegation, this process's or one from before it started."""
+        rec = self._records.get(delegation_id)
+        if rec is not None or self.db is None:
+            return rec
+        row = await self.db.get_session_row(delegation_id)
+        if row is None or row.get("origin") != "delegation" or not row.get("parent_session_id"):
+            return None
+        return await self._restore(row)
 
     def has_active_delegation_for_parent(self, parent_session_id: str) -> bool:
         """True if `parent_session_id` has any still-running delegation

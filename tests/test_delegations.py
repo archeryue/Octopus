@@ -1405,7 +1405,7 @@ async def test_route_follow_up_requires_live_parent(client, monkeypatch):
     # The record must still be in its terminal state — the route
     # rejected before round-reset, so subsequent attempts (if the
     # user unarchives the parent) still see the original state.
-    rec = singleton_delegation_manager.get_delegation(did)
+    rec = await singleton_delegation_manager.get_delegation(did)
     assert rec is not None
     assert rec.state == "completed"
 
@@ -1485,11 +1485,11 @@ async def test_cancel_cascades_to_descendants(dm, mgr, db, monkeypatch):
         vera_rec.delegation_id, reason="user stop"
     )
 
-    assert dm.get_delegation(vera_rec.delegation_id).state == "cancelled"
+    assert (await dm.get_delegation(vera_rec.delegation_id)).state == "cancelled"
     # Pete cascade-cancelled too.
-    assert dm.get_delegation(pete_rec.delegation_id).state == "cancelled"
+    assert (await dm.get_delegation(pete_rec.delegation_id)).state == "cancelled"
     assert "parent delegation cancelled" in (
-        dm.get_delegation(pete_rec.delegation_id).error or ""
+        (await dm.get_delegation(pete_rec.delegation_id)).error or ""
     )
     # Two terminal injections: one into Vera's session for Pete's
     # cancel, one into Octo's session for Vera's cancel. Pete's
@@ -1598,8 +1598,52 @@ async def test_list_delegations_newest_first(dm, mgr, db, monkeypatch):
     r2 = await dm.start_delegation(
         parent_session_id=parent.id, agent_name="pete", request="r2", user_id=None,
     )
-    listed = dm.list_delegations(parent.id)
+    listed = await dm.list_delegations(parent.id)
     assert [r.delegation_id for r in listed] == [r2.delegation_id, r1.delegation_id]
+
+
+@pytest.mark.asyncio
+async def test_a_delegation_from_before_a_restart_is_still_known(dm, mgr, db, monkeypatch):
+    """The registry is in memory; after a restart every earlier delegation
+    was unknown and its card said "starting" for good (2026-12-15: Weber's to
+    Doctor, answered three times). Read back from its session, it is finished,
+    and its own transcript says how."""
+    async def _noop_start_message(*a, **k):
+        return None
+
+    monkeypatch.setattr(mgr, "start_message", _noop_start_message)
+    octo = await db.get_system_agent(user_id=None)
+    await _make_agent(db, "Doctor")
+    parent = await _make_session(mgr, octo["id"])
+    answered = await dm.start_delegation(parent_session_id=parent.id, agent_name="doctor", request="check the plan", user_id=None)
+    failed = await dm.start_delegation(parent_session_id=parent.id, agent_name="doctor", request="b", user_id=None)
+    silent = await dm.start_delegation(parent_session_id=parent.id, agent_name="doctor", request="c", user_id=None)
+    await db.append_message(answered.delegation_id, 1, "user", "text", "check the plan")
+    await db.append_message(answered.delegation_id, 2, "assistant", "text", "Nothing changes.", created_at="2026-12-14T19:00:00+00:00")
+    await db.append_message(failed.delegation_id, 1, "assistant", "error", "It crashed.")
+
+    # A new process: nothing in memory.
+    fresh = DelegationManager()
+    fresh.bind(session_mgr=mgr, db=db)
+    try:
+        listed = {r.delegation_id: r for r in await fresh.list_delegations(parent.id)}
+        assert set(listed) == {answered.delegation_id, failed.delegation_id, silent.delegation_id}
+        done = listed[answered.delegation_id]
+        assert (done.state, done.target_agent_name, done.request) == ("completed", "Doctor", "check the plan")
+        assert done.finished_at == "2026-12-14T19:00:00+00:00"
+        assert (listed[failed.delegation_id].state, listed[failed.delegation_id].error) == ("failed", "It crashed.")
+        assert listed[silent.delegation_id].state == "cancelled"
+        # Nothing restored counts as work in flight, or is handed back again.
+        assert fresh.in_flight() == []
+        assert not fresh.has_active_delegation_for_parent(parent.id)
+        # One looked up by its id, without the list.
+        again = DelegationManager()
+        again.bind(session_mgr=mgr, db=db)
+        assert (await again.get_delegation(answered.delegation_id)).state == "completed"
+        assert await again.get_delegation(parent.id) is None  # not a delegation
+        again.shutdown()
+    finally:
+        fresh.shutdown()
 
 
 @pytest.mark.asyncio
@@ -2119,7 +2163,7 @@ async def test_route_a_session_acts_only_on_its_own_delegations(client, monkeypa
         headers=theirs,
     )
     assert started.status_code == 404
-    assert singleton_delegation_manager.get_delegation(did).state == "running"
+    assert (await singleton_delegation_manager.get_delegation(did)).state == "running"
 
 
 # ---------------------------------------------------------------------------

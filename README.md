@@ -24,8 +24,10 @@ when it needs a decision. Octopus keeps the agent and takes away the terminal:
   shared by whichever engine it runs on.
 - **It can act.** An Agent can schedule itself, ask another Agent, put a
   question to you, publish what it made, and build or update an app.
-- **It reaches you anywhere.** The full product works on a phone. Outside
-  apps such as Claude, Gemini or any MCP client can also talk to your Agents.
+- **It reaches you anywhere.** The full product works on a phone, and when
+  an Agent needs your answer your phone or desktop gets a notification, even
+  locked. Outside apps such as Claude, Gemini or any MCP client can also talk
+  to your Agents.
 
 ## What it looks like
 
@@ -126,7 +128,9 @@ cp .env.example .env                        # set OCTOPUS_AUTH_TOKEN
 3. Pick **Octo** and say what you want done.
 
 To reach it from your phone, `octopus serve --tunnel` gives a public HTTPS
-address in one command. On a phone, add it to the home screen.
+address in one command. On a phone, add it to the home screen, then turn on
+notifications under Account → Notifications so an Agent's questions reach you
+(an iPhone or iPad shows them only for Octopus on the home screen).
 
 ## From a terminal: `octox`
 
@@ -183,7 +187,7 @@ See [docs/plans/deploy-pipeline.md](docs/plans/deploy-pipeline.md) and
 cd web && bun dev                                        # frontend, :5173 with HMR
 
 ./scripts/check.sh                 # every fast gate: ruff · mypy · pytest · eslint · vitest · tsc
-.venv/bin/pytest -m "not real"     # 2,913 backend tests, no CLI or network
+.venv/bin/pytest -m "not real"     # 2,914 backend tests, no CLI or network
 .venv/bin/pytest -m real           # 87 tests that drive a live model on every engine
 cd web && bun run test             # 757 frontend unit tests
 cd web && bun run test:e2e         # 180 browser tests (fast half + real-model half)

@@ -280,7 +280,7 @@ async def test_real_question_loop_claude_to_claude(tmp_path, monkeypatch):
         assert "octox delegations answer" in first_prompt
         assert ("ask", None) in await _octo_calls(db, rec.delegation_id)
         # Still running: the child's turn ended on a question it waits on.
-        assert dm.get_delegation(rec.delegation_id).state == "running"
+        assert (await dm.get_delegation(rec.delegation_id)).state == "running"
 
         # Answer as the parent would, with `octox delegations answer`.
         await dm.answer_pending_question(rec.delegation_id, "red", user_id=None)

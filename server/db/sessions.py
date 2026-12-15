@@ -185,6 +185,19 @@ class SessionsMixin(HistoryMixin):
         cursor = await self.conn.execute(query, params)
         return [self._session_row(row) for row in await cursor.fetchall()]
 
+    async def delegation_children(self, parent_session_id: str) -> list[dict[str, Any]]:
+        """The sessions a session asked other agents to work in
+        (`origin = 'delegation'`), live or archived, oldest first — the
+        durable half of a delegation, which outlives the process's registry
+        (agent-collaboration.md §5.6)."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            self._SESSION_SELECT
+            + " WHERE parent_session_id = ? AND origin = 'delegation' ORDER BY created_at",
+            (parent_session_id,),
+        )
+        return [self._session_row(row) for row in await cursor.fetchall()]
+
     async def get_session_row(self, session_id: str) -> dict[str, Any] | None:
         """One session row, live or archived, whoever owns it — the caller
         checks the owner (it is on the row)."""

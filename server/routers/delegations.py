@@ -46,7 +46,7 @@ async def list_delegations(
     # `session_belongs_to` answers for the archived case too.
     if not await session_manager.session_belongs_to(session_id, user_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-    rows = delegation_manager.list_delegations(session_id)
+    rows = await delegation_manager.list_delegations(session_id)
     return [r.to_public_dict() for r in rows]
 
 
@@ -63,7 +63,7 @@ async def cancel_delegation(
     delegation returns the existing terminal record without touching
     anything. The parent gets an `[agent-error:…]` injection on the
     transition from running → cancelled."""
-    rec = delegation_manager.get_delegation(delegation_id)
+    rec = await delegation_manager.get_delegation(delegation_id)
     if (
         rec is None
         or rec.parent_session_id != session_id

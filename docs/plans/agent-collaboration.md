@@ -590,6 +590,26 @@ Both fall out of the existing per-agent wiring:
   versa. Memory writes during a delegation persist in *Vera's*
   memory — which is the right thing: she's the one learning.
 
+### 5.11 A delegation from before a restart
+
+The registry (`DelegationManager._records`) is in memory, with no table of its
+own (§4): a delegation's durable half is its session — `origin='delegation'`,
+`parent_session_id`, `delegation_request` — and its transcript. So after every
+restart each earlier delegation was unknown: `GET …/delegations` and `octox
+delegations list` left it out, and its card in the parent's conversation,
+waiting for a record that would never come, said "starting" for good
+(2026-12-15: Weber's to Doctor, answered three times before the day's
+releases).
+
+`list_delegations` and `get_delegation` now read such a delegation back from
+its session (`_restore`, `db.delegation_children`). Nothing from before a
+restart can still be running — a release drains first (deploy-pipeline.md
+§7), and the boot sweep archives a child left behind (§5.2) — so it is
+finished, and the child's own last messages say how: an answer it gave is
+`completed` (finished when its last message was), an error as its last word
+`failed`, nothing at all `cancelled`. A restored record is terminal and never
+handed back again (`_terminal_injected`), and is no work in flight.
+
 ## 6. Frontend rendering
 
 The shipped UI renders delegation artifacts directly from the existing

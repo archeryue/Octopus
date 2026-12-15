@@ -39,6 +39,24 @@ On: the permission, a push subscription made with the server's key (`GET /api/no
 * A tap focuses an open Octopus and opens the conversation (`octopus:open-session`), or opens Octopus at `/?session=<id>`.
 * **Every push shows a notification.** Chrome answers a push that shows none with a notice of its own, and Safari counts it against the site's permission. So nothing is pushed when a question is answered or withdrawn; the page closes what needs no answer any more: when an answer or withdrawal arrives (`closeQuestionNotifications`), when it comes to the front (`tidyQuestionNotifications`: questions it knows are settled, and the conversation in view), and shortly after a question arrives in the conversation the person is looking at.
 
+## 4a. Checked on real devices (2026-12-15)
+
+Three test questions through production, each from `octox ask`:
+
+| Device | Push service | Shown |
+|---|---|---|
+| iPhone, Octopus added to the home screen | Apple (`web.push.apple.com`), 201 | On the lock screen; a tap opened the conversation |
+| Chrome on Windows | FCM, 201 | Not at first; shown once Windows itself let Chrome notify |
+
+A push accepted by the push service and still not seen is the system's
+setting, not Octopus's: Chrome hands the notification to the system, which
+drops it, or keeps it in its notification centre only, when Chrome is off in
+Settings → System → Notifications or Do not disturb / Focus is on (on a Mac,
+System Settings → Notifications → Google Chrome). In a browser *tab* on an
+iPhone or iPad — Safari or Chrome, both WebKit — there is no push at all: the
+switch says to add Octopus to the home screen first, and a home-screen
+Octopus signs in on its own.
+
 ## 5. Tests
 
 * `tests/test_browser_notifications.py` — RFC 8291's vector, a VAPID token verified with its public key, push services only, real keys only, one key for good and encrypted at rest, a question reaching its person's devices and no one else's (decrypted as the device would), only `question_pending`, a gone subscription dropped, the trigger on asking and not on answering or withdrawing, no push for a delegate's, a Channel's or an app's question, the routes (on, again, off; refused endpoints; the generic create refusing a device).
