@@ -150,6 +150,9 @@ function stepsTranscript(tag: string, turns: number): Record<string, unknown>[] 
     out.push({ role: "assistant", type: "text", content: `${tag}-working${i}` });
     for (let k = 0; k < 4; k++) {
       const id = `${tag}-t${i}-${k}`;
+      // Claude Code records its thinking between steps; drawn as nothing, it
+      // must neither split the run nor leave a gap.
+      out.push({ role: "assistant", type: "thinking", content: `thinking ${k}` });
       out.push({ role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: id, tool_input: { command: `ls step${k}` } });
       out.push({ role: "user", type: "tool_result", tool_use_id: id, content: "x\n".repeat(30) });
     }

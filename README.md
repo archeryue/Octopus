@@ -183,9 +183,9 @@ See [docs/plans/deploy-pipeline.md](docs/plans/deploy-pipeline.md) and
 cd web && bun dev                                        # frontend, :5173 with HMR
 
 ./scripts/check.sh                 # every fast gate: ruff · mypy · pytest · eslint · vitest · tsc
-.venv/bin/pytest -m "not real"     # 2,911 backend tests, no CLI or network
+.venv/bin/pytest -m "not real"     # 2,913 backend tests, no CLI or network
 .venv/bin/pytest -m real           # 87 tests that drive a live model on every engine
-cd web && bun run test             # 756 frontend unit tests
+cd web && bun run test             # 757 frontend unit tests
 cd web && bun run test:e2e         # 180 browser tests (fast half + real-model half)
 ```
 

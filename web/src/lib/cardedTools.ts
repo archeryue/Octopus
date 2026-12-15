@@ -77,20 +77,43 @@ function isAnswerHandoff(m: Message): boolean {
 
 /** The messages the transcript shows: all of them but the results a card
  *  already says, and the turns that only hand an answer the transcript
- *  already shows to the agent. Returns `messages` itself when nothing is
+ *  already shows to the agent, and what is drawn as nothing at all (`DRAWN`).
+ *  Returns `messages` itself when nothing is
  *  hidden, so a memo on it does not churn. Filtering the list, rather than
  *  rendering such a row as nothing, keeps every item in the virtualized list
  *  a real row — a zero-height item throws off its measuring. */
 export function shownMessages(messages: readonly Message[]): readonly Message[] {
   const carded = cardedResultIds(messages);
   const handoffs = messages.some(isAnswerHandoff);
-  if (carded.size === 0 && !handoffs) return messages;
+  const undrawn = messages.some((m) => !DRAWN.has(m.type));
+  if (carded.size === 0 && !handoffs && !undrawn) return messages;
   return messages.filter(
     (m) =>
+      DRAWN.has(m.type) &&
       !(m.type === "tool_result" && m.tool_use_id && carded.has(m.tool_use_id)) &&
       !isAnswerHandoff(m)
   );
 }
+
+/** The kinds of message the conversation draws (`MessageBubble`, and the
+ *  question and approval forms in `ChatView`). Anything else — a model's
+ *  `thinking`, a sub-agent's `subagent` record, whose card is drawn from its
+ *  call — is drawn as nothing, and as an item of the list it was an empty row
+ *  with a row's spacing that also split a run of folded steps in two
+ *  (2026-12-15: "Wrote a file", "Ran a command", "Ran a command", each on a
+ *  line of its own, far apart). */
+const DRAWN: ReadonlySet<string> = new Set([
+  "text",
+  "tool_use",
+  "tool_result",
+  "tool_approval_request",
+  "question_request",
+  "question_answer",
+  "question_withdrawn",
+  "result",
+  "notice",
+  "error",
+]);
 
 /** How far a page of older messages moved the rows already shown, as the
  *  list's `firstItemIndex` must move to keep the reader where they were.

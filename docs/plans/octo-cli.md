@@ -471,6 +471,16 @@ sees only what its capabilities allow.
 The per-turn input tokens are measured once, before and after, on both CLIs,
 and recorded here as a fact, not a decision.
 
+Two things every agent is told because getting them wrong shows the person
+nothing (Archer, 2026-12-15, after a screenshot published as `… >/dev/null &&
+…` never appeared): the guide's head says a card is made from an `octox`
+call's own output, so each call that draws one is a shell call of its own,
+its output whole; and the Artifacts section says publishing is how the person
+sees a file at all, so an agent publishes what it made for them to look at
+unasked. Every agent has `artifacts` (it is one of the six on by default).
+Kept in the guide rather than in each agent's memory: it is the platform's
+rule, the same for every agent and engine.
+
 Measured 2026-12-08: one trivial turn ("Reply with exactly: OK"), every
 built-in on, twice per CLI, input tokens as each CLI reported them on its
 result event (cache reads and writes included):

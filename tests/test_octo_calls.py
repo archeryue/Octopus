@@ -406,6 +406,27 @@ def test_the_guide_says_what_octox_is_and_is_not():
     assert "never its database or files directly" in guide
 
 
+def test_the_guide_says_a_card_comes_only_from_a_command_left_whole():
+    """A card is drawn from the call's own output (`octo_call.recognize`): an
+    `octox artifacts publish … >/dev/null && …` showed the person nothing
+    (2026-12-10 with `bg run | head`, 2026-12-15 with two publishes chained).
+    Archer, 2026-12-15: every agent's, in the guide."""
+    for capabilities in ([], ["artifacts"], list(CAPABILITIES)):
+        guide = render_octo_guide(capabilities)
+        assert "a card made \nfrom that command's own output" not in guide  # one line, not two
+        assert "a card made from that command's own output" in guide
+        assert "not piped, not redirected" in guide
+        assert "one per call even for several" in guide
+
+
+def test_the_guide_has_every_agent_show_its_files_as_artifacts():
+    """Archer, 2026-12-15: every agent uses Artifacts unasked to show what it
+    made; a path in a reply is nothing the person can open."""
+    guide = render_octo_guide(["artifacts"])
+    assert "a path named in your reply is nothing they can open" in guide
+    assert "publish it, unasked" in guide
+
+
 def test_the_guide_says_whose_clock_a_schedule_runs_on():
     guide = render_octo_guide(["schedule"])
     assert "Clock times are the person's own" in guide

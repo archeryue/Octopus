@@ -113,6 +113,21 @@ describe("folding", () => {
     expect(foldSteps(msgs)).toBe(msgs);
   });
 
+  it("is one run across the thinking between steps, which is drawn as nothing", () => {
+    // 2026-12-15: "Wrote a file", "Ran a command", "Ran a command" — three
+    // rows far apart, because a `thinking` record sat between each step.
+    const thinking = (): Message => ({ role: "assistant", type: "thinking", content: "…" });
+    const a = call("Write", { file_path: "a.md" });
+    const b = call("Bash", { command: "ls" });
+    const c = call("Bash", { command: "pwd" });
+    const items = chatItems([said("Two things to smooth out:"), thinking(), a, result(a), thinking(), b, result(b), thinking(), c, result(c)]);
+    expect(items.length).toBe(2);
+    expect(isSteps(items[1]) && summarizeSteps(items[1])).toBe("Wrote a file, ran 2 commands");
+    // Nothing that is drawn as nothing is an item at all.
+    const sub: Message = { role: "assistant", type: "subagent", content: "" };
+    expect(chatItems([said("x"), sub, thinking()])).toEqual([said("x")].map((m) => expect.objectContaining(m)));
+  });
+
   it("drops what a card already says before folding", () => {
     const bg = call("Bash", { command: "octox bg run pytest" }, { octo: { noun: "bg", verb: "run", args: { command: "pytest" } } });
     const items = chatItems([bg, result(bg, '{"id": "b1"}')]);

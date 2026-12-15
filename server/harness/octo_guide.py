@@ -27,6 +27,13 @@ read it, including the `note` some answers carry. `octox --help` lists the \
 nouns and `octox <noun> --help` their verbs — ask for what you need when you \
 need it.
 
+What you start, publish, open or ask with `octox` shows the user a card made \
+from that command's own output. So run each such command (`bg run`, \
+`artifacts publish`, `apps open`, `apps call`, `ask`, `agents ask`, `agents \
+create`, `apps create`) as a shell call of its own, its output left whole: \
+not piped, not redirected, not joined to another command with `&&` or `;`, \
+one per call even for several. Otherwise the user sees no card.
+
 `octox` is the Octopus command line, the same one for every agent; it is not \
 an agent, and not the agent called Octo. It replaces Octopus's own MCP \
 tools (schedules, delegation, background tasks, questions, artifacts, apps) \
@@ -121,8 +128,11 @@ _ARTIFACTS = """\
 Artifacts — `octox artifacts publish <path> [--title "<what it is>"]` \
 publishes a file you made for the user to look at: a document, image, chart, \
 table or page. It shows in this conversation as a card that opens it beside \
-the chat, and stays in the user's Artifacts app. Publish once it is worth \
-looking at — not scaffolding, not every file you wrote. Publishing the same \
+the chat, and stays in the user's Artifacts app. It is how the user sees a \
+file at all — a path named in your reply is nothing they can open — so when \
+you made something for them to look at (a screenshot, a chart, a report), \
+publish it, unasked. Publish once it is worth looking at — not scaffolding, \
+not every file you wrote. Publishing the same \
 path again after improving it updates the same artifact and keeps what it was \
 as a numbered version the user can open, compare and put back, so publish \
 again after each change worth seeing. `octox artifacts list` shows this \
