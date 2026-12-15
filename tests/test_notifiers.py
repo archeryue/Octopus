@@ -126,7 +126,7 @@ async def test_manager_swallows_per_notifier_exceptions(db, monkeypatch):
         sent.append(self.id)
 
     monkeypatch.setattr(WebhookNotifier, "send", maybe_raise)
-    await mgr.fire(NotifierEvent(type="x", title="t", message="m"), None)
+    await mgr.fire(NotifierEvent(type="session_idle", title="t", message="m"), None)
     assert sent == ["good"]
 
 
@@ -180,7 +180,7 @@ async def test_webhook_posts_json(monkeypatch):
 @pytest.mark.asyncio
 async def test_webhook_skips_when_no_url(caplog):
     n = WebhookNotifier(id="w", label="L", config={})
-    await n.send(NotifierEvent(type="x", title="t", message="m"))
+    await n.send(NotifierEvent(type="session_idle", title="t", message="m"))
     # No exception, just a logged warning.
     assert any("no URL" in r.message for r in caplog.records)
 

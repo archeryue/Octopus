@@ -349,20 +349,30 @@ CREATE TABLE IF NOT EXISTS connector_mcp_servers (
     trust TEXT NOT NULL DEFAULT '{}'       -- JSON: what its pages may do unasked
 );
 
--- Async notification targets. Each row is one
--- destination Octopus can poke when a session transitions to idle
--- (and, later, when an AskUserQuestion is pending / a schedule fails).
--- `config` is a JSON blob whose shape depends on `type` (e.g. for
--- type='webhook': {"url": "https://…"}).
+-- Async notification targets. Each row is one destination Octopus can poke:
+-- a webhook when a session goes idle, a browser on a device when an Agent
+-- asks its person (browser-notifications.md). `config` is a JSON blob whose
+-- shape depends on `type` — webhook: {"url": "https://…"}; browser_push: the
+-- browser's subscription {"endpoint", "keys": {"p256dh", "auth"}} and the
+-- "origin" it subscribed on.
 CREATE TABLE IF NOT EXISTS notifiers (
     -- Who owns this row (multi-tenancy.md §5). NULL means the install:
     -- true of every row before accounts, of none after.
     user_id TEXT,
     id TEXT PRIMARY KEY,
-    type TEXT NOT NULL,                    -- 'webhook' | future: 'email', 'browser_push'
+    type TEXT NOT NULL,                    -- 'webhook' | 'browser_push'
     label TEXT NOT NULL,
     config TEXT NOT NULL,                  -- JSON
     enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+-- The install's VAPID key pair for Web Push (RFC 8292), one row, made on
+-- first use and kept: every browser subscribed with its public half, so a
+-- new one would silence them all. The PEM is encrypted under the master key.
+CREATE TABLE IF NOT EXISTS web_push_keys (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    private_key TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 

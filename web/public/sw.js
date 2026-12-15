@@ -1,0 +1,59 @@
+/* Octopus's service worker: notifications only (browser-notifications.md).
+ *
+ * It caches nothing and intercepts no request — Octopus is always the server's
+ * latest, and a cached page is how a tab ends up calling an API that has moved
+ * on. It does two things: show what the server pushed when an Agent asks its
+ * person something, and bring the person to that conversation when they tap
+ * it.
+ */
+
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+const tagFor = (data) => `q:${data.question_id || data.session_id || "octopus"}`;
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: "Octopus", body: event.data ? event.data.text() : "" };
+  }
+  // Every push shows a notification: a push that shows none is one Chrome
+  // answers with a notice of its own and Safari counts against the site's
+  // permission. So the server pushes only what must be seen — an Agent
+  // asking — and a question answered elsewhere is closed by the page
+  // (`closeQuestionNotifications`), not by another push.
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Octopus", {
+      body: data.body || "",
+      tag: tagFor(data),
+      renotify: true,
+      requireInteraction: true,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { session_id: data.session_id, question_id: data.question_id },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const sessionId = event.notification.data && event.notification.data.session_id;
+  const target = sessionId ? `/?session=${encodeURIComponent(sessionId)}` : "/";
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const own = windows.find((w) => new URL(w.url).origin === self.location.origin);
+      if (own) {
+        // The conversation first: bringing the window forward is the
+        // browser's to allow (only from a real tap), and a refusal must not
+        // cost the person the conversation they tapped for.
+        own.postMessage({ type: "octopus:open-session", session_id: sessionId });
+        await own.focus().catch(() => undefined);
+        return;
+      }
+      await self.clients.openWindow(target);
+    })()
+  );
+});

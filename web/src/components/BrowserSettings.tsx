@@ -14,6 +14,8 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { useSessionStore } from "../stores/sessionStore";
+import { turnOff } from "../lib/browserNotifications";
+import { NotifyToggle } from "./NotifyToggle";
 
 const API = `${window.location.origin}/api`;
 
@@ -27,6 +29,7 @@ export function BrowserSettings({ installToken }: { installToken: boolean }) {
   const setToken = useSessionStore((s) => s.setToken);
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [devices, setDevices] = useState(0);
 
   const serverUrl = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -36,7 +39,9 @@ export function BrowserSettings({ installToken }: { installToken: boolean }) {
     setTimeout(() => setCopied(false), 1500);
   };
 
-  const signOut = () => {
+  const signOut = async () => {
+    // This browser stops being told about the account it is leaving.
+    await turnOff(token).catch(() => {});
     setToken("");
     window.location.reload();
   };
@@ -99,9 +104,15 @@ export function BrowserSettings({ installToken }: { installToken: boolean }) {
       <section className="account-section notifications">
         <h2 className="text-[15px] font-semibold text-gray-950">Notifications</h2>
         <p className="mb-3 mt-1 text-[12.5px] leading-relaxed text-gray-700">
-          Addresses Octopus calls when a conversation finishes its work.
+          Where you are told when an Agent asks you something, and the
+          addresses Octopus calls when a conversation finishes its work.
         </p>
-        <NotifierPanel token={token} />
+        {/* This browser's switch, and the list it is one of: turning it on
+            or off shows in the list at once. */}
+        <NotifyToggle onChange={() => setDevices((n) => n + 1)} />
+        <div className="mt-4">
+          <NotifierPanel token={token} refresh={devices} />
+        </div>
       </section>
     </>
   );
@@ -216,7 +227,7 @@ function RotateTokenPanel({ token }: { token: string }) {
   );
 }
 
-function NotifierPanel({ token }: { token: string }) {
+function NotifierPanel({ token, refresh = 0 }: { token: string; refresh?: number }) {
   const [items, setItems] = useState<NotifierInfo[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [label, setLabel] = useState("");
@@ -257,7 +268,7 @@ function NotifierPanel({ token }: { token: string }) {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchItems();
-  }, [fetchItems]);
+  }, [fetchItems, refresh]);
 
   const create = async () => {
     setError(null);
@@ -314,7 +325,7 @@ function NotifierPanel({ token }: { token: string }) {
       <div className="notifier-list flex flex-col gap-1">
         {items.length === 0 && !showForm && (
           <div className="text-sm text-muted-foreground italic px-1 py-2">
-            No notifier targets configured.
+            No devices or webhooks yet.
           </div>
         )}
         {items.map((n) => (
@@ -323,20 +334,25 @@ function NotifierPanel({ token }: { token: string }) {
             className="notifier-item group flex items-center gap-2 rounded-lg border-[0.7px] border-border px-3 py-2"
           >
             <span className="text-[10px] font-semibold uppercase tracking-wider text-primary-700 bg-primary-100 px-1.5 py-0.5 rounded">
-              {n.type}
+              {n.type === "browser_push" ? "device" : n.type}
             </span>
             <span className="flex-1 min-w-0">
               <span className="block text-sm text-foreground truncate">
                 {n.label}
               </span>
               <span className="block text-xs text-muted-foreground font-mono truncate">
-                {(n.config as { url?: string }).url || ""}
+                {n.type === "browser_push"
+                  ? "Told when an Agent asks you"
+                  : (n.config as { url?: string }).url || ""}
               </span>
             </span>
+            {/* Shown on touch, where there is no hover to reveal it
+                (ui-principles.md): a device listed here may be one the
+                person no longer has, and this is the only way to drop it. */}
             <button
-              className="btn-delete inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
+              className="btn-delete inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
               onClick={() => remove(n.id)}
-              title="Delete notifier"
+              title={n.type === "browser_push" ? "Stop telling this device" : "Delete notifier"}
             >
               <IconX size={14} />
             </button>

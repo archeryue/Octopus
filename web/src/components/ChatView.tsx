@@ -19,6 +19,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { MessageCrashed } from "./Crashed";
 import { ForkDialog } from "./ForkDialog";
 import { MessageBubble } from "./MessageBubble";
+import { StepsRow } from "./StepsRow";
 import { OutboxBubble } from "./OutboxBubble";
 import { scheduleFromText } from "../api/schedules";
 import { entriesFor, useOutboxStore } from "../stores/outboxStore";
@@ -50,7 +51,7 @@ import {
 import { Button } from "./ui/button";
 import { isSessionBusy } from "../lib/deferredFork";
 import { loadOlderMessages } from "../lib/transcript";
-import { shownMessages } from "../lib/cardedTools";
+import { chatItems, isSteps, stepIds, subagentCalls, type ChatItem } from "../lib/foldSteps";
 import { useStickToBottom } from "../hooks/useStickToBottom";
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -187,8 +188,27 @@ export function ChatView({
   const streamingMap = useSessionStore((s) => s.streamingText);
   const messages = activeSessionId ? (messagesMap[activeSessionId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES;
   // What the list shows: a result its call's card already says, in full, is
-  // left to the card (`lib/cardedTools`).
-  const shown = useMemo(() => shownMessages(messages), [messages]);
+  // left to the card (`lib/cardedTools`), and each run of routine steps is one
+  // folded row (`lib/foldSteps`). A native sub-agent's call never folds.
+  const subagentRuns = useSessionStore((s) => (activeSessionId ? s.subagents[activeSessionId] : undefined));
+  const shown = useMemo(
+    () => chatItems(messages, subagentCalls(subagentRuns)),
+    [messages, subagentRuns]
+  );
+  // Which folded runs the reader opened, by their calls' ids: a run that
+  // grows while it is open stays open.
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleSteps = useCallback((ids: string[]) => {
+    setOpenSteps((cur) => {
+      const next = new Set(cur);
+      const isOpen = ids.some((id) => cur.has(id));
+      for (const id of ids) {
+        if (isOpen) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }, []);
   const streamingText = activeSessionId ? (streamingMap[activeSessionId] ?? "") : "";
   const sessions = useSessionStore((s) => s.sessions);
   const archivedSessions = useSessionStore((s) => s.archivedSessions);
@@ -427,18 +447,37 @@ export function ChatView({
   // The messages in the same minute as the one before them: their time is
   // the run's, and a phone shows it once.
   const repeatedMinute = useMemo(() => {
-    const out = new Set<Message>();
+    const out = new Set<ChatItem>();
     let last: string | null = null;
     for (const m of shown) {
-      const minute = minuteOf(m.created_at);
+      const minute = minuteOf(isSteps(m) ? m.messages[0].created_at : m.created_at);
       if (minute && minute === last) out.add(m);
       if (minute) last = minute;
     }
     return out;
   }, [shown]);
 
+  const lastItem = shown[shown.length - 1];
   const renderMessage = useCallback(
-    (index: number, msg: Message) => {
+    (index: number, item: ChatItem) => {
+      if (isSteps(item)) {
+        const ids = stepIds(item);
+        return (
+          <div className="msg-row group/msg relative">
+            <ErrorBoundary label={`steps ${index}`} resetKey={item} fallback={() => <MessageCrashed />}>
+              <StepsRow
+                item={item}
+                open={ids.some((id) => openSteps.has(id))}
+                working={isRunning && item === lastItem}
+                onToggle={() => toggleSteps(ids)}
+                renderStep={(m, i) => renderMessageBody(i, m)}
+              />
+            </ErrorBoundary>
+            <MessageTime iso={item.messages[0].created_at} repeat={repeatedMinute.has(item)} />
+          </div>
+        );
+      }
+      const msg = item;
       const body = renderMessageBody(index, msg);
       if (body === null) return body;
       return (
@@ -450,7 +489,7 @@ export function ChatView({
         </div>
       );
     },
-    [renderMessageBody, repeatedMinute]
+    [renderMessageBody, repeatedMinute, openSteps, toggleSteps, isRunning, lastItem]
   );
 
   // ---- attachments: upload, paste, drop, picker, chips ------------------

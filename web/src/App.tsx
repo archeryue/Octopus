@@ -26,6 +26,7 @@ import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
 import { clearPageLink, pageLink } from "./lib/pageLink";
+import { registerServiceWorker, tidyQuestionNotifications } from "./lib/browserNotifications";
 import { reportTimezone } from "./lib/reportTimezone";
 import { openSessionFromApp } from "./lib/selectSession";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -72,6 +73,19 @@ function AuthenticatedApp() {
     clearPageLink("session");
     void openSessionFromApp(linked);
   }, []);
+  // The service worker, which shows a notification when an Agent asks
+  // (browser-notifications.md), and the conversation its notification opens
+  // when this page is already running.
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    void registerServiceWorker();
+    const opened = (e: MessageEvent) => {
+      const data = e.data as { type?: string; session_id?: string } | null;
+      if (data?.type === "octopus:open-session" && data.session_id) void openSessionFromApp(data.session_id);
+    };
+    navigator.serviceWorker.addEventListener("message", opened);
+    return () => navigator.serviceWorker.removeEventListener("message", opened);
+  }, []);
   // And whenever the tab comes back to the foreground. A phone that was asleep
   // during a server restart returns to a page whose token may have lapsed;
   // re-checking here turns that into a clean trip to sign-in (loadIdentity
@@ -81,6 +95,8 @@ function AuthenticatedApp() {
       if (document.visibilityState !== "visible") return;
       void loadIdentity();
       void reportTimezone();
+      const s = useSessionStore.getState();
+      void tidyQuestionNotifications(s.pendingQuestions, s.activeSessionId);
     };
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("focus", recheck);

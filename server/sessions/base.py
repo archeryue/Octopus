@@ -608,6 +608,8 @@ class SessionManagerBase:
         # session manager doesn't take a hard dependency on the
         # notifiers package's import surface.
         self._notifier_manager: Any = None
+        # Question notifications in flight, held so they are not collected.
+        self._notify_tasks: set[asyncio.Task[None]] = set()
         # Likewise wired in by main.py — the ScheduleRunner. Used to
         # re-register jobs when archiving a session repoints the schedules
         # anchored to it. Opaque: we only call `.reschedule(row)`.
@@ -909,6 +911,55 @@ class SessionManagerBase:
                 "delegation recovery: archived %d orphaned delegation session(s)",
                 archived,
             )
+
+    # Who an asked question reaches on the person's devices: not an Agent's
+    # delegate's (its question goes to the Agent that asked it), not a
+    # Channel's (it is answered in the outside app), not a running app's (the
+    # app holds that conversation and asks its own way).
+    _NOT_THE_PERSONS = frozenset({"delegation", "channel", "app"})
+
+    def _notify_question(
+        self, session: Session, question_id: str, questions: list[dict[str, Any]]
+    ) -> None:
+        """Tell the person's devices that an Agent is asking them
+        (browser-notifications.md). In the background: a push service's
+        answer is no part of asking, and the turn must not wait on it."""
+        if self._notifier_manager is None or session.origin in self._NOT_THE_PERSONS:
+            return
+        task = asyncio.create_task(self._send_question_notification(session, question_id, questions))
+        self._notify_tasks.add(task)
+        task.add_done_callback(self._notify_tasks.discard)
+
+    async def _send_question_notification(
+        self, session: Session, question_id: str, questions: list[dict[str, Any]]
+    ) -> None:
+        try:
+            from ..notifiers import NotifierEvent
+
+            agent = (
+                await self.db.get_agent(session.agent_id, session.user_id)
+                if self.db and session.agent_id
+                else None
+            )
+            who = (agent or {}).get("name") or "Your Agent"
+            first = str((questions[0] if questions else {}).get("question") or "").strip()
+            more = len(questions) - 1
+            body = first or "It is waiting for your answer."
+            if more > 0:
+                body += f" (+{more} more)"
+            await self._notifier_manager.fire(
+                NotifierEvent(
+                    type="question_pending",
+                    title=f"{who} is asking you",
+                    message=body,
+                    session_id=session.id,
+                    session_name=session.name,
+                    extra={"question_id": question_id},
+                ),
+                session.user_id,
+            )
+        except Exception:
+            logger.exception("question notification failed for session %s", session.id)
 
     async def _fire_session_idle_notification(self, session: Session) -> None:
         """Notify async targets that this session just went fully idle.

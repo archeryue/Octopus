@@ -4,6 +4,7 @@ import { IconHelpCircle } from "@tabler/icons-react";
 import type { PendingQuestion } from "../stores/sessionStore";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { NotifyToggle } from "./NotifyToggle";
 
 export interface AnswerPayload {
   selected?: string[];
@@ -156,6 +157,9 @@ export function QuestionPrompt({ question, agentName, onSubmit }: Props) {
           Submit
         </Button>
       </div>
+      {/* Where a person learns they want to be told: under a question they
+          might have missed (browser-notifications.md). */}
+      <NotifyToggle offer />
     </div>
   );
 }

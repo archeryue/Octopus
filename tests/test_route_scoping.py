@@ -51,6 +51,10 @@ V1_SCOPE_MARKERS = ("AnyCaller", "Annotated[Caller,")
 # (method, path) -> why this one carries no account scope.
 UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
     ("GET", "/health"): "liveness; says nothing about anybody's data",
+    ("GET", "/api/notifiers/push/key"): (
+        "the install's VAPID public key, the same for every account and public "
+        "by design: a browser subscribes with it, and every push service sees it"
+    ),
     ("GET", "/api/auth/state"): (
         "whether this install has accounts yet; the sign-in screen cannot ask "
         "the right question without it, and it is answered before anyone is "

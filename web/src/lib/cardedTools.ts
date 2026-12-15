@@ -99,14 +99,19 @@ export function shownMessages(messages: readonly Message[]): readonly Message[] 
  *  result that until then showed as a row of its own (its call was on the
  *  page), and that row leaves in the same update. Results follow their
  *  calls, so it is at the top of what was shown; what counts is where the
- *  first row that stays has gone. `before` and `after` are `shownMessages`
- *  of the transcript before and after the page landed; rows are compared by
- *  identity, which the store keeps across a prepend. */
-export function prependShift(before: readonly Message[], after: readonly Message[]): number {
-  const index = new Map<Message, number>();
-  after.forEach((m, i) => index.set(m, i));
+ *  first row that stays has gone. `before` and `after` are the rows of the
+ *  transcript before and after the page landed; rows are compared by `key`
+ *  (identity for a message, which the store keeps across a prepend; a folded
+ *  run's last message, `foldSteps.itemKey`). */
+export function prependShift<T>(
+  before: readonly T[],
+  after: readonly T[],
+  key: (item: T) => unknown = (item) => item,
+): number {
+  const index = new Map<unknown, number>();
+  after.forEach((m, i) => index.set(key(m), i));
   for (let k = 0; k < before.length; k++) {
-    const i = index.get(before[k]);
+    const i = index.get(key(before[k]));
     if (i !== undefined) return i - k;
   }
   return after.length - before.length;

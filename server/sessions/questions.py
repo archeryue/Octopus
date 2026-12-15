@@ -101,6 +101,7 @@ class QuestionsMixin(SessionManagerBase):
             event["seq"] = msg_seq
         await self._broadcast(event)
         self._schedule_question_timeout(session, question_id)
+        self._notify_question(session, question_id, questions)
         return question_id
 
     async def wait_for_question_answer(

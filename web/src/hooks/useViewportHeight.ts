@@ -54,12 +54,18 @@ export function useViewportHeight() {
       );
     };
 
-    /** Whether a keyboard may be up for a field this page cannot see into. */
+    /** Whether a keyboard may be up for a field this page cannot see into.
+     *  The visual viewport's height is in zoomed pixels, so it is scaled back
+     *  before it is compared with the window's. */
     const keyboardInFrame = () => {
       const el = document.activeElement as HTMLElement | null;
       if (el?.tagName !== "IFRAME" || vv == null) return false;
-      return window.innerHeight - vv.height > KEYBOARD_MIN;
+      return window.innerHeight - vv.height * (vv.scale || 1) > KEYBOARD_MIN;
     };
+
+    /** The person has pinched the page larger: panning it moves the document,
+     *  and that is theirs, not a scroll iOS forgot to undo. */
+    const zoomedIn = () => vv != null && (vv.scale || 1) > 1.01;
 
     /** Put the document back at the top, where the app is laid out. */
     function unscroll() {
@@ -77,7 +83,7 @@ export function useViewportHeight() {
       const top = editing ? vv!.offsetTop : 0;
       root.style.setProperty("--app-h", `${height}px`);
       root.style.setProperty("--app-top", `${top}px`);
-      if (!editing && !keyboardInFrame()) unscroll();
+      if (!editing && !keyboardInFrame() && !zoomedIn()) unscroll();
     }
 
     /** Sync now, then again as the keyboard finishes moving. */

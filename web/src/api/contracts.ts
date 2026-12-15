@@ -2643,6 +2643,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notifiers/push/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push Key
+         * @description The key a browser subscribes to this Octopus's notifications with.
+         */
+        get: operations["push_key_api_notifiers_push_key_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifiers/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe Push
+         * @description Turn on notifications in this browser: when an Agent asks you
+         *     something, this device is told. One browser is one target — subscribing
+         *     again updates it, and a browser signed in to another account moves to it.
+         */
+        post: operations["subscribe_push_api_notifiers_push_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifiers/push/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unsubscribe Push
+         * @description Turn notifications off in this browser (or it signed out).
+         */
+        post: operations["unsubscribe_push_api_notifiers_push_unsubscribe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notifiers/{notifier_id}": {
         parameters: {
             query?: never;
@@ -6321,7 +6383,7 @@ export interface components {
          * NotifierType
          * @enum {string}
          */
-        NotifierType: "webhook";
+        NotifierType: "webhook" | "browser_push";
         /** OAuthCancelRequest */
         OAuthCancelRequest: {
             /** Login Id */
@@ -6498,6 +6560,34 @@ export interface components {
         Preferences: {
             /** Timezone */
             timezone?: string | null;
+        };
+        /**
+         * PushKeyInfo
+         * @description What a browser subscribes with: the install's VAPID public key.
+         */
+        PushKeyInfo: {
+            /** Public Key */
+            public_key: string;
+        };
+        /**
+         * PushSubscribeRequest
+         * @description A browser's `PushSubscription.toJSON()`, and what to call the device.
+         */
+        PushSubscribeRequest: {
+            /** Subscription */
+            subscription: {
+                [key: string]: unknown;
+            };
+            /**
+             * Label
+             * @default This browser
+             */
+            label: string;
+        };
+        /** PushUnsubscribeRequest */
+        PushUnsubscribeRequest: {
+            /** Endpoint */
+            endpoint: string;
         };
         /** QuestionAsk */
         QuestionAsk: {
@@ -12877,6 +12967,94 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NotifierInfo"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    push_key_api_notifiers_push_key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushKeyInfo"];
+                };
+            };
+        };
+    };
+    subscribe_push_api_notifiers_push_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifierInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsubscribe_push_api_notifiers_push_unsubscribe_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushUnsubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

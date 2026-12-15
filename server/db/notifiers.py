@@ -103,3 +103,27 @@ class NotifiersMixin(DatabaseBase):
             f"UPDATE notifiers SET {set_clause} WHERE id = ?", values
         )
         await self.conn.commit()
+
+    async def vapid_key_once(self, encrypted_pem: str) -> str:
+        """The stored VAPID key, storing `encrypted_pem` first if there is
+        none. Two first pushes at once both read the one that won."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO web_push_keys (id, private_key, created_at) "
+            "VALUES (1, ?, datetime('now'))",
+            (encrypted_pem,),
+        )
+        await self.conn.commit()
+        cursor = await self.conn.execute("SELECT private_key FROM web_push_keys WHERE id = 1")
+        row = await cursor.fetchone()
+        assert row is not None
+        return str(row[0])
+
+    async def notifier_by_endpoint(self, endpoint: str) -> dict[str, Any] | None:
+        """The browser push target with this subscription endpoint, whoever's
+        it is: one browser is one target, and signing in as someone else on
+        it moves it to them."""
+        for row in await self.load_notifiers(None):
+            if row["type"] == "browser_push" and row["config"].get("endpoint") == endpoint:
+                return row
+        return None

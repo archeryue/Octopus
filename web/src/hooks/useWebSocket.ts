@@ -14,6 +14,7 @@ import { refreshSchedules } from "../lib/refreshSchedules";
 import { applyTranscript } from "../lib/transcript";
 import type { AppCardRecord } from "../lib/appCard";
 import type { ArtifactRead } from "../api";
+import { closeQuestionNotifications } from "../lib/browserNotifications";
 import {
   useSessionStore,
   type Agent,
@@ -263,6 +264,18 @@ export function handleWsMessage(data: Record<string, unknown>) {
         questions,
         expires_at: (data.expires_at as string | null | undefined) ?? null,
       });
+      // Asked in the conversation the person is looking at: the form is in
+      // front of them, so the push this device is also sent is closed when it
+      // lands (browser-notifications.md).
+      if (
+        sessionId === getState().activeSessionId &&
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
+        for (const ms of [1_500, 5_000]) {
+          setTimeout(() => void closeQuestionNotifications(questionId), ms);
+        }
+      }
       break;
     }
 
@@ -276,6 +289,7 @@ export function handleWsMessage(data: Record<string, unknown>) {
         auto: data.auto === true ? true : undefined,
       });
       removePendingQuestion(sessionId, questionId);
+      void closeQuestionNotifications(questionId);
       break;
     }
 
@@ -290,6 +304,7 @@ export function handleWsMessage(data: Record<string, unknown>) {
         tool_use_id: questionId,
       });
       removePendingQuestion(sessionId, questionId);
+      void closeQuestionNotifications(questionId);
       break;
     }
 

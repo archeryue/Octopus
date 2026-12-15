@@ -17,6 +17,7 @@ const INNER = 844;
 type FakeVV = {
   height: number;
   offsetTop: number;
+  scale: number;
   addEventListener: (t: string, f: () => void) => void;
   removeEventListener: (t: string, f: () => void) => void;
   fire: () => void;
@@ -29,6 +30,7 @@ function fakeVisualViewport(height: number, offsetTop = 0): FakeVV {
   return {
     height,
     offsetTop,
+    scale: 1,
     addEventListener: (_t, f) => listeners.push(f),
     removeEventListener: () => {},
     fire: () => listeners.forEach((f) => f()),
@@ -155,6 +157,19 @@ describe("useViewportHeight", () => {
       } finally {
         delete (document as unknown as { activeElement?: unknown }).activeElement;
       }
+    });
+
+    it("leaves a page the person pinched larger where they panned it", () => {
+      renderHook(() => useViewportHeight());
+      scrollTo.mockClear();
+      vv.scale = 2;
+      vv.height = INNER / 2;
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 300 });
+      act(() => {
+        vv.fire();
+        window.dispatchEvent(new Event("scroll"));
+      });
+      expect(scrollTo).not.toHaveBeenCalled();
     });
 
     it("is put back by the page's own scroll when nothing is being typed", () => {

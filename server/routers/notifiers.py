@@ -7,16 +7,22 @@ import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from .. import webpush
 from ..auth import verify_token
 from ..deps import ScopeUser
 from ..models import (
     CreateNotifierRequest,
     NotifierInfo,
+    NotifierType,
+    PushKeyInfo,
+    PushSubscribeRequest,
+    PushUnsubscribeRequest,
     UpdateNotifierRequest,
 )
 from ..notifiers import notifier_manager
+from ..public_url import public_origin
 
 if TYPE_CHECKING:  # annotations only
     from ..database import Database
@@ -58,6 +64,67 @@ async def list_notifiers(user_id: ScopeUser = None, _: str = Depends(verify_toke
     return [_row_to_info(r) for r in rows]
 
 
+@router.get("/push/key", response_model=PushKeyInfo)
+async def push_key(_: str = Depends(verify_token)):
+    """The key a browser subscribes to this Octopus's notifications with."""
+    keys = await notifier_manager.vapid_keys()
+    return PushKeyInfo(public_key=keys.public_key)
+
+
+@router.post("/push", response_model=NotifierInfo, status_code=status.HTTP_201_CREATED)
+async def subscribe_push(
+    req: PushSubscribeRequest,
+    request: Request,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Turn on notifications in this browser: when an Agent asks you
+    something, this device is told. One browser is one target — subscribing
+    again updates it, and a browser signed in to another account moves to it."""
+    try:
+        sub = webpush.Subscription.parse(req.subscription)
+    except webpush.InvalidSubscription as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    db = _require_db()
+    config = {**sub.to_config(), "origin": public_origin(request)}
+    existing = await db.notifier_by_endpoint(sub.endpoint)
+    if existing is not None and existing.get("user_id") != user_id:
+        await db.delete_notifier(existing["id"])
+        existing = None
+    if existing is not None:
+        await db.update_notifier(existing["id"], label=req.label, config=config, enabled=True)
+        nid, created_at = existing["id"], existing["created_at"]
+    else:
+        nid = uuid.uuid4().hex[:12]
+        created_at = datetime.now(UTC).isoformat()
+        await db.save_notifier(
+            notifier_id=nid,
+            type=NotifierType.browser_push.value,
+            label=req.label,
+            config=config,
+            created_at=created_at,
+            user_id=user_id,
+        )
+    await notifier_manager.load()
+    return NotifierInfo(
+        id=nid, type=NotifierType.browser_push, label=req.label, config=config, enabled=True, created_at=created_at
+    )
+
+
+@router.post("/push/unsubscribe", status_code=status.HTTP_204_NO_CONTENT)
+async def unsubscribe_push(
+    req: PushUnsubscribeRequest,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Turn notifications off in this browser (or it signed out)."""
+    db = _require_db()
+    existing = await db.notifier_by_endpoint(req.endpoint)
+    if existing is not None and existing.get("user_id") == user_id:
+        await db.delete_notifier(existing["id"])
+        await notifier_manager.load()
+
+
 @router.post(
     "", response_model=NotifierInfo, status_code=status.HTTP_201_CREATED
 )
@@ -66,6 +133,11 @@ async def create_notifier(
     user_id: ScopeUser = None,
     _: str = Depends(verify_token),
 ):
+    if req.type is NotifierType.browser_push:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "A browser is turned on from that browser (POST /api/notifiers/push).",
+        )
     db = _require_db()
     nid = uuid.uuid4().hex[:12]
     created_at = datetime.now(UTC).isoformat()

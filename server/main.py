@@ -698,10 +698,15 @@ async def health(request: Request) -> JSONResponse:
 class SpaFiles(StaticFiles):
     """The built frontend. The page that lets an outside app in (`/?allow=`,
     channels.md §5) is never shown inside another page, where its Allow button
-    could be dressed up as something else."""
+    could be dressed up as something else; the service worker is never
+    cached."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
+        if path == "sw.js":
+            # The service worker (browser-notifications.md): asked for again
+            # on every load, so a release's new one is the one that runs.
+            response.headers["Cache-Control"] = "no-cache"
         if "allow" in parse_qs(scope.get("query_string", b"").decode("latin-1"), True):
             response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
             response.headers["X-Frame-Options"] = "DENY"

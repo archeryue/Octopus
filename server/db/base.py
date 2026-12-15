@@ -366,7 +366,10 @@ class DatabaseBase:
     # are install-level configuration — an OAuth app registration and a
     # connector kind, both of which an admin sets up once for everybody, and
     # both keyed by `kind` alone. The per-account half is
-    # `connector_installations` (multi-tenancy.md §5).
+    # `connector_installations` (multi-tenancy.md §5). Nor is `web_push_keys`:
+    # the install's one VAPID key pair, which every account's devices
+    # subscribe with (browser-notifications.md); the subscriptions themselves
+    # are `notifiers` rows, which are owned.
 
 
     def __init__(self, db_path: str) -> None:

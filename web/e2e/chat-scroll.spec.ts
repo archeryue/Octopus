@@ -140,6 +140,24 @@ function transcript(tag: string, pairs: number, last?: string): Record<string, u
   return out;
 }
 
+/** A transcript where most of every turn is an Agent's routine steps —
+ * commands and their output — between what it says: each turn folds into
+ * text, one row of steps, text (interaction-review.md §2.16). */
+function stepsTranscript(tag: string, turns: number): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < turns; i++) {
+    out.push({ role: "user", type: "text", content: `${tag}-q${i}` });
+    out.push({ role: "assistant", type: "text", content: `${tag}-working${i}` });
+    for (let k = 0; k < 4; k++) {
+      const id = `${tag}-t${i}-${k}`;
+      out.push({ role: "assistant", type: "tool_use", tool_name: "Bash", tool_use_id: id, tool_input: { command: `ls step${k}` } });
+      out.push({ role: "user", type: "tool_result", tool_use_id: id, content: "x\n".repeat(30) });
+    }
+    out.push({ role: "assistant", type: "text", content: i % 3 ? `${tag}-a${i}` : LONG });
+  }
+  return out;
+}
+
 /** A finger going down on, or lifting off, the transcript. Chromium builds a
  * real `Touch`; WebKit has no `Touch` constructor ("Illegal constructor"), so
  * there it is a plain event of the same type. The anchor reads only the type
@@ -352,6 +370,70 @@ test.describe("Chat scroll", () => {
     expect(await gap(page)).toBeGreaterThanOrEqual(before + 500);
     await page.evaluate(() => document.getSelection()!.removeAllRanges());
     await expectAtBottom(page);
+  });
+});
+
+test.describe("Chat scroll over folded steps", () => {
+  test("@webkit a transcript of mostly folded steps opens at its newest message", async ({ page, request }) => {
+    await importSession(request, "Scroll Steps Open", stepsTranscript("steps", 20));
+    await login(page);
+    await open(page, "Scroll Steps Open");
+    await expectAtBottom(page);
+    // The steps are folded, one row a turn, and the last answer is on screen.
+    await expect(page.locator(".chat-messages [data-testid=steps-row]").first()).toBeVisible();
+    await expect(page.locator(".chat-messages .steps-body")).toHaveCount(0);
+    expect(await onScreen(page, "steps-a19")).toBe(true);
+    // Opening the newest run, at the bottom, keeps the bottom.
+    const rows = page.locator(".chat-messages [data-testid=steps-row] .steps-header");
+    await rows.last().click();
+    await expect(page.locator(".chat-messages .steps-body")).toHaveCount(1);
+    await expect(page.locator(".chat-messages .steps-body .msg-tool")).toHaveCount(4);
+    await expectAtBottom(page);
+  });
+
+  test("paging back over folded steps holds the view, and the run on the seam is one row", async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // 50 turns of 11 messages: the open returns the newest 200, the rest wait.
+    await importSession(request, "Scroll Steps Paging", stepsTranscript("sp", 50));
+    let requested = false;
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    await page.route("**/messages?before_seq=*", async (route) => {
+      requested = true;
+      await released;
+      await route.continue();
+    });
+    await login(page);
+    await open(page, "Scroll Steps Paging");
+    await expectAtBottom(page);
+    const scroller = page.locator(".chat-messages");
+    for (let i = 0; i < 200 && !requested; i++) {
+      await scroller.hover();
+      await page.mouse.wheel(0, -2000);
+      await page.waitForTimeout(30);
+    }
+    expect(requested).toBe(true);
+    await page.waitForTimeout(300);
+    const before = await topMessage(page);
+    expect(before).not.toBeNull();
+    const landed = page.waitForResponse("**/messages?before_seq=*");
+    release();
+    await landed;
+    await page.waitForTimeout(500);
+    const after = await topMessage(page);
+    expect(after?.text).toBe(before!.text);
+    expect(Math.abs(after!.top - before!.top), "the view moved when the page landed").toBeLessThanOrEqual(200);
+    // Every turn is one folded row: none split where the page joined.
+    await expect
+      .poll(() => scroller.evaluate((el) => {
+        const texts = Array.from(el.querySelectorAll(".msg-content")).map((m) => (m.textContent || "").trim());
+        return texts.filter((x) => /^sp-working\d+$/.test(x)).length;
+      }))
+      .toBeGreaterThan(0);
+    const counts = await scroller.evaluate((el) =>
+      Array.from(el.querySelectorAll("[data-testid=steps-row] .steps-summary")).map((s) => s.textContent)
+    );
+    for (const c of counts) expect(c).toBe("Ran 4 commands");
   });
 });
 

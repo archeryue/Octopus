@@ -220,6 +220,24 @@ phone, show the fix, and a test fails without it.
    the Application form's tabs, are drawn at the top of the page instead of
    the header (`hooks/useNarrow.ts`, so each control is drawn once), leaving
    Cancel and Save there; checked on a phone with a non-system Agent.
+
+16. **An Agent's own working buries what it says.** Most of a transcript is
+    a shell command and its output, a file read, an edit — and a person
+    almost never wants them (Archer, 2026-12-14). Everything else must stay as
+    it is: what anyone says, and what the Agent does beyond its own desk.
+
+   **Built (2026-12-15):** each run of routine steps is one row — "Ran 3
+   commands, edited 2 files", how many failed, and while the turn works what
+   it is doing now — opened with a click into the same rows as before
+   (`lib/foldSteps.ts`, `components/StepsRow.tsx`). Never folded: text,
+   questions and answers, notices, errors; an `octox` call with a card (a
+   background task, asking another Agent or the person, an artifact, an app,
+   a skill); a Connector's or any MCP tool; a native sub-agent. A run is one
+   item of the virtualized list, so a conversation still opens at its newest
+   message, and a page of older messages that extends the run at the top
+   moves the view by what it added (`prependShift` keys a run by its last
+   message) — both held by `e2e/chat-scroll.spec.ts`. A run that grows while
+   it is open stays open (kept by its calls' ids).
 ## 3. Smaller
 
 - Copying the token says nothing; archiving a session cannot be undone and

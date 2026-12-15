@@ -1061,6 +1061,26 @@ class ChannelPairing(BaseModel):
 
 class NotifierType(str, Enum):
     webhook = "webhook"
+    # One browser on one device (browser-notifications.md): made by
+    # `POST /api/notifiers/push`, never by the generic create.
+    browser_push = "browser_push"
+
+
+class PushKeyInfo(BaseModel):
+    """What a browser subscribes with: the install's VAPID public key."""
+
+    public_key: str
+
+
+class PushSubscribeRequest(BaseModel):
+    """A browser's `PushSubscription.toJSON()`, and what to call the device."""
+
+    subscription: dict[str, Any]
+    label: str = Field(default="This browser", min_length=1, max_length=80)
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str
 
 
 class CliUpdateRequest(BaseModel):

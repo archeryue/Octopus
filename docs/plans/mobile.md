@@ -153,7 +153,18 @@ app in the side panel) is the case the old rules missed: this page sees only
 an `<iframe>` focused, and none of the frame's focus changes or taps, so
 there the visual viewport decides — the page is left alone while it is more
 than 120px short of `innerHeight` (a keyboard is up) and unscrolled once it
-is not; the window's own `focus` re-measures on the way back.
+is not; the window's own `focus` re-measures on the way back. A page the
+person has pinched larger is theirs to pan, and is never unscrolled.
+
+That was not the whole of it: the band came back (IMG_2072), with the page
+cut off on the right as well, and pinching out cleared it. iOS zooms the page
+in when a field under 16px takes the focus and leaves it zoomed when the
+keyboard goes. Octopus's own fields are 16px (§2), but an app in the side
+panel is drawn inside this page with its own — Sapphire's editor is 15px. So
+on iOS only, `lib/noAutoZoom.ts` adds `maximum-scale=1` to the viewport at
+start: it stops the automatic zoom, and iOS (since 10) still lets the person
+pinch. Android honours it against pinching and never auto-zoomed, so it is
+left without it.
 
 The bottom inset uses `max()` rather than adding to the bar's own padding: 34pt
 of home indicator already clears the edge, and stacking both lifts the composer

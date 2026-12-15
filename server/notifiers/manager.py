@@ -2,8 +2,9 @@
 
 Lifecycle: created at app startup, `set_db(db)` once the database is
 ready, `load()` to read all enabled targets, then call
-`fire(event)` from triggers (currently only session-idle in
-session_manager) to dispatch in parallel.
+`fire(event)` from triggers (a session going idle, an Agent asking its person)
+to dispatch, in parallel, to the targets that
+take that event.
 
 Adding a new notifier type: add a class to `_make`'s dispatch.
 """
@@ -14,8 +15,10 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from .. import webpush
 from ..scoping import UNSCOPED
 from .base import NotifierBase, NotifierEvent
+from .browser_push import BrowserPushNotifier
 from .webhook import WebhookNotifier
 
 if TYPE_CHECKING:
@@ -33,6 +36,7 @@ class NotifierManager:
         # all of them — so one person's session going idle would have poked
         # everybody else's endpoint.
         self._owner: dict[str, str | None] = {}
+        self._vapid: webpush.VapidKeys | None = None
 
     def set_db(self, db: Database) -> None:
         self._db = db
@@ -66,6 +70,14 @@ class NotifierManager:
             return WebhookNotifier(
                 id=row["id"], label=row["label"], config=row["config"]
             )
+        if t == "browser_push":
+            return BrowserPushNotifier(
+                id=row["id"],
+                label=row["label"],
+                config=row["config"],
+                keys=self.vapid_keys,
+                on_gone=self._forget,
+            )
         logger.warning("Unknown notifier type %s (id=%s); skipping", t, row["id"])
         return None
 
@@ -80,7 +92,7 @@ class NotifierManager:
         Notifier exceptions are caught + logged so a single bad target
         doesn't poison the rest.
         """
-        targets = self.list(user_id)
+        targets = [n for n in self.list(user_id) if n.accepts(event.type)]
         if not targets:
             return
         logger.debug(
@@ -90,6 +102,26 @@ class NotifierManager:
             *(self._safe_send(n, event) for n in targets),
             return_exceptions=False,
         )
+
+    async def vapid_keys(self) -> webpush.VapidKeys:
+        """The install's VAPID key pair (`server/webpush.py`): made once and
+        kept, because every browser subscribed with its public half."""
+        if self._vapid is None:
+            if self._db is None:
+                raise RuntimeError("notifier database not yet initialized")
+            from ..crypto import decrypt, encrypt, master_key
+
+            fresh = webpush.VapidKeys.generate()
+            stored = await self._db.vapid_key_once(encrypt(fresh.to_pem(), master_key()))
+            self._vapid = webpush.VapidKeys.from_pem(decrypt(stored, master_key()))
+        return self._vapid
+
+    async def _forget(self, notifier_id: str) -> None:
+        """A device whose subscription is gone: drop it."""
+        logger.info("Browser push target %s is gone; removing it", notifier_id)
+        if self._db is not None:
+            await self._db.delete_notifier(notifier_id)
+        await self.load()
 
     @staticmethod
     async def _safe_send(notifier: NotifierBase, event: NotifierEvent) -> None:

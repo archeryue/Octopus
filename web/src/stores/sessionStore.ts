@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { prependShift, shownMessages } from "../lib/cardedTools";
+import { prependShift } from "../lib/cardedTools";
+import { chatItems, itemKey, subagentCalls } from "../lib/foldSteps";
 import type {
   AgentRead as ApiAgentRead,
   ApplicationRead as ApiApplicationRead,
@@ -729,8 +730,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       const held = cur.messages[sessionId] || [];
       const next = [...fresh, ...held];
       // Shown rows, not messages: a page can bring the call of a result that
-      // until then showed as a row of its own, and that row leaves with it.
-      const shift = prependShift(shownMessages(held), shownMessages(next));
+      // until then showed as a row of its own, and that row leaves with it;
+      // and routine steps it brings fold into the run already at the top.
+      const notable = subagentCalls(cur.subagents[sessionId]);
+      const shift = prependShift(chatItems(held, notable), chatItems(next, notable), itemKey);
       return {
       messages: {
         ...cur.messages,

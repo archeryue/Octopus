@@ -17,7 +17,7 @@ class NotifierEvent:
     notifiers will format `title` + `message` for human display.
     """
 
-    type: str  # 'session_idle' | future: 'question_pending', 'schedule_failed'
+    type: str  # 'session_idle' | 'question_pending'
     title: str
     message: str
     session_id: str | None = None
@@ -42,7 +42,13 @@ class NotifierEvent:
 class NotifierBase(ABC):
     """One destination. Concrete subclasses implement `send`."""
 
-    type: str = ""  # subclass overrides — 'webhook', 'email', …
+    type: str = ""  # subclass overrides — 'webhook', 'browser_push', …
+    # Which event types this destination takes. A webhook has only ever been
+    # told that a session went idle; a device is told when its person is asked.
+    events: frozenset[str] = frozenset({"session_idle"})
+
+    def accepts(self, event_type: str) -> bool:
+        return event_type in self.events
 
     def __init__(self, *, id: str, label: str, config: dict[str, Any]) -> None:
         self.id = id
