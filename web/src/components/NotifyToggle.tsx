@@ -6,8 +6,8 @@ import { useSessionStore } from "../stores/sessionStore";
 import { Button } from "./ui/button";
 
 const SAID = {
-  on: "On in this browser: when an Agent asks you something, this device is told.",
-  off: "Get a notification on this device when an Agent asks you something.",
+  on: "On in this browser: when an Agent asks you something or has something to tell you, this device is told.",
+  off: "Get a notification on this device when an Agent asks you something or has something to tell you.",
   blocked: "This browser was told not to show Octopus's notifications. Allow them in its site settings, then come back.",
   "needs-home-screen":
     "On an iPhone or iPad, notifications come to Octopus added to the home screen: Share, then Add to Home Screen, and open it from there.",
@@ -19,7 +19,7 @@ const DISMISSED = "octopus.notify.offer-dismissed";
 
 /**
  * Notifications in this browser (browser-notifications.md): the switch on the
- * Account page, and — `offer` — the one line under an Agent's question, which
+ * Notifications page, and — `offer` — the one line under an Agent's question, which
  * is where a person learns they want them. The offer shows only while they
  * are off and can be turned on, and goes for good once put away.
  */

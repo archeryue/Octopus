@@ -2675,7 +2675,8 @@ export interface paths {
         /**
          * Subscribe Push
          * @description Turn on notifications in this browser: when an Agent asks you
-         *     something, this device is told. One browser is one target — subscribing
+         *     something or tells you something (`octox notify`), this device is told.
+         *     One browser is one target — subscribing
          *     again updates it, and a browser signed in to another account moves to it.
          */
         post: operations["subscribe_push_api_notifiers_push_post"];

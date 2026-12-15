@@ -79,7 +79,8 @@ async def subscribe_push(
     _: str = Depends(verify_token),
 ):
     """Turn on notifications in this browser: when an Agent asks you
-    something, this device is told. One browser is one target — subscribing
+    something or tells you something (`octox notify`), this device is told.
+    One browser is one target — subscribing
     again updates it, and a browser signed in to another account moves to it."""
     try:
         sub = webpush.Subscription.parse(req.subscription)
