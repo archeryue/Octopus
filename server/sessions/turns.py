@@ -20,7 +20,7 @@ from typing import Any
 
 from .. import fork_helpers
 from .. import monitor as _monitor
-from ..aio import drain_cancelled, stopped_within
+from ..aio import drain_cancelled
 from ..attachments import MAX_ATTACHMENTS_PER_MESSAGE
 from ..attachments import dimensions as attachment_dimensions
 from ..attachments import get_path as get_attachment_path
@@ -942,31 +942,6 @@ class TurnsMixin(SessionManagerBase):
         self._tag_persisted(event, marker_seq, marker)
         await self._broadcast(event)
         return True
-
-    async def reset_session(self, session_id: str) -> None:
-        """Force-reset a stuck session."""
-        session = self.sessions.get(session_id)
-        if session is None:
-            raise ValueError(f"Session {session_id} not found")
-        session._pending_queue.clear()
-        if session._inner_task and not session._inner_task.done():
-            session._inner_task.cancel()
-        if session._active_task and not session._active_task.done():
-            session._active_task.cancel()
-        if session._backend:
-            await stopped_within(
-                session._backend.stop(), f"session {session.id} backend"
-            )
-            self._forget_backend(session)
-        if session._lock.locked():
-            session._lock.release()
-        session.status = SessionStatus.idle
-        session._pending_approvals.clear()
-        session._pending_questions.clear()
-        self._cancel_all_question_timers(session)
-        await self._broadcast(
-            {"type": "status", "session_id": session_id, "status": "idle"}
-        )
 
     # ------------------------------------------------------------------ #
     # One CLI invocation: acquire a process, start it, retire it

@@ -145,9 +145,12 @@ undoes:
 * a sidebar application row's button unpins — it removes the *shortcut*;
 * a sidebar session row's button archives the session *without* a
   replacement (`POST /api/sessions/{id}/archive?replace=false`, 204). The
-  plain route keeps its `/archive`-command meaning — put this conversation
-  away and start a fresh one in its place — which is not what a row's button
-  means. The archived session stays readable and restorable from the
+  plain route keeps the meaning the `/reset` command uses — put this
+  conversation away and start a fresh one in its place — which is not what a
+  row's button means. (That command was `/archive` until 2026-12-14, beside a
+  separate force-`/reset` for a stuck session; archiving already stops
+  whatever a session is doing, so the two became one, named for what it does
+  rather than for the sidebar's different "archive".) The archived session stays readable and restorable from the
   archived-sessions page.
 
 The `DELETE` routes stay in the API, for scripts and test cleanup; the UI

@@ -1,5 +1,4 @@
 import {
-  IconArchive,
   IconBrain,
   IconCalendarClock,
   IconCopy,
@@ -24,7 +23,7 @@ export interface SlashCommand {
   /** Picked from the menu, it runs at once rather than completing into the
    *  box for an argument: its bare form opens something to choose in
    *  (interaction-review.md §2.9). Never set on a command that acts by itself
-   *  (/fork, /archive, /reset), so one stray Enter cannot do that. */
+   *  (/fork, /reset), so one stray Enter cannot do that. */
   opensBare?: boolean;
 }
 
@@ -68,13 +67,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     Icon: IconCopy,
   },
   {
-    name: "/archive",
-    description: "Archive this session and start fresh",
-    Icon: IconArchive,
-  },
-  {
     name: "/reset",
-    description: "Force-reset a stuck session",
+    description: "Start this conversation over — the old one stays in Archived",
     Icon: IconRefresh,
   },
 ];

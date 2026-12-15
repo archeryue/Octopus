@@ -467,7 +467,6 @@ async def test_vera_cannot_reach_archers_work_through_any_surface(two_accounts):
         assert res.status_code == 404, f"{path} answered {res.status_code}"
 
     writes = [
-        ("post", f"/api/sessions/{sid}/reset", None),
         ("post", f"/api/sessions/{sid}/archive", None),
         ("post", f"/api/sessions/{sid}/unarchive", None),
         ("delete", f"/api/sessions/{sid}", None),

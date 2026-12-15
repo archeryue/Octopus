@@ -103,4 +103,68 @@ describe("useViewportHeight", () => {
     expect(appH()).toBe(`${INNER}px`);
     expect(appTop()).toBe("0px");
   });
+
+  describe("a document iOS left scrolled after the keyboard (IMG_2071)", () => {
+    let scrollTo: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      scrollTo = vi.fn(() => {
+        Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
+      });
+      window.scrollTo = scrollTo as unknown as typeof window.scrollTo;
+      // iOS scrolled the page up to bring a field above the keyboard.
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 260 });
+    });
+
+    it("is put back at the top once the composer's keyboard is gone", () => {
+      renderHook(() => useViewportHeight());
+      const box = document.getElementById("composer") as HTMLTextAreaElement;
+      box.focus();
+      scrollTo.mockClear();
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 260 });
+      vv.height = INNER - 336;
+      act(() => vv.fire());
+      // While typing, the scroll is iOS's to keep the field in view.
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      box.blur();
+      act(() => {
+        window.dispatchEvent(new Event("focusout"));
+        vi.advanceTimersByTime(700);
+      });
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+      expect(window.scrollY).toBe(0);
+    });
+
+    it("waits out a keyboard in a frame, and unscrolls when it goes", () => {
+      // An app in the side panel: its field has the focus, so this page sees
+      // only an <iframe> focused — no focusout, no touch of its own.
+      document.body.innerHTML = "<iframe id=\"panel\"></iframe>";
+      const frame = document.getElementById("panel") as HTMLIFrameElement;
+      vv.height = INNER - 336;
+      Object.defineProperty(document, "activeElement", { configurable: true, get: () => frame });
+      try {
+        renderHook(() => useViewportHeight());
+        expect(scrollTo).not.toHaveBeenCalled();
+
+        // The keyboard goes: only the visual viewport says so.
+        vv.height = INNER;
+        act(() => vv.fire());
+        expect(scrollTo).toHaveBeenCalledWith(0, 0);
+        expect(appH()).toBe(`${INNER}px`);
+      } finally {
+        delete (document as unknown as { activeElement?: unknown }).activeElement;
+      }
+    });
+
+    it("is put back by the page's own scroll when nothing is being typed", () => {
+      renderHook(() => useViewportHeight());
+      scrollTo.mockClear();
+      Object.defineProperty(window, "scrollY", { configurable: true, value: 120 });
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+      });
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    });
+  });
 });

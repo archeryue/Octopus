@@ -185,7 +185,7 @@ cd web && bun dev                                        # frontend, :5173 with 
 ./scripts/check.sh                 # every fast gate: ruff · mypy · pytest · eslint · vitest · tsc
 .venv/bin/pytest -m "not real"     # 2,893 backend tests, no CLI or network
 .venv/bin/pytest -m real           # 87 tests that drive a live model on every engine
-cd web && bun run test             # 722 frontend unit tests
+cd web && bun run test             # 725 frontend unit tests
 cd web && bun run test:e2e         # 176 browser tests (fast half + real-model half)
 ```
 

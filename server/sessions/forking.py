@@ -398,7 +398,7 @@ class ForkingMixin(SessionManagerBase):
 
             # 9. Rewind, not branch: the fork takes the parent's place. Archive
             # the parent and surface the swap with the same `session_archived`
-            # event `/archive` uses, so the fork slots into the sidebar wearing
+            # event `/reset` uses, so the fork slots into the sidebar wearing
             # the original's identity. The fork is already fully ready; an
             # archival hiccup must not fail it (worst case the parent lingers,
             # recoverable by a manual archive), so only announce the swap when

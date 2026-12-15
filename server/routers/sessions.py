@@ -521,21 +521,6 @@ async def duplicate_session(
     return _to_session_info(fork)
 
 
-@router.post("/{session_id}/reset")
-async def reset_session(
-    session_manager: SessionMgr,
-    session_id: str,
-    user_id: ScopeUser = None,
-    _: str = Depends(verify_token),
-):
-    _own_session(session_manager, session_id, user_id)
-    try:
-        await session_manager.reset_session(session_id)
-    except ValueError:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-    return {"status": "ok"}
-
-
 @router.post(
     "/{session_id}/archive",
     response_model=SessionInfo,

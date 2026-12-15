@@ -142,6 +142,19 @@ keyboard animation, which iOS doesn't reliably send), and a tap anywhere
 re-measures as a last resort for a keyboard dismissed while the field kept
 focus.
 
+The height is half of it. To lift a field above the keyboard iOS scrolls the
+*document*, and on a home-screen install it does not always scroll it back:
+the app, absolutely positioned, then sits shifted up under the status bar
+with a blank band beneath it, and only restarting the app cleared it
+(2026-12-14). Android resizes the layout instead and never showed it. So
+whenever no keyboard can be up, the hook puts the document back at the top —
+on every re-measure and on the page's own `scroll`. A field inside a frame (an
+app in the side panel) is the case the old rules missed: this page sees only
+an `<iframe>` focused, and none of the frame's focus changes or taps, so
+there the visual viewport decides — the page is left alone while it is more
+than 120px short of `innerHeight` (a keyboard is up) and unscrolled once it
+is not; the window's own `focus` re-measures on the way back.
+
 The bottom inset uses `max()` rather than adding to the bar's own padding: 34pt
 of home indicator already clears the edge, and stacking both lifts the composer
 off the bottom for no reason.

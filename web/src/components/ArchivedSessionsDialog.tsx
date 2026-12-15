@@ -132,8 +132,8 @@ export function ArchivedSessionsDialog({ open, onOpenChange }: Props) {
         {archived.length === 0 ? (
           <div className="archived-empty rounded-lg border border-dashed border-border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
             No archived sessions. Type{" "}
-            <code className="font-mono text-foreground">/archive</code> in a
-            chat to archive its history.
+            <code className="font-mono text-foreground">/reset</code> in a
+            chat to start it over; its history is kept here.
           </div>
         ) : (
           <div className="archived-groups space-y-4 max-h-[60vh] overflow-y-auto">

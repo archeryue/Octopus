@@ -52,7 +52,7 @@ describe("filterSlashCommands", () => {
     expect(filterSlashCommands("/SCH").map((c) => c.name)).toEqual([
       "/schedule",
     ]);
-    expect(filterSlashCommands("/a").map((c) => c.name)).toEqual(["/archive"]);
+    expect(filterSlashCommands("/a")).toEqual([]); // /archive became /reset
     expect(filterSlashCommands("/f").map((c) => c.name)).toEqual(["/fork"]);
   });
 
@@ -124,14 +124,12 @@ describe("SlashCommandMenu", () => {
         onHoverIndex={onHoverIndex}
       />
     );
-    const archiveIndex = SLASH_COMMANDS.findIndex(
-      (c) => c.name === "/archive"
-    );
-    const archive = screen.getByRole("option", { name: /\/archive/ });
-    fireEvent.mouseEnter(archive);
-    expect(onHoverIndex).toHaveBeenCalledWith(archiveIndex);
-    fireEvent.click(archive);
-    expect(onSelect).toHaveBeenCalledWith(SLASH_COMMANDS[archiveIndex]);
+    const resetIndex = SLASH_COMMANDS.findIndex((c) => c.name === "/reset");
+    const reset = screen.getByRole("option", { name: /\/reset/ });
+    fireEvent.mouseEnter(reset);
+    expect(onHoverIndex).toHaveBeenCalledWith(resetIndex);
+    fireEvent.click(reset);
+    expect(onSelect).toHaveBeenCalledWith(SLASH_COMMANDS[resetIndex]);
   });
 
   it("renders nothing when there are no commands", () => {

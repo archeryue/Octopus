@@ -200,7 +200,8 @@ class DatabaseBase:
     _COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         # Per-backend auth.
         ("sessions", "credential_id", "ALTER TABLE sessions ADD COLUMN credential_id TEXT"),
-        # /archive — hides the row from the default list, keeps it in the DB.
+        # Archived (/reset, the sidebar's archive) — hides the row from the
+        # default list, keeps it in the DB.
         ("sessions", "archived",
          "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),
         # Credential status / refresh tracking (B-4/B-5).

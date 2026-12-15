@@ -160,8 +160,8 @@ phone, show the fix, and a test fails without it.
    **Built (2026-12-13):** a command marked `opensBare` (`/schedule`,
    `/model`, `/rewind`: each bare form opens something to choose in) runs on
    the first Enter or click; Tab still completes. A command that acts by itself
-   (`/fork`, `/archive`, `/reset`) still completes first, so one stray Enter
-   cannot fork, archive or reset.
+   (`/fork`, `/reset`) still completes first, so one stray Enter
+   cannot fork or reset.
 10. **Two pages have nothing to start with.** Schedules says to type `/schedule`
    and offers "Back to chat →" (`SchedulesPage.tsx`); Channels says "Connect an
    app" with nothing to tap when the server lists no tool that can connect

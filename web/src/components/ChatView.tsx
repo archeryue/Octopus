@@ -755,43 +755,12 @@ export function ChatView({
     // the user just added but the server hasn't finished receiving.
     if (hasUploadInFlight) return;
 
-    // /reset command — escape hatch for wedged sessions. Calls the
-    // server's force-reset endpoint, which cancels the active task,
-    // releases the lock, kills the backend subprocess, and clears any
-    // pending questions/approvals. Use when interrupt failed or the
-    // session is stuck in "Running" forever.
+    // /reset — start this conversation over. The server stops whatever the
+    // session is doing (a turn, its CLI process, open questions), puts it in
+    // Archived with its history, and answers with a fresh session of the same
+    // name / working_dir / credential_id, which takes its place here. It is
+    // also how a stuck session is recovered: there is no separate force-reset.
     if (trimmed.toLowerCase() === "/reset") {
-      setInput("");
-      try {
-        const token = useSessionStore.getState().token;
-        await fetch(
-          `${window.location.origin}/api/sessions/${activeSessionId}/reset`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        // The server broadcasts a status=idle event; the WS handler
-        // applies it. We also clear local pending state so the input
-        // bar drops out of any "waiting on answer" UI immediately.
-        const store = useSessionStore.getState();
-        store.setPendingQuestions(activeSessionId, []);
-        store.setPendingQueue(activeSessionId, []);
-        // A reset is a recovery action — drop any deferred /fork for this
-        // session so it doesn't fire once the reset lands it back at idle.
-        store.clearPendingFork(activeSessionId);
-        clearForkBackoff(activeSessionId);
-      } catch {
-        // best-effort — if the request itself fails the session stays as-is
-      }
-      return;
-    }
-
-    // /archive command — intercept client-side. Hides the current
-    // session and seamlessly swaps the active id to a fresh session
-    // with the same name/working_dir/credential_id. The user sees an
-    // empty chat under the same sidebar entry.
-    if (trimmed.toLowerCase() === "/archive") {
       setInput("");
       try {
         const token = useSessionStore.getState().token;
@@ -1509,7 +1478,7 @@ export function ChatView({
       void runFork(sid, label, { switchTo })
         .then((result) => {
           if (result === "retry") {
-            // The intent may have been cleared (e.g. /reset or /archive) while
+            // The intent may have been cleared (e.g. by /reset) while
             // this in-flight POST was resolving — don't schedule a retry for a
             // fork nobody's waiting on (Vera review nit).
             if (!useSessionStore.getState().pendingForks[sid]) {

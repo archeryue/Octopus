@@ -155,8 +155,8 @@ class SessionInfo(BaseModel):
     fork_is_full_copy: bool = False
     # Hidden from the default `GET /api/sessions` list; surfaced only
     # when the caller passes `?include_archived=true` (or for individual
-    # GETs by id, which always work). The `/archive` flow sets this;
-    # `/unarchive` clears it.
+    # GETs by id, which always work). The `/reset` command and the
+    # sidebar's archive set this; `/unarchive` clears it.
     archived: bool = False
 
 

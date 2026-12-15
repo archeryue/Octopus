@@ -23,7 +23,20 @@ import { useEffect } from "react";
  * Syncs are re-run a few times after focus and orientation changes, because
  * the measurement that matters is the one at the END of the keyboard
  * animation and iOS does not reliably send a resize then.
+ *
+ * The other half of the keyboard: to bring a field above it, iOS scrolls the
+ * whole *document*, and on a home-screen install it does not always scroll it
+ * back when the keyboard goes. The app is absolutely positioned, so a page
+ * left scrolled shows the app shifted up under the status bar and a blank
+ * band beneath it, until the app is restarted (2026-12-14, IMG_2071). So once
+ * no keyboard can be up, the document is put back at the top. That includes a
+ * field inside a frame — an app in the side panel — whose focus and taps the
+ * page never sees: there the visual viewport says whether a keyboard is up.
  */
+
+/** Below this much missing height, no keyboard is up (a keyboard is ≥ ~250px;
+ *  the form-assistant bar alone is ~45px and moves nothing). */
+const KEYBOARD_MIN = 120;
 export function useViewportHeight() {
   useEffect(() => {
     const root = document.documentElement;
@@ -41,12 +54,30 @@ export function useViewportHeight() {
       );
     };
 
+    /** Whether a keyboard may be up for a field this page cannot see into. */
+    const keyboardInFrame = () => {
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.tagName !== "IFRAME" || vv == null) return false;
+      return window.innerHeight - vv.height > KEYBOARD_MIN;
+    };
+
+    /** Put the document back at the top, where the app is laid out. */
+    function unscroll() {
+      const scroller = document.scrollingElement ?? document.documentElement;
+      if (window.scrollY !== 0 || scroller.scrollTop !== 0) {
+        window.scrollTo(0, 0);
+        scroller.scrollTop = 0;
+      }
+      if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+    }
+
     function sync() {
       const editing = vv != null && isEditing();
       const height = editing ? vv!.height : window.innerHeight;
       const top = editing ? vv!.offsetTop : 0;
       root.style.setProperty("--app-h", `${height}px`);
       root.style.setProperty("--app-top", `${top}px`);
+      if (!editing && !keyboardInFrame()) unscroll();
     }
 
     /** Sync now, then again as the keyboard finishes moving. */
@@ -64,6 +95,10 @@ export function useViewportHeight() {
     window.addEventListener("focusin", syncSettling);
     window.addEventListener("focusout", syncSettling);
     window.addEventListener("pageshow", syncSettling);
+    // The page left scrolled, and coming back from a frame's field: neither
+    // sends this page a focus or a touch of its own.
+    window.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("focus", syncSettling);
     // Last resort for the case no event covers: the keyboard dismissed while
     // the field kept focus, leaving a stale height nothing corrects. The next
     // tap anywhere re-measures, so the page heals itself instead of staying
@@ -79,6 +114,8 @@ export function useViewportHeight() {
       window.removeEventListener("focusin", syncSettling);
       window.removeEventListener("focusout", syncSettling);
       window.removeEventListener("pageshow", syncSettling);
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("focus", syncSettling);
       window.removeEventListener("touchend", syncSettling);
     };
   }, []);

@@ -1626,10 +1626,13 @@ test.describe("AskUserQuestion edge cases (real CLI) @llm", () => {
 });
 
 test.describe("/reset slash command", () => {
-  test("typing /reset hits the reset API and clears the input", async ({
+  test("starts the conversation over through archive, never sent as a message", async ({
     page,
     request,
   }) => {
+    // /reset replaced both /archive and the old force-reset: it archives
+    // this session (stopping whatever it was doing) and moves the chat to
+    // its fresh successor.
     const { id } = await createSessionApi(request, "Reset Slash Cmd");
 
     await login(page);
@@ -1638,23 +1641,33 @@ test.describe("/reset slash command", () => {
       .click();
     await expect(page.locator(".chat-header .crumb-current")).toHaveText("Reset Slash Cmd");
 
-    // Capture the POST so we can assert it actually fired (not just
-    // that the input cleared). The server's reset_session is idempotent
-    // and works on an idle session too — returns 200, broadcasts idle.
-    const resetRequest = page.waitForRequest(
+    const archiveRequest = page.waitForRequest(
       (req) =>
         req.method() === "POST" &&
-        req.url().endsWith(`/api/sessions/${id}/reset`),
+        req.url().endsWith(`/api/sessions/${id}/archive`),
       { timeout: 5_000 }
     );
 
     await page.locator(".chat-input-bar textarea").fill("/reset");
     await page.locator("button.btn-send").click();
 
-    await resetRequest;
-    // Input cleared after the command ran
+    await archiveRequest;
     await expect(page.locator(".chat-input-bar textarea")).toHaveValue("");
-    // /reset is not a chat message — no user bubble for it
+    // The page now shows the successor, under the same name, and the old
+    // session is archived with its history rather than gone.
+    await expect(page.locator(".chat-header .crumb-current")).toHaveText("Reset Slash Cmd");
+    await expect
+      .poll(async () => {
+        const res = await request.get(`${API}/sessions/${id}`, {
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        });
+        return (await res.json()).archived;
+      })
+      .toBe(true);
+    await expect(
+      page.locator(".session-item .session-name", { hasText: "Reset Slash Cmd" })
+    ).toHaveCount(1);
+    // Not a chat message — no user bubble for it.
     const userBubbles = await page
       .locator(".msg-user .msg-content")
       .allInnerTexts();
@@ -1723,7 +1736,6 @@ test.describe("slash-command autocomplete", () => {
       "/model",
       "/rewind",
       "/fork",
-      "/archive",
       "/reset",
     ];
     await input.fill("/");
@@ -1802,10 +1814,10 @@ test.describe("Settings, on the Account page (interaction-review.md §2.11)", ()
 });
 
 // ---------------------------------------------------------------------------
-// /archive command — fresh empty session under the same sidebar entry
+// /reset command — fresh empty session under the same sidebar entry
 // ---------------------------------------------------------------------------
 
-test.describe("/archive command @llm", () => {
+test.describe("/reset command @llm", () => {
   test("clears history client-side, keeps the same sidebar name", async ({
     page,
     request,
@@ -1830,9 +1842,9 @@ test.describe("/archive command @llm", () => {
       "old assistant reply"
     );
 
-    // Type /archive in the chat input and send. We intercept it
+    // Type /reset in the chat input and send. We intercept it
     // client-side; nothing should appear as a user message.
-    await page.locator(".chat-input-bar textarea").fill("/archive");
+    await page.locator(".chat-input-bar textarea").fill("/reset");
     await page.locator("button.btn-send").click();
 
     // The chat becomes empty (new session, no messages).
