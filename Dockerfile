@@ -47,6 +47,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     # Outside $HOME, which is partly a mount (§5.3): the browsers belong to
     # the image, not to whoever's home directory it runs with.
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    # Which Playwright drives that Chromium: an Agent's own script installs
+    # this version (the `browser` skill), since another wants another browser.
+    PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION} \
     # The CLIs are upgraded by releasing a new image, never in place: an
     # update written into a container's layer is gone on the next start.
     DISABLE_AUTOUPDATER=1 \
@@ -136,6 +139,7 @@ RUN groupadd --gid 1000 start-up \
 RUN printf '%s\n' \
       'export PATH="/opt/node/bin:/opt/bun/bin:/opt/google-cloud-sdk/bin:$PATH"' \
       'export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright' \
+      "export PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}" \
       > /etc/profile.d/octopus-toolchain.sh
 
 # ---------------------------------------------------------------- deps

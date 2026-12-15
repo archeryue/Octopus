@@ -108,7 +108,7 @@ queued → fetch → build(含门禁) → preflight → drain → snapshot → s
 - **版本全部固定，和宿主机一致：** Node 22.16.0（官方包，按 SHASUMS256 校验）、bun 1.3.5、uv 0.11.12、gh 2.83.1、gcloud 545.0.0、`claude` 2.1.332、`codex` 0.164.0、Playwright 1.58.2 的 chromium。
 - **gh 和 gcloud 用发布包加写死的 sha256，不用 apt 源：** 两个 apt 源只留最近的版本（GitHub 的只有最新一个），固定版本号的话下一次发布就构建不了。
 - **两个 CLI 用 npm 包装，**不用 `claude` 的原生安装器：原生版会自己更新到 `~/.local/share/claude`，在容器里那是可写层，重启就丢。自动更新也关掉了（`DISABLE_AUTOUPDATER`）。
-- **Playwright 浏览器放在 `/opt/ms-playwright`**（`PLAYWRIGHT_BROWSERS_PATH`），不放 `$HOME`——`$HOME` 有一部分是挂载。
+- **Playwright 浏览器放在 `/opt/ms-playwright`**（`PLAYWRIGHT_BROWSERS_PATH`），不放 `$HOME`——`$HOME` 有一部分是挂载。Agent 自己的脚本要装同一版 Playwright 才能驱动它，所以镜像也以 `PLAYWRIGHT_VERSION` 导出版本（`browser` skill 的 `ensure.sh` 读它）。
 - **`bash -l` 也能找到工具：** Debian 的 `/etc/profile` 会重置 PATH，所以另写了 `/etc/profile.d/octopus-toolchain.sh`。
 - git 2.39、ripgrep 13 是 Debian bookworm 自带的版本（宿主机是 2.43、14），没有单独固定。
 
