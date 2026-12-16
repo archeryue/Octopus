@@ -56,6 +56,7 @@ export type SkillOpen =
 export function origin(s: { origin: string; origin_detail: string | null }, agentName: (id: string | null) => string): string {
   if (s.origin === "agent") return `written by ${agentName(s.origin_detail)}`;
   if (s.origin === "import") {
+    if (s.origin_detail?.startsWith("Octopus's built-in")) return `copied from ${s.origin_detail}`;
     try {
       return `imported from ${new URL(s.origin_detail ?? "").host}`;
     } catch {
@@ -294,13 +295,13 @@ export function SkillView({
   );
 }
 
-function stripFrontMatter(md: string): string {
+export function stripFrontMatter(md: string): string {
   if (!md.startsWith("---")) return md;
   const end = md.indexOf("\n---", 3);
   return end < 0 ? md : md.slice(md.indexOf("\n", end + 1) + 1);
 }
 
-function sizeOf(n: number): string {
+export function sizeOf(n: number): string {
   return n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
 }
 

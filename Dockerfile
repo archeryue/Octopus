@@ -195,6 +195,9 @@ COPY server ./server
 # The applications that ship with Octopus, served read-only from here
 # (apps-in-the-conversation.md §7; server/bundled_apps.py).
 COPY apps ./apps
+# The skills every Agent is given (platform-skills.md): read from here, never
+# from an account's runtime.
+COPY skills ./skills
 COPY --from=web /opt/octopus/web/dist ./web/dist
 RUN printf '{"sha": "%s", "release": "%s"}\n' "$GIT_SHA" "$RELEASE" > release.json \
  && python3 -c "import json; json.load(open('release.json'))"

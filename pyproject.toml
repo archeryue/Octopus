@@ -192,4 +192,5 @@ markers = [
     "real_agy: needs agy installed AND AGY_TEST_HOME signed in to Antigravity",
     "claude_bin: needs only the claude binary on PATH, not a login",
     "codex_bin: needs only the codex binary on PATH, not a login",
+    "builtin_skills: sees the skills Octopus gives every Agent (hidden from other hermetic tests)",
 ]

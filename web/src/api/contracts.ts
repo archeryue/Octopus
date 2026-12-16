@@ -2371,7 +2371,8 @@ export interface paths {
         /**
          * List Skills
          * @description Everything the Agent's config shows: its skills, the archived ones, what
-         *     it proposed, and the skills its engine has of its own, read only (§2.3).
+         *     it proposed, the skills Octopus gives every Agent (platform-skills.md) and
+         *     the skills its engine has of its own, read only (§2.3).
          */
         get: operations["list_skills_api_agents__agent_id__skills_get"];
         put?: never;
@@ -2433,6 +2434,52 @@ export interface paths {
         put?: never;
         /** Import Add */
         post: operations["import_add_api_agents__agent_id__skills_import__draft__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/skills/builtin/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Builtin
+         * @description A skill Octopus gives every Agent, to be read (platform-skills.md).
+         */
+        get: operations["read_builtin_api_agents__agent_id__skills_builtin__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch Builtin
+         * @description On or off for this Agent: a built-in skill is on for every Agent until
+         *     its person switches it off.
+         */
+        patch: operations["switch_builtin_api_agents__agent_id__skills_builtin__name__patch"];
+        trace?: never;
+    };
+    "/api/agents/{agent_id}/skills/builtin/{name}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy Builtin
+         * @description The built-in skill as this Agent's own, to change: it stands in for the
+         *     built-in one until it is archived.
+         */
+        post: operations["copy_builtin_api_agents__agent_id__skills_builtin__name__copy_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12388,6 +12435,118 @@ export interface operations {
             path: {
                 agent_id: string;
                 draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_builtin_api_agents__agent_id__skills_builtin__name__get: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_builtin_api_agents__agent_id__skills_builtin__name__patch: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillSwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    copy_builtin_api_agents__agent_id__skills_builtin__name__copy_post: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                agent_id: string;
+                name: string;
             };
             cookie?: never;
         };

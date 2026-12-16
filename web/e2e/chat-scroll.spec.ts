@@ -385,7 +385,10 @@ test.describe("Chat scroll over folded steps", () => {
     // The steps are folded, one row a turn, and the last answer is on screen.
     await expect(page.locator(".chat-messages [data-testid=steps-row]").first()).toBeVisible();
     await expect(page.locator(".chat-messages .steps-body")).toHaveCount(0);
-    expect(await onScreen(page, "steps-a19")).toBe(true);
+    // Waited for, not read once: the bottom is reached a frame before the
+    // newest answer's measured height settles, and under load a single read
+    // landed between the two (2026-12-16).
+    await expect.poll(() => onScreen(page, "steps-a19"), { timeout: 5_000 }).toBe(true);
     // Opening the newest run, at the bottom, keeps the bottom.
     const rows = page.locator(".chat-messages [data-testid=steps-row] .steps-header");
     await rows.last().click();

@@ -242,6 +242,26 @@ class SkillsMixin(DatabaseBase):
 
     # ------------------------------------------------------------- proposals
 
+    async def builtin_skills_off(self, agent_id: str) -> set[str]:
+        """The built-in skills this Agent's person switched off for it."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT name FROM agent_builtin_skills_off WHERE agent_id = ?", (agent_id,)
+        )
+        return {row[0] for row in await cursor.fetchall()}
+
+    async def set_builtin_skill_enabled(self, agent_id: str, name: str, enabled: bool) -> None:
+        await self._ensure_connected()
+        if enabled:
+            await self.conn.execute(
+                "DELETE FROM agent_builtin_skills_off WHERE agent_id = ? AND name = ?", (agent_id, name)
+            )
+        else:
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO agent_builtin_skills_off (agent_id, name) VALUES (?, ?)", (agent_id, name)
+            )
+        await self.conn.commit()
+
     async def save_skill_proposal(self, proposal: dict[str, Any]) -> None:
         await self._ensure_connected()
         await self.conn.execute(

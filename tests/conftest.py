@@ -185,6 +185,25 @@ def _api_port_is_never_the_deployed_install(_inert_api_port, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_builtin_skills_unless_asked(request, monkeypatch):
+    """The skills Octopus gives every Agent (platform-skills.md) are release
+    content, and whether one is given depends on the machine: the browser
+    skill only where a Chromium is. So by default a test sees none — what an
+    Agent is given, listed or laid out is the test's own skills alone, on any
+    box — and the tests about them say `@pytest.mark.builtin_skills`, a real
+    turn being one (it should see what an Agent really gets)."""
+    from server import bundled_skills
+
+    bundled_skills.forget()
+    if request.node.get_closest_marker("builtin_skills") or request.node.get_closest_marker("real"):
+        yield
+    else:
+        monkeypatch.setattr(bundled_skills, "BUNDLED_SKILLS", ())
+        yield
+    bundled_skills.forget()
+
+
+@pytest.fixture(autouse=True)
 def _close_history_files():
     """LocalRuntime keeps each tenant's history file open (runtime-providers.md
     §14), and the runtime is a process-wide singleton while every test points

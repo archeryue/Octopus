@@ -72,6 +72,24 @@ async def list_skills(
         row["author"] = s["origin_detail"] if s["origin"] == "agent" else None
         row["you_may_change"] = own and skills.agent_may_change(s, whose)
         out.append(row)
+    # The skills Octopus gives every Agent (platform-skills.md): listed as
+    # built in, never the Agent's to change — writing one of its own by the
+    # same name stands in for it.
+    agent_row = await skills.db.get_agent(whose, caller.user_id)
+    for b in await skills.builtins(whose, (agent_row or {}).get("user_id", caller.user_id)):
+        if b["replaced_by"] is not None:
+            continue
+        out.append({
+            "id": None,
+            "name": b["name"],
+            "description": b["description"],
+            "origin": "built in",
+            "version": None,
+            "updated_at": None,
+            "on": b["enabled"] and b["available"],
+            "author": None,
+            "you_may_change": False,
+        })
     return out
 
 
@@ -86,7 +104,26 @@ async def show_skill(
     whose = await _whose(caller, agent)
     skill = await skills.db.get_agent_skill_by_name(whose, name)
     if skill is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No skill named {name}")
+        from .. import bundled_skills
+
+        if bundled_skills.shipped(name) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"No skill named {name}")
+        agent_row = await skills.db.get_agent(whose, caller.user_id)
+        mine = next(
+            b for b in await skills.builtins(whose, (agent_row or {}).get("user_id", caller.user_id))
+            if b["name"] == name
+        )
+        detail = await skills.builtin_detail(name)
+        return {
+            "id": None,
+            "name": detail["name"],
+            "description": detail["description"],
+            "origin": "built in",
+            "version": None,
+            "enabled": mine["enabled"] and mine["available"],
+            "skill_md": detail["skill_md"],
+            "files": detail["files"],
+        }
     try:
         detail = await skills.detail(skill["id"], caller.user_id, whose)
     except SkillError as e:

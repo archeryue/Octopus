@@ -74,10 +74,12 @@ async def list_skills(
     _: str = Depends(verify_token),
 ) -> dict[str, Any]:
     """Everything the Agent's config shows: its skills, the archived ones, what
-    it proposed, and the skills its engine has of its own, read only (§2.3)."""
+    it proposed, the skills Octopus gives every Agent (platform-skills.md) and
+    the skills its engine has of its own, read only (§2.3)."""
     manager, agent = await _agent(agent_id, caller, session_manager, user_id)
     return {
         "skills": await manager.listing(agent_id),
+        "builtin": await manager.builtins(agent_id, user_id),
         "archived": await manager.listing(agent_id, archived=True),
         "proposals": await manager.proposals(agent_id),
         "engine": await manager.engine_skills(agent, user_id),
@@ -129,6 +131,40 @@ async def import_add(
 ) -> dict[str, Any]:
     manager, _agent_row = await _agent(agent_id, caller, session_manager, user_id)
     skill = await _do(manager.add_draft(agent_id, user_id, draft))
+    return await _do(manager.detail(skill["id"], user_id, agent_id))
+
+
+@router.get("/builtin/{name}")
+async def read_builtin(
+    agent_id: str, name: str, session_manager: SessionMgr, caller: CallerScope, user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+) -> dict[str, Any]:
+    """A skill Octopus gives every Agent, to be read (platform-skills.md)."""
+    manager, _agent_row = await _agent(agent_id, caller, session_manager, user_id)
+    return await _do(manager.builtin_detail(name))
+
+
+@router.patch("/builtin/{name}")
+async def switch_builtin(
+    agent_id: str, name: str, req: SkillSwitch, session_manager: SessionMgr, caller: CallerScope,
+    user_id: ScopeUser = None, _: str = Depends(verify_token),
+) -> dict[str, Any]:
+    """On or off for this Agent: a built-in skill is on for every Agent until
+    its person switches it off."""
+    manager, _agent_row = await _agent(agent_id, caller, session_manager, user_id)
+    await _do(manager.set_builtin(agent_id, name, req.enabled))
+    return {"builtin": await manager.builtins(agent_id, user_id)}
+
+
+@router.post("/builtin/{name}/copy", status_code=201)
+async def copy_builtin(
+    agent_id: str, name: str, session_manager: SessionMgr, caller: CallerScope, user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+) -> dict[str, Any]:
+    """The built-in skill as this Agent's own, to change: it stands in for the
+    built-in one until it is archived."""
+    manager, _agent_row = await _agent(agent_id, caller, session_manager, user_id)
+    skill = await _do(manager.copy_builtin(agent_id, user_id, name))
     return await _do(manager.detail(skill["id"], user_id, agent_id))
 
 

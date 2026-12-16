@@ -16,6 +16,11 @@ or the person's working directory, so one Agent's skill never reaches another.
 An Agent with the `skills` capability writes its own skills through `octox
 skills`, and may change only those an Agent wrote; one its person wrote or
 brought in it proposes, and its person decides.
+
+Besides its own, every Agent is given the skills Octopus ships
+(`bundled_skills`, docs/plans/platform-skills.md): read only, on unless its
+person switched one off for it, given only where its runtime has what the
+skill needs, and standing aside for an own skill of the same name.
 """
 
 from __future__ import annotations
@@ -704,6 +709,83 @@ class SkillManager:
                 found.append({"name": parsed.name, "description": parsed.description, "source": source})
         return {"skills": found, "workdir": profile.workdir_skills}
 
+    # --- the skills every Agent is given (platform-skills.md)
+
+    async def builtins(self, agent_id: str, user_id: str | None) -> list[dict[str, Any]]:
+        """Each skill Octopus ships, as this Agent has it: on or off, whether
+        its runtime has what the skill needs (and what it lacks), and whether
+        an own skill of the same name stands in for it."""
+        from . import bundled_skills
+
+        off = await self.db.builtin_skills_off(agent_id)
+        out: list[dict[str, Any]] = []
+        for b in bundled_skills.BUNDLED_SKILLS:
+            try:
+                parsed = front_matter((await bundled_skills.files(b.name))[SKILL_FILE].decode("utf-8"))
+            except (OSError, KeyError, UnicodeDecodeError, SkillError):
+                logger.exception("skills: the built-in skill %s cannot be read", b.name)
+                continue
+            lacks = await bundled_skills.missing(user_id, b)
+            own = await self.db.get_agent_skill_by_name(agent_id, b.name)
+            out.append({
+                "name": parsed.name,
+                "description": parsed.description,
+                "enabled": b.name not in off,
+                "available": not lacks,
+                "needs": [bundled_skills.REQUIREMENT_SAID.get(r, r) for r in lacks],
+                "replaced_by": own["id"] if own else None,
+            })
+        return out
+
+    async def builtin_detail(self, name: str) -> dict[str, Any]:
+        """A built-in skill's SKILL.md and files, to be read."""
+        from . import bundled_skills
+
+        if bundled_skills.shipped(name) is None:
+            raise SkillError("No such built-in skill", 404)
+        found = await bundled_skills.files(name)
+        parsed = front_matter(found[SKILL_FILE].decode("utf-8"))
+        return {
+            "name": parsed.name,
+            "description": parsed.description,
+            "skill_md": found[SKILL_FILE].decode("utf-8", "replace"),
+            "files": [
+                {"path": p, "size": len(d), "script": is_script(p), "text": text_or_none(d)}
+                for p, d in sorted(found.items(), key=lambda kv: (kv[0] != SKILL_FILE, kv[0]))
+            ],
+        }
+
+    async def set_builtin(self, agent_id: str, name: str, enabled: bool) -> None:
+        from . import bundled_skills
+
+        if bundled_skills.shipped(name) is None:
+            raise SkillError("No such built-in skill", 404)
+        await self.db.set_builtin_skill_enabled(agent_id, name, enabled)
+
+    async def copy_builtin(self, agent_id: str, user_id: str | None, name: str) -> dict[str, Any]:
+        """The built-in skill as the Agent's own, to be changed: the copy
+        stands in for it from the next turn, and archiving the copy gives the
+        built-in one back."""
+        from . import bundled_skills
+
+        if bundled_skills.shipped(name) is None:
+            raise SkillError("No such built-in skill", 404)
+        return await self.create(
+            agent_id, user_id, dict(await bundled_skills.files(name)), origin="import",
+            origin_detail=f"Octopus's built-in {name}", note=f"copied from Octopus's built-in {name}",
+        )
+
+    async def _given_builtins(self, agent_id: str, user_id: str | None) -> list[dict[str, Any]]:
+        """The built-in skills this Agent's turn is given: switched on, its
+        runtime has what each needs, and no own skill of its name is live."""
+        from . import bundled_skills
+
+        return [
+            {"name": b["name"], "description": b["description"], "files": await bundled_skills.files(b["name"])}
+            for b in await self.builtins(agent_id, user_id)
+            if b["enabled"] and b["available"] and b["replaced_by"] is None
+        ]
+
     # --- to the engine, per turn (§5)
 
     async def lay_out(self, agent_id: str, user_id: str | None) -> tuple[str | None, list[dict[str, str]]]:
@@ -712,12 +794,20 @@ class SkillManager:
         directory (None when the Agent has no skills) and, per skill, its name,
         description and the path of its SKILL.md — what an engine that is told
         its skills reads."""
+        from . import bundled_skills
+
         rows = [s for s in await self.db.list_agent_skills(agent_id) if s["enabled"]]
+        builtin = await self._given_builtins(agent_id, user_id)
         root = str(agent_state_dir(agent_id, user_id) / "skills")
         lock = self._laying.setdefault(agent_id, asyncio.Lock())
         async with lock:
             rt = get_runtime()
-            wanted = sorted((s["id"], s["version"]) for s in rows)
+            # A built-in skill is in the stamp by what its files are, so an
+            # upgrade that changes one rewrites the layout as a new version does.
+            wanted = sorted(
+                [(s["id"], s["version"]) for s in rows]
+                + [(f"builtin:{b['name']}", bundled_skills.digest(b["files"])) for b in builtin]
+            )
             stamp_path = posixpath.join(root, STAMP)
             try:
                 have = json.loads(await rt.read_file(user_id, stamp_path))
@@ -725,7 +815,7 @@ class SkillManager:
                 have = None
             if have != [list(w) for w in wanted]:
                 await rt.remove(user_id, root, recursive=True)
-                if rows:
+                if rows or builtin:
                     await rt.make_dirs(user_id, posixpath.join(root, ".claude-plugin"))
                     await rt.write_file(
                         user_id,
@@ -742,6 +832,11 @@ class SkillManager:
                             full = posixpath.join(root, "skills", s["name"], path)
                             await rt.make_dirs(user_id, posixpath.dirname(full))
                             await rt.write_file(user_id, full, data)
+                    for b in builtin:
+                        for path, data in b["files"].items():
+                            full = posixpath.join(root, "skills", b["name"], path)
+                            await rt.make_dirs(user_id, posixpath.dirname(full))
+                            await rt.write_file(user_id, full, data)
                     await rt.write_file(user_id, stamp_path, json.dumps(wanted).encode())
         listed = [
             {
@@ -751,8 +846,16 @@ class SkillManager:
                 "version": str(s["version"]),
             }
             for s in rows
+        ] + [
+            {
+                "name": b["name"],
+                "description": b["description"],
+                "path": posixpath.join(root, "skills", b["name"], SKILL_FILE),
+                "version": "built in",
+            }
+            for b in builtin
         ]
-        return (root if rows else None), listed
+        return (root if rows or builtin else None), listed
 
 
 def _public(skill: dict[str, Any]) -> dict[str, Any]:

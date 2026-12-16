@@ -9,6 +9,8 @@ question; Archer settled it on 2026-12-13 — a skill is an Agent's own, in its
 config, and not under Manage — and the build was changed to that before it was
 released.
 
+> Besides its own, every Agent is given the skills Octopus ships — see `platform-skills.md`.
+
 ## 1. What a skill is
 
 A skill is a directory with a `SKILL.md`: YAML front matter (`name`,

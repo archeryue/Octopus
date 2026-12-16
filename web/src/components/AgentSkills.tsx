@@ -3,21 +3,30 @@
  * (Archer, 2026-12-13). Each is on or off for its engine; one opens to be read,
  * changed, its versions compared and put back; new ones are written here or
  * imported through a review; what the Agent proposed waits here for its person;
- * archived ones are kept. The skills its engine has of its own are shown and
- * not managed (§2.3).
+ * archived ones are kept. The skills Octopus gives every Agent are listed as
+ * built in, each on or off for this Agent (platform-skills.md). The skills its
+ * engine has of its own are shown and not managed (§2.3).
  */
 
 import { useCallback, useEffect, useState } from "react";
 import { IconPlus, IconUpload } from "@tabler/icons-react";
 
-import { agentSkills, switchSkill, type AgentSkills as Skills, type SkillInfo } from "../api/skills";
+import {
+  agentSkills,
+  switchBuiltinSkill,
+  switchSkill,
+  type AgentSkills as Skills,
+  type BuiltinSkill,
+  type SkillInfo,
+} from "../api/skills";
 import { formatWhen } from "../lib/formatWhen";
 import { useSessionStore } from "../stores/sessionStore";
+import { BuiltinSkillDialog } from "./BuiltinSkill";
 import { SkillDialogs, SkillView, origin, type SkillOpen } from "./SkillView";
 import { Button } from "./ui/button";
 import { Label } from "./ui/label";
 
-const EMPTY: Skills = { skills: [], archived: [], proposals: [], engine: { skills: [], workdir: "" } };
+const EMPTY: Skills = { skills: [], builtin: [], archived: [], proposals: [], engine: { skills: [], workdir: "" } };
 
 /** Read defensively: a section of the Agent's form must not take the form
  * down over an answer it did not expect. */
@@ -25,6 +34,7 @@ function shaped(raw: unknown): Skills {
   const r = (raw ?? {}) as Partial<Skills>;
   return {
     skills: Array.isArray(r.skills) ? r.skills : [],
+    builtin: Array.isArray(r.builtin) ? r.builtin : [],
     archived: Array.isArray(r.archived) ? r.archived : [],
     proposals: Array.isArray(r.proposals) ? r.proposals : [],
     engine:
@@ -45,6 +55,7 @@ export function AgentSkills({ agentId }: { agentId: string }) {
     target?.agentId === agentId && target.proposal ? { what: "proposal", id: target.proposal } : null
   );
   const [showArchived, setShowArchived] = useState(false);
+  const [builtinOpen, setBuiltinOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -91,6 +102,48 @@ export function AgentSkills({ agentId }: { agentId: string }) {
       setError(e instanceof Error ? e.message : "That did not work.");
     }
   };
+
+  // A built-in skill is on for every Agent; its person may switch it off for
+  // this one. Shown at once, put back if the server refuses.
+  const toggleBuiltin = async (skill: BuiltinSkill, enabled: boolean) => {
+    const before = has;
+    setHas({ ...has, builtin: has.builtin.map((b) => (b.name === skill.name ? { ...b, enabled } : b)) });
+    try {
+      const r = await switchBuiltinSkill(token, agentId, skill.name, enabled);
+      setHas((now) => ({ ...now, builtin: Array.isArray(r.builtin) ? r.builtin : now.builtin }));
+      setError("");
+    } catch (e) {
+      setHas(before);
+      setError(e instanceof Error ? e.message : "That did not work.");
+    }
+  };
+
+  const builtinNote = (b: BuiltinSkill): string => {
+    if (b.replaced_by) return "Built into Octopus · its own copy is used instead";
+    if (!b.available) return `Built into Octopus · not given here: needs ${b.needs.join(", ")}`;
+    return "Built into Octopus · every Agent has it · updated with Octopus";
+  };
+
+  const builtinRow = (b: BuiltinSkill) => (
+    <div key={b.name} className="skill-row builtin-skill-row flex items-center gap-3 px-4 py-2.5" data-builtin={b.name}>
+      <input
+        type="checkbox"
+        aria-label={`${b.name} on`}
+        className="size-4 accent-[hsl(var(--primary-600))]"
+        checked={b.enabled}
+        disabled={b.replaced_by !== null}
+        onChange={(e) => void toggleBuiltin(b, e.target.checked)}
+      />
+      <button type="button" className="btn-builtin-open min-w-0 flex-1 text-left" onClick={() => setBuiltinOpen(b.name)}>
+        <span className="flex items-center gap-2">
+          <span className="font-mono text-[13px] text-gray-900 hover:underline">{b.name}</span>
+          <span className="pill pill-neutral">built in</span>
+        </span>
+        <span className="block truncate text-[12px] text-gray-700">{b.description}</span>
+        <span className="block text-[11.5px] text-muted-foreground">{builtinNote(b)}</span>
+      </button>
+    </div>
+  );
 
   const row = (s: SkillInfo, archived: boolean) => (
     <div key={s.id} className="skill-row flex items-center gap-3 px-4 py-2.5" data-skill={s.name}>
@@ -158,11 +211,17 @@ export function AgentSkills({ agentId }: { agentId: string }) {
       <div className="card divide-y divide-gray-300">
         {has.skills.length === 0 && (
           <p className="px-4 py-3 text-[13px] text-gray-700">
-            No skills yet. Write one, or import one someone published.
+            No skills of its own yet. Write one, or import one someone published.
           </p>
         )}
         {has.skills.map((s) => row(s, false))}
       </div>
+      {has.builtin.length > 0 && (
+        <div className="space-y-1.5" data-testid="builtin-skills">
+          <p className="text-[12.5px] font-medium text-gray-800">Built in</p>
+          <div className="card divide-y divide-gray-300">{has.builtin.map(builtinRow)}</div>
+        </div>
+      )}
       {has.archived.length > 0 && (
         <div>
           <button
@@ -212,6 +271,17 @@ export function AgentSkills({ agentId }: { agentId: string }) {
           if (id) openAgentSkill(agentId, { skill: id });
         }}
         agentName={agentName}
+      />
+      <BuiltinSkillDialog
+        agentId={agentId}
+        name={builtinOpen}
+        replaced={has.builtin.some((b) => b.name === builtinOpen && b.replaced_by !== null)}
+        onClose={() => setBuiltinOpen(null)}
+        onCopied={(id) => {
+          setBuiltinOpen(null);
+          void load();
+          openAgentSkill(agentId, { skill: id });
+        }}
       />
     </div>
   );

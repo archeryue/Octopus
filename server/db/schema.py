@@ -620,6 +620,15 @@ CREATE TABLE IF NOT EXISTS agent_skills (
     PRIMARY KEY (agent_id, skill_id)
 );
 
+-- The skills every Agent is given (platform-skills.md) that its person switched
+-- off for one Agent. On is the default, so only an off is a row: a skill a
+-- later release ships reaches every Agent without a row being made for it.
+CREATE TABLE IF NOT EXISTS agent_builtin_skills_off (
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    PRIMARY KEY (agent_id, name)
+);
+
 -- What an Agent proposed for a skill it may not change itself, kept for its
 -- person to accept or decline (§6).
 CREATE TABLE IF NOT EXISTS skill_proposals (

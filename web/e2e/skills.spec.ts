@@ -119,6 +119,56 @@ test.describe("Skills", () => {
   });
 });
 
+// The skills Octopus gives every Agent (docs/plans/platform-skills.md): a new
+// Agent has the browser from the start, on; its person switches it off for that
+// Agent alone, reads it, and makes it the Agent's own to change.
+test.describe("Built-in skills", () => {
+  const BUILTIN_AGENT = `Builtin Probe ${Date.now()}`;
+  let agentId = "";
+
+  test.beforeAll(async ({ request }) => {
+    const made = await request.post(`${API}/agents`, { headers: HEADERS, data: { name: BUILTIN_AGENT } });
+    expect(made.ok(), await made.text()).toBeTruthy();
+    agentId = ((await made.json()) as { id: string }).id;
+  });
+
+  test.afterAll(async ({ request }) => {
+    if (agentId) await request.post(`${API}/agents/${agentId}/archive`, { headers: HEADERS });
+  });
+
+  test("a new Agent has the browser, on; switched off for it alone; read; made its own", async ({ page, request }) => {
+    type Builtins = { builtin: { name: string; enabled: boolean; replaced_by: string | null }[] };
+    const builtins = async (id: string) =>
+      ((await (await request.get(`${API}/agents/${id}/skills`, { headers: HEADERS })).json()) as Builtins).builtin;
+    await login(page);
+    await agentMenu(page, page.locator(".agent-item", { hasText: BUILTIN_AGENT }), "config");
+    await page.locator(".agent-form-tab-skills").click();
+    const section = page.getByTestId("builtin-skills");
+    await expect(section).toContainText("Built in");
+    const box = section.getByLabel("browser on");
+    await expect(box).toBeChecked();
+
+    // Off for this Agent; Octo keeps it.
+    await box.click();
+    await expect(box).not.toBeChecked();
+    await expect.poll(async () => (await builtins(agentId)).find((b) => b.name === "browser")?.enabled).toBe(false);
+    const agents = (await (await request.get(`${API}/agents`, { headers: HEADERS })).json()) as { id: string; name: string }[];
+    const octo = agents.find((a) => a.name === "Octo")!;
+    expect((await builtins(octo.id)).find((b) => b.name === "browser")?.enabled).toBe(true);
+    await box.click();
+    await expect(box).toBeChecked();
+
+    // Read, never edited here; made the Agent's own, which opens as its page.
+    await section.locator(".btn-builtin-open").click();
+    const dialog = page.getByTestId("builtin-skill");
+    await expect(dialog.getByTestId("builtin-skill-md")).toContainText("Playwright");
+    await expect(dialog).toContainText("scripts/shot.mjs");
+    await dialog.locator(".btn-builtin-copy").click();
+    await expect(page.locator(".skill-page")).toContainText("copied from Octopus's built-in browser");
+    expect((await builtins(agentId)).find((b) => b.name === "browser")?.replaced_by).not.toBeNull();
+  });
+});
+
 test.describe("Skills @llm", () => {
   test.setTimeout(180_000);
 

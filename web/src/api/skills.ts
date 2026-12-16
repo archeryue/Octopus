@@ -81,9 +81,32 @@ export interface EngineSkill {
   source: string;
 }
 
+/** A skill Octopus gives every Agent (platform-skills.md), as this Agent has it. */
+export interface BuiltinSkill {
+  name: string;
+  description: string;
+  /** On for every Agent until its person switches it off for one. */
+  enabled: boolean;
+  /** Whether the machine this Agent's turns run on has what it needs. */
+  available: boolean;
+  /** What that machine lacks, said for a person. */
+  needs: string[];
+  /** The Agent's own skill of the same name, which stands in for it. */
+  replaced_by: string | null;
+}
+
+export interface BuiltinSkillDetail {
+  name: string;
+  description: string;
+  skill_md: string;
+  files: SkillFile[];
+}
+
 /** Everything an Agent's config shows of its skills. */
 export interface AgentSkills {
   skills: SkillInfo[];
+  /** The skills Octopus gives every Agent. */
+  builtin: BuiltinSkill[];
   archived: SkillInfo[];
   /** What the Agent proposed for its skills, open for its person to decide. */
   proposals: SkillProposal[];
@@ -179,3 +202,14 @@ export const readProposal = (token: string, agentId: string, id: string) =>
 
 export const decideProposal = (token: string, agentId: string, id: string, accept: boolean) =>
   call<{ state: string; skill?: SkillInfo }>(token, `${of(agentId)}/proposals/${at(id)}`, "POST", { accept });
+
+export const readBuiltinSkill = (token: string, agentId: string, name: string) =>
+  call<BuiltinSkillDetail>(token, `${of(agentId)}/builtin/${at(name)}`);
+
+/** On or off for this Agent. */
+export const switchBuiltinSkill = (token: string, agentId: string, name: string, enabled: boolean) =>
+  call<{ builtin: BuiltinSkill[] }>(token, `${of(agentId)}/builtin/${at(name)}`, "PATCH", { enabled });
+
+/** The built-in skill as this Agent's own, to change. */
+export const copyBuiltinSkill = (token: string, agentId: string, name: string) =>
+  call<SkillDetail>(token, `${of(agentId)}/builtin/${at(name)}/copy`, "POST");
