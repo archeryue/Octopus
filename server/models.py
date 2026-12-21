@@ -716,6 +716,9 @@ class CredentialInfo(BaseModel):
     token_expires_at: str | None = None
     needs_reconnect: bool = False
     last_refresh_error_code: str | None = None
+    # Used until it expires rather than refreshed (durable-sign-ins.md §2):
+    # `token_expires_at` is when its person signs in again, told 14 days ahead.
+    long_lived: bool = False
 
 
 class CreateCredentialRequest(BaseModel):

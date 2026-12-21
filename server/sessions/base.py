@@ -533,6 +533,20 @@ class SessionManagerBase:
     ) -> dict[str, Any]:
         raise NotImplementedError  # provided by a mixin
 
+    async def tell_expiring_sign_ins(self, now: datetime | None = None) -> int:
+        raise NotImplementedError  # provided by a mixin
+
+    async def _surface_unusable_credential(
+        self, session: Session, *, cred_id: str | None, backend: str, problem: str
+    ) -> dict[str, Any]:
+        raise NotImplementedError  # provided by a mixin
+
+    async def resolve_session_credential_or_problem(
+        self, session: Session, agent: dict[str, Any] | None, harness: Any, *,
+        context: str | None = None, require_auth: bool = True,
+    ) -> tuple[HarnessCredential | None, str | None]:
+        raise NotImplementedError  # provided by a mixin
+
     async def _surface_turn_failed(
         self, session: Session, *, backend: str, words: str, code: str
     ) -> dict[str, Any]:
@@ -618,6 +632,8 @@ class SessionManagerBase:
         self._notifier_manager: Any = None
         # Question notifications in flight, held so they are not collected.
         self._notify_tasks: set[asyncio.Task[None]] = set()
+        # One OAuth refresh per credential at a time (durable-sign-ins.md §3).
+        self._refresh_locks: dict[str, asyncio.Lock] = {}
         # Likewise wired in by main.py — the ScheduleRunner. Used to
         # re-register jobs when archiving a session repoints the schedules
         # anchored to it. Opaque: we only call `.reschedule(row)`.

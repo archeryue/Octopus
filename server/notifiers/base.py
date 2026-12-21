@@ -17,7 +17,7 @@ class NotifierEvent:
     notifiers will format `title` + `message` for human display.
     """
 
-    type: str  # 'session_idle' | 'question_pending' | 'agent_notify'
+    type: str  # 'session_idle' | 'question_pending' | 'agent_notify' | 'reconnect_needed'
     title: str
     message: str
     session_id: str | None = None

@@ -32,6 +32,10 @@ class RefreshErrorCode(str, Enum):
     # detected reactively from a failed turn rather than from a proactive
     # token refresh (harness-credential-reauth.md §4).
     invalid_credentials = "invalid_credentials"
+    # A long-lived token (no refresh token, a year's life) reached the end of
+    # it: nothing to refresh, so its person signs in again (durable-sign-ins.md
+    # §2), told ahead of time and when it happens.
+    token_expired = "token_expired"
     unknown = "unknown"
 
 

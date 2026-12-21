@@ -38,7 +38,7 @@ self.addEventListener("push", (event) => {
       requireInteraction: !quiet,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
-      data: { session_id: data.session_id, question_id: data.question_id },
+      data: { session_id: data.session_id, question_id: data.question_id, url: data.url },
     })
   );
 });
@@ -46,7 +46,11 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const sessionId = event.notification.data && event.notification.data.session_id;
-  const target = sessionId ? `/?session=${encodeURIComponent(sessionId)}` : "/";
+  // A sign-in that needs its person names the page to open instead
+  // (durable-sign-ins.md §4); only an address inside Octopus is followed.
+  const url = event.notification.data && event.notification.data.url;
+  const page = typeof url === "string" && url.startsWith("/?") ? url : null;
+  const target = page || (sessionId ? `/?session=${encodeURIComponent(sessionId)}` : "/");
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -55,7 +59,8 @@ self.addEventListener("notificationclick", (event) => {
         // The conversation first: bringing the window forward is the
         // browser's to allow (only from a real tap), and a refusal must not
         // cost the person the conversation they tapped for.
-        own.postMessage({ type: "octopus:open-session", session_id: sessionId });
+        if (page) own.postMessage({ type: "octopus:open-page", url: page });
+        else own.postMessage({ type: "octopus:open-session", session_id: sessionId });
         await own.focus().catch(() => undefined);
         return;
       }

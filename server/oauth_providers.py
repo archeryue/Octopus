@@ -13,10 +13,10 @@ just calls `PROVIDERS[name].build_authorize_url(...)`,
 Adding GitHub / Lark / Codex later is a new class in this module + a
 `PROVIDERS[...] = ...` entry.
 
-For Claude Code: `mint_api_key` requires the OAuth token to have the
-`org:create_api_key` scope. Pro/Max subscribers without an org never
-get that scope; for them the login manager falls back to keeping the
-OAuthTokenSet directly. See `oauth_errors.ScopeMissingError`.
+For Claude Code the token set is the credential (`mints_api_key` False):
+a year-long token, as `claude setup-token` makes it (durable-sign-ins.md
+§2). A provider that mints an API key raises `ScopeMissingError` when the
+token lacks the scope for it, and the login manager keeps the token set.
 """
 
 from __future__ import annotations
@@ -49,6 +49,12 @@ class OAuthTokenSet:
     scopes: list[str] = field(default_factory=list)
     token_type: str = "Bearer"
 
+    @property
+    def long_lived(self) -> bool:
+        """A token that is used until it expires rather than refreshed: no
+        refresh token came with it (durable-sign-ins.md §2)."""
+        return not self.refresh_token
+
 
 class OAuthProvider(Protocol):
     """The contract every provider must satisfy.
@@ -59,6 +65,9 @@ class OAuthProvider(Protocol):
     """
 
     name: str
+    #: Whether a finished sign-in is traded for an API key (`mint_api_key`);
+    #: otherwise the token set itself is the credential.
+    mints_api_key: bool
 
     def build_authorize_url(self, *, code_challenge: str, state: str) -> str:
         """Build the URL the user opens in their browser to consent."""
@@ -85,32 +94,41 @@ class OAuthProvider(Protocol):
 
 
 class ClaudeCodeProvider:
-    """Claude.ai OAuth.
+    """Claude.ai OAuth, asking for the token `claude setup-token` makes
+    (durable-sign-ins.md §2).
 
-    Constants taken from the bundled `claude` CLI (v2.1.143). Two
-    completion shapes depending on the user's account:
+    Constants taken from the bundled `claude` CLI. A Claude subscription
+    signs in on claude.ai, the person pastes the code back, and the code is
+    exchanged for a token **valid for a year with no refresh token**: scope
+    `user:inference` only and `expires_in = 31536000`, exactly what the CLI's
+    `setup-token` sends (confirmed against Anthropic's server 2026-12-21:
+    "valid for 1 year"). It is used as `CLAUDE_CODE_OAUTH_TOKEN` until it
+    expires.
 
-      Console org users (have `org:create_api_key` scope):
-        1. authorize URL on claude.ai → manual code paste
-        2. POST code + PKCE verifier to console.anthropic.com → OAuthTokenSet
-        3. POST access_token to api.anthropic.com → sk-ant-api03- key
-           (long-lived, no refresh ever)
-
-      Pro/Max subscribers without a Console org (no `org:create_api_key`):
-        Steps 1 + 2 succeed; step 3 returns 403, which we raise as
-        `ScopeMissingError`. The orchestrator stores the OAuthTokenSet
-        and uses `CLAUDE_CODE_OAUTH_TOKEN` env var at runtime, refreshing
-        the access_token on demand via `refresh_access_token`.
+    It used to ask for an interactive login's token instead: short-lived,
+    kept alive with a refresh token that rotates on every use and has an
+    absolute end of its own. That chain died for mechanical reasons — the
+    end reached, a sign-in elsewhere revoking it, two turns refreshing it at
+    once — and each death asked its person to sign in again. A credential
+    stored that way still refreshes (`refresh_access_token`) until it is
+    re-authorized.
     """
 
     name = "claude-code"
+    mints_api_key = False
+
+    #: A year, what `claude setup-token` asks for.
+    LONG_LIVED_SECONDS = 31536000
 
     CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     AUTHORIZE_URL = "https://claude.ai/oauth/authorize"
     TOKEN_URL = "https://console.anthropic.com/v1/oauth/token"
     API_KEY_URL = "https://api.anthropic.com/api/oauth/claude_cli/create_api_key"
     MANUAL_REDIRECT_URI = "https://console.anthropic.com/oauth/code/callback"
-    SCOPES = ["org:create_api_key", "user:profile", "user:inference"]
+    # Inference only: what a long-lived token may be granted, and all a turn
+    # needs. (Remote Control and Claude in Chrome want more; Octopus uses
+    # neither.)
+    SCOPES = ["user:inference"]
 
     TOKEN_EXCHANGE_TIMEOUT = 20.0
     API_KEY_TIMEOUT = 20.0
@@ -143,6 +161,7 @@ class ClaudeCodeProvider:
             "client_id": self.CLIENT_ID,
             "code_verifier": code_verifier,
             "state": state,
+            "expires_in": self.LONG_LIVED_SECONDS,
         }
         async with httpx.AsyncClient(timeout=self.TOKEN_EXCHANGE_TIMEOUT) as client:
             resp = await client.post(self.TOKEN_URL, json=payload)

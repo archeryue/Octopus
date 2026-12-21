@@ -79,6 +79,26 @@ type FlowState =
   | { kind: "device_code"; backend: string; loginId: string; url: string; code: string }
   | { kind: "error"; message: string };
 
+/** A year-long sign-in's end, as a date its person reads; nothing for one
+ *  that refreshes itself or never ends (durable-sign-ins.md §2). */
+export function lastsUntil(c: { long_lived?: boolean; token_expires_at?: string | null }): string | null {
+  if (!c.long_lived || !c.token_expires_at) return null;
+  const d = new Date(c.token_expires_at);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+}
+
+/** Within the 14 days its person is told about before a year-long sign-in
+ *  ends (`tell_expiring_sign_ins`): offer to renew it here. */
+export function endingSoon(
+  c: { long_lived?: boolean; token_expires_at?: string | null },
+  now: number = Date.now()
+): boolean {
+  if (!c.long_lived || !c.token_expires_at) return false;
+  const ends = new Date(c.token_expires_at).getTime();
+  return Number.isFinite(ends) && ends - now < 14 * 24 * 3600 * 1000;
+}
+
 export function HarnessPage({
   onToggleSidebar,
 }: {
@@ -463,6 +483,7 @@ export function HarnessPage({
                     <div className="mt-1 font-mono text-[11.5px] text-gray-700">
                       {label_(c.backend)} ·{" "}
                       {c.auth_type === "oauth" ? "OAuth" : "API key"}
+                      {lastsUntil(c) && <span className="credential-until"> · valid until {lastsUntil(c)}</span>}
                     </div>
                   </div>
                   <div className="ml-auto flex shrink-0 items-center gap-2.5">
@@ -484,6 +505,17 @@ export function HarnessPage({
                           title="Re-authorize this credential"
                         >
                           Re-authorize →
+                        </button>
+                      </>
+                    ) : endingSoon(c) ? (
+                      <>
+                        <span className="pill pill-warn credential-badge ending-soon">ends soon</span>
+                        <button
+                          className="btn-credential-reauth pill bg-warn text-white"
+                          onClick={() => reauthCredential(c)}
+                          title="Sign in again for another year"
+                        >
+                          Renew →
                         </button>
                       </>
                     ) : (

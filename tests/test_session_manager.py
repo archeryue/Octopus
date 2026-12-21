@@ -1520,6 +1520,17 @@ async def _bind_credential(manager, backend, secret="sk-ant-x"):
         secret_encrypted=encrypt(secret, settings.auth_token),
         created_at=datetime.now(UTC).isoformat(), user_id=None,
     )
+    # A directory-backed sign-in (Codex) is one only once its login finished:
+    # its home holds the marker file (durable-sign-ins.md §3).
+    from pathlib import Path
+
+    from server.harness import get_harness
+
+    profile = get_harness(backend).profile
+    if profile.credential_style == "home_dir" and profile.credential_home is not None:
+        home = Path(profile.credential_home(None, cid))
+        home.mkdir(parents=True, exist_ok=True)
+        (home / profile.credential_marker).write_text("{}")
     return cid
 
 

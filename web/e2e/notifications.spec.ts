@@ -273,3 +273,58 @@ test.describe("Notifications when an Agent tells you", () => {
     }
   });
 });
+
+// A sign-in that needs its person (docs/plans/durable-sign-ins.md §4): the push
+// is shown under its sign-in's tag, and a tap opens the page it is renewed on —
+// in the window already open, and from a cold start through `?view=`.
+test.describe("Notifications when a sign-in needs you", () => {
+  test("a tap opens the Engines page; the address does too", async ({ page, context }) => {
+    await login(page);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    const worker =
+      context.serviceWorkers().find((w) => new URL(w.url()).pathname === "/sw.js") ??
+      (await context.waitForEvent("serviceworker"));
+    await recordShown(worker);
+    const shown = await worker.evaluate(async () => {
+      const sw = self as unknown as ServiceWorkerGlobalScope & { shown: unknown[] };
+      const payload = {
+        type: "reconnect_needed",
+        title: "Reconnect your Claude Code sign-in",
+        body: "The Claude Code sign-in “Max” needs signing in again.",
+        url: "/?view=engines",
+        tag: "r:engine:c1",
+      };
+      const event = new PushEvent("push", { data: JSON.stringify(payload) });
+      const done: Promise<unknown>[] = [];
+      Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => done.push(p) });
+      sw.dispatchEvent(event);
+      await Promise.all(done);
+      return sw.shown;
+    });
+    expect(shown).toEqual([
+      {
+        title: "Reconnect your Claude Code sign-in",
+        options: expect.objectContaining({ tag: "r:engine:c1", data: expect.objectContaining({ url: "/?view=engines" }) }),
+      },
+    ]);
+
+    await expect(page.locator(".harness-page")).toHaveCount(0);
+    await worker.evaluate(async () => {
+      const sw = self as unknown as ServiceWorkerGlobalScope;
+      const event = new Event("notificationclick");
+      Object.defineProperty(event, "notification", {
+        value: { data: { url: "/?view=engines" }, close: () => undefined },
+      });
+      const done: Promise<unknown>[] = [];
+      Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => done.push(p) });
+      sw.dispatchEvent(event);
+      await Promise.all(done);
+    });
+    await expect(page.locator(".harness-page")).toBeVisible();
+
+    // Opened cold, the address alone does it, and forgets itself.
+    await page.goto("/?view=connectors");
+    await expect(page.locator(".connectors-page")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.location.search)).toBe("");
+  });
+});

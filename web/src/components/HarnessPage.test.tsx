@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { useSessionStore } from "../stores/sessionStore";
-import { HarnessPage } from "./HarnessPage";
+import { HarnessPage, endingSoon, lastsUntil } from "./HarnessPage";
 
 const ORIGIN = window.location.origin;
 
@@ -141,5 +141,36 @@ describe("HarnessPage sign-in", () => {
     await screen.findByText("Sign in with Antigravity");
     const start = calls.find((c) => c.url.endsWith("/oauth/start"))!;
     expect(start.body).toEqual({ backend: "antigravity", reauth_credential_id: "ag-1" });
+  });
+});
+
+describe("a year-long sign-in (durable-sign-ins.md §2, §4)", () => {
+  const year = (days: number) => ({
+    id: "c-year",
+    backend: "claude-code",
+    label: "Max",
+    auth_type: "oauth",
+    created_at: "2026-12-21T00:00:00Z",
+    needs_reconnect: false,
+    long_lived: true,
+    token_expires_at: new Date(Date.now() + days * 86400_000).toISOString(),
+  });
+
+  it("says until when it lasts, and offers to renew it in its last two weeks", async () => {
+    expect(lastsUntil({ long_lived: false, token_expires_at: "2027-01-01T00:00:00Z" })).toBeNull();
+    expect(endingSoon(year(200))).toBe(false);
+    expect(endingSoon(year(10))).toBe(true);
+    expect(endingSoon({ long_lived: false, token_expires_at: new Date().toISOString() })).toBe(false);
+
+    stub([year(200)]);
+    const { unmount } = render(<HarnessPage onToggleSidebar={() => {}} />);
+    expect((await screen.findByText(/valid until/)).textContent).toContain(lastsUntil(year(200))!);
+    expect(screen.queryByRole("button", { name: /renew/i })).toBeNull();
+    unmount();
+
+    stub([year(10)]);
+    render(<HarnessPage onToggleSidebar={() => {}} />);
+    expect(await screen.findByRole("button", { name: /renew/i })).toBeTruthy();
+    expect(document.querySelector(".ending-soon")?.textContent).toBe("ends soon");
   });
 });

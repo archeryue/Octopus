@@ -104,6 +104,14 @@ class ScheduleRunner:
             id="__metrics_retention__",
             replace_existing=True,
         )
+        # Year-long sign-ins two weeks from their end: told once a day's sweep
+        # finds them (durable-sign-ins.md §4).
+        self._scheduler.add_job(
+            self._tell_expiring_sign_ins,
+            CronTrigger(hour=17, minute=0),
+            id="__expiring_sign_ins__",
+            replace_existing=True,
+        )
         self._scheduler.start()
         self._clock = asyncio.create_task(self._keep_time(), name="schedule-clock")
         await self.fire_deferred()
@@ -349,6 +357,16 @@ class ScheduleRunner:
             )
             return None
         return session
+
+    async def _tell_expiring_sign_ins(self) -> None:
+        """Best-effort, like the metrics sweep: a failure here must not
+        disturb the schedules this runner exists to fire."""
+        try:
+            told = await self._session_mgr.tell_expiring_sign_ins()
+            if told:
+                logger.info("told %d person(s) a sign-in is ending", told)
+        except Exception:
+            logger.warning("expiring sign-in sweep failed", exc_info=True)
 
     async def _prune_metrics(self) -> None:
         """Drop metrics past the retention window. Best-effort: a pruning

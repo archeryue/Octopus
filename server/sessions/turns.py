@@ -1617,14 +1617,29 @@ class TurnsMixin(SessionManagerBase):
         # already-open sessions on their next turn (agent-refactor.md §5.2).
         agent = await self._load_agent(session)
         harness = get_harness(session.backend)
-        credential = await self.resolve_session_credential(session, agent, harness)
+        credential, problem = await self.resolve_session_credential_or_problem(
+            session, agent, harness
+        )
+        cred_id = self.effective_credential_id(session, agent)
+        if problem is not None:
+            # The sign-in this conversation names cannot be used. It used to
+            # run on whatever sign-in the CLI found by itself — none in a
+            # container, so it failed with a confusing error, and where the
+            # CLI had one, it ran on an account nobody chose
+            # (durable-sign-ins.md §3). Say which, and stop.
+            yield await self._surface_unusable_credential(
+                session, cred_id=cred_id, backend=harness.backend, problem=problem
+            )
+            return
         connectors = await self._load_connectors(agent)
         session._skills = await self._lay_out_skills(session)
         turn = _Turn(
             prompt=prompt,
             current_prompt=prompt,
             harness=harness,
-            cred_id=self.effective_credential_id(session, agent),
+            # Only a credential the turn really runs on: a turn that worked is
+            # what clears its needs_reconnect (`_credential_worked`).
+            cred_id=cred_id if credential is not None else None,
             resume_at_turn_start=session.claude_session_id,
         )
 

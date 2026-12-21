@@ -159,6 +159,30 @@ class OutcomesMixin(SessionManagerBase):
             event["seq"] = seq
         return event
 
+    async def _surface_unusable_credential(
+        self, session: Session, *, cred_id: str | None, backend: str, problem: str
+    ) -> dict[str, Any]:
+        """The turn's named sign-in cannot be used: say which and why, before
+        anything is started (durable-sign-ins.md §3). Persisted, so a reload
+        shows it; the event carries `code`/`credential_id` so the client lights
+        up the re-authorize badge."""
+        human = f"{problem} Then resend your message."
+        seq = await self._persist_message(
+            session,
+            MessageContent(role=MessageRole.system, type="error", content=human, is_error=True),
+        )
+        event: dict[str, Any] = {
+            "type": "error",
+            "session_id": session.id,
+            "message": human,
+            "code": "auth_expired",
+            "credential_id": cred_id,
+            "backend": backend,
+        }
+        if seq is not None:
+            event["seq"] = seq
+        return event
+
     async def _no_credential_words(
         self, session: Session, backend: str, display: str
     ) -> str:

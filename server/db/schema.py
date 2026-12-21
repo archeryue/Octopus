@@ -221,7 +221,11 @@ CREATE TABLE IF NOT EXISTS backend_credentials (
     status TEXT NOT NULL DEFAULT 'active', -- "active" | "needs_reconnect"
     token_expires_at TEXT,                 -- ISO8601, null for non-expiring keys
     needs_reconnect INTEGER NOT NULL DEFAULT 0,
-    last_refresh_error_code TEXT           -- see oauth_errors.RefreshErrorCode
+    last_refresh_error_code TEXT,          -- see oauth_errors.RefreshErrorCode
+    -- durable-sign-ins.md: a token used until it expires (no refresh token,
+    -- a year's life), and when its person was told it is ending.
+    long_lived INTEGER NOT NULL DEFAULT 0,
+    expiry_notice_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_credentials_backend

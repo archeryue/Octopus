@@ -130,21 +130,49 @@ async def test_start_unknown_provider_raises():
 
 
 def _patch_claude_provider(monkeypatch, *, exchange=None, mint=None, refresh=None):
-    """Replace the Claude provider's HTTP-calling methods with stubs.
+    """Replace the Claude provider's HTTP-calling methods with stubs; given a
+    `mint`, the provider is one that trades its token for an API key (the
+    manager's other path, kept for a provider that does).
 
     Restores the originals on teardown via monkeypatch."""
     provider = op.get_provider("claude-code")
     if exchange is not None:
         monkeypatch.setattr(provider, "exchange_code", exchange)
     if mint is not None:
+        monkeypatch.setattr(provider, "mints_api_key", True)
         monkeypatch.setattr(provider, "mint_api_key", mint)
     if refresh is not None:
         monkeypatch.setattr(provider, "refresh_access_token", refresh)
 
 
 @pytest.mark.asyncio
+async def test_a_claude_sign_in_is_kept_as_its_year_long_token(monkeypatch):
+    """durable-sign-ins.md §2: code → token endpoint → a token with no refresh
+    token, kept as the credential; no API key is minted."""
+    mgr = OAuthLoginManager()
+    session = await mgr.start(user_id=None)
+    minted: list[str] = []
+    year = _fresh_token_set(access_token="sk-ant-oat01-year", refresh_token=None)
+
+    async def fake_exchange(*, code, code_verifier, state):
+        return year
+
+    async def never(access_token):
+        minted.append(access_token)
+        return "sk-ant-should-not"
+
+    _patch_claude_provider(monkeypatch, exchange=fake_exchange)
+    monkeypatch.setattr(op.get_provider("claude-code"), "mint_api_key", never)
+    finished = await mgr.submit_code(session.id, f"the-code#{session._state}")
+    assert finished.state == LoginState.success
+    assert finished.oauth_tokens is year and finished.oauth_tokens.long_lived
+    assert finished.token is None and minted == []
+
+
+@pytest.mark.asyncio
 async def test_submit_code_happy_path(monkeypatch):
-    """code → token endpoint → access_token → api-key endpoint → sk-ant- key."""
+    """A provider that mints: code → token endpoint → access_token → api-key
+    endpoint → sk-ant- key."""
     mgr = OAuthLoginManager()
     session = await mgr.start(user_id=None)
 
@@ -404,6 +432,8 @@ async def test_exchange_returns_token_set(monkeypatch):
         assert payload["grant_type"] == "authorization_code"
         assert payload["code"] == "c"
         assert payload["code_verifier"] == "v"
+        # What `claude setup-token` asks for: a year (durable-sign-ins.md §2).
+        assert payload["expires_in"] == 31536000
         return _StubResponse(
             200,
             json_body={

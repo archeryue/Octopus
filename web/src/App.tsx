@@ -26,7 +26,7 @@ import { SidebarManage } from "./components/SidebarManage";
 import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
-import { clearPageLink, pageLink } from "./lib/pageLink";
+import { clearPageLink, pageLink, viewOf, viewOfUrl } from "./lib/pageLink";
 import { registerServiceWorker, tidyNotifications } from "./lib/browserNotifications";
 import { reportTimezone } from "./lib/reportTimezone";
 import { openSessionFromApp } from "./lib/selectSession";
@@ -74,6 +74,14 @@ function AuthenticatedApp() {
     clearPageLink("session");
     void openSessionFromApp(linked);
   }, []);
+  // A page a notification asked for: where a sign-in is renewed.
+  useEffect(() => {
+    const asked = pageLink("view");
+    if (!asked) return;
+    clearPageLink("view");
+    const view = viewOf(asked);
+    if (view) useSessionStore.getState().openManage(view);
+  }, []);
   // The service worker, which shows a notification when an Agent asks
   // (browser-notifications.md), and the conversation its notification opens
   // when this page is already running.
@@ -83,6 +91,10 @@ function AuthenticatedApp() {
     const opened = (e: MessageEvent) => {
       const data = e.data as { type?: string; session_id?: string } | null;
       if (data?.type === "octopus:open-session" && data.session_id) void openSessionFromApp(data.session_id);
+      if (data?.type === "octopus:open-page") {
+        const view = viewOfUrl(String((data as { url?: unknown }).url ?? ""));
+        if (view) useSessionStore.getState().openManage(view);
+      }
     };
     navigator.serviceWorker.addEventListener("message", opened);
     return () => navigator.serviceWorker.removeEventListener("message", opened);

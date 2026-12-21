@@ -126,6 +126,28 @@ const topMessage = (page: Page) =>
       : null;
   });
 
+/** The first message on screen that is not a folded run of steps — words that
+ *  stay as they are when an older page lands — and where it sits. */
+const steadyTopMessage = (page: Page) =>
+  page.locator(".chat-messages").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const first = Array.from(el.querySelectorAll(".msg-content")).find((m) => {
+      const r = m.getBoundingClientRect();
+      return r.top >= box.top && r.bottom <= box.bottom && !m.closest("[data-testid=steps-row]");
+    }) as HTMLElement | undefined;
+    return first
+      ? { text: (first.textContent || "").trim(), top: Math.round(first.getBoundingClientRect().top - box.top) }
+      : null;
+  });
+
+/** Where the message with exactly these words sits now, or null. */
+const messageTop = (page: Page, text: string) =>
+  page.locator(".chat-messages").evaluate((el, text) => {
+    const box = el.getBoundingClientRect();
+    const m = Array.from(el.querySelectorAll(".msg-content")).find((x) => (x.textContent || "").trim() === text);
+    return m ? Math.round(m.getBoundingClientRect().top - box.top) : null;
+  }, text);
+
 const LONG = Array.from({ length: 10 }, (_, i) =>
   `Paragraph ${i}: ` + "the agent explains its reasoning at some length. ".repeat(8)
 ).join("\n\n");
@@ -420,15 +442,20 @@ test.describe("Chat scroll over folded steps", () => {
     }
     expect(requested).toBe(true);
     await page.waitForTimeout(300);
-    const before = await topMessage(page);
+    // The reader's place, by a message whose words cannot change: not a
+    // folded run, whose summary grows when the page brings the rest of a
+    // turn the seam had cut ("Ran 3 commands" becomes "Ran 4 commands").
+    // Read off the folded row, that change failed this test whenever the
+    // wheel stopped on the seam (2026-12-21).
+    const before = await steadyTopMessage(page);
     expect(before).not.toBeNull();
     const landed = page.waitForResponse("**/messages?before_seq=*");
     release();
     await landed;
     await page.waitForTimeout(500);
-    const after = await topMessage(page);
-    expect(after?.text).toBe(before!.text);
-    expect(Math.abs(after!.top - before!.top), "the view moved when the page landed").toBeLessThanOrEqual(200);
+    const after = await messageTop(page, before!.text);
+    expect(after, "the message on screen is still there").not.toBeNull();
+    expect(Math.abs(after! - before!.top), "the view moved when the page landed").toBeLessThanOrEqual(200);
     // Every turn is one folded row: none split where the page joined.
     await expect
       .poll(() => scroller.evaluate((el) => {

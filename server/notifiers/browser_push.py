@@ -19,6 +19,7 @@ from .base import NotifierBase, NotifierEvent
 
 QUESTION_PENDING = "question_pending"
 AGENT_NOTIFY = "agent_notify"
+RECONNECT_NEEDED = "reconnect_needed"
 
 
 class BrowserPushNotifier(NotifierBase):
@@ -27,7 +28,7 @@ class BrowserPushNotifier(NotifierBase):
     # shows one of its own for a push that does not, Safari counts it against
     # the site), so a question answered elsewhere is closed by the page, not
     # by a second push.
-    events = frozenset({QUESTION_PENDING, AGENT_NOTIFY})
+    events = frozenset({QUESTION_PENDING, AGENT_NOTIFY, RECONNECT_NEEDED})
 
     def __init__(
         self,
@@ -49,6 +50,9 @@ class BrowserPushNotifier(NotifierBase):
             # One per conversation: a later notification from the same run
             # replaces the earlier one, on the screen and still in transit.
             tag = f"n:{event.session_id}"
+        elif event.type == RECONNECT_NEEDED:
+            # One per sign-in (durable-sign-ins.md §4).
+            tag = f"r:{extra.get('key')}"
         else:
             tag = f"q:{extra.get('question_id') or event.session_id}"
         payload: dict[str, Any] = {
@@ -60,6 +64,9 @@ class BrowserPushNotifier(NotifierBase):
             "tag": tag,
             "quiet": bool(extra.get("quiet")),
         }
+        if extra.get("url"):
+            # Where a tap opens, when it is not a conversation.
+            payload["url"] = extra["url"]
         # A push not yet delivered is replaced by a later one with the same tag.
         topic = tag
         result = await webpush.send(

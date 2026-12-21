@@ -5718,6 +5718,11 @@ export interface components {
             needs_reconnect: boolean;
             /** Last Refresh Error Code */
             last_refresh_error_code?: string | null;
+            /**
+             * Long Lived
+             * @default false
+             */
+            long_lived: boolean;
         };
         /**
          * CredentialStatus

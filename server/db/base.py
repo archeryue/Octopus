@@ -153,6 +153,10 @@ class DatabaseBase:
         # a row that cannot say who owns it is a row nothing can decrypt
         # (multi-tenancy.md §4).
         "c.user_id",
+        # durable-sign-ins.md §2, §4: a token used until it expires (no
+        # refresh token), and when its person was last told it is ending.
+        "c.long_lived",
+        "c.expiry_notice_at",
     )
     _CONNECTOR_COLS = (
         "id, kind, label, auth_type, external_account_id, scopes, "
@@ -333,6 +337,13 @@ class DatabaseBase:
         # devices. Off on every existing row; the person turns it on.
         ("schedules", "notify",
          "ALTER TABLE schedules ADD COLUMN notify INTEGER NOT NULL DEFAULT 0"),
+        # durable-sign-ins.md §2, §4 — a credential used until it expires
+        # (none of the existing ones: they refresh), and when its person was
+        # told it is ending.
+        ("backend_credentials", "long_lived",
+         "ALTER TABLE backend_credentials ADD COLUMN long_lived INTEGER NOT NULL DEFAULT 0"),
+        ("backend_credentials", "expiry_notice_at",
+         "ALTER TABLE backend_credentials ADD COLUMN expiry_notice_at TEXT"),
         # apps-in-the-conversation.md §7 — the slug of a bundled application.
         # NULL on every existing row: every app so far was built by an agent.
         ("applications", "bundled", "ALTER TABLE applications ADD COLUMN bundled TEXT"),

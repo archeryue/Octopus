@@ -345,11 +345,13 @@ class ConnectorManager:
         error_code: str = "invalid_grant",
         *, user_id: str | None,
     ) -> None:
-        if await self.db.get_connector_installation(installation_id, user_id) is None:
+        inst = await self.db.get_connector_installation(installation_id, user_id)
+        if inst is None:
             raise ConnectorError("connector installation not found")
         await self.db.update_connector_installation(
             installation_id, needs_reconnect=True, last_refresh_error_code=error_code
         )
+        await self._tell_reconnect(inst)
         # The other half of the Gmail case (§9 G0): the app knew the connector
         # was broken, but nothing counted how long it stayed that way.
         _mon_record(_MonEvent(
@@ -358,6 +360,32 @@ class ConnectorManager:
             error_code=error_code,
             detail={"installation_id": installation_id},
         ))
+
+    async def _tell_reconnect(self, inst: dict[str, Any]) -> None:
+        """The moment a Connector flips to needing a new sign-in, tell its
+        person on their devices, once (durable-sign-ins.md §4): it used to be
+        found out from the schedule that failed on it — the Gmail triage, ten
+        times."""
+        if inst.get("needs_reconnect"):
+            return  # already told when it flipped
+        from .notifiers import notifier_manager
+        from .reconnect_notice import tell_reconnect
+
+        name = inst.get("kind", "connector").replace("_", " ").title()
+        if inst.get("kind") == "gmail":
+            name = "Gmail"
+        label = inst.get("label") or name
+        await tell_reconnect(
+            notifier_manager,
+            user_id=inst.get("user_id"),
+            what="connector",
+            key=inst["id"],
+            title=f"Reconnect {name}",
+            body=(
+                f"{label} stopped working and needs signing in again: your Agents "
+                "cannot use it until then. Reconnect it on the Connectors page."
+            ),
+        )
 
     # --- installations authenticated by typed fields ---------------------
     # (endlexapi-connector.md §3). Stored where an OAuth token set goes, as one
@@ -606,6 +634,7 @@ class ConnectorManager:
                         needs_reconnect=True,
                         last_refresh_error_code=e.code,
                     )
+                    await self._tell_reconnect(inst)
                     raise ConnectorError(f"token refresh failed: {e.code}") from e
                 except Exception as e:
                     # Anything a provider raises that is not a classified

@@ -76,6 +76,7 @@ def _row_to_info(row: dict) -> CredentialInfo:
         token_expires_at=row.get("token_expires_at"),
         needs_reconnect=bool(row.get("needs_reconnect", False)),
         last_refresh_error_code=row.get("last_refresh_error_code"),
+        long_lived=bool(row.get("long_lived", False)),
     )
 
 
@@ -374,21 +375,26 @@ async def oauth_complete(
         # it from the id through the harness (`credential_home`).
         secret_encrypted = encrypt(session.home, secret_key)
         token_expires_at: str | None = None
+        long_lived = False
         reauth_id = req.credential_id or (session.credential_id if session.reauth else None)
         new_id = session.credential_id
     elif session.token:
         # API-key path: long-lived sk-ant- key from create_api_key endpoint.
         secret_encrypted = encrypt(session.token, secret_key)
         token_expires_at = None
+        long_lived = False
         reauth_id = req.credential_id
         new_id = uuid.uuid4().hex[:12]
     elif session.oauth_tokens:
-        # OAuth-token path: store the full token set; resolver refreshes.
+        # OAuth-token path: store the full token set. A long-lived one (no
+        # refresh token, a year's life) is used until it expires; a
+        # refreshable one is refreshed by the resolver (durable-sign-ins.md).
         ts = session.oauth_tokens
         secret_encrypted = encrypt(_serialize_oauth_tokens(ts), secret_key)
         token_expires_at = datetime.fromtimestamp(
             ts.expires_at_epoch, tz=UTC
         ).isoformat()
+        long_lived = ts.long_lived
         reauth_id = req.credential_id
         new_id = uuid.uuid4().hex[:12]
     else:
@@ -416,6 +422,8 @@ async def oauth_complete(
             status=CredentialStatus.active.value,
             needs_reconnect=False,
             last_refresh_error_code=None,
+            long_lived=long_lived,
+            expiry_notice_at=None,
         )
         updated = await db.get_credential(reauth_id, user_id)
         assert updated is not None
@@ -436,8 +444,8 @@ async def oauth_complete(
         # ran without the credential.
         user_id=user_id,
     )
-    if token_expires_at is not None:
-        await db.update_credential(new_id, token_expires_at=token_expires_at)
+    if token_expires_at is not None or long_lived:
+        await db.update_credential(new_id, token_expires_at=token_expires_at, long_lived=long_lived)
     return CredentialInfo(
         id=new_id,
         backend=BackendKind(backend),

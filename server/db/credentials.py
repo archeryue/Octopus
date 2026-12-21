@@ -29,6 +29,8 @@ class CredentialsMixin(DatabaseBase):
             "needs_reconnect": bool(row[8]),
             "last_refresh_error_code": row[9],
             "user_id": row[10],
+            "long_lived": bool(row[11]),
+            "expiry_notice_at": row[12],
         }
 
     async def save_credential(
@@ -116,18 +118,21 @@ class CredentialsMixin(DatabaseBase):
             "token_expires_at",
             "needs_reconnect",
             "last_refresh_error_code",
+            "long_lived",
+            "expiry_notice_at",
         }
         # Nullable columns need to be writable to NULL (e.g. clearing a
         # stale `last_refresh_error_code` after a successful refresh).
         # Callers that want to leave a column alone should just not pass it.
-        nullable_meta = {"token_expires_at", "last_refresh_error_code"}
+        nullable_meta = {"token_expires_at", "last_refresh_error_code", "expiry_notice_at"}
         meta_updates = {
             k: v
             for k, v in fields.items()
             if k in meta_allowed and (v is not None or k in nullable_meta)
         }
-        if "needs_reconnect" in meta_updates and meta_updates["needs_reconnect"] is not None:
-            meta_updates["needs_reconnect"] = int(bool(meta_updates["needs_reconnect"]))
+        for flag in ("needs_reconnect", "long_lived"):
+            if flag in meta_updates and meta_updates[flag] is not None:
+                meta_updates[flag] = int(bool(meta_updates[flag]))
 
         secret_value = fields.get("secret_encrypted")
 

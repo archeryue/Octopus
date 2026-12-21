@@ -117,7 +117,8 @@ class OAuthLoginManager:
         return session
 
     async def submit_code(self, login_id: str, raw_code: str) -> LoginSession:
-        """Exchange the user-pasted code for a long-lived API key."""
+        """Exchange the user-pasted code for the credential: the token set
+        itself, or — for a provider that mints one — an API key."""
         session = self._sessions.get(login_id)
         if session is None:
             raise KeyError(f"unknown login id: {login_id}")
@@ -145,6 +146,18 @@ class OAuthLoginManager:
             session.message = f"token exchange failed: {e}"
             logger.warning("OAuth login %s: %s", login_id, session.message)
             raise RuntimeError(session.message) from e
+
+        if not provider.mints_api_key:
+            # The token set is the credential: a year-long token for Claude
+            # (durable-sign-ins.md §2), or a refreshable one.
+            session.oauth_tokens = token_set
+            session.state = LoginState.success
+            logger.info(
+                "OAuth login %s: success (%s token)",
+                login_id,
+                "long-lived" if token_set.long_lived else "refreshable",
+            )
+            return session
 
         logger.info(
             "OAuth login %s: minting long-lived API key", login_id

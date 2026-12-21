@@ -56,6 +56,7 @@ is in each plan's own "What this defers".
 | [Connectors — Tech Plan](plans/connectors.md) | shipped | The connector framework: OAuth, per-agent enablement, one MCP namespace per kind. |
 | [Console redesign — the blue workspace UI](plans/console-redesign.md) | shipped | The blue workspace UI — design tokens, the two-level sidebar, and every manage surface as a page rather than a dialog. |
 | [Deploy & release pipeline — 由 EndlexAPI 驱动](plans/deploy-pipeline.md) | shipped | 部署由仓库外的 EndlexAPI 负责（Docker 镜像、passive 预检、drain、停旧启新、自动回滚、bak 镜像）；本 plan 定 Octopus 自己要提供的部分：镜像、`/health`、passive 模式、drain、被打断 turn 的交代。 |
+| [Durable sign-ins: grant once, not every week](plans/durable-sign-ins.md) | shipped | A Claude sign-in is the year-long token `claude setup-token` makes; refreshes cannot race; an unusable sign-in is named, not swapped for another; the person is told when one needs them and two weeks before one ends. |
 | [EndlexAPI as a connector — releases from inside Octopus](plans/endlexapi-connector.md) | shipped | EndlexAPI as a connector: typed credentials, host-executed actions, a host-worded confirmation for switch and rollback, and applications using it. |
 | [Harness credential re-authorization (reactive 401 detection)](plans/harness-credential-reauth.md) | shipped | Reactive 401 detection: flag a credential that died mid-turn as `needs_reconnect` and offer re-authorization. |
 | [Harness transient-error retry](plans/harness-transient-retry.md) | shipped | Bounded retry on transient provider failures, kept distinct from auth failures and quota errors. |
