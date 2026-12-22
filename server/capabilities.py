@@ -30,13 +30,14 @@ CAPABILITIES: tuple[str, ...] = (
 # as much as themselves: with it an Agent can change any Agent, itself included.
 ACT_FOR_YOU = "act_for_you"
 
-# Those its person turns on for an agent: writing its own skills, making new
-# Agents and apps in the account, and acting for them in Octopus. The system
-# agent, Octo, has every one.
-PERSON_GRANTED: frozenset[str] = frozenset({"skills", "create_agents", "create_apps", ACT_FOR_YOU})
-
-# What a new agent gets: every capability but the ones above.
-DEFAULT_CAPABILITIES: tuple[str, ...] = tuple(c for c in CAPABILITIES if c not in PERSON_GRANTED)
+# What a new agent gets: every capability, each one its person may switch off
+# on the agent's page (Archer, 2026-12-22: "all of them on by default, and
+# the person may turn any off — mine and every other person's"). What stays a
+# person's alone is not a capability: signing in and its secrets, accounts,
+# letting an outside app in, and their own answers and consents
+# (`person_routes.PERSON_ONLY`). An agent still makes no agent stronger than
+# itself (octo-cli.md §8.10).
+DEFAULT_CAPABILITIES: tuple[str, ...] = CAPABILITIES
 
 # The write scope each one grants a session (`api_v1/caller.py`).
 CAPABILITY_SCOPES: dict[str, str] = {

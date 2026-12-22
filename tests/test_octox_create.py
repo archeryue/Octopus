@@ -1,7 +1,7 @@
 """`octox agents create` and `octox apps create` (octo-cli.md §8.10): an Agent
 makes a new Agent or a new application in its person's account (Archer,
 2026-12-13: a command line that cannot do either is too weak). Each is a
-capability its person grants; a made Agent can do no more than its maker; an
+capability, on until its person switches it off (§8.14); a made Agent can do no more than its maker; an
 app is registered only from the asking session's own working directory."""
 # ruff: noqa: F811  (`client` is a fixture, used by name)
 
@@ -50,7 +50,13 @@ async def client(tmp_path, monkeypatch):
         maker = await AgentManager(db).create_agent(
             name="Maker", capabilities=["bg", "ask", "create_agents", "create_apps"], user_id=None
         )
-        plain = await AgentManager(db).create_agent(name="Plain", user_id=None)
+        # Every capability is on by default (octo-cli.md §8.14); this one's
+        # person switched the making ones off.
+        plain = await AgentManager(db).create_agent(
+            name="Plain",
+            capabilities=[k for k in CAPABILITIES if k not in ("create_agents", "create_apps")],
+            user_id=None,
+        )
         s1 = await session_manager.create_session(agent_id=maker["id"], name="make", working_dir=str(work))
         s2 = await session_manager.create_session(agent_id=plain["id"], name="plain", working_dir=str(work))
         c.db, c.maker, c.plain, c.work, c.started = db, maker, plain, work, started  # type: ignore[attr-defined]
@@ -65,9 +71,9 @@ async def client(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- capabilities
 
 
-def test_making_agents_and_apps_are_capabilities_a_person_grants():
+def test_making_agents_and_apps_are_capabilities_on_until_switched_off():
     assert "create_agents" in CAPABILITIES and "create_apps" in CAPABILITIES
-    assert "create_agents" not in DEFAULT_CAPABILITIES and "create_apps" not in DEFAULT_CAPABILITIES
+    assert "create_agents" in DEFAULT_CAPABILITIES and "create_apps" in DEFAULT_CAPABILITIES
 
 
 @pytest.mark.asyncio
@@ -118,8 +124,8 @@ async def test_an_agent_makes_an_agent_that_can_do_no_more_than_itself(client, t
     made = out["agent"]
     assert made["name"] == "Calendar" and made["description"] == "The family calendar"
     assert made["system_prompt"] == "You keep the family's calendar." and made["avatar"] == "📅"
-    # A new Agent's capabilities, cut to its maker's; never the making ones by default.
-    assert made["capabilities"] == ["bg", "ask"]
+    # A new Agent's capabilities: every one by default, cut to its maker's.
+    assert made["capabilities"] == ["bg", "ask", "create_agents", "create_apps"]
     assert made["backend"] == c.maker["backend"]
     assert "card" in out["note"] and "undo" in out["note"]
     # It is the account's, listed with the rest.

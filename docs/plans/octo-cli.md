@@ -896,3 +896,40 @@ output cap, a command that removes its page seen, restart and logs from the
 running backend and from its log file); `test_octox_create_real.py` (on
 claude, codex and agy, an Agent asked in plain words runs its app's script
 through `octox apps exec`).
+
+### 8.14 Every capability on by default (2026-12-22)
+
+Archer, 2026-12-22, asked why the other Agents could not install skills
+themselves: "skills，create app，create agent，ask for you，都打开" — every
+capability on by default, for his Agents and every other person's, each one a
+person may still switch off.
+
+`skills`, `create_agents`, `create_apps` and `act_for_you` were "its person's
+to grant" (off for a new Agent, on for Octo). Grouped by sounding powerful,
+not by what they reach, that set left every Agent but Octo unable to keep
+what it learned as a skill, to make an app or an Agent, or to change a
+setting it was asked to change — and the person to find four switches per
+Agent. Under "within one account, grant broadly" (CLAUDE.md), the default is
+every capability:
+
+* **`DEFAULT_CAPABILITIES` is `CAPABILITIES`.** A new Agent, made on the page
+  or by `octox agents create`, may do everything `octox` offers.
+* **Each existing Agent of every account is given every capability once**
+  (`_migrate_every_agent_every_capability`, stamped). An Agent its person
+  switches a capability off for afterwards keeps it off.
+* **Each is a switch on the Agent's page**, as before.
+
+What does not change, because it is not a capability:
+
+* the person's alone (`person_routes.PERSON_ONLY`): signing in and its
+  secrets, accounts and invitations, letting an outside app in, their own
+  answers and consents;
+* an Agent makes no Agent stronger than itself (§8.10);
+* every change an Agent makes to a skill, an Agent or an app is a card with
+  Undo.
+
+Tests: `test_capabilities_migration.py` (a new Agent has every capability;
+the once-for-all grant in every account; switched off, it stays off),
+`test_skills.py` (a new Agent writes skills; one switched off cannot),
+`test_agents_api.py`, and `test_person_routes.py` (the gate still holds for
+an Agent its person switched `act_for_you` off for).

@@ -393,7 +393,10 @@ async def test_an_agent_proposes_a_change_to_what_its_person_wrote(client, tmp_p
 
 @pytest.mark.asyncio
 async def test_writing_skills_is_a_capability(client, tmp_path):
+    """On for every Agent by default; one its person switched it off for may
+    not write."""
     c = client
+    await c.db.update_agent(c.reader["id"], capabilities=["bg"])
     d = tmp_path / "x"
     d.mkdir()
     (d / "SKILL.md").write_bytes(md("x"))
@@ -421,10 +424,11 @@ async def test_another_agents_skills_are_its_work(client):
 
 
 @pytest.mark.asyncio
-async def test_a_new_agent_does_not_write_skills_and_octo_does(client):
+async def test_a_new_agent_writes_its_own_skills_and_so_does_octo(client):
+    """Archer, 2026-12-22: every Agent may, by default (octo-cli.md §8.14)."""
     c = client
     agent = await AgentManager(c.db).create_agent(name="Fresh", user_id=None)
-    assert "skills" not in agent["capabilities"]
+    assert "skills" in agent["capabilities"]
     octo = await c.db.get_system_agent(user_id=None)
     assert "skills" in octo["capabilities"]
 

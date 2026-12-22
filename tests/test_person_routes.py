@@ -28,7 +28,6 @@ from server.capabilities import (
     ACT_FOR_YOU,
     CAPABILITIES,
     DEFAULT_CAPABILITIES,
-    PERSON_GRANTED,
 )
 from server.config import settings
 from server.database import Database
@@ -56,7 +55,13 @@ async def client(tmp_path, monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         mgr = AgentManager(db)
         actor = await mgr.create_agent(name="Actor", capabilities=["bg", ACT_FOR_YOU], user_id=None)
-        plain = await mgr.create_agent(name="Plain", user_id=None)
+        # An Agent its person switched `act_for_you` off for: since every
+        # capability is on by default (octo-cli.md §8.14), the gate holds for
+        # the ones a person turned it off on.
+        plain = await mgr.create_agent(
+            name="Plain", user_id=None,
+            capabilities=[c for c in DEFAULT_CAPABILITIES if c != ACT_FOR_YOU],
+        )
         doctor = await mgr.create_agent(name="Doctor", user_id=None)
         s1 = await session_manager.create_session(agent_id=actor["id"], name="act", working_dir=str(tmp_path))
         s2 = await session_manager.create_session(agent_id=plain["id"], name="plain", working_dir=str(tmp_path))
@@ -73,9 +78,10 @@ async def client(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- the capability
 
 
-def test_acting_for_the_person_is_theirs_to_grant():
-    assert ACT_FOR_YOU in CAPABILITIES and ACT_FOR_YOU in PERSON_GRANTED
-    assert ACT_FOR_YOU not in DEFAULT_CAPABILITIES
+def test_acting_for_the_person_is_every_agents_until_switched_off():
+    """On by default (Archer, 2026-12-22; octo-cli.md §8.14); what stays the
+    person's alone is held by `PERSON_ONLY`, not by a capability."""
+    assert ACT_FOR_YOU in CAPABILITIES and ACT_FOR_YOU in DEFAULT_CAPABILITIES
 
 
 @pytest.mark.asyncio
@@ -192,7 +198,9 @@ async def test_the_hole_is_closed_an_agent_cannot_change_an_agent(client):
         c, c.plain_bearer, "api", "patch", f"/api/agents/{c.doctor['id']}", "--json", '{"capabilities": ["bg"]}'
     )
     assert code == 4 and "Act for you in Octopus" in err
-    assert (await c.db.get_agent(c.plain["id"], None))["capabilities"] == list(DEFAULT_CAPABILITIES)
+    assert (await c.db.get_agent(c.plain["id"], None))["capabilities"] == [
+        cap for cap in DEFAULT_CAPABILITIES if cap != ACT_FOR_YOU
+    ]
     # Reading which routes there are is open to any session; calling one is not.
     code, _out, err = await run_octo(c, c.plain_bearer, "api", "routes")
     assert code == 0, err

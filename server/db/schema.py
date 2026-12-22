@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT,                             -- e.g. "claude-opus-4-7"; null = backend default
     credential_id TEXT REFERENCES backend_credentials(id) ON DELETE SET NULL,
     backend TEXT NOT NULL DEFAULT 'claude-code',  -- default harness for new sessions
-    capabilities TEXT NOT NULL DEFAULT '["bg","schedule","delegate","ask","artifacts","apps"]',
+    capabilities TEXT NOT NULL DEFAULT '["bg","schedule","delegate","ask","artifacts","apps","skills","create_agents","create_apps","act_for_you"]',
                                             -- JSON array: what this agent may do through
                                             -- `octox` (server/capabilities.py).
     mcp_servers TEXT NOT NULL DEFAULT '["ask","bg","ask_agent","schedule","apps","artifacts"]',

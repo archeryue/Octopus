@@ -26,9 +26,8 @@ const API = `${window.location.origin}/api/agents`;
 type Capability = Agent["capabilities"][number];
 
 /** What an Agent may do through `octox` (octo-cli.md §8.2), in the order the
- *  server lists them. A new Agent can do all of it but write skills, make
- *  Agents or apps, and act for its person, which its person turns on
- *  (skills.md §2.2, octo-cli.md §8.10, §8.11); each is a switch. */
+ *  server lists them. A new Agent can do all of it (Archer, 2026-12-22); each
+ *  is a switch its person may turn off (octo-cli.md §8.14). */
 const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[] = [
   { key: "bg", label: "Run background tasks", detail: "Long commands — tests, builds, installs — whose result comes back as a new turn." },
   { key: "schedule", label: "Schedule itself", detail: "Set its own recurring or one-off runs. Other Agents ask it to; they cannot schedule it." },
@@ -48,18 +47,12 @@ const CAPABILITIES: readonly { key: Capability; label: string; detail: string }[
     key: "act_for_you",
     label: "Act for you in Octopus",
     detail:
-      "Do anything you can do here — change Agents, their skills and settings, apps, schedules, connectors — but sign in, see a sign-in's secrets, invite people, let an outside app in, or answer for you. Give it only to an Agent you trust as you trust yourself.",
+      "Do anything you can do here — change Agents, their skills and settings, apps, schedules, connectors — but sign in, see a sign-in's secrets, invite people, let an outside app in, or answer for you. Switch it off for an Agent you would rather keep to its own work.",
   },
 ];
-/** What only you turn on (capabilities.py PERSON_GRANTED): a new Agent has
- *  everything else. */
-const PERSON_GRANTED: ReadonlySet<Capability> = new Set<Capability>([
-  "skills",
-  "create_agents",
-  "create_apps",
-  "act_for_you",
-]);
-const NEW_AGENT_CAPABILITIES: Capability[] = CAPABILITIES.map((c) => c.key).filter((k) => !PERSON_GRANTED.has(k));
+/** A new Agent may do all of it; its person switches off what they want
+ *  (capabilities.py DEFAULT_CAPABILITIES, octo-cli.md §8.14). */
+const NEW_AGENT_CAPABILITIES: Capability[] = CAPABILITIES.map((c) => c.key);
 
 /** The Agents page — "Agents › All", "Agents › New Agent", "Agents › <name>".
  *

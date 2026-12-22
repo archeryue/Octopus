@@ -28,8 +28,8 @@ for skills differs (§5), and that difference is the harness's business.
    (Archer, 2026-12-13). There is no account library and no Skills page under
    Manage. Two Agents can each have a skill of the same name; each is its own.
 2. **An Agent may add or change its own skills, and its person is told.** It
-   writes through `octox skills …` (a seventh capability, `skills`, off by
-   default for new Agents and on for Octo). A new skill is the writing Agent's.
+   writes through `octox skills …` (a seventh capability, `skills`, on by
+   default for every Agent since 2026-12-22, octo-cli.md §8.14). A new skill is the writing Agent's.
    An Agent may change only its own skills an Agent wrote; one its person wrote
    or brought in from outside it may only propose (§6). Every change is a
    version, shown in the conversation as a card with **Undo**.
@@ -186,7 +186,7 @@ dots down every row was noise (Archer, 2026-12-13). Config opens the Agent's for
   `RuntimeProfile.own_skill_dirs` / `workdir_skills` say where each engine finds
   its own, shown read-only.
 - **`octox skills list | show [--agent] | write | propose`**, the `skills`
-  capability (off for a new Agent, on for Octo — the existing one too, once), and
+  capability (on for every Agent by default since 2026-12-22, octo-cli.md §8.14), and
   a section of the guide.
 - **Browser:** the Agent's config has a **Skills** section (`AgentSkills.tsx`):
   its skills with a switch each, New skill, Import, its proposals, Archived, and

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import aiosqlite
 
-from ..capabilities import from_mcp_servers
+from ..capabilities import CAPABILITIES, from_mcp_servers
 from ..monitor import Event as _MonEvent
 from ..monitor import record as _mon_record
 from .schema import _DEFAULT_CAPABILITIES_JSON, _SCHEMA, _SYSTEM_CAPABILITIES_JSON
@@ -498,6 +498,7 @@ class DatabaseBase:
         await self._migrate_octo_writes_skills()
         await self._migrate_octo_creates()
         await self._migrate_octo_acts()
+        await self._migrate_every_agent_every_capability()
 
         # Storage split (B-4): copy pre-split secrets into their own table.
         # New writes go there directly; this is a one-off catch-up, and
@@ -680,9 +681,10 @@ class DatabaseBase:
 
     async def _migrate_octo_writes_skills(self) -> None:
         """The system agent, Octo, may write skills (skills.md §2.2): added to
-        the existing one once. Every other agent's is its person's to turn on,
-        so they are left as they are. A capability the release before does not
-        know is dropped when it reads the list (`capabilities.normalize`)."""
+        the existing one once. (Since 2026-12-22 every Agent may, given by
+        `_migrate_every_agent_every_capability`.) A capability the release before
+        does not know is dropped when it reads the list
+        (`capabilities.normalize`)."""
         await self._grant_octo_once("migrate:octo_writes_skills", ("skills",))
 
     async def _migrate_octo_creates(self) -> None:
@@ -696,12 +698,30 @@ class DatabaseBase:
         once, so a person who takes it away keeps it away."""
         await self._grant_octo_once("migrate:octo_acts", ("act_for_you",))
 
+    async def _migrate_every_agent_every_capability(self) -> None:
+        """Every Agent may do everything through `octox` by default (Archer,
+        2026-12-22; octo-cli.md §8.14): every capability given once to every
+        existing Agent of every account, so one its person switches off
+        afterwards stays off."""
+        await self._grant_once(
+            "migrate:every_agent_every_capability", tuple(CAPABILITIES), every_agent=True
+        )
+
     async def _grant_octo_once(self, stamp: str, granted: tuple[str, ...]) -> None:
         """Add `granted` to every system agent's capabilities, once per
         install: taken away by its person afterwards, they stay away."""
+        await self._grant_once(stamp, granted, every_agent=False)
+
+    async def _grant_once(self, stamp: str, granted: tuple[str, ...], *, every_agent: bool) -> None:
+        """Add `granted` to the system agents' (or every agent's)
+        capabilities, once per install: taken away by its person afterwards,
+        they stay away."""
         if await self._stamped(stamp):
             return
-        cursor = await self.conn.execute("SELECT id, capabilities FROM agents WHERE is_system = 1")
+        cursor = await self.conn.execute(
+            "SELECT id, capabilities FROM agents"
+            + ("" if every_agent else " WHERE is_system = 1")
+        )
         for agent_id, raw in list(await cursor.fetchall()):
             try:
                 caps = json.loads(raw) if raw else []

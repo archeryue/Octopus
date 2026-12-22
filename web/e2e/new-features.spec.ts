@@ -2945,6 +2945,14 @@ test.describe("Message timestamps", () => {
     for (let i = 0; i < (await rows.count()); i++) {
       const row = rows.nth(i);
       await row.hover();
+      // Measured once the hover has settled: mid-fade, a hover fill is still
+      // transparent and a chip sitting on it went unseen one run in several.
+      const time = row.locator("time.message-time");
+      if (await time.count()) await expect(time).toHaveCSS("opacity", "1");
+      await page.waitForFunction(
+        (el) => el.getAnimations({ subtree: true }).length === 0,
+        await row.elementHandle()
+      );
       expect(
         await onAnyBorder(row),
         `row ${i}: the time chip is sitting on a box's border`

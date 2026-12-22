@@ -37,10 +37,13 @@ export function StepsRow({
       data-testid="steps-row"
       data-working={working ? "true" : undefined}
     >
+      {/* `pr-12` keeps the corner the message time is drawn in clear
+          (`MessageTime`); the header's hover fill bleeds out only to the
+          left, or it would sit under the time's edge. */}
       <div className="flex items-center gap-2 px-2.5 py-1.5 pr-12 text-xs">
         <button
           type="button"
-          className="steps-header -mx-1 flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-accent/40"
+          className="steps-header -ml-1 flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-accent/40"
           aria-expanded={open}
           onClick={onToggle}
         >

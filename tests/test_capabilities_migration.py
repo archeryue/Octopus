@@ -197,3 +197,45 @@ async def test_an_install_older_than_the_ledger_gets_every_tool(tmp_path):
     sid = await _system_id(path)
     await _as_previous_release(path, {sid: ["bg"]}, ledger=None)
     assert await _capabilities(path, sid) == ["bg", "schedule", "delegate", "artifacts", "apps"]
+
+
+# ------------------------------------------------- every capability, for every Agent
+
+
+@pytest.mark.asyncio
+async def test_every_agent_may_do_everything_by_default_and_its_person_switches_off(tmp_path):
+    """Archer, 2026-12-22: every capability on by default — writing skills,
+    making Agents and apps, acting for its person — for every Agent of every
+    account, each one its person may switch off (octo-cli.md §8.14). A new
+    Agent has them all; every existing one is given them once; one its person
+    then switches off stays off."""
+    from server.agent_manager import AgentManager
+    from server.capabilities import DEFAULT_CAPABILITIES
+
+    assert DEFAULT_CAPABILITIES == CAPABILITIES
+
+    path = str(tmp_path / "octopus.db")
+    db = await _restart(path)
+    made = await AgentManager(db).create_agent(name="New", user_id=None)
+    assert made["capabilities"] == list(CAPABILITIES)
+    # The release before: Agents with the old defaults, one in another account.
+    await db.conn.execute(
+        "UPDATE agents SET capabilities = ? WHERE id = ?", (json.dumps(["bg", "ask"]), made["id"])
+    )
+    other = await AgentManager(db).create_agent(name="Hers", user_id="u-nancy")
+    await db.conn.execute(
+        "UPDATE agents SET capabilities = ? WHERE id = ?", (json.dumps(["bg"]), other["id"])
+    )
+    await db.conn.execute(
+        "DELETE FROM schema_migrations WHERE version = 'migrate:every_agent_every_capability'"
+    )
+    await db.conn.commit()
+    await db.close()
+
+    assert await _capabilities(path, made["id"]) == list(CAPABILITIES)
+    db = await _restart(path)
+    assert (await db.get_agent(other["id"], user_id=None))["capabilities"] == list(CAPABILITIES)
+    # Switched off by its person afterwards: it stays off.
+    await db.update_agent(made["id"], capabilities=["bg", "ask"])
+    await db.close()
+    assert await _capabilities(path, made["id"]) == ["bg", "ask"]

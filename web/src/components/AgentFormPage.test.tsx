@@ -183,7 +183,7 @@ describe("AgentFormPage", () => {
     });
   });
 
-  it("creates an Agent that can do everything through octox but write skills, unless switched", async () => {
+  it("creates an Agent that can do everything through octox, unless switched", async () => {
     fetchMock.mockImplementation(async (_url: unknown, init?: RequestInit) =>
       init?.method === "POST"
         ? new Response(JSON.stringify(agent({ id: "ag2", name: "n", is_system: false })), {
@@ -200,18 +200,17 @@ describe("AgentFormPage", () => {
       "bg", "schedule", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps",
       "act_for_you",
     ]);
-    // Writing skills, making Agents or apps, and acting for its person are its
-    // person's to turn on (skills.md §2.2, octo-cli.md §8.10, §8.11).
-    expect(boxes.map((b) => (b as HTMLInputElement).checked)).toEqual([
-      true, true, true, true, true, true, false, false, false, false,
-    ]);
+    // Every one on by default, each a switch (octo-cli.md §8.14).
+    expect(boxes.every((b) => (b as HTMLInputElement).checked)).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /Schedule itself/ }));
     fireEvent.click(screen.getByRole("button", { name: "Create Agent" }));
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([, i]) => (i as RequestInit)?.method === "POST");
       expect(call).toBeTruthy();
       const body = JSON.parse(String((call![1] as RequestInit).body));
-      expect(body.capabilities).toEqual(["bg", "delegate", "ask", "artifacts", "apps"]);
+      expect(body.capabilities).toEqual([
+        "bg", "delegate", "ask", "artifacts", "apps", "skills", "create_agents", "create_apps", "act_for_you",
+      ]);
       expect(body).not.toHaveProperty("mcp_servers");
     });
   });

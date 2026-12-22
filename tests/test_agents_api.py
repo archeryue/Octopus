@@ -86,10 +86,10 @@ async def test_capabilities_are_set_kept_in_order_and_refused_when_unknown(clien
         f"/api/agents/{made['id']}", json={"capabilities": ["research"]}, headers=HEADERS
     )
     assert bad.status_code == 422
-    # Omitted on create: every one.
-    assert (await _create_agent(client, "Wide"))["capabilities"] == list(
-        ("bg", "schedule", "delegate", "ask", "artifacts", "apps")
-    )
+    # Omitted on create: every one (octo-cli.md §8.14).
+    from server.capabilities import CAPABILITIES
+
+    assert (await _create_agent(client, "Wide"))["capabilities"] == list(CAPABILITIES)
 
 
 @pytest.mark.asyncio
