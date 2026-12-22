@@ -830,3 +830,17 @@ test.describe("Sidebar alignment on an iPad", () => {
     expect(Math.abs(agentDots - agentPlus)).toBeLessThanOrEqual(0.5);
   });
 });
+
+// The privacy policy Google requires before the Gmail OAuth app leaves Testing
+// (docs/plans/durable-sign-ins.md §1): public, no sign-in, on Octopus's own
+// address, saying what is accessed and where it goes.
+test("the privacy policy is public and says where mail goes", async ({ page }) => {
+  const res = await page.goto("/privacy.html");
+  expect(res?.status()).toBe(200);
+  await expect(page.locator("h1")).toHaveText("Octopus privacy policy");
+  await expect(page.locator("body")).toContainText("gmail.modify");
+  await expect(page.locator("body")).toContainText("AI model provider");
+  await expect(page.locator("body")).toContainText("Limited Use");
+  // Nothing behind a sign-in: no Octopus sign-in screen in front of it.
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+});

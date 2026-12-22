@@ -18,7 +18,14 @@ turns were sign-ins: 13 Claude, 1 Codex.
   it ("In production") in Google Cloud Console, then reconnect once. An
   unverified app in production shows Google's "unverified app" screen at
   sign-in and is limited to 100 users, which a personal install never reaches.
-  Its refresh tokens last until revoked.
+  Its refresh tokens last until revoked. Publishing an *external* app asks for a home page and a privacy
+  policy on its authorized domain: `https://octo.endlex.ai` (the public
+  sign-in page) and `https://octo.endlex.ai/privacy.html`
+  (`web/public/privacy.html`, served with the SPA's other static files, no
+  sign-in). The policy says what is accessed (`gmail.modify`), that an agent's
+  work on mail goes to the AI model provider that runs it, that tokens are
+  stored encrypted, and how to disconnect; its contact is the operator's
+  address (his choice, 2026-12-22).
 * **Claude.** Octopus kept an interactive login's token: short-lived, kept alive
   by a refresh token that rotates on every use and has an absolute end
   (`refresh_token_expires_in`). The chain broke three ways:
