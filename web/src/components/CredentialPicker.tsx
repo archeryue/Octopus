@@ -7,6 +7,7 @@ import {
   onAgentBackend,
   sessionBackend,
 } from "../lib/sessionEngine";
+import { patchSession } from "../lib/patchSession";
 import { useSessionStore, type SessionInfo } from "../stores/sessionStore";
 import {
   DropdownMenu,
@@ -16,8 +17,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-
-const API = window.location.origin;
 
 /** The header's credential chip, as a control.
  *
@@ -35,12 +34,15 @@ const API = window.location.origin;
  * credential to the conversations it left behind, and the chip used to show
  * that credential anyway — a Codex conversation wearing an Antigravity
  * sign-in, until its turn failed (harness-errors.md §4.1).
+ *
+ * And it is where a conversation changes engine (§4.3): "Move this
+ * conversation to" lists every other engine, the agent's first. The same
+ * conversation goes on there, its sign-in chosen by the server (the agent's,
+ * else the person's first for that engine) and changeable here after.
  */
 export function CredentialPicker({ session }: { session: SessionInfo }) {
-  const token = useSessionStore((s) => s.token);
   const credentials = useSessionStore((s) => s.credentials);
   const agents = useSessionStore((s) => s.agents);
-  const setSessions = useSessionStore((s) => s.setSessions);
   const [busy, setBusy] = useState(false);
 
   const display = useSessionStore((s) => s.backendDisplay);
@@ -56,26 +58,27 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
   // the agent is on this engine.
   const agentLends = !!agent?.credential_id && onAgentBackend(session, agent);
 
-  const choose = async (credentialId: string | null) => {
+  // The other engines this conversation can move to (harness-errors.md
+  // §4.3), the agent's first: every one the server runs.
+  const others = Object.keys(display)
+    .filter((k) => k !== backend)
+    .sort((a, b) => Number(b === agent?.backend) - Number(a === agent?.backend));
+  const [refused, setRefused] = useState<string | null>(null);
+
+  const patch = async (body: Record<string, unknown>) => {
     if (busy) return;
     setBusy(true);
+    setRefused(null);
     try {
-      const res = await fetch(`${API}/api/sessions/${session.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ credential_id: credentialId }),
-      });
-      if (!res.ok) return;
-      const updated: SessionInfo = await res.json();
-      const all = useSessionStore.getState().sessions;
-      setSessions(all.map((s) => (s.id === updated.id ? updated : s)));
+      await patchSession(session.id, body);
+    } catch (e) {
+      setRefused(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
+  const choose = (credentialId: string | null) => patch({ credential_id: credentialId });
+  const move = (to: string) => patch({ backend: to });
 
   const title = effective
     ? `Runs on ${engine}, signed in as ${effective.label}${inherited ? " (the agent's)" : ""}`
@@ -86,6 +89,7 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
   const dot = effective?.needs_reconnect ? "bg-warn" : effective ? "bg-success" : "bg-gray-600";
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -143,7 +147,35 @@ export function CredentialPicker({ session }: { session: SessionInfo }) {
           </span>
           {!session.credential_id && <IconCheck size={14} className="text-primary" />}
         </DropdownMenuItem>
+        {others.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs font-medium text-gray-700">
+              Move this conversation to
+            </DropdownMenuLabel>
+            {others.map((k) => (
+              <DropdownMenuItem
+                key={k}
+                className="engine-option"
+                data-engine={k}
+                title={`Goes on from its next turn on ${backendLabel(display, k)}, which is handed its recent history. Its schedules stay with it.`}
+                onClick={() => move(k)}
+              >
+                <span className="flex-1 truncate">{backendLabel(display, k)}</span>
+                {k === agent?.backend && (
+                  <span className="text-[11px] text-muted-foreground">{agent.name}'s</span>
+                )}
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
+    {refused && (
+      <span className="credential-refused max-w-[16rem] truncate text-xs text-destructive" title={refused}>
+        {refused}
+      </span>
+    )}
+    </>
   );
 }

@@ -117,7 +117,7 @@ rather than moving with its agent. Everything else follows from that:
   - The chip computes the credential by the server's rule
     (`web/src/lib/sessionEngine.ts`) and names the engine ("Codex · …").
   - A conversation whose agent is on another engine carries a notice saying
-    so, with **New conversation on <engine>** (`EngineBanner`).
+    so, with **Continue on <engine>** and a ✕ (`EngineBanner`, §4.2).
   - Before saving, the agent form says how many existing conversations stay
     on the old engine. The Engine label reads "for new conversations".
 - **The error says what happened.** A 401 on no credential names the reason:
@@ -125,6 +125,64 @@ rather than moving with its agent. Everything else follows from that:
   Codex credential to run on…". Otherwise it says no credential is set on the
   conversation or its agent. Nothing claims a sign-in expired that never
   existed.
+
+### 4.2 A fresh conversation is on its agent's engine (2026-12-23)
+
+Archer moved Weber to Antigravity, ran `/reset` in "ideas" and got a fresh
+conversation that was still on Claude Code. The notice's "New conversation on
+Antigravity" started one in the default workspace instead of Weber's vault,
+and could not be closed. **A fresh conversation carries no CLI history, so it
+is the agent's as the agent is now**; and an existing one moves rather than
+being replaced (§4.3).
+
+- **A reset lands on the agent's engine.** `archive_session(replace=True)`
+  makes the successor on the agent's backend, with the same name and working
+  directory. The old credential goes along only on the same engine; across
+  engines the successor inherits its agent's, as any new conversation does.
+  Schedules set up in the old conversation (`origin_session_id`) are moved
+  onto the successor as before, so their runs follow it onto the new engine.
+  The agent's memory is the agent's on every engine (`memory.md`), so what it
+  learned comes along; the CLI's own context does not, as with any reset.
+- **A session made without naming an engine is on its agent's.**
+  `create_session(backend=None)` is the agent's backend: a schedule's fire
+  named none and ran Claude Code for an agent on another engine.
+- **The notice moves the conversation, and closes.** `EngineBanner` offers
+  **Continue on <engine>**, which moves this same conversation there in place
+  (§4.3). Its ✕ closes it for that conversation and that move
+  (`localStorage`, keyed on the session and the agent's engine), so it comes
+  back only if the agent moves again.
+
+### 4.3 Any conversation on any engine (2026-12-23)
+
+Archer: "we need to support different sessions can use different engines."
+A conversation's engine is its own, chosen when it starts (its agent's) and
+changeable at any time, like its sign-in and its `/model`.
+
+- **Moved in place.** `PATCH /api/sessions/{id}` with `backend`
+  (`SessionManager.move_to_engine`): the same session id, transcript, name,
+  working directory and schedules, run from the next turn by the new engine.
+  Its agent is untouched. Refused (409) while a turn is running or queued; a
+  held CLI process is let go first.
+- **What only meant something to the old engine is dropped**: the resume id
+  and the `/model` override.
+- **Its sign-in**: the one named in the same request (it must be the new
+  engine's); else the agent's, inherited, while the agent is on that engine;
+  else the person's first working sign-in for it; else none, the CLI's own.
+  It can be changed in the header after, as always.
+- **The new engine is handed the history.** It holds none of the
+  conversation, so `sessions.engine_moved_from` records the engine it came
+  from and the next turn's dispatched prompt is wrapped with the recent tail
+  of Octopus's own record (`fork_helpers.wrap_for_lost_history`, the last 60
+  messages, saying "moved here from <engine>" and how many were left out), the
+  same channel a lost session recovers through. Only the dispatched prompt is
+  wrapped; what is persisted is what the person typed. The first `result`
+  clears it.
+- **Every tab is told**: `session_engine_changed` carries the engine, the
+  sign-in and what the engine can do (`can_steer`, `can_fork`).
+- **Where.** The header's sign-in chip (`CredentialPicker`) lists "Move this
+  conversation to" with every other engine, the agent's first, and the
+  notice's **Continue on <engine>** is the same move. An Agent acting for its
+  person can do it through `octox api patch /api/sessions/<id>`.
 
 ## 5. Harness CLI health
 

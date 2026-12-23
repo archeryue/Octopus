@@ -16,13 +16,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..crypto import decrypt, encrypt
-from ..harness import HarnessCredential, get_harness, has_backend
+from ..harness import HarnessCredential, StdinMode, get_harness, has_backend
 from ..models import CredentialStatus
 from ..oauth_errors import RefreshErrorCode
 from ..oauth_providers import OAuthTokenSet, get_provider
 from ..runtime import get_runtime
+from ..scoping import UNSCOPED
 from .base import (
     Session,
+    SessionBusy,
     SessionManagerBase,
     logger,
 )
@@ -78,6 +80,83 @@ class CredentialsMixin(SessionManagerBase):
                 agent["id"], old_backend, new_backend, credential_id, len(pinned),
             )
         return pinned
+
+    async def move_to_engine(
+        self,
+        session_id: str,
+        backend: str,
+        *,
+        credential_id: str | None = None,
+        credential_given: bool = False,
+    ) -> Session:
+        """Move a conversation onto another engine, in place
+        (harness-errors.md §4.3): the same conversation, transcript, name,
+        working directory and schedules, run from its next turn by `backend`.
+
+        The new engine holds none of it, so the next turn is handed the recent
+        history (`engine_moved_from`), and the old engine's resume id and
+        `/model` override, which mean nothing there, are dropped. Its sign-in
+        is `credential_id` when one is given (the route has checked it is
+        `backend`'s); else the agent's, inherited, while the agent is on
+        `backend`; else the person's first working sign-in for it; else none,
+        the CLI's own. Refused while a turn is running or queued: a turn in
+        flight is on the old engine.
+
+        Raises `ValueError` for an engine Octopus does not have, and
+        `SessionBusy` while it is working."""
+        from ..harness import available_backends
+
+        session = self.sessions.get(session_id)
+        if session is None:
+            raise ValueError(f"Session {session_id} not found")
+        if backend not in available_backends():
+            raise ValueError(f"Octopus has no engine {backend!r}")
+        if backend == session.backend:
+            return session
+        if session._pending_queue or not await self.release_held_process(session_id):
+            raise SessionBusy("This conversation is working; move it once it is done.")
+
+        if not credential_given:
+            agent = await self.db.get_agent(session.agent_id, user_id=UNSCOPED) if (self.db and session.agent_id) else None  # unscoped: this session's own agent
+            if agent and (agent.get("backend") or "claude-code") == backend and agent.get("credential_id"):
+                credential_id = None  # inherited, as any new conversation of its agent's
+            elif self.db is not None:
+                own = [
+                    c for c in await self.db.load_credentials(session.user_id)
+                    if c.get("backend") == backend and not c.get("needs_reconnect")
+                ]
+                credential_id = own[0]["id"] if own else None
+
+        moved_from = session.backend
+        session.backend = backend
+        session.credential_id = credential_id
+        session.claude_session_id = None
+        session.model = None
+        session.engine_moved_from = moved_from
+        if self.db:
+            await self.db.update_session_field(
+                session.id,
+                backend=backend,
+                credential_id=credential_id,
+                claude_session_id=None,
+                model=None,
+                engine_moved_from=moved_from,
+            )
+        logger.info("session %s moved %s -> %s", session.id, moved_from, backend)
+        await self._broadcast(
+            {
+                "type": "session_engine_changed",
+                "session_id": session.id,
+                "backend": backend,
+                "credential_id": credential_id,
+                "previous": moved_from,
+                # What the new engine can do, as SessionInfo says it.
+                "can_steer": get_harness(backend).profile.stdin_mode is StdinMode.STREAM_JSON,
+                "can_fork": get_harness(backend).profile.can_fork,
+            },
+            user_id=session.user_id,
+        )
+        return session
 
     @staticmethod
     def effective_credential_id(

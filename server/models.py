@@ -55,6 +55,11 @@ class SessionUpdate(BaseModel):
     # What `/model` sets. Same shape: null falls back to the agent's model,
     # whose own null means the backend's default.
     model: str | None = Field(default=None)
+    # Move the conversation to another engine, in place (harness-errors.md
+    # §4.3). With `credential_id` in the same request, that sign-in, which must
+    # be the new engine's; without, the agent's while it is on that engine,
+    # else the person's first for it.
+    backend: BackendKind | None = None
 
 
 class ForkSessionRequest(BaseModel):

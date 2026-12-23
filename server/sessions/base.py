@@ -69,6 +69,12 @@ _HELD_STOP_TIMEOUT = 5.0
 _MAX_PENDING_STEERS = 8
 
 
+class SessionBusy(Exception):
+    """A change that cannot be made while a session is working — moving it to
+    another engine with a turn running or queued (harness-errors.md §4.3).
+    Routes answer 409."""
+
+
 class ForkError(Exception):
     """A fork request was rejected for a reason the route maps to a status
     code (session-rewind.md §5.1). `reason` is a stable machine token;
@@ -117,6 +123,7 @@ def session_from_row(row: dict[str, Any]) -> Session:
         parent_session_id=row.get("parent_session_id"),
         delegation_request=row.get("delegation_request"),
         app_id=row.get("app_id"),
+        engine_moved_from=row.get("engine_moved_from") or None,
         **_session_fork_kwargs(row),
     )
 
@@ -308,6 +315,10 @@ class Session:
     fork_metadata: str | None = None
     fork_revert_record: str | None = None
     fork_status: str | None = None
+    # The engine this conversation was moved off (harness-errors.md §4.3):
+    # the new engine holds none of it, so its next turn is handed the recent
+    # history. Cleared by that turn's result.
+    engine_moved_from: str | None = None
     _message_count: int = field(default=0, repr=False)
     # Set True for the lifetime of a fork-create saga against this session as
     # the PARENT (session-rewind.md §5.4). start_message() refuses while
@@ -418,6 +429,9 @@ class SessionManagerBase:
         raise NotImplementedError  # provided by a mixin
 
     async def _enforce_held_cap(self, *, keep_session_id: str | None = None) -> int:
+        raise NotImplementedError  # provided by a mixin
+
+    async def release_held_process(self, session_id: str) -> bool:
         raise NotImplementedError  # provided by a mixin
 
     @staticmethod

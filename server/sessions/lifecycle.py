@@ -60,7 +60,7 @@ class LifecycleMixin(SessionManagerBase):
         working_dir: str | None = None,
         credential_id: str | None = None,
         origin: str = "user",
-        backend: str = "claude-code",
+        backend: str | None = None,
         parent_session_id: str | None = None,
         delegation_request: str | None = None,
         app_id: str | None = None,
@@ -76,6 +76,10 @@ class LifecycleMixin(SessionManagerBase):
         agent-to-agent delegation children (agent-collaboration.md §4.1):
         the child carries a pointer back to the parent session and a
         verbatim copy of the original delegation prompt for UI display.
+
+        `backend` defaults to the agent's own engine: a schedule's fire passed
+        none and so ran Claude Code for an agent on another engine
+        (harness-errors.md §4.2).
         """
         if not agent_id:
             raise ValueError("agent_id is required to create a session")
@@ -86,6 +90,8 @@ class LifecycleMixin(SessionManagerBase):
             # Archived is out of use (multi-tenancy-gaps.md S7): no new
             # conversation, from a route, a schedule or a delegation.
             raise ValueError(f"Agent {agent_id} is archived")
+
+        backend = backend or (agent or {}).get("backend") or "claude-code"
 
         if not name:
             label = (agent or {}).get("name", "Agent")
@@ -199,7 +205,8 @@ class LifecycleMixin(SessionManagerBase):
         self, session_id: str, *, replace: bool = True
     ) -> Session | None:
         """Hide the current session and return a fresh one with the same
-        user-visible settings (name / working_dir / credential_id).
+        name and working_dir, on its agent's engine as it is now (and the old
+        credential, while that is the same engine).
 
         `replace=False` is the sidebar's archive button (sidebar-pins.md §6):
         the session is put away and nothing takes its place, so this returns
@@ -251,20 +258,30 @@ class LifecycleMixin(SessionManagerBase):
             )
             return None
 
-        # New session inherits agent / name / working_dir / credential_id /
-        # origin but starts with no claude_session_id (fresh conversation).
+        # New session inherits agent / name / working_dir / origin but starts
+        # with no claude_session_id (fresh conversation). A fresh conversation
+        # carries no CLI history, so nothing holds it to the engine the old one
+        # ran on: it is the agent's conversation as the agent is *now*, on the
+        # agent's engine (harness-errors.md §4.2). The old credential goes with
+        # it only on the same engine; across engines the successor inherits its
+        # agent's, as any new conversation does.
         agent_id = old.agent_id
+        agent: dict | None = None
         if agent_id is None and self.db:
             # The *owner's* Default Agent: unscoped, this is the first account's,
             # and the successor would be created in somebody else's account.
-            agent_id = (await self.db.ensure_system_agent(old.user_id))["id"]
+            agent = await self.db.ensure_system_agent(old.user_id)
+            agent_id = agent["id"]
+        elif self.db:
+            agent = await self.db.get_agent(agent_id, user_id=UNSCOPED)  # unscoped: the agent of a session this manager already holds
+        backend = (agent or {}).get("backend") or old.backend
         new = await self.create_session(
             agent_id=agent_id,
             name=old.name,
             working_dir=old.working_dir,
-            credential_id=old.credential_id,
+            credential_id=old.credential_id if backend == old.backend else None,
             origin=old.origin,
-            backend=old.backend,
+            backend=backend,
         )
 
         # Schedules are agent-owned, so ownership needs no repoint.

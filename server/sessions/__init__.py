@@ -27,6 +27,7 @@ from .base import (
     PendingQuestion,
     QueuedPrompt,
     Session,
+    SessionBusy,
     SessionManagerBase,
     fork_info_fields,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "_REAPER_INTERVAL_SECONDS",
 
     "ForkError",
+    "SessionBusy",
     "PendingApproval",
     "PendingQuestion",
     "QueuedPrompt",

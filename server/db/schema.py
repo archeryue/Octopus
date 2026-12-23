@@ -126,9 +126,14 @@ CREATE TABLE IF NOT EXISTS sessions (
                                            -- result
     fork_revert_record TEXT,               -- DURABLE JSON safe-revert outcome;
                                            -- NEVER cleared
-    fork_status TEXT                       -- 'initializing'|'reverting'|'ready'
+    fork_status TEXT,                      -- 'initializing'|'reverting'|'ready'
                                            -- crash-recovery marker; NULL on
                                            -- non-fork rows
+    engine_moved_from TEXT                 -- the engine a conversation was moved
+                                           -- off (harness-errors.md §4.3); its
+                                           -- next turn replays the history the
+                                           -- new engine has none of; NULL once
+                                           -- a turn there has ended
 );
 -- NOTE: the index on forked_from_session_id is created in _apply_migrations
 -- (after the additive ALTER), NOT here — a legacy DB reaching this script

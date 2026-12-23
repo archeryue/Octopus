@@ -664,7 +664,8 @@ export interface paths {
         head?: never;
         /**
          * Update Session
-         * @description Repoint a live session — today its credential, its name and its model.
+         * @description Repoint a live session — its engine, its credential, its name and its
+         *     model.
          *
          *     The credential is the point: it used to be fixed at creation, so a lapsed
          *     or deleted sign-in stranded the conversation with no way back. The
@@ -7169,6 +7170,7 @@ export interface components {
             name?: string | null;
             /** Model */
             model?: string | null;
+            backend?: components["schemas"]["BackendKind"] | null;
         };
         /** SetAgentConnectorsRequest */
         SetAgentConnectorsRequest: {

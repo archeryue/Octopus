@@ -304,6 +304,9 @@ class DatabaseBase:
         ("skills", "enabled", "ALTER TABLE skills ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
         ("agents", "user_id", "ALTER TABLE agents ADD COLUMN user_id TEXT"),
         ("sessions", "user_id", "ALTER TABLE sessions ADD COLUMN user_id TEXT"),
+        # harness-errors.md §4.3: a conversation moved to another engine.
+        ("sessions", "engine_moved_from",
+         "ALTER TABLE sessions ADD COLUMN engine_moved_from TEXT"),
         ("applications", "user_id", "ALTER TABLE applications ADD COLUMN user_id TEXT"),
         ("backend_credentials", "user_id",
          "ALTER TABLE backend_credentials ADD COLUMN user_id TEXT"),

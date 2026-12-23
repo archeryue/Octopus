@@ -808,6 +808,26 @@ class TurnsMixin(SessionManagerBase):
                     augmented_prompt, copied
                 )
 
+            # A conversation moved to another engine (harness-errors.md §4.3):
+            # that engine holds none of it, so it is handed the recent history
+            # the same way an engine that lost its own copy is. Dispatch-only,
+            # like the fork replay; cleared by this turn's result.
+            elif session.engine_moved_from and self.db:
+                history = [
+                    MessageContent(**m) for m in await self.db.load_messages(session.id)
+                ]
+                # The message just persisted is this turn's own prompt.
+                if history and history[-1].role == MessageRole.user:
+                    history = history[:-1]
+                kept, omitted = fork_helpers.select_lost_history(history)
+                if kept:
+                    augmented_prompt = fork_helpers.wrap_for_lost_history(
+                        augmented_prompt,
+                        kept,
+                        omitted=omitted,
+                        moved_from=get_harness(session.engine_moved_from).profile.display_name,
+                    )
+
             # Spill prompts that would blow Linux's MAX_ARG_STRLEN
             # (~128 KB per argv element) to a per-session file and
             # hand the backend a small pointer instead. Triggers most
@@ -1169,6 +1189,11 @@ class TurnsMixin(SessionManagerBase):
         # turn 2+ behaves like a normal resumed session (session-rewind.md
         # §5.3.2/§5.6.5).
         await self._clear_fork_first_turn_state(session)
+        # The new engine has had its history and now holds the conversation.
+        if session.engine_moved_from:
+            session.engine_moved_from = None
+            if self.db:
+                await self.db.update_session_field(session.id, engine_moved_from=None)
 
     @staticmethod
     def _capture_failure(attempt: _Attempt, event: HarnessEvent) -> None:

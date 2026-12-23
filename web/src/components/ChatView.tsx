@@ -39,6 +39,8 @@ import {
 import { OctopusLogo } from "./OctopusLogo";
 import { CredentialPicker } from "./CredentialPicker";
 import { EngineBanner } from "./EngineBanner";
+import { moveSessionEngine } from "../lib/patchSession";
+import { resetSession } from "../lib/resetSession";
 import { PageHeader } from "./PageHeader";
 import { QuestionPrompt, type AnswerPayload } from "./QuestionPrompt";
 import { ToolApproval } from "./ToolApproval";
@@ -794,42 +796,12 @@ export function ChatView({
     // the user just added but the server hasn't finished receiving.
     if (hasUploadInFlight) return;
 
-    // /reset — start this conversation over. The server stops whatever the
-    // session is doing (a turn, its CLI process, open questions), puts it in
-    // Archived with its history, and answers with a fresh session of the same
-    // name / working_dir / credential_id, which takes its place here. It is
-    // also how a stuck session is recovered: there is no separate force-reset.
+    // /reset — start this conversation over (`lib/resetSession`). It is also
+    // how a stuck session is recovered: there is no separate force-reset.
     if (trimmed.toLowerCase() === "/reset") {
       setInput("");
       try {
-        const token = useSessionStore.getState().token;
-        const res = await fetch(
-          `${window.location.origin}/api/sessions/${activeSessionId}/archive`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        if (!res.ok) return;
-        const fresh = await res.json();
-        // The `session_archived` WS broadcast also updates the
-        // sessions list for any other clients — and may have already
-        // landed in this tab before the HTTP response. Dedupe by id
-        // on both removal AND insertion so the two paths converge to
-        // the same list regardless of arrival order.
-        const store = useSessionStore.getState();
-        // The archived session is going away — drop any deferred /fork for it.
-        store.clearPendingFork(activeSessionId);
-        clearForkBackoff(activeSessionId);
-        const next = store.sessions.filter(
-          (s) => s.id !== activeSessionId && s.id !== fresh.id
-        );
-        next.push(fresh);
-        store.setSessions(next);
-        store.setActiveSessionId(fresh.id);
-        store.setMessages(fresh.id, []);
-        store.setPendingQueue(fresh.id, []);
-        store.setPendingQuestions(fresh.id, []);
+        await resetSession(activeSessionId, clearForkBackoff);
       } catch {
         // best-effort — failure leaves the user in the original session
       }
@@ -1682,7 +1654,11 @@ export function ChatView({
       onDrop={isArchived ? undefined : handleDrop}
     >
       {header}
-      {activeSession && <EngineBanner session={activeSession} agent={activeAgent} />}
+      {activeSession && <EngineBanner
+          session={activeSession}
+          agent={activeAgent}
+          onContinue={(to) => moveSessionEngine(activeSession.id, to)}
+        />}
       {forkBanner}
       {delegationBanner}
 

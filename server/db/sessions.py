@@ -133,7 +133,8 @@ class SessionsMixin(HistoryMixin):
         "credential_id, archived, agent_id, origin, backend, "
         "parent_session_id, delegation_request, forked_from_session_id, "
         "fork_after_seq, fork_needs_replay, fork_metadata, "
-        "fork_revert_record, fork_status, app_id, model, user_id "
+        "fork_revert_record, fork_status, app_id, model, user_id, "
+        "engine_moved_from "
         "FROM sessions"
     )
 
@@ -161,6 +162,7 @@ class SessionsMixin(HistoryMixin):
             "app_id": row[18],
             "model": row[19],
             "user_id": row[20],
+            "engine_moved_from": row[21],
         }
 
     async def load_sessions(
@@ -287,6 +289,9 @@ class SessionsMixin(HistoryMixin):
             # `/model`'s per-session override (composer-and-time.md); NULL is
             # "back to the agent's model".
             "model",
+            # harness-errors.md §4.3: set when a conversation moves engine,
+            # cleared by the first result on the new one.
+            "engine_moved_from",
         }
         # Columns that must be writable to NULL. `fork_metadata` clears after
         # the fork's first result; `claude_session_id` must be clearable so a
@@ -301,7 +306,9 @@ class SessionsMixin(HistoryMixin):
         # them, which is how `/model` was never saved: the route set the field,
         # this dropped it without a word, and the override held only until the
         # next restart.
-        nullable = {"fork_metadata", "claude_session_id", "model", "credential_id"}
+        nullable = {
+            "fork_metadata", "claude_session_id", "model", "credential_id", "engine_moved_from",
+        }
         bool_fields = {"archived", "fork_needs_replay"}
         unknown = set(fields) - allowed
         if unknown:

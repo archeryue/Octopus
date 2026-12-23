@@ -24,6 +24,7 @@ import {
   type Message,
   type OctoCall,
   type PendingQuestion,
+  type SessionInfo,
   type SessionStatus,
 } from "../stores/sessionStore";
 
@@ -560,6 +561,29 @@ export function handleWsMessage(data: Record<string, unknown>) {
       if (!store.sessions.some((s) => s.id === id && s.credential_id !== credential_id)) break;
       store.setSessions(
         store.sessions.map((s) => (s.id === id ? { ...s, credential_id } : s))
+      );
+      break;
+    }
+    case "session_engine_changed": {
+      // Moved to another engine, in place (harness-errors.md §4.3): the same
+      // conversation, now on this engine and sign-in; its `/model` override
+      // meant something only to the old one.
+      const id = data.session_id as string;
+      const store = getState();
+      if (!store.sessions.some((s) => s.id === id)) break;
+      store.setSessions(
+        store.sessions.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                backend: data.backend as SessionInfo["backend"],
+                credential_id: (data.credential_id as string | null) ?? null,
+                model: null,
+                can_steer: Boolean(data.can_steer),
+                can_fork: Boolean(data.can_fork),
+              }
+            : s
+        )
       );
       break;
     }

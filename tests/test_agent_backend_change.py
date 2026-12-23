@@ -159,3 +159,68 @@ async def test_a_refused_change_pins_nothing(ctx):
     assert res.status_code >= 400
     assert review.credential_id is None
     assert (await db.get_agent(vera["id"], user_id=None))["backend"] == "codex"
+
+
+# ---------------------------------------------------------------- §4.2
+
+
+@pytest.mark.asyncio
+async def test_starting_a_conversation_over_puts_it_on_its_agents_engine(ctx):
+    """Archer, 2026-12-23: Weber moved to Antigravity, `/reset` of his "ideas"
+    came back on Claude Code. A fresh conversation carries no CLI history, so
+    it is the agent's as it is now: its engine, and the credential that goes
+    with it, under the same name, in the same folder."""
+    db, c = ctx["db"], ctx["client"]
+    vera = await _vera(db)
+    review = await session_manager.create_session(vera["id"], "review", None, backend="codex")
+    g1 = await _credential(db, "g1", "antigravity")
+    res = await c.patch(
+        f"/api/agents/{vera['id']}",
+        json={"backend": "antigravity", "credential_id": g1},
+        headers=HEADERS,
+    )
+    assert res.status_code == 200, res.text
+    assert review.credential_id == "cx"  # §4.1: kept where it was
+    # A schedule set up in it, whose runs append to it.
+    await db.save_schedule(
+        "s1", vera["id"], "daily", "check", "2026-12-23T00:00:00Z",
+        interval_seconds=86400, origin_session_id=review.id,
+    )
+
+    res = await c.post(f"/api/sessions/{review.id}/archive", headers=HEADERS)
+    assert res.status_code == 201, res.text
+    fresh = res.json()
+    assert fresh["backend"] == "antigravity"
+    assert fresh["name"] == "review" and fresh["working_dir"] == review.working_dir
+    # Not the Codex credential the old one was pinned to: its agent's.
+    assert fresh["credential_id"] is None
+    after = await db.get_agent(vera["id"], user_id=None)
+    live = session_manager.get_session(fresh["id"], None)
+    assert session_manager.effective_credential_id(live, after) == "g1"
+    # Its schedule follows it onto the new engine.
+    (sched,) = await db.load_schedules(user_id=None)
+    assert sched["origin_session_id"] == fresh["id"]
+
+
+@pytest.mark.asyncio
+async def test_on_the_same_engine_it_keeps_its_own_credential(ctx):
+    db, c = ctx["db"], ctx["client"]
+    vera = await _vera(db)
+    own = await _credential(db, "cx2", "codex")
+    review = await session_manager.create_session(
+        vera["id"], "review", None, backend="codex", credential_id=own
+    )
+    res = await c.post(f"/api/sessions/{review.id}/archive", headers=HEADERS)
+    assert res.status_code == 201, res.text
+    assert res.json()["backend"] == "codex" and res.json()["credential_id"] == "cx2"
+
+
+@pytest.mark.asyncio
+async def test_a_session_made_without_naming_an_engine_is_on_its_agents(ctx):
+    """A schedule's fire names no engine: it ran Claude Code for an agent on
+    Antigravity."""
+    db = ctx["db"]
+    vera = await _vera(db)
+    fired = await session_manager.create_session(vera["id"], origin="schedule")
+    assert fired.backend == "codex"
+    assert (await db.get_session_row(fired.id))["backend"] == "codex"

@@ -8,6 +8,7 @@ from ..deps import ScopeUser, SessionMgr
 from ..harness import BackendForkNotSupported, StdinMode, get_harness
 from ..models import (
     MESSAGE_WINDOW,
+    BackendKind,
     CreateSessionRequest,
     DuplicateSessionRequest,
     ForkSessionRequest,
@@ -20,7 +21,7 @@ from ..models import (
     SessionUpdate,
     SubagentRun,
 )
-from ..session_manager import ForkError, fork_info_fields
+from ..session_manager import ForkError, SessionBusy, fork_info_fields
 from ..sessions import SessionManager
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
@@ -145,7 +146,8 @@ async def update_session(
     session_id: str, req: SessionUpdate, user_id: ScopeUser = None,
     _: str = Depends(verify_token)
 ):
-    """Repoint a live session — today its credential, its name and its model.
+    """Repoint a live session — its engine, its credential, its name and its
+    model.
 
     The credential is the point: it used to be fixed at creation, so a lapsed
     or deleted sign-in stranded the conversation with no way back. The
@@ -159,6 +161,25 @@ async def update_session(
 
     fields = req.model_dump(exclude_unset=True)
     updates: dict[str, object] = {}
+
+    # Another engine first (harness-errors.md §4.3); a sign-in in the same
+    # request is the new engine's. The same engine is no move, and its sign-in
+    # is set below as on its own.
+    wanted = fields.pop("backend", None)
+    if wanted is not None and BackendKind(wanted).value != session.backend:
+        backend = BackendKind(wanted).value
+        given = "credential_id" in fields
+        cred_id = (fields.pop("credential_id") or None) if given else None
+        if given:
+            await _check_credential(session_manager, cred_id, backend, user_id)
+        try:
+            await session_manager.move_to_engine(
+                session_id, backend, credential_id=cred_id, credential_given=given
+            )
+        except SessionBusy as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e))
+        except ValueError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
 
     if "credential_id" in fields:
         cred_id = fields["credential_id"] or None

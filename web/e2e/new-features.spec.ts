@@ -1148,7 +1148,8 @@ test.describe("Session credential picker", () => {
     // harness-errors.md §4.1: an agent moved engine, its older conversation
     // stayed where it was, and the page made it look moved. The header names
     // the conversation's own engine, the notice says the agent has moved on,
-    // and offers the new conversation that is on the agent's engine.
+    // closes when asked, and moves the conversation to the agent's engine, in
+    // place; the header moves it to any engine.
     const headers = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
     const agents = (await (await request.get(`${API}/agents`, { headers })).json()) as {
       id: string;
@@ -1163,7 +1164,6 @@ test.describe("Session credential picker", () => {
     });
     expect(made.ok(), await made.text()).toBeTruthy();
     const left = await made.json();
-    let fresh: string | null = null;
 
     try {
       await login(page);
@@ -1174,22 +1174,54 @@ test.describe("Session credential picker", () => {
       await expect(banner).toContainText("This conversation runs on Codex");
       await expect(banner).toContainText("Octo now uses Claude Code");
 
-      const created = page.waitForResponse(
-        (r) =>
-          r.request().method() === "POST" && r.url().endsWith(`/api/agents/${octo.id}/sessions`)
-      );
-      await banner.locator(".btn-engine-new-chat").click();
-      const started = await (await created).json();
-      fresh = started.id as string;
-      expect(started.backend).toBe("claude-code");
-      await expect(page.locator(".chat-header .crumb-current")).toHaveText(started.name);
+      // Closed, it stays closed for this conversation, across a reload.
+      await banner.getByRole("button", { name: "Close this notice" }).click();
       await expect(page.getByTestId("engine-banner")).toHaveCount(0);
-      await expect(page.locator(".credential-chip .credential-chip-name")).toHaveText(
-        "Claude Code"
+      // Opened by its address: a reload keeps the sidebar's folds, and what
+      // earlier tests left there decides whether its row is showing.
+      await page.goto(`/?session=${left.id}`);
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText("Left On Codex");
+      await expect(page.locator(".credential-chip .credential-chip-name")).toHaveText("Codex");
+      await expect(page.getByTestId("engine-banner")).toHaveCount(0);
+      // Open it again: only this notice's own record goes, not the page's
+      // other state (which agents are unfolded).
+      await page.evaluate(() => {
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith("octopus:engine-banner-closed:")) localStorage.removeItem(k);
+        }
+      });
+      await page.goto(`/?session=${left.id}`);
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText("Left On Codex");
+
+      // Continue on the agent's engine (§4.3): the same conversation, moved
+      // there in place.
+      const moved = page.waitForResponse(
+        (r) => r.request().method() === "PATCH" && r.url().endsWith(`/api/sessions/${left.id}`)
+      );
+      await page.getByTestId("engine-banner").locator(".btn-engine-continue").click();
+      const after = await (await moved).json();
+      expect(after.id).toBe(left.id);
+      expect(after.backend).toBe("claude-code");
+      expect(after.name).toBe("Left On Codex");
+      await expect(page.locator(".chat-header .crumb-current")).toHaveText("Left On Codex");
+      await expect(page.getByTestId("engine-banner")).toHaveCount(0);
+      // On whichever sign-in the server chose for it (the person's first
+      // working one for the engine, when the agent lends none): the title
+      // names the engine either way.
+      await expect(page.locator(".credential-chip")).toHaveAttribute(
+        "title",
+        /^Runs on Claude Code/
+      );
+
+      // And back, from the header: any conversation, any engine.
+      await page.locator(".credential-chip").click();
+      await page.locator('.engine-option[data-engine="codex"]').click();
+      await expect(page.locator(".credential-chip")).toHaveAttribute("title", /^Runs on Codex/);
+      await expect(page.getByTestId("engine-banner")).toContainText(
+        "This conversation runs on Codex"
       );
     } finally {
       await request.delete(`${API}/sessions/${left.id}`, { headers });
-      if (fresh) await request.delete(`${API}/sessions/${fresh}`, { headers });
     }
   });
 });

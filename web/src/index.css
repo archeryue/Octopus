@@ -611,7 +611,8 @@ summary {
   .sidebar-section-header button,
   .delegation-marker,
   .btn-sidebar-toggle,
-  .btn-menu {
+  .btn-menu,
+  .btn-engine-banner-close {
     position: relative;
   }
 
@@ -625,8 +626,10 @@ summary {
     inset: -10px;
   }
 
-  /* The drawer's button is 32 px; its target is 44 (interaction-review.md §3). */
-  .btn-menu::after {
+  /* The drawer's button is 32 px; its target is 44 (interaction-review.md §3).
+     The engine notice's ✕ is 28 px; its target is 40. */
+  .btn-menu::after,
+  .btn-engine-banner-close::after {
     content: "";
     position: absolute;
     inset: -6px;

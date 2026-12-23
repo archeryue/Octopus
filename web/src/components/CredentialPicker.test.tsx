@@ -2,7 +2,8 @@
  * The header credential chip is the only way to repoint a live session's
  * engine sign-in — it exists because a session's credential used to be fixed
  * at creation, stranding the conversation when that sign-in lapsed or was
- * deleted. These tests cover what it offers and what it sends.
+ * deleted. It is also where a conversation moves to another engine. These
+ * tests cover what it offers and what it sends.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -209,5 +210,59 @@ describe("CredentialPicker", () => {
     openMenu();
     expect(screen.getByText("Host default sign-in")).toBeTruthy();
     expect(screen.queryByText(/Agent's credential/)).toBeNull();
+  });
+
+  it("moves the conversation to another engine, the agent's first (harness-errors.md §4.3)", async () => {
+    useSessionStore.setState({
+      backendDisplay: { "claude-code": "Claude Code", codex: "Codex", antigravity: "Antigravity" },
+    });
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify(session({ backend: "antigravity", credential_id: "g1" })), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+    );
+    mount(session(), [], [agent({ name: "Weber", backend: "antigravity" } as Partial<Agent>)]);
+    openMenu();
+    expect(screen.getByText("Move this conversation to")).toBeTruthy();
+    const options = [...document.querySelectorAll(".engine-option")].map((o) =>
+      o.getAttribute("data-engine")
+    );
+    // Not its own engine; the agent's first.
+    expect(options).toEqual(["antigravity", "codex"]);
+    expect(screen.getByText("Weber's")).toBeTruthy();
+    fireEvent.click(screen.getByText("Antigravity"));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u, init]) => {
+          const body = (init as RequestInit | undefined)?.body;
+          return (
+            String(u).endsWith("/api/sessions/s1") &&
+            typeof body === "string" &&
+            JSON.parse(body).backend === "antigravity"
+          );
+        })
+      ).toBe(true)
+    );
+    await waitFor(() => expect(useSessionStore.getState().sessions[0].backend).toBe("antigravity"));
+  });
+
+  it("says why when the server will not move it", async () => {
+    useSessionStore.setState({
+      backendDisplay: { "claude-code": "Claude Code", antigravity: "Antigravity" },
+    });
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ detail: "This conversation is working; move it once it is done." }),
+          { status: 409, headers: { "Content-Type": "application/json" } }
+        )
+    );
+    mount(session(), []);
+    openMenu();
+    fireEvent.click(screen.getByText("Antigravity"));
+    await screen.findByText("This conversation is working; move it once it is done.");
+    expect(useSessionStore.getState().sessions[0].backend).toBe("claude-code");
   });
 });
