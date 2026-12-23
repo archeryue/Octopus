@@ -75,23 +75,34 @@ test.describe("Usage with a real turn @llm", () => {
     await expect(page.locator(".msg-assistant", { hasText: "USAGE-PROBE-OK" }).first()).toBeVisible({ timeout: 120_000 });
 
     // Recorded from the turn's own result, with the engine's money figure.
-    await expect.poll(async () => {
-      const r = await request.get(`${API}/v1/usage/sessions?since=1d`, {
+    // The whole list, not the default top 20: in a full run the turns of the
+    // tests before this one cost more than this probe's.
+    type Spent = { session_id: string; name: string | null; cost_usd: number };
+    const spent = async (since: string): Promise<Spent[]> => {
+      const r = await request.get(`${API}/v1/usage/sessions?since=${since}&limit=200`, {
         headers: { Authorization: `Bearer ${TOKEN}` },
       });
-      return ((await r.json()) as { session_id: string; cost_usd: number }[])
-        .filter((s) => s.session_id === id && s.cost_usd > 0).length;
-    }, { timeout: 30_000 }).toBe(1);
+      return (await r.json()) as Spent[];
+    };
+    await expect
+      .poll(
+        async () => (await spent("1d")).filter((s) => s.session_id === id && s.cost_usd > 0).length,
+        { timeout: 30_000 }
+      )
+      .toBe(1);
 
     const app = await openUsage(page);
     await app.getByRole("button", { name: "7 days", exact: true }).click();
     await expect(app.locator("tr", { hasText: "Claude Code" }).first()).toBeVisible();
     await expect(app.locator("svg.chart path.seg").first()).toBeVisible();
-    const row = app.locator("tr", { hasText: name });
+    // The app lists the conversations that spent most over the range it
+    // shows; whichever is first, its row says what it spent and its name is a
+    // way back to it.
+    const [top] = (await spent("7d")).filter((s) => s.name);
+    const row = app.locator("tr", { hasText: top.name! }).first();
     await expect(row).toBeVisible();
     await expect(row).toContainText("$");
-    // Its name is a way back to the conversation.
     await row.locator("a.session").click();
-    await expect(page.locator(".chat-header")).toContainText(name);
+    await expect(page.locator(".chat-header")).toContainText(top.name!);
   });
 });
