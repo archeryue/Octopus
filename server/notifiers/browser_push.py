@@ -2,8 +2,9 @@
 person (docs/plans/browser-notifications.md, `server/webpush.py`).
 
 It takes only what an Agent means its person to see: an Agent asking them
-something, and an Agent telling them something (`octox notify`,
-agent-notify.md). A device
+something, an Agent telling them something (`octox notify`,
+agent-notify.md), a sign-in that needs them, and an app they allowed telling
+them something (§8). A device
 the person subscribed long ago keeps working until they turn it off there, or
 the browser drops the subscription — the push service then answers 404/410
 and the target is removed, rather than tried on every question for ever.
@@ -20,6 +21,7 @@ from .base import NotifierBase, NotifierEvent
 QUESTION_PENDING = "question_pending"
 AGENT_NOTIFY = "agent_notify"
 RECONNECT_NEEDED = "reconnect_needed"
+APP_NOTIFY = "app_notify"
 
 
 class BrowserPushNotifier(NotifierBase):
@@ -28,7 +30,7 @@ class BrowserPushNotifier(NotifierBase):
     # shows one of its own for a push that does not, Safari counts it against
     # the site), so a question answered elsewhere is closed by the page, not
     # by a second push.
-    events = frozenset({QUESTION_PENDING, AGENT_NOTIFY, RECONNECT_NEEDED})
+    events = frozenset({QUESTION_PENDING, AGENT_NOTIFY, RECONNECT_NEEDED, APP_NOTIFY})
 
     def __init__(
         self,
@@ -53,6 +55,9 @@ class BrowserPushNotifier(NotifierBase):
         elif event.type == RECONNECT_NEEDED:
             # One per sign-in (durable-sign-ins.md §4).
             tag = f"r:{extra.get('key')}"
+        elif event.type == APP_NOTIFY:
+            # One per app (agent-notify.md §8).
+            tag = f"a:{extra.get('app_id')}"
         else:
             tag = f"q:{extra.get('question_id') or event.session_id}"
         payload: dict[str, Any] = {

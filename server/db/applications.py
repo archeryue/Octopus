@@ -186,6 +186,16 @@ class ApplicationsMixin(DatabaseBase):
         )
         await self.conn.commit()
 
+    async def set_application_allow_notifications(self, app_id: str, allowed: bool) -> None:
+        """The person's grant for this app to tell them on their devices
+        (agent-notify.md §8)."""
+        await self._ensure_connected()
+        await self.conn.execute(
+            "UPDATE applications SET allow_notifications = ? WHERE id = ?",
+            (1 if allowed else 0, app_id),
+        )
+        await self.conn.commit()
+
     async def set_application_pinned(self, app_id: str, pinned: bool) -> None:
         """Put the application in the sidebar (at the bottom) or take it out."""
         await self._set_pinned("applications", app_id, pinned)

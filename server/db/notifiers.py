@@ -164,6 +164,37 @@ class NotifiersMixin(DatabaseBase):
         )
         await self.conn.commit()
 
+    async def record_app_notification(
+        self,
+        *,
+        notification_id: str,
+        user_id: str | None,
+        app_id: str,
+        title: str,
+        body: str,
+        quiet: bool,
+        devices: int,
+        created_at: str,
+    ) -> None:
+        await self._ensure_connected()
+        await self.conn.execute(
+            "INSERT INTO app_notifications (user_id, id, app_id, title, body, quiet, "
+            "devices, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, notification_id, app_id, title, body, 1 if quiet else 0, devices, created_at),
+        )
+        await self.conn.commit()
+
+    async def count_app_notifications_since(self, app_id: str, since: str) -> int:
+        """How many times this app told its person at or after `since` (an ISO
+        time), for its hourly cap."""
+        await self._ensure_connected()
+        cursor = await self.conn.execute(
+            "SELECT COUNT(*) FROM app_notifications WHERE app_id = ? AND created_at >= ?",
+            (app_id, since),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
     async def count_agent_notifications_since(self, agent_id: str, since: str) -> int:
         """How many times this Agent told its person at or after `since` (an
         ISO time), for the hourly cap."""

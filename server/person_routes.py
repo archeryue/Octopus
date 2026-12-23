@@ -54,6 +54,7 @@ _SIGN_IN = "signing in, and a sign-in's secrets, are the person's own"
 _ACCOUNT = "accounts and who may use this Octopus are the person's own"
 _LET_IN = "letting an outside app reach their Agents is the person's own to decide"
 _ANSWER = "answering their questions and Confirms is the person's own"
+_ANSWER_APP = "letting an app notify them on their devices is the person's own to decide"
 
 
 def _all(methods: Iterable[str], path: str, why: str) -> list[PersonOnly]:
@@ -87,6 +88,9 @@ PERSON_ONLY: tuple[PersonOnly, ...] = tuple(
         # starts its sign-in; installing a `fields` kind stores its secrets.
         *_all(["POST"], "/api/connectors/mcp", _SIGN_IN),
         *_all(["POST"], "/api/connectors/install", _SIGN_IN),
+        # Letting an app ring the person's devices is their consent
+        # (agent-notify.md §8): an Agent that wrote the app does not give it.
+        *_all(["PUT"], "/api/applications/{app_id}/notifications", _ANSWER_APP),
         # Trusting a page, and a Confirm, are consents.
         *_all(["PUT"], "/api/connectors/{installation_id}/mcp/trust", _ANSWER),
         *_all(["PUT"], "/api/views/{view_id}/trust", _ANSWER),

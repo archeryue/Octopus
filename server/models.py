@@ -1224,6 +1224,9 @@ class ApplicationRead(BaseModel):
     # An unpinned application still serves; the sidebar doesn't list it.
     pinned: bool = True
     pin_order: int | None = None
+    # Whether the app may tell its person on their devices (agent-notify.md
+    # §8): the person's grant, off until they give it.
+    allow_notifications: bool = False
 
 
 class AppLinkTemplate(BaseModel):
@@ -1470,6 +1473,43 @@ class ApplicationCreate(BaseModel):
     # emoji"). Optional — the description alone is a valid brief.
     instructions: str = ""
     entrypoint: str = "index.html"
+
+
+class ApplicationNotificationsUpdate(BaseModel):
+    """`PUT /api/applications/{id}/notifications` — the person's grant for an
+    app to tell them on their devices (agent-notify.md §8)."""
+
+    allowed: bool
+
+
+class AppNotifyRequest(BaseModel):
+    """`POST $OCTOPUS_NOTIFY_API` — an app telling its person (agent-notify.md
+    §8). The same limits as `octox notify`: the title is kept to its first 120
+    characters on one line, the body to 400."""
+
+    title: str = Field(min_length=1, max_length=500)
+    body: str | None = Field(default=None, max_length=4000)
+    # Shown without a sound or a vibration, and not held on screen.
+    quiet: bool = False
+
+
+class AppNotifySent(BaseModel):
+    sent: bool
+    #: How many of the person's devices it went to (0: recorded, nothing rang).
+    delivered_count: int
+    notification_id: str
+    #: How many more this app may send in the coming hour.
+    remaining_this_hour: int
+    note: str
+
+
+class AppNotifyStatus(BaseModel):
+    """`GET $OCTOPUS_NOTIFY_API` — whether the app may notify now, so it can
+    say so in its own page rather than find out by trying."""
+
+    allowed: bool
+    remaining_this_hour: int
+    hourly_cap: int
 
 
 class ApplicationUpdate(BaseModel):

@@ -362,6 +362,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/applications/{app_id}/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Application Notifications
+         * @description Let this app tell the person on their devices, or stop it
+         *     (agent-notify.md §8). Their consent, so the person's alone
+         *     (`person_routes.PERSON_ONLY`).
+         */
+        put: operations["set_application_notifications_api_applications__app_id__notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/applications/{app_id}/unpin": {
         parameters: {
             query?: never;
@@ -420,6 +442,33 @@ export interface paths {
         get: operations["application_manifest_api_applications__app_id__manifest_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/{app_id}/octopus/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Notify Status
+         * @description Whether this app may tell its person now (agent-notify.md §8).
+         */
+        get: operations["app_notify_status_apps__app_id__octopus_notify_get"];
+        put?: never;
+        /**
+         * App Notify Send
+         * @description This app telling its person on their devices (agent-notify.md §8),
+         *     from its backend with the scoped token it was started with
+         *     (`$OCTOPUS_NOTIFY_API`). Only while the person allows it (403), at most
+         *     `HOURLY_CAP` an hour (429); a tap opens the app.
+         */
+        post: operations["app_notify_send_apps__app_id__octopus_notify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4618,6 +4667,49 @@ export interface components {
             tools?: components["schemas"]["AppToolSpec"][];
         };
         /**
+         * AppNotifyRequest
+         * @description `POST $OCTOPUS_NOTIFY_API` — an app telling its person (agent-notify.md
+         *     §8). The same limits as `octox notify`: the title is kept to its first 120
+         *     characters on one line, the body to 400.
+         */
+        AppNotifyRequest: {
+            /** Title */
+            title: string;
+            /** Body */
+            body?: string | null;
+            /**
+             * Quiet
+             * @default false
+             */
+            quiet: boolean;
+        };
+        /** AppNotifySent */
+        AppNotifySent: {
+            /** Sent */
+            sent: boolean;
+            /** Delivered Count */
+            delivered_count: number;
+            /** Notification Id */
+            notification_id: string;
+            /** Remaining This Hour */
+            remaining_this_hour: number;
+            /** Note */
+            note: string;
+        };
+        /**
+         * AppNotifyStatus
+         * @description `GET $OCTOPUS_NOTIFY_API` — whether the app may notify now, so it can
+         *     say so in its own page rather than find out by trying.
+         */
+        AppNotifyStatus: {
+            /** Allowed */
+            allowed: boolean;
+            /** Remaining This Hour */
+            remaining_this_hour: number;
+            /** Hourly Cap */
+            hourly_cap: number;
+        };
+        /**
          * AppOpen
          * @description `octox apps open <app> [<target>] [--title]` — a link into one of the
          *     account's apps, drawn in the conversation as a card. The app is the
@@ -4823,6 +4915,15 @@ export interface components {
             /** Agent Id */
             agent_id: string;
         };
+        /**
+         * ApplicationNotificationsUpdate
+         * @description `PUT /api/applications/{id}/notifications` — the person's grant for an
+         *     app to tell them on their devices (agent-notify.md §8).
+         */
+        ApplicationNotificationsUpdate: {
+            /** Allowed */
+            allowed: boolean;
+        };
         /** ApplicationRead */
         ApplicationRead: {
             /** Id */
@@ -4874,6 +4975,11 @@ export interface components {
             pinned: boolean;
             /** Pin Order */
             pin_order?: number | null;
+            /**
+             * Allow Notifications
+             * @default false
+             */
+            allow_notifications: boolean;
         };
         /**
          * ApplicationStatus
@@ -8754,6 +8860,43 @@ export interface operations {
             };
         };
     };
+    set_application_notifications_api_applications__app_id__notifications_put: {
+        parameters: {
+            query?: {
+                token?: string | null;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplicationNotificationsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     unpin_application_api_applications__app_id__unpin_post: {
         parameters: {
             query?: {
@@ -8877,6 +9020,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppManifest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_notify_status_apps__app_id__octopus_notify_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppNotifyStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_notify_send_apps__app_id__octopus_notify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppNotifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppNotifySent"];
                 };
             };
             /** @description Validation Error */

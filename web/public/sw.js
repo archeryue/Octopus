@@ -47,7 +47,8 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const sessionId = event.notification.data && event.notification.data.session_id;
   // A sign-in that needs its person names the page to open instead
-  // (durable-sign-ins.md §4); only an address inside Octopus is followed.
+  // (durable-sign-ins.md §4), as does an app's notification, which opens the
+  // app (agent-notify.md §8); only an address inside Octopus is followed.
   const url = event.notification.data && event.notification.data.url;
   const page = typeof url === "string" && url.startsWith("/?") ? url : null;
   const target = page || (sessionId ? `/?session=${encodeURIComponent(sessionId)}` : "/");

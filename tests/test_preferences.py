@@ -11,6 +11,7 @@ named one wins; and with no report the server's own zone is still the answer.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -47,6 +48,24 @@ async def test_each_person_has_one_zone_and_the_install_its_own(tmp_path):
         assert await db.get_timezone(None) == "Asia/Seoul"
         cur = await db.conn.execute("SELECT COUNT(*) FROM preferences")
         assert (await cur.fetchone())[0] == 3
+    finally:
+        await db.close()
+
+
+async def test_two_reports_at_once_both_land(tmp_path):
+    """A sign-in and the tab coming back to the front report together: as an
+    UPDATE then an INSERT, both found no row and the second insert failed on
+    `preferences_owner_unique` (seen in the e2e server's log, 2026-12-23)."""
+    db = Database(str(tmp_path / "o.db"))
+    await db.initialize()
+    try:
+        for owner in ("u1", None):
+            await asyncio.gather(
+                *(db.set_timezone(owner, zone) for zone in ("Asia/Tokyo", "Asia/Seoul", "Asia/Shanghai"))
+            )
+            assert await db.get_timezone(owner) in {"Asia/Tokyo", "Asia/Seoul", "Asia/Shanghai"}
+        cur = await db.conn.execute("SELECT COUNT(*) FROM preferences")
+        assert (await cur.fetchone())[0] == 2
     finally:
         await db.close()
 

@@ -91,6 +91,7 @@ class DatabaseBase:
             "pin_order": row[16],
             "user_id": row[17],
             "bundled": row[18],
+            "allow_notifications": bool(row[19]),
         }
     @staticmethod
     def _row_to_bg_task(row: sqlite3.Row) -> dict[str, Any]:
@@ -187,7 +188,8 @@ class DatabaseBase:
         "id, name, description, icon, icon_src, agent_id, session_id, "
         "app_dir, entrypoint, status, error, archived, created_at, "
         # Appended, never inserted: `_row_to_application` maps by position.
-        "updated_at, last_built_at, pinned, pin_order, user_id, bundled"
+        "updated_at, last_built_at, pinned, pin_order, user_id, bundled, "
+        "allow_notifications"
     )
 
     # The position after every existing one, for a row being pinned now: it
@@ -304,6 +306,9 @@ class DatabaseBase:
         ("skills", "enabled", "ALTER TABLE skills ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"),
         ("agents", "user_id", "ALTER TABLE agents ADD COLUMN user_id TEXT"),
         ("sessions", "user_id", "ALTER TABLE sessions ADD COLUMN user_id TEXT"),
+        # agent-notify.md §8: the person's grant for an app to tell them.
+        ("applications", "allow_notifications",
+         "ALTER TABLE applications ADD COLUMN allow_notifications INTEGER NOT NULL DEFAULT 0"),
         # harness-errors.md §4.3: a conversation moved to another engine.
         ("sessions", "engine_moved_from",
          "ALTER TABLE sessions ADD COLUMN engine_moved_from TEXT"),
@@ -371,6 +376,7 @@ class DatabaseBase:
         "connector_installations",
         "notifiers",
         "agent_notifications",
+        "app_notifications",
         "ledger_items",
         "ledger_events",
         "preferences",

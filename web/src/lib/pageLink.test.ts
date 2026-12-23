@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { clearPageLink, pageLink, viewOf, viewOfUrl } from "./pageLink";
+import { appOfUrl, clearPageLink, pageLink, viewOf, viewOfUrl } from "./pageLink";
 
 afterEach(() => window.history.replaceState(null, "", "/"));
 
@@ -25,5 +25,15 @@ describe("a page a notification opens (durable-sign-ins.md §4)", () => {
     expect(viewOf(null)).toBeNull();
     expect(viewOfUrl("/?view=engines")).toBe("harness");
     expect(viewOfUrl("/?view=nope")).toBeNull();
+  });
+
+  it("names the app an app's notification opens (agent-notify.md §8)", () => {
+    window.history.replaceState(null, "", "/?app=a1");
+    expect(pageLink("app")).toBe("a1");
+    clearPageLink("app");
+    expect(window.location.search).toBe("");
+    expect(appOfUrl("/?app=a1")).toBe("a1");
+    expect(appOfUrl("/?view=engines")).toBeNull();
+    expect(appOfUrl("/?app=")).toBeNull();
   });
 });

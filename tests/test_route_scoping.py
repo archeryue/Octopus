@@ -130,6 +130,14 @@ UNSCOPED_BY_DESIGN: dict[tuple[str, str], str] = {
         "scoped by `_viewer`; the installation must be enabled for the app, and "
         "the action runs as the app's owner"
     ),
+    ("GET", "/apps/{app_id}/octopus/notify"): (
+        "scoped by `_viewer`: the app's own scoped token, or its person's "
+        "bearer, which only finds the person's own app (agent-notify.md §8)"
+    ),
+    ("POST", "/apps/{app_id}/octopus/notify"): (
+        "scoped by `_viewer`, and sent only to the app's own person, only "
+        "while they allow it (agent-notify.md §8)"
+    ),
     ("PUT", "/apps/{app_id}/octopus/cards/{card_id}"): (
         "scoped by `_viewer`; the card must also be this app's, and the "
         "viewer's unless the caller is the app's own scoped token"

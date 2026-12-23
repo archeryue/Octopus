@@ -26,7 +26,7 @@ import { SidebarManage } from "./components/SidebarManage";
 import { SignIn } from "./components/SignIn";
 import { useViewportHeight } from "./hooks/useViewportHeight";
 import { loadIdentity } from "./lib/loadIdentity";
-import { clearPageLink, pageLink, viewOf, viewOfUrl } from "./lib/pageLink";
+import { appOfUrl, clearPageLink, pageLink, viewOf, viewOfUrl } from "./lib/pageLink";
 import { registerServiceWorker, tidyNotifications } from "./lib/browserNotifications";
 import { reportTimezone } from "./lib/reportTimezone";
 import { openSessionFromApp } from "./lib/selectSession";
@@ -82,6 +82,13 @@ function AuthenticatedApp() {
     const view = viewOf(asked);
     if (view) useSessionStore.getState().openManage(view);
   }, []);
+  // An app whose notification was tapped (agent-notify.md §8).
+  useEffect(() => {
+    const app = pageLink("app");
+    if (!app) return;
+    clearPageLink("app");
+    useSessionStore.getState().openApplication(app);
+  }, []);
   // The service worker, which shows a notification when an Agent asks
   // (browser-notifications.md), and the conversation its notification opens
   // when this page is already running.
@@ -92,8 +99,11 @@ function AuthenticatedApp() {
       const data = e.data as { type?: string; session_id?: string } | null;
       if (data?.type === "octopus:open-session" && data.session_id) void openSessionFromApp(data.session_id);
       if (data?.type === "octopus:open-page") {
-        const view = viewOfUrl(String((data as { url?: unknown }).url ?? ""));
+        const url = String((data as { url?: unknown }).url ?? "");
+        const view = viewOfUrl(url);
         if (view) useSessionStore.getState().openManage(view);
+        const app = appOfUrl(url);
+        if (app) useSessionStore.getState().openApplication(app);
       }
     };
     navigator.serviceWorker.addEventListener("message", opened);

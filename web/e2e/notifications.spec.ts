@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { createECDH, randomBytes } from "node:crypto";
 
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
@@ -326,5 +328,139 @@ test.describe("Notifications when a sign-in needs you", () => {
     await page.goto("/?view=connectors");
     await expect(page.locator(".connectors-page")).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.location.search)).toBe("");
+  });
+});
+
+// An app telling its person (docs/plans/agent-notify.md §8): off until the
+// person turns it on on the Notifications page; then its backend's
+// `POST $OCTOPUS_NOTIFY_API`, with the scoped token it was started with, is
+// sent; the push is tagged by the app, and a tap opens the app — in the
+// window already open, and from a cold start through `?app=`.
+test.describe("Notifications from an app", () => {
+  // Forwards `POST api/notify` to `$OCTOPUS_NOTIFY_API` with the app's own
+  // token, and answers with what Octopus answered.
+  const RELAY = String.raw`
+import json, os, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        req = urllib.request.Request(os.environ["OCTOPUS_NOTIFY_API"], data=body, method="POST",
+            headers={"Content-Type": "application/json", "X-Octopus-App-Token": os.environ["OCTOPUS_APP_TOKEN"]})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                status, out = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            status, out = e.code, e.read()
+        reply = json.dumps({"status": status, "answer": json.loads(out or b"null")}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(reply)
+    def log_message(self, *a): pass
+
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+`;
+
+  test("off until turned on here; then its backend tells you, and a tap opens it", async ({ page, context, request }) => {
+    const name = `Notify app ${Date.now()}`;
+    const agents = (await (await request.get(`${API}/agents`, { headers: H })).json()) as { id: string }[];
+    const apps = (await (await request.get(`${API}/applications`, { headers: H })).json()) as {
+      id: string;
+      bundled: string | null;
+    }[];
+    const artifacts = apps.find((a) => a.bundled === "artifacts")!;
+    // A new app, made without a model: a fork of a bundled one.
+    const forked = await request.post(`${API}/applications/${artifacts.id}/fork`, {
+      headers: { ...H, "Content-Type": "application/json" },
+      data: { name, agent_id: agents[0].id },
+    });
+    expect(forked.ok(), await forked.text()).toBeTruthy();
+    const row = (await forked.json()) as { id: string; app_dir: string; allow_notifications: boolean };
+    expect(row.allow_notifications).toBe(false);
+    fs.mkdirSync(`${row.app_dir}.runtime`, { recursive: true });
+    fs.writeFileSync(path.join(`${row.app_dir}.runtime`, "relay.py"), RELAY);
+    const start = path.join(row.app_dir, "start.sh");
+    fs.writeFileSync(start, '#!/usr/bin/env bash\nexec python3 "$APP_RUNTIME_DIR/relay.py"\n');
+    fs.chmodSync(start, 0o755);
+    const relay = async (title: string) => {
+      const r = await request.post(`${E2E_SERVER}/apps/${row.id}/api/notify`, {
+        headers: { ...H, "Content-Type": "application/json" },
+        data: { title, body: "Down 0.4 this week." },
+        timeout: 30_000,
+      });
+      expect(r.ok(), await r.text()).toBeTruthy();
+      return (await r.json()) as { status: number; answer: { detail?: string; sent?: boolean; delivered_count?: number } };
+    };
+
+    try {
+      // Off: refused, and the app is told why.
+      const refused = await relay("New low");
+      expect(refused.status).toBe(403);
+      expect(refused.answer.detail).toContain("Notifications page");
+
+      await login(page);
+      await page.locator(".btn-account").click();
+      await page.locator(".menu-notifications").click();
+      const section = page.locator(".account-section.app-notifications");
+      await expect(section.getByRole("heading", { name: "App notifications" })).toBeVisible();
+      // Octopus's own apps are not listed; this one is, off.
+      await expect(section.locator(".app-notification-item", { hasText: "Artifacts" })).toHaveCount(0);
+      const item = section.locator(".app-notification-item", { hasText: name });
+      await expect(item).toContainText("Off: it cannot notify you");
+      await item.getByRole("switch", { name: `Let ${name} notify you` }).click();
+      await expect(item.getByRole("switch", { name: `Stop ${name} notifying you` })).toHaveAttribute("aria-checked", "true");
+      await expect(item).toContainText("May notify you");
+
+      // On: sent (no device of this account's is subscribed here, so nothing rang).
+      const sent = await relay("New low");
+      expect(sent.status).toBe(201);
+      expect(sent.answer).toMatchObject({ sent: true, delivered_count: 0 });
+
+      // The push as the server sends it, and a tap on it with Octopus open.
+      await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+      const worker =
+        context.serviceWorkers().find((w) => new URL(w.url()).pathname === "/sw.js") ??
+        (await context.waitForEvent("serviceworker"));
+      await recordShown(worker);
+      const shown = await worker.evaluate(async (id) => {
+        const sw = self as unknown as ServiceWorkerGlobalScope & { shown: unknown[] };
+        const payload = {
+          type: "app_notify", title: "Shape · New low", body: "Down 0.4 this week.",
+          session_id: null, question_id: null, tag: `a:${id}`, quiet: false, url: `/?app=${id}`,
+        };
+        const event = new PushEvent("push", { data: JSON.stringify(payload) });
+        const done: Promise<unknown>[] = [];
+        Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => done.push(p) });
+        sw.dispatchEvent(event);
+        await Promise.all(done);
+        return sw.shown;
+      }, row.id);
+      expect(shown).toEqual([
+        {
+          title: "Shape · New low",
+          options: expect.objectContaining({ tag: `a:${row.id}`, data: expect.objectContaining({ url: `/?app=${row.id}` }) }),
+        },
+      ]);
+      await worker.evaluate(async (id) => {
+        const sw = self as unknown as ServiceWorkerGlobalScope;
+        const event = new Event("notificationclick");
+        Object.defineProperty(event, "notification", { value: { data: { url: `/?app=${id}` }, close: () => undefined } });
+        const done: Promise<unknown>[] = [];
+        Object.defineProperty(event, "waitUntil", { value: (p: Promise<unknown>) => done.push(p) });
+        sw.dispatchEvent(event);
+        await Promise.all(done);
+      }, row.id);
+      await expect(page.locator(".application-view .application-title")).toHaveText(name);
+
+      // Opened cold, the address alone does it, and forgets itself.
+      await page.goto("/");
+      await page.goto(`/?app=${row.id}`);
+      await expect(page.locator(".application-view .application-title")).toHaveText(name);
+      await expect.poll(() => page.evaluate(() => window.location.search)).toBe("");
+    } finally {
+      await request.post(`${API}/applications/${row.id}/archive`, { headers: H }).catch(() => {});
+    }
   });
 });

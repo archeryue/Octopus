@@ -398,6 +398,20 @@ CREATE TABLE IF NOT EXISTS agent_notifications (
 CREATE INDEX IF NOT EXISTS idx_agent_notifications_agent ON agent_notifications(agent_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_notifications_schedule ON agent_notifications(schedule_id, created_at);
 
+-- What an application told its person (agent-notify.md §8), recorded whether
+-- or not a device was there to show it: what its hourly cap counts.
+CREATE TABLE IF NOT EXISTS app_notifications (
+    user_id TEXT,
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    quiet INTEGER NOT NULL DEFAULT 0,
+    devices INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_notifications_app ON app_notifications(app_id, created_at);
+
 -- The install's VAPID key pair for Web Push (RFC 8292), one row, made on
 -- first use and kept: every browser subscribed with its public half, so a
 -- new one would silence them all. The PEM is encrypted under the master key.
@@ -475,7 +489,10 @@ CREATE TABLE IF NOT EXISTS applications (
     -- it has no build session. NULL for an ordinary, agent-built app.
     bundled TEXT,
     -- JSON: what its pages may do unasked (plugins.md §4) — send.
-    page_trust TEXT NOT NULL DEFAULT '{}'
+    page_trust TEXT NOT NULL DEFAULT '{}',
+    -- Whether the app may tell its person on their devices (agent-notify.md
+    -- §8): the person's grant, off until they give it.
+    allow_notifications INTEGER NOT NULL DEFAULT 0
 );
 
 -- APPLICATION-scoped connector enablement (endlexapi-connector.md §6): a row

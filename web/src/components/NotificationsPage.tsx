@@ -5,7 +5,9 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { PageHeader } from "./PageHeader";
-import { useSessionStore } from "../stores/sessionStore";
+import { setApplicationNotifications } from "../api/applications";
+import { useSessionStore, type Application } from "../stores/sessionStore";
+import { AppIcon } from "./AppIcon";
 import { NotifyToggle } from "./NotifyToggle";
 
 const API = `${window.location.origin}/api`;
@@ -14,7 +16,8 @@ const API = `${window.location.origin}/api`;
  * device of yours and every webhook, each removable. A page of its own, next
  * to Account in the account menu, because it answers a question of its own —
  * what can reach you, and where — and because the switch is per device, so a
- * person turning it on on a new phone has to find it at once. */
+ * person turning it on on a new phone has to find it at once. And which of
+ * their apps may tell them anything (§8), each switched on by them alone. */
 export function NotificationsPage({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const token = useSessionStore((s) => s.token);
   const [devices, setDevices] = useState(0);
@@ -38,6 +41,14 @@ export function NotificationsPage({ onToggleSidebar }: { onToggleSidebar: () => 
                 or off shows in the list at once. */}
             <NotifyToggle onChange={() => setDevices((n) => n + 1)} />
           </section>
+          <section className="account-section app-notifications">
+            <h2 className="text-[15px] font-semibold text-gray-950">App notifications</h2>
+            <p className="mb-3 mt-1 text-[12.5px] leading-relaxed text-gray-700">
+              An app of yours can tell you on your devices when something happens — a job done, a value
+              crossing its line — once you let it. Each is off until you turn it on; a tap opens the app.
+            </p>
+            <AppNotificationsPanel token={token} />
+          </section>
           <section className="account-section notification-targets">
             <h2 className="text-[15px] font-semibold text-gray-950">Devices and webhooks</h2>
             <p className="mb-3 mt-1 text-[12.5px] leading-relaxed text-gray-700">
@@ -47,6 +58,90 @@ export function NotificationsPage({ onToggleSidebar }: { onToggleSidebar: () => 
           </section>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** One switch per app of the person's (agent-notify.md §8). The apps that
+ * ship with Octopus are not listed: none of them sends notifications, and a
+ * switch that does nothing is noise. Archived apps leave the list; their
+ * grant is kept for when they come back. */
+function AppNotificationsPanel({ token }: { token: string }) {
+  const applications = useSessionStore((s) => s.applications);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  const apps = useMemo(
+    () =>
+      applications
+        .filter((a) => !a.archived && !a.bundled)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [applications]
+  );
+
+  const toggle = async (app: Application) => {
+    if (busy) return;
+    setBusy(app.id);
+    setFailed(null);
+    try {
+      const updated = await setApplicationNotifications(token, app.id, !app.allow_notifications);
+      useSessionStore.getState().upsertApplication(updated as Application);
+    } catch (e) {
+      setFailed({ id: app.id, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (apps.length === 0) {
+    return (
+      <div className="app-notifications-empty text-sm text-muted-foreground italic px-1 py-2">
+        No apps of yours yet. An app you or an Agent builds shows here.
+      </div>
+    );
+  }
+  return (
+    <div className="app-notification-list flex flex-col gap-1">
+      {apps.map((app) => {
+        const on = !!app.allow_notifications;
+        return (
+          <div
+            key={app.id}
+            className="app-notification-item flex items-center gap-3 rounded-lg border-[0.7px] border-border px-3 py-2"
+            data-app={app.id}
+          >
+            <AppIcon app={app} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm text-foreground">{app.name}</span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {failed?.id === app.id ? (
+                  <span className="text-destructive">{failed.message}</span>
+                ) : on ? (
+                  "May notify you"
+                ) : (
+                  "Off: it cannot notify you"
+                )}
+              </span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={on}
+              aria-label={on ? `Stop ${app.name} notifying you` : `Let ${app.name} notify you`}
+              disabled={busy === app.id}
+              className={`btn-app-notify relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${
+                on ? "bg-primary" : "bg-gray-400"
+              }`}
+              onClick={() => toggle(app)}
+            >
+              <span
+                className={`absolute top-0.5 size-5 rounded-full bg-white shadow transition-all ${
+                  on ? "left-[22px]" : "left-0.5"
+                }`}
+              />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

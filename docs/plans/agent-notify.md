@@ -1,6 +1,6 @@
 # Telling the person: `octox notify`, and a schedule's switch
 
-> **Status:** shipped — An Agent tells its person on their devices when something can't wait; a schedule's run may only while its switch is on.
+> **Status:** shipped — An Agent tells its person on their devices when something can't wait; a schedule's run may only while its switch is on; an app may too, once its person allows it (§8).
 
 Archer, 2026-12-15: push notifications already reach the person when an Agent
 *asks* them something (`browser-notifications.md`). Some schedules exist to
@@ -128,6 +128,64 @@ conversation and the Schedules page are where it waits.
   result; what an Agent told closed once its conversation is in view; the
   switch, the pill and the last notification on the Schedules page, and the
   New schedule form's choice.
+
+## 8. An app telling its person (2026-12-23)
+
+An app's backend often knows first that something happened: a weight
+dashboard sees a new low, a monitor someone built sees its line crossed.
+Archer asked that an app the person allows may say so directly, the way an
+Agent does with `octox notify` (`server/app_notify.py`).
+
+* **The address.** `POST /apps/{app_id}/octopus/notify` with `{title, body?,
+  quiet?}`. A backend is given it as `$OCTOPUS_NOTIFY_API`, beside
+  `$OCTOPUS_AGENT_API`, and calls it with its scoped `OCTOPUS_APP_TOKEN`
+  (`X-Octopus-App-Token`, or as the bearer). `octopus/` is the app's reserved
+  prefix, as for its cards, so no page of the app's is shadowed. Its
+  person's own bearer is accepted too, as on every `/apps/{id}/` route: the
+  app open in Octopus is its person. `GET` on the same address answers
+  `{allowed, remaining_this_hour, hourly_cap}` without sending anything, so
+  an app can say in its own page whether it may.
+* **The same limits as `octox notify`.** The title is kept to its first 120
+  characters on one line, the body to 400; at the door, a title of 1 to 500
+  characters and a body of up to 4,000 (422 otherwise).
+* **Only with the person's grant.** `applications.allow_notifications` is
+  off for every app: those from before this, and every app made since,
+  forks included. An app without it is answered 403, saying where the person
+  turns it on, and nothing is recorded or sent. The grant is
+  `PUT /api/applications/{id}/notifications {allowed}`. It is the person's
+  consent, so it is in `person_routes.PERSON_ONLY`: an Agent that wrote the
+  app cannot give it the right to ring the phone. An archived app may not
+  notify whatever its grant; the grant can still be taken back while it is
+  archived, and is kept for when it comes back.
+* **At most `HOURLY_CAP` (10) an hour per app.** The eleventh is 429 with
+  `Retry-After: 3600`. The cap is the app's own; another app of the same
+  person is not held to it.
+* **What is sent.** An `app_notify` event through the person's notifiers:
+  each subscribed browser, and their webhooks. On a device it is titled
+  "<app> · <title>" and tagged `a:<app id>`, one per app on the screen. A tap
+  opens the app in Octopus (`/?app=<id>`: `pageLink`'s `app`, both cold and
+  through `octopus:open-page` to a window already open). The answer is
+  `{sent, delivered_count, notification_id, remaining_this_hour, note}`, and
+  every one sent is recorded in `app_notifications`, which the cap counts.
+* **Where the person decides.** The Notifications page (the account menu,
+  bottom left) has an **App notifications** section: each of the person's
+  apps with its switch, by name. The apps that ship with Octopus are not
+  listed, because none of them notifies and a switch that does nothing is
+  noise. Archived apps leave the list. A change is broadcast as
+  `application_updated`, so every tab shows it.
+* **What a building Agent is told.** The build brief says how to call it,
+  that it is off until the person allows it, what 403 and 429 mean, and to
+  tell the person only what cannot wait.
+
+Tests: `tests/test_app_notify.py` covers the default, the push the device
+decrypts (and nobody else's), the limits, quiet, no device, the grant taken
+back, archived, the cap and its hour, the status read, whose token, the
+grant being the person's alone, the broadcast, the address and the brief.
+`components/NotificationsPage.test.tsx` and `lib/pageLink.test.ts` cover the
+section, its order and what it leaves out, a refused switch, and `?app=`.
+`e2e/notifications.spec.ts` runs a real app backend posting through
+`$OCTOPUS_NOTIFY_API`: refused, allowed on the page, sent; the push's tag; a
+tap and `?app=` opening the app.
 
 ## 10. What this defers
 

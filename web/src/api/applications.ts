@@ -79,6 +79,22 @@ export async function setApplicationPinned(
   );
 }
 
+/** Let an application tell its person on their devices, or stop it
+ * (agent-notify.md §8). The person's own grant: off until they give it. */
+export async function setApplicationNotifications(
+  token: string,
+  id: string,
+  allowed: boolean
+): Promise<ApplicationRead> {
+  return json(
+    await fetch(`${API}/api/applications/${id}/notifications`, {
+      method: "PUT",
+      headers: authHeaders(token),
+      body: JSON.stringify({ allowed }),
+    })
+  );
+}
+
 /** The sidebar order of the pinned applications, top first. Returns every
  * live application in its new state. */
 export async function reorderApplicationPins(

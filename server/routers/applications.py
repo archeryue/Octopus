@@ -23,7 +23,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 
-from .. import deps
+from .. import app_notify, deps
 from ..app_agent import AppAgentError, app_agent_manager
 from ..app_backends import ABSENT, RUNNING, backend_supervisor
 from ..app_manifest import read_manifest
@@ -52,9 +52,13 @@ from ..models import (
     ApplicationBuildRequest,
     ApplicationCreate,
     ApplicationFork,
+    ApplicationNotificationsUpdate,
     ApplicationRead,
     ApplicationUpdate,
     AppManifest,
+    AppNotifyRequest,
+    AppNotifySent,
+    AppNotifyStatus,
     ConnectorActionRequest,
     ConnectorActionResponse,
     ConnectorActionSpec,
@@ -253,6 +257,24 @@ async def pin_application(
     """Put the application in the sidebar, at the bottom of the pinned ones."""
     try:
         return await _read(await _get_manager().set_pinned(app_id, True, user_id))
+    except ApplicationError as e:
+        raise _http_error(e)
+
+
+@router.put("/{app_id}/notifications", response_model=ApplicationRead)
+async def set_application_notifications(
+    app_id: str,
+    req: ApplicationNotificationsUpdate,
+    user_id: ScopeUser = None,
+    _: str = Depends(verify_token),
+):
+    """Let this app tell the person on their devices, or stop it
+    (agent-notify.md §8). Their consent, so the person's alone
+    (`person_routes.PERSON_ONLY`)."""
+    try:
+        return await _read(
+            await _get_manager().set_allow_notifications(app_id, req.allowed, user_id)
+        )
     except ApplicationError as e:
         raise _http_error(e)
 
@@ -611,6 +633,62 @@ async def _app_for_agent_api(request: Request, app_id: str) -> dict:
         )
     except ApplicationError as e:
         raise _http_error(e)
+
+
+@static_router.get("/apps/{app_id}/octopus/notify", response_model=AppNotifyStatus)
+async def app_notify_status(request: Request, session_manager: SessionMgr, app_id: str):
+    """Whether this app may tell its person now (agent-notify.md §8)."""
+    row = await _app_for_agent_api(request, app_id)
+    db = session_manager.db
+    if db is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Octopus is starting")
+    allowed = bool(row.get("allow_notifications")) and not row.get("archived")
+    return AppNotifyStatus(
+        allowed=allowed,
+        remaining_this_hour=await app_notify.remaining_this_hour(db, row["id"]),
+        hourly_cap=app_notify.HOURLY_CAP,
+    )
+
+
+@static_router.post(
+    "/apps/{app_id}/octopus/notify",
+    response_model=AppNotifySent,
+    status_code=status.HTTP_201_CREATED,
+)
+async def app_notify_send(
+    request: Request, session_manager: SessionMgr, app_id: str, req: AppNotifyRequest
+):
+    """This app telling its person on their devices (agent-notify.md §8),
+    from its backend with the scoped token it was started with
+    (`$OCTOPUS_NOTIFY_API`). Only while the person allows it (403), at most
+    `HOURLY_CAP` an hour (429); a tap opens the app."""
+    row = await _app_for_agent_api(request, app_id)
+    db = session_manager.db
+    if db is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Octopus is starting")
+    try:
+        sent = await app_notify.notify(
+            db=db,
+            notifier_manager=session_manager._notifier_manager,
+            app=row,
+            title=req.title,
+            body=req.body or "",
+            quiet=req.quiet,
+        )
+    except app_notify.AppNotifyRefused as e:
+        headers = {"Retry-After": "3600"} if e.status_code == 429 else None
+        raise HTTPException(e.status_code, e.message, headers=headers)
+    if sent.devices:
+        note = f"Sent to {sent.devices} of the person's device{'s' if sent.devices != 1 else ''}."
+    else:
+        note = "Recorded, but no device of the person's has notifications on, so nothing rang."
+    return AppNotifySent(
+        sent=True,
+        delivered_count=sent.devices,
+        notification_id=sent.notification_id,
+        remaining_this_hour=sent.remaining,
+        note=note,
+    )
 
 
 @static_router.put("/apps/{app_id}/octopus/cards/{card_id}", response_model=AppCardRecord)

@@ -1208,6 +1208,20 @@ class ApplicationManager:
         assert updated is not None  # written immediately above
         return updated
 
+    async def set_allow_notifications(
+        self, app_id: str, allowed: bool, user_id: str | None
+    ) -> dict[str, Any]:
+        """The person's grant for this app to tell them on their devices
+        (agent-notify.md §8). Any of their apps, archived ones too: a grant
+        taken back must not need the app restored first."""
+        db = self._require_db()
+        await self.get_application(app_id, user_id)
+        await db.set_application_allow_notifications(app_id, allowed)
+        updated = await db.get_application(app_id, user_id=user_id)
+        await self._broadcast_application("application_updated", updated)
+        assert updated is not None  # written immediately above
+        return updated
+
     async def reorder_pins(
         self, ordered_ids: list[str], user_id: str | None
     ) -> list[dict[str, Any]]:
@@ -1654,6 +1668,23 @@ class ApplicationManager:
             f"other action, but is refused these, because an agent can reach "
             f"a backend through the app's tools.\n"
             f"- `connectors/` is a reserved prefix too.\n\n"
+            f"It can TELL THE USER on their devices, if it has a backend and "
+            f"something happens that they would want to know now — a job done, "
+            f"a watched value crossing its line — and only once the user allows "
+            f"it: they turn it on for this app on Octopus's Notifications page; "
+            f"it is off until they do:\n"
+            f"- `POST $OCTOPUS_NOTIFY_API` with the header "
+            f"`X-Octopus-App-Token: $OCTOPUS_APP_TOKEN` and JSON `{{\"title\": "
+            f"\"…\", \"body\": \"…\", \"quiet\": false}}` (title up to 120 "
+            f"characters, body up to 400; `quiet` makes no sound). It answers "
+            f"`{{sent, delivered_count, remaining_this_hour}}`; a tap opens this "
+            f"app.\n"
+            f"- 403 means the user has not allowed it: say so in the app's own "
+            f"page, and never retry. 429 means it has told them 10 times this "
+            f"hour, the most an app may. `GET $OCTOPUS_NOTIFY_API` says "
+            f"`{{allowed, remaining_this_hour}}` without sending anything.\n"
+            f"- Tell them only what cannot wait; everything else belongs in the "
+            f"app, for them to read when they open it.\n\n"
             f"- Give it an icon: either `icon.svg` at the root (square, and "
             f"legible at 22px), or a `<link rel=\"icon\">` in "
             f"`{entrypoint}` pointing at a file in this directory. Octopus "
