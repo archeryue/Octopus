@@ -116,6 +116,93 @@ def _extend_steps(steps: list[str], description: str) -> list[str]:
     return [*steps, description][-MAX_SUBAGENT_STEPS:]
 
 
+@dataclass(frozen=True)
+class TokenCounts:
+    """Tokens as an engine reported them (usage.md §3). `input` is input read
+    neither from nor into a cache; `reasoning` is part of `output` wherever the
+    engine bills it so, kept apart only to be read. `cost_usd` is the engine's
+    own money figure when it gives one (Claude's list-basis `costUSD`)."""
+
+    input: int = 0
+    cache_write_5m: int = 0
+    cache_write_1h: int = 0
+    cache_read: int = 0
+    output: int = 0
+    reasoning: int = 0
+    cost_usd: float | None = None
+
+    def total(self) -> int:
+        return self.input + self.cache_write_5m + self.cache_write_1h + self.cache_read + self.output
+
+    def minus(self, earlier: TokenCounts) -> TokenCounts:
+        """This minus `earlier`, field by field — a turn out of two cumulative
+        reports of the same engine session."""
+        cost = (
+            self.cost_usd - earlier.cost_usd
+            if self.cost_usd is not None and earlier.cost_usd is not None
+            else None
+        )
+        return TokenCounts(
+            input=self.input - earlier.input,
+            cache_write_5m=self.cache_write_5m - earlier.cache_write_5m,
+            cache_write_1h=self.cache_write_1h - earlier.cache_write_1h,
+            cache_read=self.cache_read - earlier.cache_read,
+            output=self.output - earlier.output,
+            reasoning=self.reasoning - earlier.reasoning,
+            cost_usd=cost,
+        )
+
+    def is_negative(self) -> bool:
+        return min(
+            self.input, self.cache_write_5m, self.cache_write_1h,
+            self.cache_read, self.output, self.reasoning,
+        ) < 0
+
+
+@dataclass(frozen=True)
+class TurnUsage:
+    """What one turn used, as its engine's parser read it (usage.md §4).
+
+    `turn` is this turn's counts, under `model` (None when the engine's event
+    does not name one — the profile's `usage_model` hook may). `cumulative`,
+    when the engine reports running totals for its session, is those totals
+    per model; the recorder takes the turn as their difference from the
+    previous turn's, which also counts a model `turn` does not name."""
+
+    model: str | None
+    turn: TokenCounts
+    cumulative: dict[str, TokenCounts] | None = None
+
+
+@dataclass(frozen=True)
+class UsageHistoryContext:
+    """Where an engine's history is, for its `usage_history` reader: the
+    tenant whose runtime holds it, and the homes its sign-ins keep state in —
+    `(credential id, home)`, the credential None for the runtime's default."""
+
+    tenant: str | None
+    homes: tuple[tuple[str | None, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class HistoryUsage:
+    """One record of an earlier turn's usage, as an engine kept it
+    (usage.md §6.2). `source_key` is unique within `source`. `engine_session`
+    is the engine's conversation id; a sub-agent's records carry their
+    parent's as `parent_engine_session`. `working_dir` is where the engine ran,
+    when it says; `credential_id` the sign-in whose home it was found in."""
+
+    source: str
+    source_key: str
+    at: str
+    model: str | None
+    counts: TokenCounts
+    engine_session: str | None = None
+    parent_engine_session: str | None = None
+    working_dir: str | None = None
+    credential_id: str | None = None
+
+
 @dataclass
 class HarnessEvent:
     """Normalized event emitted by any harness run.
@@ -150,6 +237,9 @@ class HarnessEvent:
     # On a `tool_use` that is an `octox` command, what it asked for:
     # `{noun, verb, args}` (octo_call.py). The UI draws its cards from it.
     octo: dict[str, Any] | None = None
+    # Set on `result`: what the turn used, by its engine's own report
+    # (usage.md §4). None when the engine said nothing.
+    usage: TurnUsage | None = None
     raw: dict[str, Any] | None = field(default=None, repr=False)
 
 

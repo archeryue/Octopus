@@ -1,0 +1,8 @@
+{
+  "links": [
+    {"target": "#/30d/backend/week", "describe": "the last 30 days split by engine, a bar per week (range 7d | 30d | 90d | all; split backend | agent | model; per week | day)"},
+    {"target": "#/30d/agent/week", "describe": "the last 30 days split by Agent"},
+    {"target": "#/30d/model/day", "describe": "the last 30 days split by model, a bar per day"}
+  ],
+  "navigate": "hash"
+}

@@ -517,6 +517,53 @@ def cmd_ledger_events(args: argparse.Namespace, c: Client, out: Out) -> int:
     return EXIT_OK
 
 
+USAGE_GROUP_COLS = ("label", "cost_usd", "input_tokens", "cache_read_tokens", "output_tokens", "last_at")
+USAGE_SESSION_COLS = ("session_id", "name", "agent_name", "backend", "cost_usd", "output_tokens", "last_at")
+
+
+def _usage_summary_text(data: Any) -> str:
+    t = data["totals"]
+    head = (
+        f"{data['start'] or 'all time'} → {data['end']} ({data['tz']}): "
+        f"${t['cost_usd']:.2f} list-price equivalent, "
+        f"{t['input_tokens'] + t['cache_write_5m_tokens'] + t['cache_write_1h_tokens'] + t['cache_read_tokens']:,} in, "
+        f"{t['output_tokens']:,} out"
+    )
+    groups = [{**g, "cost_usd": f"{g['cost_usd']:.2f}"} for g in data["groups"]]
+    buckets = [
+        {"start": b["start"][:16], "cost_usd": f"{b['cost_usd']:.2f}", "output_tokens": b["output_tokens"]}
+        for b in data["buckets"]
+    ]
+    return "\n\n".join([
+        head,
+        f"by {data['by']}:\n" + table(groups, USAGE_GROUP_COLS),
+        f"per {data['per']}:\n" + table(buckets, ("start", "cost_usd", "output_tokens")),
+        data["basis"],
+    ])
+
+
+def cmd_usage_summary(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {
+        "since": args.since,
+        "from": args.from_,
+        "to": args.to,
+        "by": args.by,
+        "per": args.per,
+        "tz": args.tz,
+        "week_start": args.week_start,
+        "week_hour": args.week_hour,
+    }
+    out.emit(c.get("/api/v1/usage/summary", **params), _usage_summary_text)
+    return EXIT_OK
+
+
+def cmd_usage_sessions(args: argparse.Namespace, c: Client, out: Out) -> int:
+    params = {"since": args.since, "from": args.from_, "to": args.to, "limit": args.limit}
+    rows = c.get("/api/v1/usage/sessions", **params)
+    out.emit(rows, lambda data: table([{**r, "cost_usd": f"{r['cost_usd']:.2f}"} for r in data], USAGE_SESSION_COLS))
+    return EXIT_OK
+
+
 def _recurrence(args: argparse.Namespace) -> dict[str, Any]:
     body: dict[str, Any] = {}
     if args.cron is not None:
@@ -1443,6 +1490,31 @@ def build_parser() -> argparse.ArgumentParser:
     p = leaf(v, "events", cmd_ledger_events, "One session's timeline, newest first")
     p.add_argument("session")
     _paging(p)
+
+    v = noun(
+        "usage",
+        "What the account spent: tokens by engine, Agent and model, with their API "
+        "list-price equivalent",
+    )
+    for name, handler, what in (
+        ("summary", cmd_usage_summary, "Totals, the split by engine, Agent or model, and a bucket per day or week"),
+        ("sessions", cmd_usage_sessions, "The sessions that spent most"),
+    ):
+        p = leaf(v, name, handler, what)
+        p.add_argument("--since", default="30d", help="How far back: 7d, 30d, 90d, or all (default 30d)")
+        p.add_argument("--from", dest="from_", metavar="ISO", help="Start of the range (overrides --since)")
+        p.add_argument("--to", metavar="ISO", help="End of the range (default now)")
+        if name == "summary":
+            p.add_argument("--by", choices=["backend", "agent", "model"], default="backend")
+            p.add_argument("--per", choices=["day", "week"], default="week")
+            p.add_argument("--tz", default="UTC", help="IANA time zone, e.g. America/Los_Angeles")
+            p.add_argument(
+                "--week-start", choices=["mon", "tue", "wed", "thu", "fri", "sat", "sun"], default="mon",
+                help="The weekday a week starts on (a plan's reset)",
+            )
+            p.add_argument("--week-hour", type=int, default=0, help="The hour a week starts at (0-23)")
+        else:
+            p.add_argument("--limit", type=int, default=20, help="At most this many (max 200)")
 
     v = noun("schedule", "Schedules")
     p = leaf(v, "list", cmd_schedule_list, "List schedules, with last and next run")

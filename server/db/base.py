@@ -379,6 +379,7 @@ class DatabaseBase:
         "channels",
         "channel_connections",
         "plugin_views",
+        "usage_records",
     )
 
     # Deliberately NOT owned: `connector_oauth_clients` and `custom_connectors`

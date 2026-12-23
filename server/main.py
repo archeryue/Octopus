@@ -22,6 +22,7 @@ from starlette.types import Scope
 from . import api_v1, bundled_apps, deps, log_redaction, person_routes
 from . import monitor as monitor_pkg
 from .agent_manager import AgentManager
+from .aio import drain_cancelled
 from .app_agent import app_agent_manager
 from .app_backends import backend_supervisor
 from .app_tools import app_tool_manager
@@ -268,6 +269,15 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("%s failed; retried next start", stamp)
 
+    # What the engines kept of the turns before usage was recorded
+    # (usage.md §6): once per install, in the background — it reads every
+    # transcript in every runtime, and nothing waits on it.
+    from .usage.backfill import backfill_once
+
+    usage_backfill_task = (
+        asyncio.create_task(backfill_once(db), name="usage-backfill") if not passive else None
+    )
+
     # Start Cloudflare Tunnel if enabled
     tunnel: CloudflareTunnel | None = None
     if settings.enable_tunnel and not passive:
@@ -359,6 +369,7 @@ async def lifespan(app: FastAPI):
     from .antigravity_login import agy_login_manager
     await agy_login_manager.shutdown()
 
+    await drain_cancelled(usage_backfill_task, "usage backfill")
     await bg_task_manager.shutdown()
     app_agent_manager.shutdown()
     application_manager.shutdown()

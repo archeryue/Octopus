@@ -27,7 +27,11 @@ from .events import (
     HarnessCredential,
     HarnessEvent,
     HarnessOneshotError,
+    HistoryUsage,
     SubagentUpdate,
+    TokenCounts,
+    TurnUsage,
+    UsageHistoryContext,
 )
 from .harness import Harness
 from .login import LoginMethod
@@ -460,8 +464,61 @@ class ClaudeEventParser(EventParser):
             # …" in `result`, or the `errors` list an `error_during_execution`
             # carries — so the user can be shown it (harness-errors.md §3).
             content=_result_error_text(obj) if is_error else None,
+            usage=_turn_usage(obj),
             raw=obj,
         )
+
+
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def _turn_usage(obj: dict[str, Any]) -> TurnUsage | None:
+    """A `result`'s usage (usage.md §4): `usage` is this turn's alone;
+    `modelUsage` is per model and runs on across `--resume`, with the CLI's
+    own list-basis `costUSD` — checked on real runs 2026-12-23."""
+    raw_turn = obj.get("usage")
+    raw_models = obj.get("modelUsage")
+    if not isinstance(raw_turn, dict) and not isinstance(raw_models, dict):
+        return None
+    cumulative: dict[str, TokenCounts] = {}
+    for model, m in (raw_models or {}).items():
+        if not isinstance(model, str) or not isinstance(m, dict):
+            continue
+        w5 = _int(m.get("cacheCreationEphemeral5mInputTokens"))
+        w1 = _int(m.get("cacheCreationEphemeral1hInputTokens"))
+        if not w5 and not w1:
+            w5 = _int(m.get("cacheCreationInputTokens"))
+        cost = m.get("costUSD")
+        cumulative[model] = TokenCounts(
+            input=_int(m.get("inputTokens")),
+            cache_write_5m=w5,
+            cache_write_1h=w1,
+            cache_read=_int(m.get("cacheReadInputTokens")),
+            output=_int(m.get("outputTokens")),
+            reasoning=_int(m.get("thinkingTokens")),
+            cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
+        )
+    turn = TokenCounts()
+    if isinstance(raw_turn, dict):
+        split = raw_turn.get("cache_creation") if isinstance(raw_turn.get("cache_creation"), dict) else {}
+        w5 = _int(split.get("ephemeral_5m_input_tokens"))
+        w1 = _int(split.get("ephemeral_1h_input_tokens"))
+        if not w5 and not w1:
+            w5 = _int(raw_turn.get("cache_creation_input_tokens"))
+        details = raw_turn.get("output_tokens_details") if isinstance(raw_turn.get("output_tokens_details"), dict) else {}
+        turn = TokenCounts(
+            input=_int(raw_turn.get("input_tokens")),
+            cache_write_5m=w5,
+            cache_write_1h=w1,
+            cache_read=_int(raw_turn.get("cache_read_input_tokens")),
+            output=_int(raw_turn.get("output_tokens")),
+            reasoning=_int(details.get("thinking_tokens")),
+        )
+    # The turn's model: the one `modelUsage` names, the busiest when it names
+    # several (a sub-agent's model is counted through `cumulative`).
+    model = max(cumulative, key=lambda k: cumulative[k].total()) if cumulative else None
+    return TurnUsage(model=model, turn=turn, cumulative=cumulative or None)
 
 
 def _result_error_text(obj: dict[str, Any]) -> str | None:
@@ -846,6 +903,88 @@ def shell_command(tool_name: str | None, tool_input: Any) -> str | None:
     return command if isinstance(command, str) else None
 
 
+# -- usage history (usage.md §6.2) -----------------------------------------
+
+
+def _history_counts(usage: dict[str, Any]) -> TokenCounts:
+    split = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+    w5 = _int(split.get("ephemeral_5m_input_tokens"))
+    w1 = _int(split.get("ephemeral_1h_input_tokens"))
+    if not w5 and not w1:
+        w5 = _int(usage.get("cache_creation_input_tokens"))
+    details = usage.get("output_tokens_details") if isinstance(usage.get("output_tokens_details"), dict) else {}
+    return TokenCounts(
+        input=_int(usage.get("input_tokens")),
+        cache_write_5m=w5,
+        cache_write_1h=w1,
+        cache_read=_int(usage.get("cache_read_input_tokens")),
+        output=_int(usage.get("output_tokens")),
+        reasoning=_int(details.get("thinking_tokens")),
+    )
+
+
+def transcript_usage(lines: Any, *, path: str) -> list[HistoryUsage]:
+    """The usage records of one transcript: one per assistant API message.
+    The CLI writes a message once per content block, all with the same
+    `message.id` and `requestId`, which is what the key is — so a transcript
+    copied by a fork or a resume adds nothing either. A sub-agent's
+    transcript (`<session>/subagents/agent-*.jsonl`) is its parent's."""
+    parts = path.split("/")
+    parent = parts[-3] if len(parts) >= 3 and parts[-2] == "subagents" else None
+    out: list[HistoryUsage] = []
+    seen: set[str] = set()
+    for line in lines:
+        if '"usage"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(d, dict) or d.get("type") != "assistant":
+            continue
+        msg = d.get("message")
+        if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+            continue
+        model = msg.get("model")
+        if not isinstance(model, str) or not model or model.startswith("<"):
+            continue  # "<synthetic>": a message the CLI wrote itself
+        key = f"{msg.get('id')}:{d.get('requestId')}"
+        if key in seen or not isinstance(d.get("timestamp"), str):
+            continue
+        seen.add(key)
+        counts = _history_counts(msg["usage"])
+        if not counts.total():
+            continue
+        out.append(HistoryUsage(
+            source="claude_transcript",
+            source_key=key,
+            at=d["timestamp"],
+            model=model,
+            counts=counts,
+            engine_session=d.get("sessionId") if isinstance(d.get("sessionId"), str) else None,
+            parent_engine_session=parent,
+            working_dir=d.get("cwd") if isinstance(d.get("cwd"), str) else None,
+        ))
+    return out
+
+
+async def _usage_history(ctx: UsageHistoryContext) -> Any:
+    """Every transcript under the runtime's Claude config dir (Claude keeps
+    no state in a sign-in: it is a token in the environment)."""
+    rt = get_runtime()
+    config = await rt.getenv(ctx.tenant, "CLAUDE_CONFIG_DIR")
+    if not config:
+        config = posixpath.join(await rt.home(ctx.tenant), ".claude")
+    root = posixpath.join(config, "projects")
+    for path in await rt.glob(ctx.tenant, root, "**/*.jsonl"):
+        try:
+            data = await rt.read_file(ctx.tenant, path)
+        except OSError:
+            continue
+        for record in transcript_usage(data.decode("utf-8", errors="replace").splitlines(), path=path):
+            yield record
+
+
 CLAUDE_CODE = RuntimeProfile(
     # The aliases `claude --model` documents. Aliases rather than pinned ids on
     # purpose: they keep meaning the newest model of each tier, so this list
@@ -894,6 +1033,7 @@ CLAUDE_CODE = RuntimeProfile(
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: native transcript copy
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,
+    usage_history=_usage_history,
     fork_cleanup=_fork_cleanup,
     login=_OAuthLoginDriver(),
     transcript_codec=_JsonlTranscriptCodec(),

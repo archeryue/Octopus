@@ -73,6 +73,8 @@ SCOPES: tuple[str, ...] = (
     "skills:read",
     "skills:write",
     "channels:read",
+    # What the account spent, by engine, Agent and model (usage.md §7).
+    "usage:read",
     "monitor:read",
 )
 
@@ -90,6 +92,7 @@ _SESSION_READS = frozenset(
         "skills:read",
         "channels:read",
         "person:read",
+        "usage:read",
     }
 )
 

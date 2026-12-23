@@ -24,7 +24,15 @@ from datetime import datetime
 from typing import Any
 
 from ..runtime import get_runtime
-from .events import HarnessCredential, HarnessEvent, SubagentUpdate
+from .events import (
+    HarnessCredential,
+    HarnessEvent,
+    HistoryUsage,
+    SubagentUpdate,
+    TokenCounts,
+    TurnUsage,
+    UsageHistoryContext,
+)
 from .harness import Harness
 from .login import LoginMethod
 from .profile import (
@@ -180,6 +188,31 @@ _COLLAB_DESCRIPTIONS = {
 _MAX_TRACKED_AGENTS = 64
 
 
+def _turn_usage(usage: Any) -> TurnUsage | None:
+    """`turn.completed.usage` — this turn's alone (usage.md §4).
+    `input_tokens` includes the cached part; the event names no model, which
+    the profile's `usage_model` reads from the rollout."""
+    if not isinstance(usage, dict):
+        return None
+
+    def n(key: str) -> int:
+        v = usage.get(key)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    cached = n("cached_input_tokens")
+    written = n("cache_write_input_tokens")
+    return TurnUsage(
+        model=None,
+        turn=TokenCounts(
+            input=max(n("input_tokens") - cached - written, 0),
+            cache_write_5m=written,
+            cache_read=cached,
+            output=n("output_tokens"),
+            reasoning=n("reasoning_output_tokens"),
+        ),
+    )
+
+
 def _short_thread(thread_id: str) -> str:
     """Codex names a sub-agent by its thread uuid; the card shows a handle."""
     return f"agent {thread_id[:8]}" if thread_id else ""
@@ -219,6 +252,7 @@ class CodexEventParser(EventParser):
                         session_id=self._captured_thread_id,
                         cost=None,  # Codex reports tokens, not USD
                         num_turns=1,
+                        usage=_turn_usage(usage),
                         raw={"usage": usage},
                     )
                 ],
@@ -897,6 +931,128 @@ def shell_command(tool_name: str | None, tool_input: Any) -> str | None:
     return None
 
 
+# -- usage (usage.md §4, §6.2) -----------------------------------------------
+
+#: How much of a rollout's end is read for its latest `turn_context` before
+#: falling back to the whole file.
+_USAGE_TAIL = 256 * 1024
+
+
+def _latest_model(text: str) -> str | None:
+    model = None
+    for line in text.splitlines():
+        if '"turn_context"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(d, dict) and d.get("type") == "turn_context":
+            m = (d.get("payload") or {}).get("model")
+            if isinstance(m, str) and m:
+                model = m
+    return model
+
+
+async def _usage_model(tenant: str | None, credential: Any, resume_id: str) -> str | None:
+    """The model of a Codex turn, which `turn.completed` does not name: the
+    rollout's latest `turn_context.model`."""
+    rt = get_runtime()
+    path = await _find_rollout(tenant, await _codex_sessions_dir(tenant, credential), resume_id)
+    if path is None:
+        return None
+    st = await rt.stat(tenant, path)
+    size = st.size if st is not None else 0
+    tail = await rt.read_file(tenant, path, offset=max(size - _USAGE_TAIL, 0))
+    model = _latest_model(tail.decode("utf-8", errors="replace"))
+    if model is None and size > _USAGE_TAIL:
+        model = _latest_model((await rt.read_file(tenant, path)).decode("utf-8", errors="replace"))
+    return model
+
+
+def _usage_counts(u: dict[str, Any]) -> TokenCounts:
+    def n(key: str) -> int:
+        v = u.get(key)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    cached, written = n("cached_input_tokens"), n("cache_write_input_tokens")
+    return TokenCounts(
+        input=max(n("input_tokens") - cached - written, 0),
+        cache_write_5m=written,
+        cache_read=cached,
+        output=n("output_tokens"),
+        reasoning=n("reasoning_output_tokens"),
+    )
+
+
+def rollout_usage(lines: Any, *, credential_id: str | None = None) -> list[HistoryUsage]:
+    """One record per Codex turn of a rollout: each `token_count` event's
+    growth of `total_token_usage` (the CLI repeats an event when nothing new
+    was used), under the latest `turn_context.model`."""
+    out: list[HistoryUsage] = []
+    thread = cwd = model = None
+    previous: TokenCounts | None = None
+    for line in lines:
+        try:
+            d = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        kind, payload = d.get("type"), d.get("payload") or {}
+        if kind == "session_meta":
+            thread = payload.get("id")
+            cwd = payload.get("cwd")
+        elif kind == "turn_context":
+            m = payload.get("model")
+            model = m if isinstance(m, str) and m else model
+            cwd = payload.get("cwd") or cwd
+        elif kind == "event_msg" and payload.get("type") == "token_count":
+            info = payload.get("info") or {}
+            total = info.get("total_token_usage")
+            if not isinstance(total, dict):
+                continue
+            now = _usage_counts(total)
+            delta = now.minus(previous) if previous is not None else now
+            previous = now
+            if delta.is_negative() or not delta.total():
+                continue
+            out.append(HistoryUsage(
+                source="codex_rollout",
+                # Not the thread id: a fork copies a rollout under a new one
+                # (`_fork_copy`), and the copied events are the same usage.
+                source_key=f"{d.get('timestamp')}:{now.total()}:{now.output}",
+                at=str(d.get("timestamp") or ""),
+                model=model,
+                counts=delta,
+                engine_session=thread if isinstance(thread, str) else None,
+                working_dir=cwd if isinstance(cwd, str) else None,
+                credential_id=credential_id,
+            ))
+    return [r for r in out if r.at]
+
+
+async def _usage_history(ctx: UsageHistoryContext) -> Any:
+    """Every rollout in each sign-in's CODEX_HOME and the runtime's default."""
+    rt = get_runtime()
+    homes = list(ctx.homes) + [(None, posixpath.join(await rt.home(ctx.tenant), ".codex"))]
+    seen: set[str] = set()
+    for cred, home in homes:
+        root = posixpath.join(home, "sessions")
+        for path in await rt.glob(ctx.tenant, root, "**/rollout-*.jsonl"):
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                data = await rt.read_file(ctx.tenant, path)
+            except OSError:
+                continue
+            for record in rollout_usage(
+                data.decode("utf-8", errors="replace").splitlines(), credential_id=cred
+            ):
+                yield record
+
+
 CODEX = RuntimeProfile(
     shell_note="",
     # Left empty deliberately: nothing in this repo establishes which names
@@ -938,6 +1094,8 @@ CODEX = RuntimeProfile(
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: native rollout copy
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,
+    usage_model=_usage_model,
+    usage_history=_usage_history,
     fork_cleanup=_fork_cleanup,
     login=_DeviceLoginDriver(),
     transcript_codec=None,  # Codex has no handoff/pull transcript format

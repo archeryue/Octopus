@@ -928,4 +928,40 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_connection ON oauth_tokens(connection_id);
 CREATE INDEX IF NOT EXISTS idx_oauth_tokens_user ON oauth_tokens(user_id);
+
+-- ---------------------------------------------------------------------------
+-- What every engine and Agent spent (usage.md §3). One row per turn and model
+-- for live turns, at the grain of its source for history. Not keyed to
+-- `sessions`: a record outlives the session it was spent in, and history has
+-- records no Octopus session ran. `(source, source_key)` makes a history run
+-- idempotent; `cumulative` is the engine's running totals after a `turn` row,
+-- what the next turn of the same `engine_session` is the difference from.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS usage_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    session_id TEXT,
+    agent_id TEXT,
+    credential_id TEXT,
+    backend TEXT NOT NULL,
+    model TEXT,
+    at TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_5m_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_1h_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL,
+    cost_basis TEXT NOT NULL,              -- engine | list | unpriced
+    source TEXT NOT NULL,                  -- turn | claude_transcript | codex_rollout | agy_conversation
+    source_key TEXT NOT NULL,
+    engine_session TEXT,
+    placement TEXT NOT NULL DEFAULT 'session', -- session | agent | outside | unplaced
+    cumulative TEXT,                       -- JSON {model: counts}, on `turn` rows only
+    UNIQUE (source, source_key)
+);
+CREATE INDEX IF NOT EXISTS idx_usage_user_at ON usage_records(user_id, at);
+CREATE INDEX IF NOT EXISTS idx_usage_engine_session ON usage_records(backend, engine_session, id);
 """

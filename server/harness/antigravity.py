@@ -22,8 +22,10 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from ..runtime import get_runtime
 from .acp import (
     CLIENT_CAPABILITIES,
+    MODEL_SET,
     PROTOCOL_VERSION,
     SESSION_OPENED,
     TURN_END,
@@ -33,7 +35,15 @@ from .acp import (
     AcpTurnSpec,
     ToolPolicy,
 )
-from .events import HarnessCredential, HarnessEvent, SubagentUpdate
+from .events import (
+    HarnessCredential,
+    HarnessEvent,
+    HistoryUsage,
+    SubagentUpdate,
+    TokenCounts,
+    TurnUsage,
+    UsageHistoryContext,
+)
 from .harness import Harness
 from .login import LoginMethod
 from .profile import (
@@ -264,6 +274,9 @@ class AntigravityEventParser(EventParser):
 
     def __init__(self) -> None:
         self._session_id: str | None = None
+        # The model the session runs (`session/new`'s, or the one set after
+        # it), what each turn's usage is counted under (usage.md §4).
+        self._model: str | None = None
         self._text: list[str] = []
         self._thought: list[str] = []
         self._started: dict[str, str] = {}   # toolCallId -> agy tool name
@@ -285,15 +298,47 @@ class AntigravityEventParser(EventParser):
                 events.append(HarnessEvent(type="text", content=text))
         return events
 
+    def _turn_usage(self, usage: Any) -> TurnUsage | None:
+        """A settled `session/prompt`'s `usage` — this turn's alone; ACP's
+        `inputTokens` leaves out the cached part, `outputTokens` includes the
+        thinking (checked against agy 2026-12-23)."""
+        if not isinstance(usage, dict) or not usage:
+            return None
+
+        def n(key: str) -> int:
+            v = usage.get(key)
+            return v if isinstance(v, int) and v > 0 else 0
+
+        return TurnUsage(
+            model=self._model,
+            turn=TokenCounts(
+                input=n("inputTokens"),
+                cache_write_5m=n("cachedWriteTokens"),
+                cache_read=n("cachedReadTokens"),
+                output=n("outputTokens"),
+                reasoning=n("thoughtTokens"),
+            ),
+        )
+
     def parse(self, obj: dict[str, Any]) -> ParseOutput:
         method = obj.get("method")
         params = obj.get("params") or {}
 
         if method == SESSION_OPENED:
             self._session_id = params.get("sessionId") or self._session_id
+            models = params.get("models")
+            current = models.get("currentModelId") if isinstance(models, dict) else None
+            if isinstance(current, str) and current:
+                self._model = current
             return ParseOutput(
                 events=[HarnessEvent(type="session_started", session_id=self._session_id)]
             )
+
+        if method == MODEL_SET:
+            model = params.get("modelId")
+            if isinstance(model, str) and model:
+                self._model = model
+            return ParseOutput()
 
         if method == TURN_END:
             events = self._flush()
@@ -305,6 +350,7 @@ class AntigravityEventParser(EventParser):
                         type="result",
                         session_id=self._session_id,
                         num_turns=1,
+                        usage=self._turn_usage(usage),
                         raw={"usage": usage, "stopReason": reason},
                     )
                 )
@@ -317,6 +363,7 @@ class AntigravityEventParser(EventParser):
                         session_id=self._session_id,
                         is_error=True,
                         content=f"The turn stopped: {reason}",
+                        usage=self._turn_usage(usage),
                         raw={"usage": usage, "stopReason": reason},
                     )
                 )
@@ -711,6 +758,167 @@ def _credential_home(tenant: str | None, credential_id: str) -> str:
     return antigravity_home_for(tenant, credential_id)
 
 
+# ------------------------------------------------------------ usage history
+#
+# agy keeps each conversation as a SQLite file, `<home>/.gemini/antigravity-cli/
+# conversations/<session id>.db`, one `gen_metadata` row per model generation:
+# a protobuf whose message 1 holds the usage (field 4) and the model (field
+# 19). Fields read on 2026-12-23 against two turns whose ACP-reported usage
+# matched them one for one: 2 input (uncached), 3 output (thinking included),
+# 5 cache read, 9 thinking (usage.md §6.2). A generation has no time; the
+# conversation's steps do (metadata field 1, field 1: epoch seconds), and a
+# generation is placed between the first and the last by its index.
+
+
+def _varint(b: bytes, i: int) -> tuple[int, int]:
+    result = shift = 0
+    while True:
+        byte = b[i]
+        i += 1
+        result |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return result, i
+
+
+def _proto_fields(b: bytes) -> dict[int, list[Any]]:
+    """A protobuf message's fields, by number: ints for varints, bytes for
+    length-delimited ones (fixed-width ones are skipped)."""
+    out: dict[int, list[Any]] = {}
+    i = 0
+    while i < len(b):
+        key, i = _varint(b, i)
+        number, wire = key >> 3, key & 7
+        value: Any
+        if wire == 0:
+            value, i = _varint(b, i)
+        elif wire == 2:
+            length, i = _varint(b, i)
+            value = b[i:i + length]
+            i += length
+        elif wire == 1:
+            i += 8
+            continue
+        elif wire == 5:
+            i += 4
+            continue
+        else:
+            raise ValueError(f"wire type {wire}")
+        out.setdefault(number, []).append(value)
+    return out
+
+
+def _first(fields: dict[int, list[Any]], number: int, kind: type) -> Any:
+    for value in fields.get(number, ()):
+        if isinstance(value, kind):
+            return value
+    return None
+
+
+def conversation_usage(
+    generations: list[tuple[int, bytes]],
+    step_times: list[int],
+    *,
+    session_id: str,
+    credential_id: str | None = None,
+) -> list[HistoryUsage]:
+    """The usage records of one conversation: one per generation."""
+    from datetime import UTC, datetime
+
+    if not step_times:
+        return []
+    first, last = min(step_times), max(step_times)
+    n = max(len(generations) - 1, 1)
+    out: list[HistoryUsage] = []
+    for position, (idx, data) in enumerate(sorted(generations)):
+        try:
+            message = _first(_proto_fields(data), 1, bytes)
+            if message is None:
+                continue
+            fields = _proto_fields(message)
+            raw_usage = _first(fields, 4, bytes)
+            if raw_usage is None:
+                continue
+            u = _proto_fields(raw_usage)
+            model_raw = _first(fields, 19, bytes)
+            model = model_raw.decode("utf-8", errors="replace") if model_raw else None
+        except (ValueError, IndexError):
+            continue
+
+        def n_(number: int, u: dict[int, list[Any]] = u) -> int:
+            v = _first(u, number, int)
+            return v if isinstance(v, int) else 0
+
+        counts = TokenCounts(
+            input=n_(2), cache_read=n_(5), output=n_(3), reasoning=n_(9)
+        )
+        if not counts.total():
+            continue
+        at = first + (last - first) * position / n
+        out.append(HistoryUsage(
+            source="agy_conversation",
+            source_key=f"{session_id}:{idx}",
+            at=datetime.fromtimestamp(at, UTC).isoformat(),
+            model=model,
+            counts=counts,
+            engine_session=session_id,
+            credential_id=credential_id,
+        ))
+    return out
+
+
+def _read_conversation(path: str) -> tuple[list[tuple[int, bytes]], list[int]]:
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        generations = [(int(i), bytes(d)) for i, d in conn.execute("SELECT idx, data FROM gen_metadata") if d]
+        times: list[int] = []
+        for (meta,) in conn.execute("SELECT metadata FROM steps"):
+            if not meta:
+                continue
+            try:
+                stamp = _first(_proto_fields(bytes(meta)), 1, bytes)
+                seconds = _first(_proto_fields(stamp), 1, int) if stamp else None
+            except (ValueError, IndexError):
+                continue
+            if isinstance(seconds, int) and seconds > 0:
+                times.append(seconds)
+        return generations, times
+    finally:
+        conn.close()
+
+
+async def _usage_history(ctx: UsageHistoryContext) -> Any:
+    """Every conversation store in each sign-in's home. A store is copied out
+    of the runtime (with its write-ahead log) and opened read-only here."""
+    import asyncio
+    import os
+    import tempfile
+
+    rt = get_runtime()
+    for cred, home in ctx.homes:
+        root = posixpath.join(home, ".gemini", "antigravity-cli", "conversations")
+        for path in await rt.glob(ctx.tenant, root, "*.db"):
+            session_id = posixpath.basename(path)[:-3]
+            with tempfile.TemporaryDirectory() as tmp:
+                local = os.path.join(tmp, "c.db")
+                try:
+                    with open(local, "wb") as f:
+                        f.write(await rt.read_file(ctx.tenant, path))
+                    if await rt.stat(ctx.tenant, path + "-wal") is not None:
+                        with open(local + "-wal", "wb") as f:
+                            f.write(await rt.read_file(ctx.tenant, path + "-wal"))
+                    generations, times = await asyncio.to_thread(_read_conversation, local)
+                except Exception:  # noqa: BLE001 — one unreadable store skips only itself
+                    logger.warning("could not read agy conversation %s for usage", session_id)
+                    continue
+            for record in conversation_usage(
+                generations, times, session_id=session_id, credential_id=cred
+            ):
+                yield record
+
+
 # ------------------------------------------------------------------ profile
 
 # What the `octox` guide's background-task section adds for agy's shell:
@@ -755,6 +963,7 @@ ANTIGRAVITY = RuntimeProfile(
     can_fork=True,  # /rewind: HISTORY_REPLAY; /fork: agy's own session/fork
     fork_prepare=_fork_prepare_replay,
     fork_copy=_fork_copy,
+    usage_history=_usage_history,
     # A failed fork saga leaves nothing of ours: agy names a forked session
     # itself, so nothing exists under the caller's hint to sweep.
     fork_cleanup=None,

@@ -1,0 +1,110 @@
+/* Usage — Octopus's own palette and type (web/src/styles/tokens.css), as the
+ * Monitor app has it; the series hues are the validated categorical order
+ * (usage.md §9), light only, like the rest of Octopus. */
+
+:root {
+  --bg: #ffffff;
+  --ground: #f7f9fc;
+  --hover: #f1f5fa;
+  --fill: #e9eef6;
+  --hairline: #e4eaf4;
+  --border: #dde4ee;
+  --meta: #646f84;
+  --text: #2b3138;
+  --heading: #24262b;
+  --blue: #2563b8;
+  --grid: #e9eef6;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-other: #9aa3b2;
+  --sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--ground);
+  color: var(--text);
+  font: 14px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page { max-width: 1100px; margin: 0 auto; padding: 14px 18px 40px; }
+
+.head { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.head h1 { margin: 0; font-size: 16px; font-weight: 600; color: var(--heading); }
+.meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); color: var(--meta); }
+.refresh { margin-left: auto; width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--meta); font-size: 18px; cursor: pointer; }
+.refresh:hover { background: var(--hover); color: var(--text); }
+
+/* The filters, in one row above everything they change. */
+.controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 8px 0 16px; }
+.group { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.group button { min-height: 36px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--meta); font: 13px var(--sans); cursor: pointer; }
+.group button[aria-pressed="true"] { background: var(--fill); color: var(--heading); font-weight: 600; }
+.week { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--meta); }
+.week select { min-height: 36px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: 13px var(--sans); }
+
+.muted { color: var(--meta); font-size: 13px; }
+.notice { margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px; color: var(--meta); }
+
+section { margin-bottom: 24px; }
+h2 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--meta); }
+
+/* The headline numbers. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 24px; }
+.tile { padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.tile .label { font-size: 12px; color: var(--meta); }
+.tile .value { margin-top: 2px; font: 600 22px/1.2 var(--sans); color: var(--heading); font-variant-numeric: tabular-nums; }
+.tile .sub { margin-top: 2px; font-size: 12px; color: var(--meta); }
+
+/* The chart. */
+.card { position: relative; padding: 12px 12px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 12px; color: var(--text); }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+svg.chart { display: block; width: 100%; height: auto; overflow: visible; }
+svg.chart .tick { font: 11px var(--sans); fill: var(--meta); }
+svg.chart .grid { stroke: var(--grid); stroke-width: 1; }
+svg.chart .hit { fill: transparent; cursor: default; }
+svg.chart .col.dim .seg { opacity: .35; }
+.tip { position: absolute; z-index: 2; pointer-events: none; min-width: 180px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 4px 16px rgba(36, 38, 43, .12); font-size: 12px; }
+.tip .when { margin-bottom: 4px; font-weight: 600; color: var(--heading); }
+.tip .row { display: flex; align-items: center; gap: 6px; }
+.tip .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tip .row .v { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.tip .total { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--hairline); display: flex; justify-content: space-between; font-weight: 600; }
+
+/* Tables. */
+.table { position: relative; }
+.scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 6px 12px; text-align: left; white-space: nowrap; }
+th { border-bottom: 1px solid var(--border); background: var(--ground); font-weight: 500; color: var(--meta); }
+td { border-bottom: 1px solid var(--hairline); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { position: sticky; left: 0; }
+th:first-child { background: var(--ground); }
+td:first-child { background: var(--bg); }
+td .name { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+a.session { color: var(--blue); text-decoration: none; cursor: pointer; }
+a.session:hover { text-decoration: underline; }
+.share { display: inline-block; width: 56px; height: 6px; margin-left: 8px; border-radius: 3px; background: var(--fill); vertical-align: middle; overflow: hidden; }
+.share > i { display: block; height: 100%; border-radius: 3px; background: var(--blue); }
+
+.basis { margin-top: 8px; font-size: 12px; color: var(--meta); }
+
+@media (max-width: 600px) {
+  .page { padding: 10px 12px 32px; }
+  .tile .value { font-size: 19px; }
+}

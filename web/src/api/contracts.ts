@@ -3639,6 +3639,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summary
+         * @description Totals, the split by `by`, and a bucket per day or week.
+         */
+        get: operations["summary_api_v1_usage_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sessions
+         * @description The sessions that spent most in the range, most first.
+         */
+        get: operations["sessions_api_v1_usage_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/.well-known/oauth-authorization-server": {
         parameters: {
             query?: never;
@@ -7471,6 +7511,270 @@ export interface components {
             enabled?: boolean | null;
             /** Notify */
             notify?: boolean | null;
+        };
+        /**
+         * UsageBucket
+         * @description One day or week, starting at `start` in the asked time zone, with its
+         *     cost split by the groups (`by_group`: key → dollars).
+         */
+        UsageBucket: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Cache Write 5M Tokens
+             * @default 0
+             */
+            cache_write_5m_tokens: number;
+            /**
+             * Cache Write 1H Tokens
+             * @default 0
+             */
+            cache_write_1h_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Reasoning Tokens
+             * @default 0
+             */
+            reasoning_tokens: number;
+            /**
+             * Records
+             * @default 0
+             */
+            records: number;
+            /**
+             * Unpriced Records
+             * @default 0
+             */
+            unpriced_records: number;
+            /** Start */
+            start: string;
+            /** By Group */
+            by_group?: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * UsageCounts
+         * @description Tokens and their list-price equivalent (usage.md §3, §5). `cost_usd`
+         *     counts only priced records; `unpriced_records` says how many were not.
+         */
+        UsageCounts: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Cache Write 5M Tokens
+             * @default 0
+             */
+            cache_write_5m_tokens: number;
+            /**
+             * Cache Write 1H Tokens
+             * @default 0
+             */
+            cache_write_1h_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Reasoning Tokens
+             * @default 0
+             */
+            reasoning_tokens: number;
+            /**
+             * Records
+             * @default 0
+             */
+            records: number;
+            /**
+             * Unpriced Records
+             * @default 0
+             */
+            unpriced_records: number;
+        };
+        /**
+         * UsageGroup
+         * @description One engine, Agent or model. `key` is its id (`~outside` and
+         *     `~unplaced` for work no Agent did, `~other` for the Agents a session may
+         *     not read); `label` is what a person reads.
+         */
+        UsageGroup: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Cache Write 5M Tokens
+             * @default 0
+             */
+            cache_write_5m_tokens: number;
+            /**
+             * Cache Write 1H Tokens
+             * @default 0
+             */
+            cache_write_1h_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Reasoning Tokens
+             * @default 0
+             */
+            reasoning_tokens: number;
+            /**
+             * Records
+             * @default 0
+             */
+            records: number;
+            /**
+             * Unpriced Records
+             * @default 0
+             */
+            unpriced_records: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** First At */
+            first_at?: string | null;
+            /** Last At */
+            last_at?: string | null;
+        };
+        /**
+         * UsageSession
+         * @description One session's spend in the range.
+         */
+        UsageSession: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Cache Write 5M Tokens
+             * @default 0
+             */
+            cache_write_5m_tokens: number;
+            /**
+             * Cache Write 1H Tokens
+             * @default 0
+             */
+            cache_write_1h_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            cache_read_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /**
+             * Reasoning Tokens
+             * @default 0
+             */
+            reasoning_tokens: number;
+            /**
+             * Records
+             * @default 0
+             */
+            records: number;
+            /**
+             * Unpriced Records
+             * @default 0
+             */
+            unpriced_records: number;
+            /** Session Id */
+            session_id: string;
+            /** Name */
+            name?: string | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Backend */
+            backend: string;
+            /** First At */
+            first_at?: string | null;
+            /** Last At */
+            last_at?: string | null;
+        };
+        /**
+         * UsageSummary
+         * @description `GET /api/v1/usage/summary`.
+         */
+        UsageSummary: {
+            /** Start */
+            start: string | null;
+            /** End */
+            end: string;
+            /** Tz */
+            tz: string;
+            /** Per */
+            per: string;
+            /** By */
+            by: string;
+            /** First At */
+            first_at?: string | null;
+            totals: components["schemas"]["UsageCounts"];
+            /** Groups */
+            groups: components["schemas"]["UsageGroup"][];
+            /** Buckets */
+            buckets: components["schemas"]["UsageBucket"][];
+            /**
+             * Basis
+             * @default An API list-price equivalent of the tokens each engine reported — not a bill. A subscription is priced by its plan.
+             */
+            basis: string;
         };
         /**
          * UserDisabledRequest
@@ -15227,6 +15531,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonRoutes"];
+                };
+            };
+        };
+    };
+    summary_api_v1_usage_summary_get: {
+        parameters: {
+            query?: {
+                /** @description How far back (7d, 30d, 90d…), or `all`; ignored when `from` is given */
+                since?: string;
+                /** @description ISO time the range starts at */
+                from?: string | null;
+                /** @description ISO time the range ends before (default now) */
+                to?: string | null;
+                /** @description Split by engine, Agent or model */
+                by?: "backend" | "agent" | "model";
+                /** @description One bucket per day or week */
+                per?: "day" | "week";
+                /** @description IANA time zone the calendar is read in */
+                tz?: string;
+                /** @description The weekday a week starts on (mon…sun) */
+                week_start?: string;
+                /** @description The hour a week starts at */
+                week_hour?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sessions_api_v1_usage_sessions_get: {
+        parameters: {
+            query?: {
+                /** @description How far back (7d, 30d, 90d…), or `all`; ignored when `from` is given */
+                since?: string;
+                /** @description ISO time the range starts at */
+                from?: string | null;
+                /** @description ISO time the range ends before (default now) */
+                to?: string | null;
+                /** @description At most this many sessions */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSession"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

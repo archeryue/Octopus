@@ -13,7 +13,11 @@ from .events import (
     HarnessCredential,
     HarnessEvent,
     HarnessOneshotError,
+    HistoryUsage,
     SubagentUpdate,
+    TokenCounts,
+    TurnUsage,
+    UsageHistoryContext,
 )
 from .fork import (
     HISTORY_REPLAY,
@@ -47,7 +51,11 @@ from .run import HarnessRun, RunConfig
 __all__ = [
     "HarnessCredential",
     "HarnessEvent",
+    "HistoryUsage",
     "SubagentUpdate",
+    "TokenCounts",
+    "TurnUsage",
+    "UsageHistoryContext",
     "HarnessOneshotError",
     "Harness",
     "HarnessRun",

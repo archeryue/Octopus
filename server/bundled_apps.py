@@ -79,6 +79,15 @@ BUNDLED_APPS: tuple[BundledApp, ...] = (
         pinned=True,
     ),
     BundledApp(
+        slug="usage",
+        name="Usage",
+        description=(
+            "What your engines and Agents spent: tokens by engine, Agent and "
+            "model, per day or week, with their API list-price equivalent."
+        ),
+        pinned=True,
+    ),
+    BundledApp(
         slug="monitor",
         name="Monitor",
         description=(

@@ -375,7 +375,7 @@ async def test_an_agent_cannot_see_or_link_another_accounts_apps(two_accounts, t
             listed = await c.get("/api/v1/apps", headers=who)
             assert listed.status_code == 200
             # Only her own: the apps that ship with Octopus, none of Archer's.
-            assert sorted(a["name"] for a in listed.json()) == ["AgentBoard", "Artifacts"]
+            assert sorted(a["name"] for a in listed.json()) == ["AgentBoard", "Artifacts", "Usage"]
             opened = await c.post(f"/api/v1/apps/{archers['id']}/open", headers=who)
             assert opened.status_code == 404
             assert "Archer" not in opened.json()["detail"]

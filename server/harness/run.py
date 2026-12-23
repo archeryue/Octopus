@@ -836,6 +836,7 @@ class HarnessRun:
                 await self._acp.request(
                     "session/set_model", {"sessionId": session_id, "modelId": spec.model}
                 )
+                await self._handle_obj(acp.model_set(session_id, spec.model))
         except acp.AcpError as e:
             self._acp_opening_failed = True
             self._acp_ready.set()

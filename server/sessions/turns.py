@@ -37,6 +37,7 @@ from ..large_prompts import spill_if_large
 from ..models import AttachmentMetadata, MessageContent, MessageRole, SessionStatus
 from ..monitor import Event as _MonEvent
 from ..runtime import RuntimeOffline, get_runtime
+from ..usage import recorder as usage_recorder
 from .base import (
     _DELTA_FLUSH_SECONDS,
     _HELD_STOP_TIMEOUT,
@@ -81,6 +82,10 @@ class _Attempt:
     # True when the process was already holding this conversation, so the
     # prompt goes in as the next message rather than a fresh invocation.
     reused: bool
+    # The sign-in this invocation runs on, and its id when it is a stored one
+    # — what its usage is recorded against (usage.md §4).
+    credential: HarnessCredential | None = None
+    cred_id: str | None = None
     saw_result: bool = False
     saw_tool_use: bool = False
     # Whether any assistant text streamed — gates the transient retry (don't
@@ -1185,6 +1190,16 @@ class TurnsMixin(SessionManagerBase):
         # mid-stream.
         if event.session_id:
             await self._remember_resume_id(session, event.session_id)
+        # What the turn used (usage.md §4) — after the resume id, which is
+        # what a cumulative report is the difference against.
+        if event.usage is not None and self.db is not None:
+            await usage_recorder.record_turn(
+                self.db,
+                session=session,
+                usage=event.usage,
+                credential=attempt.credential,
+                credential_id=attempt.cred_id,
+            )
         # First fork turn produced a result: drop the ephemeral fork state so
         # turn 2+ behaves like a normal resumed session (session-rewind.md
         # §5.3.2/§5.6.5).
@@ -1673,7 +1688,8 @@ class TurnsMixin(SessionManagerBase):
                 session, credential, agent, connectors
             )
             attempt = _Attempt(
-                backend=backend, prompt=turn.current_prompt, reused=reused
+                backend=backend, prompt=turn.current_prompt, reused=reused,
+                credential=credential, cred_id=turn.cred_id,
             )
             watchdog = self._start_turn_watchdog(backend, attempt.watchdog)
             # Bound before the try: the `finally` reads it, and a spawn that

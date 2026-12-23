@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.routing import APIRoute
@@ -99,6 +100,13 @@ async def board(world, monkeypatch):  # noqa: F811
     world["bare_task"] = task.json()["id"]
     world["bare_delegation"] = asked.json()["delegation_id"]
     world["bare_artifact"] = published.json()["artifact"]["id"]
+    # And what its turn spent (usage.md §7), so the usage reads have its work.
+    await world["db"].insert_usage([{
+        "user_id": vera["user"]["id"], "session_id": vera["bare_session"].id,
+        "agent_id": vera["bare"]["id"], "backend": "claude-code", "model": "claude-opus-5-5",
+        "at": datetime.now(UTC).isoformat(), "output_tokens": 10, "cost_usd": 0.01,
+        "cost_basis": "list", "source": "turn", "source_key": "bare-turn",
+    }])
     yield world
     await ledger.stop()
     delegation_manager.shutdown()
@@ -381,6 +389,16 @@ async def test_no_v1_read_returns_a_private_agents_work(board, private):
         # A skill is its Agent's (skills.md §4): read by naming the Agent.
         if path in (f"{PREFIX}/skills", f"{PREFIX}/skills/{{name}}"):
             params = {"agent": vera["bare"]["id"]}
+        # Usage is a total: by Agent, a private one is folded into the rest.
+        if path == f"{PREFIX}/usage/summary":
+            r = await c.get(url, headers=h, params={"by": "agent", "since": "1d"})
+            assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
+            leaked = [x for x in hidden if x in r.text]
+            if private:
+                assert not leaked and "~other" in r.text, f"{path} named a private agent's {leaked}"
+            else:
+                assert leaked, f"{path} listed none of the shared agent's work"
+            continue
         r = await c.get(url, headers=h, params=params)
         if private and (has_params or params):
             assert r.status_code == 404, f"{path} answered {r.status_code} for a private agent"

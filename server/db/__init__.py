@@ -37,6 +37,7 @@ from .preferences import PreferencesMixin
 from .schedules import SchedulesMixin
 from .sessions import SessionsMixin
 from .skills import SkillsMixin
+from .usage import UsageMixin
 from .users import UsersMixin
 
 
@@ -58,6 +59,7 @@ class Database(
     PreferencesMixin,
     SkillsMixin,
     ClientMessagesMixin,
+    UsageMixin,
     UsersMixin,
     DatabaseBase,
 ):

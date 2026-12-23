@@ -26,6 +26,7 @@ from . import (
     schedules,
     sessions,
     skills,
+    usage,
 )
 from .caller import AnyCaller
 from .models import ServerRelease, WhoAmI
@@ -59,5 +60,6 @@ for _module in (
     channels,
     monitor,
     person,
+    usage,
 ):
     router.include_router(_module.router)

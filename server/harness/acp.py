@@ -37,6 +37,10 @@ CONNECTION_CLOSED = -32099
 # one stream the parser reads, and named outside ACP's namespace so nothing
 # an agent sends can be taken for them.
 SESSION_OPENED = "octopus/session_opened"
+# The model the session runs after `session/set_model` chose another than
+# the one `session/new` opened on — what a turn's usage is counted under
+# (usage.md §4).
+MODEL_SET = "octopus/model_set"
 TURN_END = "octopus/turn_end"
 TURN_FAILED = "octopus/turn_failed"
 
@@ -177,6 +181,15 @@ def session_opened(session_id: str, result: Mapping[str, Any] | None) -> dict[st
         "jsonrpc": "2.0",
         "method": SESSION_OPENED,
         "params": {"sessionId": session_id, "models": (result or {}).get("models") or {}},
+    }
+
+
+def model_set(session_id: str, model: str) -> dict[str, Any]:
+    """The notification a `session/set_model` the agent accepted becomes."""
+    return {
+        "jsonrpc": "2.0",
+        "method": MODEL_SET,
+        "params": {"sessionId": session_id, "modelId": model},
     }
 
 

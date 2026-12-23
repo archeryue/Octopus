@@ -223,6 +223,19 @@ async def test_monitor_from_the_cli(world, capsys):  # noqa: F811
     assert code == 0 and "server_started_at" in logs
 
 
+async def test_usage_from_the_cli(world, capsys):  # noqa: F811
+    t = world["archer"]["token"]
+    code, summary, _ = await octo(
+        world, capsys, "usage", "summary", "--since", "7d", "--by", "agent", "--per", "day",
+        "--tz", "America/Los_Angeles", token=t,
+    )
+    assert code == 0 and summary["by"] == "agent" and summary["per"] == "day"
+    assert summary["tz"] == "America/Los_Angeles" and "totals" in summary
+    code, sessions, _ = await octo(world, capsys, "usage", "sessions", "--limit", "5", token=t)
+    assert code == 0 and sessions == []
+    code, text, _ = await octo(world, capsys, "--human", "usage", "summary", token=t)
+    assert code == 0 and "list-price equivalent" in text and "by backend" in text
+
 async def test_login_saves_a_private_config_and_logout_revokes_it(world, capsys, monkeypatch):  # noqa: F811
     monkeypatch.setattr("builtins.input", lambda _prompt="": "vera")
     monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt="": "vera-password-1")

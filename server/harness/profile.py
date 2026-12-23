@@ -319,6 +319,14 @@ class RuntimeProfile:
     # `env_secret`.
     credential_home: Callable[[str | None, str], str] | None = None
     credential_marker: str = ""
+    # Usage (usage.md §4, §6). `usage_model(tenant, credential, resume_id)`
+    # names the model a turn ran on when the engine's turn event does not
+    # (Codex: the rollout's latest `turn_context`) — async, None when it
+    # cannot tell; None where the parser already knows. `usage_history(ctx)`
+    # reads what the engine kept of earlier turns in a runtime, as an async
+    # iterator of `HistoryUsage`; None for an engine that keeps nothing.
+    usage_model: Callable[..., Any] | None = None
+    usage_history: Callable[..., Any] | None = None
 
     def __post_init__(self) -> None:
         if (self.stdin_mode is StdinMode.ACP) != (self.acp is not None):

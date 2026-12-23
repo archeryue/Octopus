@@ -418,3 +418,67 @@ class AppCall(BaseModel):
 
     arguments: dict[str, Any] = Field(default_factory=dict)
     session: str | None = None
+
+
+class UsageCounts(BaseModel):
+    """Tokens and their list-price equivalent (usage.md §3, §5). `cost_usd`
+    counts only priced records; `unpriced_records` says how many were not."""
+
+    cost_usd: float = 0.0
+    input_tokens: int = 0
+    cache_write_5m_tokens: int = 0
+    cache_write_1h_tokens: int = 0
+    cache_read_tokens: int = 0
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
+    records: int = 0
+    unpriced_records: int = 0
+
+
+class UsageGroup(UsageCounts):
+    """One engine, Agent or model. `key` is its id (`~outside` and
+    `~unplaced` for work no Agent did, `~other` for the Agents a session may
+    not read); `label` is what a person reads."""
+
+    key: str
+    label: str
+    first_at: str | None = None
+    last_at: str | None = None
+
+
+class UsageBucket(UsageCounts):
+    """One day or week, starting at `start` in the asked time zone, with its
+    cost split by the groups (`by_group`: key → dollars)."""
+
+    start: str
+    by_group: dict[str, float] = Field(default_factory=dict)
+
+
+class UsageSummary(BaseModel):
+    """`GET /api/v1/usage/summary`."""
+
+    start: str | None
+    end: str
+    tz: str
+    per: str
+    by: str
+    first_at: str | None = None
+    totals: UsageCounts
+    groups: list[UsageGroup]
+    buckets: list[UsageBucket]
+    basis: str = (
+        "An API list-price equivalent of the tokens each engine reported — "
+        "not a bill. A subscription is priced by its plan."
+    )
+
+
+class UsageSession(UsageCounts):
+    """One session's spend in the range."""
+
+    session_id: str
+    name: str | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
+    backend: str
+    first_at: str | None = None
+    last_at: str | None = None
